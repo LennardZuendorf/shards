@@ -6,19 +6,28 @@ export const NEEDS_INPUT_LABELS = ["needs-input", "awaiting-input"];
 export const ERROR_LABELS = ["error", "agent-error", "failed"];
 
 /**
- * Session state for an agent-owned or agent-claimed task:
- * done/cancelled → done; error label → error; `needs-input` label or blocked → awaiting;
- * claimed → working; otherwise idle.
+ * Session state for a task an agent holds or owns (R16):
+ * done/cancelled → done; error label → error; `needs-input` label or an unready block → awaiting;
+ * claimed → working; owned by an agent nobody has taken → queued; otherwise idle.
+ *
+ * `kindOf` resolves an identity to member kind (`members.get(id)?.kind ?? guessMemberKind(id, me)`
+ * at every call site). Without it nothing can be known to be assigned to an agent, so no task is
+ * ever `queued` — the old behaviour, still the right answer for a caller that holds no member map.
  */
-export function sessionState(t: Task): AgentSessionState {
+export function sessionState(
+  t: Task,
+  kindOf?: (id: string) => Member["kind"] | undefined,
+): AgentSessionState {
   if (t.status === "done" || t.status === "cancelled") return "done";
   if (t.tags.some((x) => ERROR_LABELS.includes(x))) return "error";
   if (t.tags.some((x) => NEEDS_INPUT_LABELS.includes(x))) return "awaiting";
   if (t.status === "claimed") return t.blocked_by.length && t.ready === false ? "awaiting" : "working";
+  if (!t.claimed_by && t.owner && kindOf?.(t.owner) === "agent") return "queued";
   return "idle";
 }
 
 export const SESSION_LABEL: Record<AgentSessionState, string> = {
+  queued: "Queued",
   working: "Working",
   awaiting: "Awaiting input",
   done: "Done",

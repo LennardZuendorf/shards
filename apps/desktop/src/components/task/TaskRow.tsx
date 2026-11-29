@@ -199,8 +199,9 @@ function TaskRowImpl({
   const preview = card ? descriptionPreview(task.body) : "";
 
   const claimer = task.claimed_by;
-  const claimerKind = claimer ? (members.get(claimer)?.kind ?? guessMemberKind(claimer, actions.me)) : null;
-  const state = sessionState(task);
+  const kindOf = (id: string) => members.get(id)?.kind ?? guessMemberKind(id, actions.me);
+  const claimerKind = claimer ? kindOf(claimer) : null;
+  const state = sessionState(task, kindOf);
   const agentWork = claimer && claimerKind === "agent";
 
   const onCheck = () => {
@@ -278,6 +279,7 @@ function TaskRowImpl({
       </Chip>,
     );
   if (agentWork && (state === "awaiting" || state === "error")) chips.push(<StatusBadge key="state" state={state} className="h-[18px] px-1.5 text-xs" />);
+  else if (state === "queued") chips.push(<StatusBadge key="state" state="queued" className="h-[18px] px-1.5 text-xs" />);
   for (const l of task.tags) chips.push(<LabelChip key={`l-${l}`} name={l} />);
 
   const hasMeta = chips.length > 0 || !!projectChip;
