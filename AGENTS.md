@@ -289,8 +289,8 @@ node scripts/release/desktop.mjs build aarch64-apple-darwin dist/release
 ```
 
 > The core is `shards` 0.2.0: five spaces, the live task dependency graph and the 40-tool MCP
-> surface, with no daemon. Task model v2 and the desktop prototype are on this branch
-> (`villain/mesh-improvements`), not yet merged to `main`. `docs/spec/plan.md` tracks status and gaps.
+> surface, with no daemon. Task model v2 and the desktop app are on `main`.
+> `docs/spec/plan.md` tracks status and gaps.
 
 **Lints are load-bearing.**
 
