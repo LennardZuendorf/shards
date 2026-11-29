@@ -166,6 +166,7 @@ pub fn apply(cfg: &Config, vault: &VaultTask, desired: &Desired) -> Result<Appli
     if done {
         doc.meta.insert("status".into(), Value::str("done"));
         doc.meta.insert("claimed_by".into(), Value::Null);
+        tasks::clear_claim_session(&mut doc.meta);
         let at = current
             .task
             .completed
@@ -175,6 +176,7 @@ pub fn apply(cfg: &Config, vault: &VaultTask, desired: &Desired) -> Result<Appli
     } else if was_done {
         doc.meta.insert("status".into(), Value::str("open"));
         doc.meta.insert("claimed_by".into(), Value::Null);
+        tasks::clear_claim_session(&mut doc.meta);
         doc.meta.shift_remove("completed");
     }
     doc.body = desired.snapshot.body.clone();

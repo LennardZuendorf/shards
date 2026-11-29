@@ -18,7 +18,7 @@ import {
   type TaskNewArgs,
   type TaskUpdateArgs,
 } from "./api";
-import { droppedFields, inverseOf, toWire } from "./patch";
+import { droppedFields, inverseOf, optimisticClaim, toWire } from "./patch";
 import { notSaved } from "./copy";
 import { describeRecur } from "./recur";
 import { dueLabel } from "./dates";
@@ -428,9 +428,7 @@ export function useClaimTask() {
     mutationFn: ({ task, claimer, release }: { task: Task; claimer?: string; release?: boolean }) =>
       release ? taskRelease(task.id, claimer) : taskClaim(task.id, { claimer }),
     onMutate: async ({ task, claimer, release }) => ({
-      snap: await patchTaskCaches(client, task.id, (x) =>
-        release ? { ...x, status: "open", claimed_by: null } : { ...x, status: "claimed", claimed_by: claimer ?? x.claimed_by },
-      ),
+      snap: await patchTaskCaches(client, task.id, (x) => optimisticClaim(x, release, claimer ?? null)),
     }),
     onError: (_e, _v, ctx) => restore(client, ctx?.snap),
     onSettled: settle(client),

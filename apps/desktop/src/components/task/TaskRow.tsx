@@ -19,6 +19,8 @@ import {
 import { memo, useEffect, useRef, useState, type HTMLAttributes, type ReactNode, type Ref } from "react";
 import { clockLabel, timestampLabel } from "@/lib/dates";
 import { useLocaleChanges } from "@/lib/locale";
+import { HarnessChip } from "@/components/agent/HarnessChip";
+import { harnessBadge } from "@/components/agent/harness";
 import { MemberAvatar } from "@/components/shared/Avatar";
 import { ProjectDot } from "@/components/shared/ProjectDot";
 import { DeadlineChip, DueChip } from "@/components/shared/DueChip";
@@ -283,6 +285,7 @@ function TaskRowImpl({
     );
   if (agentWork && (state === "awaiting" || state === "error")) chips.push(<StatusBadge key="state" state={state} className="h-[18px] px-1.5 text-xs" />);
   else if (state === "queued") chips.push(<StatusBadge key="state" state="queued" className="h-[18px] px-1.5 text-xs" />);
+  if (harnessBadge(task)) chips.push(<HarnessChip key="harness" task={task} />);
   for (const l of task.tags) chips.push(<LabelChip key={`l-${l}`} name={l} />);
 
   const hasMeta = chips.length > 0 || !!projectChip;

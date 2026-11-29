@@ -1,4 +1,5 @@
 import { ArrowUpRightIcon, BrainIcon, HandIcon, NotebookPenIcon } from "lucide-react";
+import { HarnessChip } from "./HarnessChip";
 import { openTask } from "@/app/detail";
 import { Avatar } from "@/components/shared/Avatar";
 import { Link } from "@/components/shared/Link";
@@ -52,6 +53,7 @@ function CurrentWork({ card }: { card: IdentityCard }) {
           <button type="button" onClick={() => openTask(task.id)} className="block max-w-full truncate text-left text-[13px] hover:underline" title={task.title}>
             {task.title || "Untitled task"}
           </button>
+          <HarnessChip task={task} />
         </li>
       ))}
       {work.length > 2 && <li className="text-xs text-muted-foreground">+{work.length - 2} more</li>}

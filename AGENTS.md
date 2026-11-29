@@ -124,6 +124,7 @@ inside shared entrypoints before I/O; test remote callers as well as public wrap
 - Pin lazily created space roots before dispatch and share immutable pins across config clones.
 - Return one authorized metadata/body snapshot; recheck selection after refresh and retain claim snapshots.
 - Preserve tool profiles at shared dispatch entrypoints and explicit remote exclusions when the local tool table grows.
+- Build guard and hook fixtures from real claim/release output, and test every no-op, adopt, retry and takeover state; read override flags before early conflict returns.
 
 Follow the **ASK → PLAN → CONFIRM → EXECUTE** loop:
 
@@ -172,7 +173,7 @@ scriptable verbs in the CLI and MCP. No database is the source of truth.
 | **`shards-host`** (`crates/shards-host`) | Transport-agnostic `Host::call(tool, args)` over the MCP dispatcher, plus the UI-only `host_*` tools and a vault change watcher. The bin serves HTTP/SSE on 127.0.0.1 for browser dev mode. | Never exposes `host_*` tools over agent MCP. It binds to loopback only. |
 | **`shards-server`** (`crates/shards-server`) | **Reserved.** The future sync API + remote MCP (Streamable HTTP + OAuth 2.1). | Not built in the Now horizon. Remote identity is a security boundary. |
 | **Private remote MCP** (16p, local implementation) | TypeScript `services/shards-remote` with official MCP SDK/Node adapter; local Rust `crates/shards-gateway` executes against the vault. | No UI or cloud replica. Gateway owns actor/space grants. Vercel daemon is inactive; image and real Tailscale/Vercel acceptance remain open. See `docs/private-remote-mcp.md`. |
-| **Agents** (Claude Code, Cowork agents, …) | Consumers | Call Shards through the CLI (`--json`) and the 40 `shards_*` MCP tools. |
+| **Agents** (Claude Code, Cowork agents, …) | Consumers | Call Shards through the CLI (`--json`) and the 43 `shards_*` MCP tools. |
 | **`$SHARDS_AGENT`** / `[core].me` | Acting identity: per agent session, or the configured human | Drives `--owner` defaults and `--mine`. It is validated against `[tasks].collections` across every space, and `[[members]]` adds display names and kinds. `MESH_*` is read as a fallback for one release. |
 | **`shards watch`** | Optional foreground watcher: folder reconciliation + `indexed index update` | An accelerator, never a dependency. Every command behaves identically with no watcher running. |
 
@@ -287,7 +288,7 @@ node scripts/release/cli.mjs aarch64-apple-darwin dist/release
 node scripts/release/desktop.mjs build aarch64-apple-darwin dist/release
 ```
 
-> The core is `shards` 0.2.0: five spaces, the live task dependency graph and the 40-tool MCP
+> The core is `shards` 0.2.0: five spaces, the live task dependency graph and the 43-tool MCP
 > surface, with no daemon. Task model v2 and the desktop prototype are on this branch
 > (`villain/mesh-improvements`), not yet merged to `main`. `docs/spec/plan.md` tracks status and gaps.
 
@@ -358,7 +359,7 @@ shards/
 │   ├── domain/                      # the verbs + select/tags/owner/wikilinks/deps/lenses
 │   ├── search/                      # route, corpus, tokenize, builtin, tagpull, indexed, health
 │   ├── cli/                         # one file per verb family + globals, out, admin, watch, dashboard
-│   └── mcp/                         # stdio JSON-RPC server, schemas, the 40-tool table
+│   └── mcp/                         # stdio JSON-RPC server, schemas, the 43-tool table
 ├── tests/               # one integration file per verb family, plus compat_corpus, race,
 │                        #   bundle, foundation_cli, review_regressions
 ├── crates/              # added by desktop-app

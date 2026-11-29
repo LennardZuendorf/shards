@@ -307,6 +307,7 @@ pub fn advance_on_tick(meta: &mut Meta, at: DateTime<Utc>) -> bool {
     }
     meta.insert("status".into(), Value::str("open"));
     meta.insert("claimed_by".into(), Value::Null);
+    crate::domain::tasks::clear_claim_session(meta);
     meta.insert("completed".into(), ts_value(&at));
     meta.insert("updated".into(), ts_value(&at));
     true

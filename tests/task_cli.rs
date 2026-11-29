@@ -401,6 +401,51 @@ fn claim_is_an_atomic_test_and_set() {
 }
 
 #[test]
+fn cli_task_claim_accepts_session_flags() {
+    let f = VaultFixture::new();
+    let id = new_task(&f, &["T"]);
+    assert_eq!(
+        ok(
+            &f,
+            &[
+                "task",
+                "claim",
+                &id,
+                "--harness",
+                "codex",
+                "--session",
+                "s-1",
+                "--label",
+                "me"
+            ]
+        ),
+        format!("claimed {id}")
+    );
+    let text = bytes(&f, &id);
+    assert!(text.contains("claim_harness: codex"), "{text}");
+    assert!(text.contains("claim_session: s-1"), "{text}");
+    assert!(text.contains("claim_label: me"), "{text}");
+    ok(
+        &f,
+        &[
+            "task",
+            "release",
+            &id,
+            "--harness",
+            "codex",
+            "--session",
+            "s-1",
+        ],
+    );
+    assert!(!bytes(&f, &id).contains("claim_session"));
+    // A harness without a session teaches the corrected call.
+    let id2 = new_task(&f, &["U"]);
+    let (_, stderr, code) = run(&f, &["task", "claim", &id2, "--harness", "codex"]);
+    assert_ne!(code, 0);
+    assert!(stderr.contains("session"), "{stderr}");
+}
+
+#[test]
 fn claim_accepts_owner_before_the_verb() {
     let f = VaultFixture::new();
     let id = new_task(&f, &["T"]);
@@ -1758,4 +1803,246 @@ fn a_blank_owner_on_update_leaves_the_recorded_owner_alone() {
     let text = bytes(&f, &id);
     assert!(text.contains("owner: test-agent"), "{text}");
     assert!(!text.contains("owner: \"   \""), "{text}");
+}
+
+// ---------------------------------------------------------------------------------------
+// session-owned claims (library level: the CLI/MCP session arguments arrive in later tasks)
+// ---------------------------------------------------------------------------------------
+
+mod session_claims {
+    use super::{age_claim, bytes, new_task};
+    use crate::common::VaultFixture;
+    use shards::config::load_config;
+    use shards::domain::claim_session::ClaimSession;
+    use shards::domain::deps;
+    use shards::domain::select::Filter;
+    use shards::domain::tasks;
+    use shards::ShardsError;
+
+    const SESSION_A: &str = "aaaaaaaa-1111-2222-3333-444444444444";
+    const SESSION_B: &str = "bbbbbbbb-1111-2222-3333-444444444444";
+
+    fn cfg(f: &VaultFixture) -> shards::config::Config {
+        load_config(Some(&f.config), None).expect("config")
+    }
+
+    fn sess(id: &str, label: Option<&str>) -> ClaimSession {
+        ClaimSession::parse("claude-code", id, label).expect("session")
+    }
+
+    fn claim(
+        f: &VaultFixture,
+        id: &str,
+        who: &str,
+        takeover: bool,
+        s: Option<&ClaimSession>,
+    ) -> shards::Result<()> {
+        tasks::claim_session_with(&cfg(f), id, who, false, takeover, s).map(|_| ())
+    }
+
+    #[test]
+    fn same_actor_other_session_gets_claim_conflict() {
+        let f = VaultFixture::new();
+        let id = new_task(&f, &["T"]);
+        claim(&f, &id, "alice", false, Some(&sess(SESSION_A, None))).unwrap();
+        let before = bytes(&f, &id);
+        let err = claim(&f, &id, "alice", false, Some(&sess(SESSION_B, None))).unwrap_err();
+        match err {
+            ShardsError::ClaimConflict { existing_owner, .. } => {
+                assert_eq!(existing_owner, "alice (claude-code session aaaaaaaa)");
+            }
+            other => panic!("expected ClaimConflict, got {other:?}"),
+        }
+        assert_eq!(bytes(&f, &id), before);
+    }
+
+    #[test]
+    fn same_session_retry_is_noop_byte_for_byte() {
+        let f = VaultFixture::new();
+        let id = new_task(&f, &["T"]);
+        let s = sess(SESSION_A, Some("reviewer"));
+        claim(&f, &id, "alice", false, Some(&s)).unwrap();
+        let before = bytes(&f, &id);
+        claim(&f, &id, "alice", false, Some(&s)).unwrap();
+        assert_eq!(bytes(&f, &id), before);
+    }
+
+    #[test]
+    fn same_actor_without_session_is_compatible_with_held_session() {
+        let f = VaultFixture::new();
+        let id = new_task(&f, &["T"]);
+        claim(&f, &id, "alice", false, Some(&sess(SESSION_A, None))).unwrap();
+        let before = bytes(&f, &id);
+        claim(&f, &id, "alice", false, None).unwrap();
+        assert_eq!(bytes(&f, &id), before);
+    }
+
+    #[test]
+    fn a_session_less_holder_is_adopted_once_then_other_sessions_conflict() {
+        let f = VaultFixture::new();
+        let plain = new_task(&f, &["P"]);
+        claim(&f, &plain, "alice", false, None).unwrap();
+        claim(&f, &plain, "alice", false, Some(&sess(SESSION_B, None))).unwrap();
+        let adopted = bytes(&f, &plain);
+        assert!(
+            adopted.contains(&format!("claim_session: {SESSION_B}")),
+            "{adopted}"
+        );
+        claim(&f, &plain, "alice", false, Some(&sess(SESSION_B, None))).unwrap();
+        assert_eq!(bytes(&f, &plain), adopted);
+        let err = claim(&f, &plain, "alice", false, Some(&sess(SESSION_A, None))).unwrap_err();
+        assert!(matches!(err, ShardsError::ClaimConflict { .. }), "{err:?}");
+        assert_eq!(bytes(&f, &plain), adopted);
+    }
+
+    #[test]
+    fn a_v1_claim_without_a_session_changes_only_status_claimed_by_and_updated() {
+        let f = VaultFixture::new();
+        let id = new_task(&f, &["T"]);
+        let before = bytes(&f, &id);
+        claim(&f, &id, "alice", false, None).unwrap();
+        let after = bytes(&f, &id);
+        let (b, a): (Vec<&str>, Vec<&str>) = (before.lines().collect(), after.lines().collect());
+        let key = |l: &&str| l.split(':').next().unwrap_or_default().to_string();
+        let changed: Vec<String> = a
+            .iter()
+            .filter(|l| !b.contains(l))
+            .map(key)
+            .chain(b.iter().filter(|l| !a.contains(l)).map(key))
+            .collect();
+        for k in &changed {
+            assert!(
+                ["status", "claimed_by", "updated"].contains(&k.as_str()),
+                "unexpected change {k}: {after}"
+            );
+        }
+        assert!(changed.contains(&"claimed_by".to_string()), "{after}");
+        assert!(!after.contains("claim_harness") && !after.contains("claim_session"));
+    }
+
+    #[test]
+    fn a_wrong_shaped_claim_session_survives_an_unrelated_write() {
+        let f = VaultFixture::new();
+        let id = new_task(&f, &["T"]);
+        claim(&f, &id, "alice", false, Some(&sess(SESSION_A, None))).unwrap();
+        let rel = super::task_path(&f, &id);
+        let edited = bytes(&f, &id).replace(
+            &format!("claim_session: {SESSION_A}"),
+            "claim_session:\n  - x\n  - y",
+        );
+        assert!(edited.contains("claim_session:\n  - x"), "{edited}");
+        f.write(&rel, &edited);
+        super::ok(&f, &["task", "update", &id, "--title", "Renamed"]);
+        let after = bytes(&f, &id);
+        assert!(after.contains("claim_session:\n  - x\n  - y"), "{after}");
+        let listed = super::ok(&f, &["--json", "task", "list"]);
+        assert!(listed.contains(&id), "{listed}");
+    }
+
+    #[test]
+    fn claim_writes_four_keys_in_one_write() {
+        let f = VaultFixture::new();
+        let id = new_task(&f, &["T"]);
+        claim(
+            &f,
+            &id,
+            "alice",
+            false,
+            Some(&sess(SESSION_A, Some("reviewer"))),
+        )
+        .unwrap();
+        let text = bytes(&f, &id);
+        assert!(text.contains("claimed_by: alice"), "{text}");
+        assert!(text.contains("claim_harness: claude-code"), "{text}");
+        assert!(
+            text.contains(&format!("claim_session: {SESSION_A}")),
+            "{text}"
+        );
+        assert!(text.contains("claim_label: reviewer"), "{text}");
+        // No label: the key is omitted, not written empty.
+        let bare = new_task(&f, &["B"]);
+        claim(&f, &bare, "alice", false, Some(&sess(SESSION_A, None))).unwrap();
+        assert!(!bytes(&f, &bare).contains("claim_label"));
+    }
+
+    #[test]
+    fn release_clears_session_keys() {
+        let f = VaultFixture::new();
+        let id = new_task(&f, &["T"]);
+        let s = sess(SESSION_A, Some("reviewer"));
+        claim(&f, &id, "alice", false, Some(&s)).unwrap();
+        tasks::release_with(&cfg(&f), &id, "alice", false, false, Some(&s)).unwrap();
+        let text = bytes(&f, &id);
+        assert!(text.contains("status: open"), "{text}");
+        assert!(!text.contains("claim_harness"), "{text}");
+        assert!(!text.contains("claim_session"), "{text}");
+        assert!(!text.contains("claim_label"), "{text}");
+    }
+
+    #[test]
+    fn release_by_other_session_of_same_actor_conflicts() {
+        let f = VaultFixture::new();
+        let id = new_task(&f, &["T"]);
+        claim(&f, &id, "alice", false, Some(&sess(SESSION_A, None))).unwrap();
+        let before = bytes(&f, &id);
+        let err = tasks::release_with(
+            &cfg(&f),
+            &id,
+            "alice",
+            false,
+            false,
+            Some(&sess(SESSION_B, None)),
+        )
+        .unwrap_err();
+        assert!(matches!(err, ShardsError::ClaimConflict { .. }), "{err:?}");
+        assert_eq!(bytes(&f, &id), before);
+        // An absent session stays compatible.
+        tasks::release_with(&cfg(&f), &id, "alice", false, false, None).unwrap();
+        assert!(bytes(&f, &id).contains("status: open"));
+    }
+
+    #[test]
+    fn task_next_claim_records_session() {
+        let f = VaultFixture::new();
+        let id = new_task(&f, &["T"]);
+        let s = sess(SESSION_A, None);
+        let picked = deps::next(
+            &cfg(&f),
+            &Filter::unbounded(),
+            true,
+            false,
+            Some("alice"),
+            Some(&s),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(picked.item.id, id);
+        let text = bytes(&f, &id);
+        assert!(text.contains("claim_harness: claude-code"), "{text}");
+        assert!(
+            text.contains(&format!("claim_session: {SESSION_A}")),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn takeover_replaces_session_and_records_previous_holder() {
+        let f = VaultFixture::new();
+        let id = new_task(&f, &["T"]);
+        claim(&f, &id, "alice", false, Some(&sess(SESSION_A, Some("old")))).unwrap();
+        age_claim(&f, &id, "2020-01-01T00:00:00Z");
+        claim(&f, &id, "bob", true, Some(&sess(SESSION_B, None))).unwrap();
+        let text = bytes(&f, &id);
+        assert!(text.contains("claimed_by: bob"), "{text}");
+        assert!(
+            text.contains(&format!("claim_session: {SESSION_B}")),
+            "{text}"
+        );
+        assert!(
+            !text.contains(&format!("claim_session: {SESSION_A}")),
+            "{text}"
+        );
+        assert!(!text.contains("claim_label"), "{text}");
+        assert!(text.contains("took over alice's claim"), "{text}");
+    }
 }

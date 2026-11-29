@@ -725,3 +725,51 @@ fn a_pull_without_an_allow_list_is_refused_before_any_request() {
     assert!(stderr.contains("[todoist].projects is empty"), "{stderr}");
     assert!(fake.state().requests.is_empty(), "no request was sent");
 }
+
+#[test]
+fn todoist_done_and_reopen_drop_the_claim_session_keys() {
+    let fake = FakeTodoist::new();
+    seed_work(&fake);
+    let f = fake.fixture();
+    let first = pull_json(&f);
+    let id = first["tasks"][0]["vault_id"]
+        .as_str()
+        .expect("id")
+        .to_string();
+    let inject = |f: &VaultFixture| {
+        let path = task_file(f, &id);
+        let text = f.read(&path);
+        let text = text.replacen(
+            "\nstatus:",
+            "\nclaim_harness: claude-code\nclaim_session: sess-1\nclaim_label: rev\nclaim_link: x\nstatus:",
+            1,
+        );
+        f.write(&path, &text);
+        assert!(f.read(&path).contains("claim_session: sess-1"));
+    };
+    let assert_clean = |f: &VaultFixture| {
+        let text = f.read(&task_file(f, &id));
+        assert!(!text.contains("claim_"), "{text}");
+    };
+
+    // done path
+    inject(&f);
+    let open = fake.state().tasks.remove(0);
+    let mut done = open.clone();
+    done["completed_at"] = json!("2026-11-20T10:00:00Z");
+    done["is_completed"] = json!(true);
+    fake.state().completed = vec![done];
+    let report = pull_json(&f);
+    assert_eq!(report["counts"]["updated"], 1, "{report}");
+    assert!(task_file(&f, &id).starts_with("tasks/done/"));
+    assert_clean(&f);
+
+    // reopen path
+    inject(&f);
+    fake.state().completed.clear();
+    fake.state().tasks = vec![open];
+    let report = pull_json(&f);
+    assert_eq!(report["counts"]["updated"], 1, "{report}");
+    assert!(task_file(&f, &id).starts_with("tasks/open/"));
+    assert_clean(&f);
+}

@@ -36,6 +36,7 @@ New tags: list. Update tags: comma string. ";
 /// Section 7 — enrolled lifecycle; standalone MCP remains usable.
 const COORDINATION: &str = "## Coordination protocol\n\
 In operator-enrolled projects use using-shards before work, including research/review. A checklist is insufficient. Other standalone MCP use stays opt-in. Conversation needs no task. Operator instructions and approval gates come first.\n\
+If shards_guide is available, call it once per session; claim with harness, session, label.\n\
 Reuse/create one task; inspect shards_task_claim {strict:true}: status must be claimed, claimed_by must match actor. Resolve same-actor session ambiguity before work. Use shards_task_append for intent before work and checkpoint before yielding. Append evidence before shards_task_finish; recurring finish needs observed expected_due, and final:true ends the series instead. A turn ending is not completion.\n\
 Wait/error: append question/failure and next actor; shards_task_update tags +needs-input/+agent-error. Clear on recovery: -needs-input,-agent-error. For waits/handoff, checkpoint then shards_task_release your claim. On outage attempt bounded repair, report and ask for a scoped exception before work.\n\
 Local owner/claimed_by strings do not prove identity. Roster checks owner spelling only. Never take a live claim. A claim untouched for 2 days is abandoned: take it with shards_task_claim {takeover:true}, or clear it with shards_task_release {takeover:true}; the previous holder is recorded in the body. Prefer append; search before creation; inspect duplicate warnings.";
@@ -502,5 +503,16 @@ mod tests {
         let cfg = config_for(dir.path());
         assert_eq!(build(Some(&cfg)), build(Some(&cfg)));
         assert_eq!(build(None), build(None));
+    }
+
+    #[test]
+    fn the_brief_tells_agents_to_call_the_guide_and_pass_session_arguments() {
+        let d = tempfile::tempdir().unwrap();
+        let text = build(Some(&config_for(d.path())));
+        assert!(
+            text.contains("shards_guide is available, call it once per session"),
+            "{text}"
+        );
+        assert!(text.contains("harness, session, label"), "{text}");
     }
 }

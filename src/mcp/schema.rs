@@ -1,4 +1,4 @@
-//! The tool table: 42 tools, their descriptions, their JSON Schemas and their annotations.
+//! The tool table: 43 tools, their descriptions, their JSON Schemas and their annotations.
 //!
 //! One `ToolDef` per registered tool, in `TOOL_NAMES` order. Every parameter carries a
 //! non-empty description; every enum is generated from the domain's own vocabulary constants
@@ -217,11 +217,14 @@ const D_TAGS_AND: &str = "Keep only rows carrying every one of these tags (AND).
 const D_ANY_TAG: &str = "Match any tag in tags instead of requiring all of them.";
 const D_OWNER_FILTER: &str =
     "Exact match on owner — trusted local input, not a verified caller identity.";
-const D_OWNER_WRITE: &str = "Defaults to the configured agent. An explicit value must be in [tasks].collections when that roster is non-empty — a value check, not a verified identity.";
+const D_OWNER_WRITE: &str = "Defaults to the configured agent; an explicit value must be in [tasks].collections when that roster is set (a value check, not identity).";
 const D_SINCE: &str = "Recency floor on updated: duration shorthand ('7d', '12h', '2w') or an ISO-8601 date/datetime; omit for no floor.";
+const D_HARNESS: &str = "Harness slug, e.g. codex; defaults to the MCP client.";
+const D_SESSION: &str = "Your session id.";
+const D_LABEL: &str = "Display label.";
 const D_LIMIT: &str = "Maximum rows returned.";
 const D_TEXT: &str = "Text appended verbatim; stored, never interpreted.";
-const D_SECTION: &str = "Append under this '## {section}' heading, creating it at the end of the body if absent. Omit to append at the very end of the body instead.";
+const D_SECTION: &str = "Append under this '## {section}' heading, created at the end if absent; omit to append at the end of the body.";
 const D_BODY: &str = "Initial Markdown body; [[wikilinks]] inside populate related.";
 const D_MINE: &str = "Only rows owned by (or claimed by) the configured agent.";
 const D_META_ONLY: &str = "Drop the snippet entirely (id/type/title/score/path only).";
@@ -255,17 +258,17 @@ const D_KIND_FILTER: &str = "Exact match on a memory's kind.";
 const D_SECTION_SHORT: &str =
     "Append under this '## {section}' heading, creating it at the end when absent.";
 const D_OWNER_WRITE_SHORT: &str = "Defaults to the configured agent; an explicit value must be in [tasks].collections when that roster is set.";
-const D_PROJECT_ENVELOPE: &str = "Scope hits to one project's envelope: the project note, the tasks and notes pointed at it, and the memories scoped to it. The id or slug must resolve to a shards note; an unknown or foreign one is an error, never an empty page.";
+const D_PROJECT_ENVELOPE: &str = "Scope hits to one project's envelope: the project note, the tasks and notes pointed at it, and the memories scoped to it. The id or slug must resolve to a shards note, else an error.";
 const D_PROJECT_RECALL: &str = "Scope recall to one project's memories. The id or slug must resolve to a shards note; an unknown or foreign one is an error.";
-const D_PROJECT_LINK: &str = "Optional soft link to a project note's id — joins the memory to that project's envelope. A plain string, never checked for existence, but a blank one is an error: an explicitly empty relation is never silently dropped.";
+const D_PROJECT_LINK: &str = "Optional soft link to a project note's id — joins the memory to that project's envelope. A plain string, never checked for existence, but a blank one is an error.";
 const D_PROJECT_LINK_UPDATE: &str = "New soft link to a project note's id — joins the memory to that project's envelope; omit to keep it, an empty string clears it (the key is removed).";
 
 // ---------------------------------------------------------------------------------------
-// The 42 tools, in registration order.
+// The 43 tools, in registration order.
 // ---------------------------------------------------------------------------------------
 
 /// The registered tool table, in `TOOL_NAMES` order.
-pub const TOOLS: [ToolDef; 42] = [
+pub const TOOLS: [ToolDef; 43] = [
     ToolDef {
         name: "shards_note_get",
         description: "Read one note by id or title slug: frontmatter, body, and path.",
@@ -500,23 +503,28 @@ pub const TOOLS: [ToolDef; 42] = [
     },
     ToolDef {
         name: "shards_task_claim",
-        description: "Claim a task for an agent (atomic test-and-set; same-owner reclaim is a no-op). takeover takes a claim abandoned past the 2-day stale window.",
+        description: "Claim a task for an agent (atomic test-and-set; same-session reclaim is a no-op). session names the holder.",
         ann: Ann::Idempotent,
         params: &[
             p("task_id", Kind::Str, "Task id (t-...) to claim."),
-            p("claimer", Kind::OptStr, "Acting agent identity; defaults to [core].agent. A same-agent reclaim is a no-op; a different agent already holding it raises a conflict; claiming a terminal (done/cancelled) task is also a no-op."),
+            p("claimer", Kind::OptStr, "Acting agent identity; defaults to [core].agent. Same-session reclaim and claiming a terminal task are no-ops; another holder raises a conflict."),
             p("strict", Kind::Bool, "Refuse the claim while a blocker is unsatisfied."),
-            p("takeover", Kind::Bool, "Take over a claim whose holder has not written the task for 2 days (a killed session). The previous holder is recorded under '## Claim history' in the body. A claim inside that window still raises the same conflict."),
+            p("takeover", Kind::Bool, "Take over a claim unwritten for 2 days (a killed session); the old holder goes under '## Claim history'. A fresher claim still conflicts."),
+            p("harness", Kind::OptStr, D_HARNESS),
+            p("session", Kind::OptStr, D_SESSION),
+            p("label", Kind::OptStr, D_LABEL),
         ],
     },
     ToolDef {
         name: "shards_task_release",
-        description: "Release a claim, returning the task to open (atomic compare-and-clear; idempotent). takeover clears a claim abandoned past the 2-day stale window.",
+        description: "Release a claim, returning the task to open (atomic compare-and-clear; idempotent). takeover clears a claim abandoned for 2 days.",
         ann: Ann::Idempotent,
         params: &[
             p("task_id", Kind::Str, "Task id (t-...) to release."),
-            p("owner", Kind::OptStr, "Acting agent identity; defaults to [core].agent. Releasing your own claim, an already-open task, or a terminal task are all idempotent no-ops. Releasing someone else's live claim raises a conflict — use takeover for an abandoned one; this surface carries no force override."),
-            p("takeover", Kind::Bool, "Clear another agent's claim once the task has not been written for 2 days (a killed session), recording the previous holder under '## Claim history'. A claim inside that window still raises the same conflict."),
+            p("owner", Kind::OptStr, "Acting agent identity; defaults to [core].agent. Own, open and terminal releases are idempotent no-ops; another agent's live claim conflicts (takeover if abandoned); no force here."),
+            p("takeover", Kind::Bool, "Clear a claim unwritten for 2 days (a killed session), logging the holder under '## Claim history'. A fresher claim still conflicts."),
+            p("harness", Kind::OptStr, D_HARNESS),
+            p("session", Kind::OptStr, D_SESSION),
         ],
     },
     ToolDef {
@@ -781,7 +789,16 @@ pub const TOOLS: [ToolDef; 42] = [
             p("mine", Kind::Bool, "Only tasks owned or claimed by the configured agent."),
             p("project", Kind::OptStr, "Only tasks whose project soft link matches exactly."),
             p("tags", Kind::OptList, D_TAGS_AND),
+            p("harness", Kind::OptStr, D_HARNESS),
+            p("session", Kind::OptStr, D_SESSION),
+            p("label", Kind::OptStr, D_LABEL),
         ],
+    },
+    ToolDef {
+        name: "shards_guide",
+        description: "Claim protocol and playbook; call once per session.",
+        ann: Ann::ReadOnly,
+        params: &[p("topic", Kind::OptStr, "claim|workflow|install|skill:shards|skill:using-shards")],
     },
 ];
 
@@ -925,7 +942,10 @@ mod tests {
             .collect();
         // `takeover` is the staleness-gated override the fleet is allowed; the unconditional
         // `force` stays CLI-only, so no agent can steal a live claim.
-        assert_eq!(names, ["task_id", "owner", "takeover"]);
+        assert_eq!(
+            names,
+            ["task_id", "owner", "takeover", "harness", "session"]
+        );
         assert!(!names.contains(&"force"));
     }
 
@@ -937,7 +957,10 @@ mod tests {
             .iter()
             .map(|p| p.name)
             .collect();
-        assert_eq!(names, ["task_id", "claimer", "strict", "takeover"]);
+        assert_eq!(
+            names,
+            ["task_id", "claimer", "strict", "takeover", "harness", "session", "label"]
+        );
     }
 
     #[test]
@@ -950,6 +973,20 @@ mod tests {
         let health = find("shards_health").unwrap().json();
         assert!(health["inputSchema"].get("required").is_none());
         assert_eq!(health["inputSchema"]["properties"], serde_json::json!({}));
+    }
+
+    #[test]
+    fn task_claim_text_says_same_session_not_same_owner() {
+        let claim = find("shards_task_claim").unwrap().json().to_string();
+        assert!(claim.contains("same-session reclaim is a no-op"), "{claim}");
+        assert!(
+            claim.contains("Same-session reclaim and claiming"),
+            "{claim}"
+        );
+        assert!(
+            !claim.contains("same-owner") && !claim.contains("Same-agent"),
+            "{claim}"
+        );
     }
 
     #[test]

@@ -20,7 +20,7 @@ One Rust core with three surfaces:
 |---|---|---|
 | **Desktop app** (`apps/desktop`, Tauri 2 + React) | People. A monochrome UI (colour only for priority, due dates, agent state and errors). Sidebar: Search, Tasks (Inbox, Today, Upcoming, Projects, Labels), Agent team (Agents, Memories, Scratchpads) and Library (Notes), with collapsible sections. Lists and boards have Display (group, sort, density) and filter menus. Notes have Folders and nested Tags trees. Also ⌘K, quick add, a detail pane, and live refresh when an agent edits a file. Agents are visible as teammates: what each one is working on, plus its memories and scratchpads. | **Preview**: macOS DMGs include CLI + MCP; ad-hoc signed, not notarized |
 | **`shards` CLI** | Scripts, terminals and agents. Granular verbs over five spaces, `--json` everywhere, cold start under 10 ms, no daemon. | v0.2.0 preview |
-| **`shards-mcp`** (stdio MCP server) | Agents in Claude Code, Cowork and any MCP client. 42 `shards_*` tools over the same verbs, mountable as a `memory`-only profile. | v0.2.0 preview |
+| **`shards-mcp`** (stdio MCP server) | Agents in Claude Code, Cowork and any MCP client. 43 `shards_*` tools over the same verbs, mountable as a `memory`-only profile. | v0.2.0 preview |
 
 The folder is divided into five **spaces**: `notes`, `tasks`, `memories`, `scratch` and `assets`.
 
@@ -498,11 +498,14 @@ goes to stderr (`showing 20 of 41 tasks — use --all`, suppressed by `--quiet`)
 always answers `{"tasks": [...], "total": N}` where `total` is the true match count before the
 cap. `--all` and an uncapped result keep that same shape with `total` equal to `len(tasks)`.
 
-`claim` is an atomic test-and-set under an `O_EXCL` lock: reclaiming your own task is a no-op
-that does not rewrite the file, and another agent's claim is exit 4. `release`, `cancel` and a
-non-recurring `finish` are idempotent the same way — a second `finish` adds no second
-`## Outcome` section and does not bump `updated`; a recurring `finish` advances `due` each time,
-so it is not idempotent. `--since` is a recency floor, `--stale` its exact inverse.
+`claim` is an atomic test-and-set under an `O_EXCL` lock: reclaiming your own task from the same
+session is a no-op that does not rewrite the file (a session-less claim by the same actor is
+adopted: the session keys are written once), and another agent's claim — or a second live
+session of the same actor (`--harness` and `--session` together) — is exit 4 unless `--takeover`
+applies to a claim untouched for two days. `release`, `cancel` and a non-recurring `finish` are
+idempotent the same way — a second `finish` adds no second `## Outcome` section and does not
+bump `updated`; a recurring `finish` advances `due` each time, so it is not idempotent.
+`--since` is a recency floor, `--stale` its exact inverse.
 
 `task set-body` replaces a task's description instead of extending it. `task get --json` reports
 `body_sha256` for the description it handed you; pass that back as `--expect-sha256` and the write
@@ -858,7 +861,7 @@ roster, the vault path, the current search mode and which-space-wins guidance �
 oriented before making any tool call, with no separate skill required. A config that fails to
 load is never fatal: tools then fail per call with a structured `config_missing` error.
 
-**42 tools**, each carrying explicit `readOnlyHint` / `idempotentHint` / `destructiveHint`
+**43 tools**, each carrying explicit `readOnlyHint` / `idempotentHint` / `destructiveHint`
 annotations (RO = read-only, IDEM = idempotent):
 
 | Family | Tools |
@@ -869,6 +872,7 @@ annotations (RO = read-only, IDEM = idempotent):
 | scratch | `shards_scratch_set` (IDEM), `shards_scratch_append`, `shards_scratch_get` (RO), `shards_scratch_list` (RO) |
 | assets | `shards_asset_get` (RO), `shards_asset_list` (RO), `shards_asset_attach` (IDEM) |
 | search + lenses | `shards_search` (RO), `shards_health` (RO), `shards_recent_activity` (RO), `shards_build_context` (RO), `shards_graph` (RO), `shards_project` (RO), `shards_session_start` (RO) |
+| guide | `shards_guide` (RO): the claim protocol and playbook, served from the shipped skills; local only, not exposed remotely |
 
 `shards_task_finish` carries no `idempotentHint`: a recurring finish advances the series, so a
 repeat is not a no-op.
@@ -975,7 +979,7 @@ Before supported work tools run, the agent must verify its claim and append a st
 record. Shards orientation, skill loading, clarification and bounded connection
 repair remain possible before binding. A shell command does not bypass the guard
 merely because it contains `shards`. The skills allow the observed safe MCP
-namespace aliases; their `allowed-tools` list the 40 non-destructive tools, with
+namespace aliases; their `allowed-tools` list the 41 non-destructive tools, with
 `shards_task_cancel` and `shards_memory_forget` withheld so they always ask first.
 A passing guard returns `{}` and leaves the host's native approval policy in force.
 
