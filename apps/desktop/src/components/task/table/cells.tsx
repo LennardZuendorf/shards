@@ -1,0 +1,201 @@
+/** The Table layout's cells (ttv/15): one renderer per column, reusing the list row controls. */
+import { CheckIcon, ChevronRightIcon, CircleAlertIcon, CircleDashedIcon, CircleIcon, GitForkIcon, HandIcon, InboxIcon, LockIcon } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { MemberAvatar } from "@/components/shared/Avatar";
+import { DeadlineChip, DueChip } from "@/components/shared/DueChip";
+import { LabelChip } from "@/components/shared/LabelChip";
+import { PriorityCheckbox } from "@/components/shared/PriorityCheckbox";
+import { PriorityFlag } from "@/components/shared/PriorityFlag";
+import { ProjectDot } from "@/components/shared/ProjectDot";
+import { relativeTime } from "@/lib/dates";
+import type { TaskRowItem } from "@/lib/task-pipeline";
+import type { Member, Project, Task } from "@/lib/types";
+import type { ColumnId } from "@/lib/view-state";
+import { cn } from "@/lib/utils";
+import type { TaskActions } from "../actions";
+import type { RowState } from "./table-state";
+
+export interface CellContext {
+  row: TaskRowItem;
+  task: Task;
+  state: RowState;
+  project: Project | null;
+  members: ReadonlyMap<string, Member>;
+  actions: TaskActions;
+  checked: boolean;
+  editing: boolean;
+  onCheck: () => void;
+  onToggleParent: () => void;
+  onEditDone: () => void;
+  compact: boolean;
+}
+
+const Empty = () => (
+  <span aria-hidden className="text-muted-foreground/50">
+    –
+  </span>
+);
+
+const STATE_STYLE: Record<RowState["kind"], { cls: string; Icon: typeof CheckIcon | null; dot?: string }> = {
+  needs: { cls: "rounded-full bg-status-awaiting/12 px-2 text-status-awaiting", Icon: HandIcon },
+  error: { cls: "text-status-error", Icon: CircleAlertIcon },
+  working: { cls: "text-foreground", Icon: null, dot: "bg-status-working" },
+  queued: { cls: "text-muted-foreground", Icon: CircleDashedIcon },
+  blocked: { cls: "text-warning", Icon: LockIcon },
+  ready: { cls: "text-muted-foreground", Icon: CircleIcon },
+  done: { cls: "text-muted-foreground", Icon: CheckIcon },
+};
+
+export function StateCell({ state }: { state: RowState }) {
+  const s = STATE_STYLE[state.kind];
+  return (
+    <span data-state-kind={state.kind} className={cn("inline-flex h-6 max-w-full items-center gap-1.5 text-[13px] whitespace-nowrap", s.cls)}>
+      {s.Icon ? <s.Icon aria-hidden className="size-3.5 shrink-0" strokeWidth={2.2} /> : <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", s.dot)} />}
+      <span className="truncate">{state.label}</span>
+      {state.blockers > 0 && <span className="font-mono text-xs">·{state.blockers}</span>}
+    </span>
+  );
+}
+
+function Person({ id, members }: { id: string | null | undefined; members: ReadonlyMap<string, Member> }) {
+  if (!id) return <Empty />;
+  return (
+    <span className="flex min-w-0 items-center gap-2">
+      <MemberAvatar id={id} size="sm" />
+      <span className="truncate font-mono text-[13px]">{members.get(id)?.name ?? id}</span>
+    </span>
+  );
+}
+
+function TitleEditor({ task, actions, onDone }: { task: Task; actions: TaskActions; onDone: () => void }) {
+  const [value, setValue] = useState(task.title);
+  const ref = useRef<HTMLInputElement>(null);
+  const finished = useRef(false);
+  useEffect(() => {
+    ref.current?.focus();
+    ref.current?.select();
+  }, []);
+  const commit = (save: boolean) => {
+    if (finished.current) return;
+    finished.current = true;
+    if (save) actions.rename(task, value);
+    onDone();
+  };
+  return (
+    <input
+      ref={ref}
+      value={value}
+      aria-label="Task name"
+      onChange={(e) => setValue(e.target.value)}
+      onClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "Enter") {
+          e.preventDefault();
+          commit(true);
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          commit(false);
+        }
+      }}
+      onBlur={() => commit(true)}
+      className="w-full min-w-0 rounded-md bg-background px-1 py-0.5 text-[14px] leading-5 ring-2 ring-ring outline-none"
+    />
+  );
+}
+
+export function TitleCell(c: CellContext) {
+  const { row, task } = c;
+  const done = task.status === "done" || task.status === "cancelled";
+  return (
+    <div className="flex min-w-0 items-center gap-2" style={row.depth ? { paddingLeft: row.depth * 20 } : undefined}>
+      {row.subtaskCount > 0 ? (
+        <button
+          type="button"
+          aria-label={row.collapsed ? "Expand subtasks" : "Collapse subtasks"}
+          aria-expanded={!row.collapsed}
+          onClick={(e) => {
+            e.stopPropagation();
+            c.onToggleParent();
+          }}
+          className="-ml-1 inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+        >
+          <ChevronRightIcon className={cn("size-3.5 transition-transform duration-150", !row.collapsed && "rotate-90")} />
+        </button>
+      ) : null}
+      <PriorityCheckbox
+        priority={task.priority}
+        checked={c.checked}
+        recurring={!!task.recur}
+        onCheckedChange={c.onCheck}
+        className="shrink-0"
+        aria-label={done ? `Reopen “${task.title}”` : `Complete “${task.title}”`}
+      />
+      {c.editing ? (
+        <TitleEditor task={task} actions={c.actions} onDone={c.onEditDone} />
+      ) : (
+        <span
+          data-task-title=""
+          className={cn("min-w-0 truncate text-[14.5px] leading-5", c.checked && "text-muted-foreground line-through decoration-muted-foreground/60")}
+        >
+          {task.title}
+        </span>
+      )}
+      {row.subtaskCount > 0 && (
+        <span className="inline-flex shrink-0 items-center gap-0.5 text-xs text-muted-foreground" title={`${row.subtaskCount} subtask${row.subtaskCount > 1 ? "s" : ""}`}>
+          <GitForkIcon aria-hidden className="size-3 rotate-180" />
+          {row.subtaskCount}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function ProjectCell({ task, project }: { task: Task; project: Project | null }) {
+  return (
+    <span className="flex min-w-0 items-center gap-1.5 text-[13px]">
+      {task.project ? <ProjectDot id={task.project} className="size-3 shrink-0" /> : <InboxIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />}
+      <span className="truncate">{task.project ? (project?.title ?? task.project) : "Inbox"}</span>
+    </span>
+  );
+}
+
+const Muted = ({ children }: { children: ReactNode }) => <span className="truncate text-[13px] text-muted-foreground">{children}</span>;
+
+export function Cell({ id, ctx: c }: { id: Exclude<ColumnId, "select">; ctx: CellContext }): ReactNode {
+  const { task } = c;
+  switch (id) {
+    case "title":
+      return <TitleCell {...c} />;
+    case "state":
+      return <StateCell state={c.state} />;
+    case "priority":
+      return <PriorityFlag priority={task.priority} hideLow={false} withLabel className="text-[13px]" />;
+    case "owner":
+      return <Person id={task.owner} members={c.members} />;
+    case "heldBy":
+      return <Person id={task.claimed_by} members={c.members} />;
+    case "due":
+      return task.due || task.recur ? <DueChip due={task.due} recur={task.recur} recurFrom={task.recur_from} /> : <Empty />;
+    case "deadline":
+      return task.deadline ? <DeadlineChip deadline={task.deadline} /> : <Empty />;
+    case "labels":
+      return task.tags.length ? (
+        <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+          {[...new Set(task.tags)].map((l) => (
+            <LabelChip key={l} name={l} />
+          ))}
+        </span>
+      ) : (
+        <Empty />
+      );
+    case "project":
+      return <ProjectCell task={task} project={c.project} />;
+    case "section":
+      return task.section ? <Muted>{task.section}</Muted> : <Empty />;
+    case "created":
+      return task.created ? <Muted>{relativeTime(task.created)}</Muted> : <Empty />;
+    case "updated":
+      return task.updated ? <Muted>{relativeTime(task.updated)}</Muted> : <Empty />;
+  }
+}

@@ -1,0 +1,110 @@
+/** A Table column header (ttv/15): sort button with index badge, and the resize handle. */
+import type { Column } from "@tanstack/react-table";
+import { ArrowDownIcon, ArrowUpIcon } from "lucide-react";
+import { useRef, type CSSProperties, type ReactNode } from "react";
+import { COLUMN_MAX_WIDTH, type ColumnId } from "@/lib/view-state";
+import { cn } from "@/lib/utils";
+import { clampWidth, keyboardResize, minWidthOf } from "./table-state";
+
+export interface HeaderCellProps<T> {
+  column: Column<T, unknown>;
+  label: string;
+  width: number;
+  /** More than one sort key: show the index badges. */
+  multiSort: boolean;
+  /** Live width while the handle is dragged; `null` ends the drag. */
+  onDraft: (id: ColumnId, width: number | null) => void;
+  onResize: (id: ColumnId, width: number) => void;
+  style?: CSSProperties;
+  className?: string;
+  children?: ReactNode;
+}
+
+const ARIA_SORT = { asc: "ascending", desc: "descending" } as const;
+
+export function HeaderCell<T>({ column, label, width, multiSort, onDraft, onResize, style, className, children }: HeaderCellProps<T>) {
+  const id = column.id as ColumnId;
+  const sortable = column.getCanSort();
+  const dir = column.getIsSorted();
+  const index = column.getSortIndex();
+  const drag = useRef<{ x: number; w: number; last: number } | null>(null);
+
+  return (
+    <th
+      scope="col"
+      aria-sort={sortable ? (dir ? ARIA_SORT[dir] : "none") : undefined}
+      data-column={id}
+      style={style}
+      className={cn("group/th sticky top-0 z-20 h-10 bg-background px-3 text-left align-middle font-mono text-[11px] font-medium tracking-[0.08em] text-muted-foreground uppercase", className)}
+    >
+      {children ??
+        (sortable ? (
+          <button
+            type="button"
+            onClick={column.getToggleSortingHandler()}
+            title="Click to sort, Shift-click to add a sort key"
+            className={cn(
+              "inline-flex h-7 max-w-full min-w-0 items-center gap-1 rounded-md uppercase hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+              dir && "text-foreground",
+            )}
+          >
+            <span className="truncate">{label}</span>
+            {dir === "asc" && <ArrowUpIcon aria-hidden className="size-3 shrink-0" />}
+            {dir === "desc" && <ArrowDownIcon aria-hidden className="size-3 shrink-0" />}
+            {dir && multiSort && index >= 0 && (
+              <span data-sort-index={index + 1} className="inline-flex size-4 shrink-0 items-center justify-center rounded bg-accent text-[10px] leading-none text-foreground">
+                <span className="sr-only">sort key </span>
+                {index + 1}
+              </span>
+            )}
+          </button>
+        ) : (
+          <span className="block truncate">{label}</span>
+        ))}
+      {column.getCanResize() && (
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={`Resize ${label}`}
+          aria-valuenow={width}
+          aria-valuemin={minWidthOf(id)}
+          aria-valuemax={COLUMN_MAX_WIDTH}
+          tabIndex={0}
+          data-resize-handle={id}
+          onClick={(e) => e.stopPropagation()}
+          onPointerDown={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            e.currentTarget.setPointerCapture?.(e.pointerId);
+            drag.current = { x: e.clientX, w: width, last: width };
+          }}
+          onPointerMove={(e) => {
+            const d = drag.current;
+            if (!d) return;
+            d.last = clampWidth(id, d.w + e.clientX - d.x);
+            onDraft(id, d.last);
+          }}
+          onPointerUp={(e) => {
+            const d = drag.current;
+            drag.current = null;
+            e.currentTarget.releasePointerCapture?.(e.pointerId);
+            onDraft(id, null);
+            if (d && d.last !== d.w) onResize(id, d.last);
+          }}
+          onPointerCancel={() => {
+            drag.current = null;
+            onDraft(id, null);
+          }}
+          onKeyDown={(e) => {
+            const next = keyboardResize(id, width, e.key, e.shiftKey);
+            if (next === null) return;
+            e.preventDefault();
+            e.stopPropagation();
+            if (next !== width) onResize(id, next);
+          }}
+          className="absolute top-1.5 right-0 bottom-1.5 w-2 cursor-col-resize touch-none rounded-sm after:absolute after:inset-y-0 after:right-[3px] after:w-px after:bg-border after:opacity-0 group-hover/th:after:opacity-100 hover:after:bg-ring focus-visible:outline-none focus-visible:after:bg-ring focus-visible:after:opacity-100"
+        />
+      )}
+    </th>
+  );
+}
