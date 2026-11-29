@@ -23,7 +23,7 @@ import {
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { ChevronRightIcon } from "lucide-react";
-import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { taskUpdate, type TaskUpdateArgs } from "@/lib/api";
 import { toWire, undoFor } from "@/lib/patch";
@@ -38,7 +38,16 @@ import { isCollapsible, isGroupCollapsed, type GroupDef } from "./group-def";
 import { FilteredToZero } from "./FilterChips";
 import { useOpenIds, useOpenTaskMap, usePersistentSet, useProjectMap } from "./hooks";
 import { buildTree, compareManual, countTopLevel, descendantCount, ORDER_STEP, openBlockers, planReorder, type TaskNode } from "./model";
-import { KEYBOARD_DRAG, registerPlaces, setKeyboardDrag, type RowPlace } from "./selection";
+import {
+  clearVisibleOrder,
+  KEYBOARD_DRAG,
+  registerPlaces,
+  registerTasks,
+  setKeyboardDrag,
+  setVisibleOrder,
+  unregisterTasks,
+  type RowPlace,
+} from "./selection";
 import { TaskComposer } from "./TaskComposer";
 import { TaskRow, type TaskRowProps } from "./TaskRow";
 
@@ -122,6 +131,26 @@ export function TaskList({ groups, storageKey, rowProps, static: isStatic, class
     }
     return registerPlaces(entries);
   }, [built, isStatic, onBeforeDrop, sorted]);
+
+  // The selection store's explicit source: shown rows in render order and every task this list holds.
+  const source = useId();
+  useEffect(() => {
+    registerTasks(source, [...nodeById.values()].map((n) => n.task));
+    return () => unregisterTasks(source);
+  }, [source, nodeById]);
+  useEffect(() => {
+    const ids: string[] = [];
+    const walk = (n: TaskNode) => {
+      ids.push(n.task.id);
+      if (!collapsedParents.has(n.task.id)) n.children.forEach(walk);
+    };
+    for (const { spec, roots } of built) {
+      if (isGroupCollapsed(spec, collapsedGroups)) continue;
+      roots.forEach(walk);
+    }
+    setVisibleOrder(source, ids);
+    return () => clearVisibleOrder(source);
+  }, [source, built, collapsedGroups, collapsedParents]);
 
   const findContainer = useCallback(
     (id: string, within: Record<string, string[]>) => {
