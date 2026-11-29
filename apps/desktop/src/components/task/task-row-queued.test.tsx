@@ -40,7 +40,13 @@ vi.mock("@/app/detail", () => ({
 }));
 
 vi.mock("@/lib/hooks", () => ({
-  useMemberMap: () => new Map(),
+  // The host's member list, loaded: the only thing that can confirm an owner is an agent.
+  useMemberMap: () =>
+    new Map([
+      ["claude", { id: "claude", kind: "agent", name: "claude" }],
+      ["codex", { id: "codex", kind: "agent", name: "codex" }],
+      ["lennard", { id: "lennard", kind: "human", name: "Lennard" }],
+    ]),
   useMe: () => "lennard",
   useProjects: () => ({ data: [] }),
   useTasks: () => ({ data: [] }),
@@ -118,6 +124,13 @@ describe("a task queued for an agent (R16, P29)", () => {
 
   it("says nothing of the sort when a human owns the same task — the negative control", () => {
     expect(rowHtml(task({ owner: "lennard" }))).not.toContain(">Queued<");
+  });
+
+  it("never queues an owner the member list does not confirm, whatever its name suggests", () => {
+    // `guessMemberKind` reads any id containing "claude" as an agent. A human named claudette is
+    // not one, and a missing member entry (query pending, or failed) is not proof of an agent.
+    expect(rowHtml(task({ owner: "claudette" }))).not.toContain(">Queued<");
+    expect(rowHtml(task({ owner: "codex-fan-club" }))).not.toContain(">Queued<");
   });
 
   it("still reads Queued when nothing else is on the row", () => {

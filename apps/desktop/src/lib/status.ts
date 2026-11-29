@@ -10,9 +10,10 @@ export const ERROR_LABELS = ["error", "agent-error", "failed"];
  * done/cancelled → done; error label → error; `needs-input` label or an unready block → awaiting;
  * claimed → working; owned by an agent nobody has taken → queued; otherwise idle.
  *
- * `kindOf` resolves an identity to member kind (`members.get(id)?.kind ?? guessMemberKind(id, me)`
- * at every call site). Without it nothing can be known to be assigned to an agent, so no task is
- * ever `queued` — the old behaviour, still the right answer for a caller that holds no member map.
+ * `kindOf` answers "is this identity an agent?" for the owner. Both call sites pass only what the
+ * host's member list confirms (`members.get(id)?.kind`) — a name heuristic is not proof of an
+ * agent, and a human-owned task must never read `queued`. Without the resolver nothing can be
+ * known to be an agent's, so no task is ever `queued`; `idle` remains the answer there.
  */
 export function sessionState(
   t: Task,

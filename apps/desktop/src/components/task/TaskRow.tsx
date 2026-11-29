@@ -199,9 +199,12 @@ function TaskRowImpl({
   const preview = card ? descriptionPreview(task.body) : "";
 
   const claimer = task.claimed_by;
-  const kindOf = (id: string) => members.get(id)?.kind ?? guessMemberKind(id, actions.me);
-  const claimerKind = claimer ? kindOf(claimer) : null;
-  const state = sessionState(task, kindOf);
+  // The claimer's kind may be guessed from its name (it already was, for the working pulse).
+  // The owner's may not: an id containing "claude" is not proof of an agent, and a human-owned
+  // task must never read "Queued". So the queued rule sees only what the member list confirms.
+  const confirmedKind = (id: string) => members.get(id)?.kind;
+  const claimerKind = claimer ? (members.get(claimer)?.kind ?? guessMemberKind(claimer, actions.me)) : null;
+  const state = sessionState(task, confirmedKind);
   const agentWork = claimer && claimerKind === "agent";
 
   const onCheck = () => {

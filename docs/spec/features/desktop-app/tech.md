@@ -422,10 +422,11 @@ re-install that drops one patch turns CI red. Only the vendored files the app im
   5. open, unclaimed, and `kindOf(owner) === "agent"` → `queued`
   6. otherwise `idle`
 
-  `kindOf` is `members.get(id)?.kind ?? guessMemberKind(id, me)`, the same resolver the row already
-  used for a claimer; the row and the detail both pass it, so a task queued for an agent reads
-  "Queued" on both. Without the resolver no task can be known to be an agent's, so nothing is
-  `queued` — `idle` stays the answer for a caller that holds no member map.
+  `kindOf` answers "is this identity an agent?" for the owner; the row and the detail both pass
+  only what the host's member list confirms (`members.get(id)?.kind`), never the name heuristic,
+  so a human-owned task cannot read "Queued" while that list is loading. A task queued for an
+  agent therefore reads "Queued" on the row and in the detail, and `idle` stays the answer for a
+  caller that holds no member map.
 - The Agents board (`components/agent/agent-utils.ts`, `buildBoard`) also counts an open task as
   awaiting a human when an open blocker is owned or claimed by a human (`isAwaitingHuman`).
 - Not built: the "blocked by an open task assigned to a human → Needs input" row of R16's table

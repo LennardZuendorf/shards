@@ -293,10 +293,10 @@ function TitleEditor({ task, actions }: { task: Task; actions: TaskActions }) {
 function StatusLine({ task, actions }: { task: Task; actions: TaskActions }) {
   const members = useMemberMap();
   const handoff = handoffContext(task, actions.me);
-  const kindOf = (id: string) => members.get(id)?.kind ?? guessMemberKind(id, actions.me);
-  const state = sessionState(task, kindOf);
-  const kind = task.claimed_by ? kindOf(task.claimed_by) : null;
-  // A task queued for an agent has a state to show although nobody holds it (R16).
+  // A task queued for an agent has a state to show although nobody holds it (R16). Only the
+  // member list confirms an owner is an agent; a name heuristic is not proof of one.
+  const state = sessionState(task, (id) => members.get(id)?.kind);
+  const kind = task.claimed_by ? (members.get(task.claimed_by)?.kind ?? guessMemberKind(task.claimed_by, actions.me)) : null;
   const queued = !task.claimed_by && state === "queued";
   if (task.status === "open" && !task.claimed_by && !queued) return null;
   return (
