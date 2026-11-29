@@ -55,6 +55,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { chromium } from "@playwright/test";
+import { documentsNaming } from "./vault-files.mjs";
 
 const execFileP = promisify(execFile);
 const e2eDir = path.dirname(fileURLToPath(import.meta.url));
@@ -250,9 +251,15 @@ const main = async () => {
     }
   };
 
-  /** The one Markdown file under the vault that names `id`, and its text. */
+  /**
+   * The one Markdown file under the vault that names `id`, and its text.
+   *
+   * A live write holds `tasks/.locks/<id>.lock`, which names the id too; counting it failed the
+   * whole workflow on `main` (run 46239889775) while the write was in flight. `documentsNaming`
+   * decides what a document is, and two documents with one id still fail here.
+   */
   const vaultFile = async (id) => {
-    const files = (await readdir(vaultPath, { recursive: true })).map(String).filter((f) => f.split(path.sep).some((s) => s.includes(id)));
+    const files = documentsNaming(await readdir(vaultPath, { recursive: true }), id);
     if (files.length !== 1) throw new Error(`the vault has ${files.length} files naming ${id}, not one: ${files.join(", ") || "none"}`);
     const file = path.join(vaultPath, files[0]);
     return { file, text: await readFile(file, "utf8") };
