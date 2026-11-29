@@ -1,4 +1,4 @@
-import { ArchiveIcon, ChevronRightIcon, EllipsisIcon, PlusIcon, SearchIcon, SettingsIcon, TagIcon, TriangleAlertIcon } from "lucide-react";
+import { ArchiveIcon, BookmarkIcon, ChevronRightIcon, EllipsisIcon, PlusIcon, SearchIcon, SettingsIcon, SlidersHorizontalIcon, TagIcon, TriangleAlertIcon } from "lucide-react";
 import { useReducedMotion } from "motion/react";
 import { useMemo, useState, type ReactNode } from "react";
 import { Avatar } from "@/components/shared/Avatar";
@@ -36,13 +36,20 @@ import { LabelDialogs, LabelMenuItems, type LabelDialog } from "@/components/tas
 import { useFavoriteLabels } from "@/components/task/label-actions";
 import { useReorderProjects, type ProjectDialog } from "@/components/task/project-actions";
 import { ProjectDot } from "@/components/shared/ProjectDot";
+import { openManageViews, openNewView } from "@/components/views/dialog-store";
+import { SavedViewsHost } from "@/components/views/SavedViewsHost";
+import { useViewQueryContext } from "@/components/views/use-view-query";
+import { ViewDialogs, ViewMenuItems, type ViewDialog } from "@/components/views/ViewMenu";
+import { useHotkey } from "@/lib/hotkeys";
+import { tasksForQuery, useSavedViews } from "@/lib/saved-views";
 import { explainError } from "@/lib/errors";
 import { useHostStatus, useLabels, useMemberMap, useMembers, useProjectCounts, useProjects, useTaskCounts, useTasks } from "@/lib/hooks";
 import { readCollapsed, shellRoutes, toggleCollapsed } from "@/lib/nav";
 import { useConnection } from "@/lib/query";
 import { navigate, paths, useRoute, type RouteName } from "@/lib/router";
-import type { Project } from "@/lib/types";
+import type { Project, Task } from "@/lib/types";
 import { type NavSectionId } from "@/lib/ui-contract";
+import type { SavedView } from "@/lib/view-state";
 import { cn } from "@/lib/utils";
 import { SIDEBAR_FOOTER, SIDEBAR_SECTIONS, SIDEBAR_TOP } from "./nav-lists";
 import { ProjectDragList, useProjectSortable } from "./project-drag";
@@ -251,6 +258,41 @@ function ProjectRow({
   );
 }
 
+/** One saved view: a link with its live count, a modified dot and a hover "…" menu. */
+function ViewRow({ view, active, count, modified, onDialog }: { view: SavedView; active: boolean; count: number | null; modified: boolean; onDialog: (d: ViewDialog) => void }) {
+  return (
+    <SidebarMenuItem data-view-row={view.id}>
+      <SidebarMenuButton asChild isActive={active} className={ACTIVE} tooltip={view.name}>
+        <a href={`#${paths.view(view.id)}`} onMouseEnter={() => preloadRoute("view")} onFocus={() => preloadRoute("view")}>
+          <BookmarkIcon className="text-muted-foreground" />
+          <span>{view.name}</span>
+          {modified && (
+            <>
+              <span aria-hidden="true" data-view-modified-dot="" className="size-1.5 shrink-0 rounded-full bg-warning" />
+              <span className="sr-only">(modified)</span>
+            </>
+          )}
+        </a>
+      </SidebarMenuButton>
+      {count ? (
+        <SidebarMenuBadge className="text-muted-foreground transition-opacity group-focus-within/menu-item:opacity-0 group-hover/menu-item:opacity-0">
+          <Count n={count} />
+        </SidebarMenuBadge>
+      ) : null}
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <SidebarMenuAction showOnHover aria-label={`${view.name} actions`}>
+            <EllipsisIcon />
+          </SidebarMenuAction>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent side="right" align="start" className="w-52">
+          <ViewMenuItems id={view.id} onDialog={onDialog} />
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </SidebarMenuItem>
+  );
+}
+
 export function AppSidebar() {
   const route = useRoute();
   const counts = useTaskCounts();
@@ -272,6 +314,28 @@ export function AppSidebar() {
   const [allLabels, setAllLabels] = useState(false);
   const [addProject, setAddProject] = useState(false);
   const [projectDialog, setProjectDialog] = useState<ProjectDialog>(null);
+  const [viewsOpen, setViewsOpen] = usePersistedOpen("shards.sidebar.views", true);
+  const [viewDialog, setViewDialog] = useState<ViewDialog>(null);
+  const saved = useSavedViews();
+  const viewQuery = useViewQueryContext();
+  // What each view shows now (its working query), over the tasks already loaded.
+  const viewCounts = useMemo(() => {
+    const out = new Map<string, number | null>();
+    for (const v of saved.views) {
+      const r = open.data ? tasksForQuery(open.data as Task[], (saved.store.working(v.id) ?? v.state).query, viewQuery.query) : null;
+      out.set(v.id, r && r.ok ? r.tasks.length : null);
+    }
+    return out;
+  }, [saved, open.data, viewQuery.query]);
+  useHotkey(
+    "g v",
+    () => {
+      const first = saved.views[0];
+      if (first) navigate(paths.view(first.id));
+      else openManageViews();
+    },
+    { description: "Go to first view", group: "Navigation" },
+  );
 
   // One counting rule everywhere (top-level open tasks), so the badge matches the project page.
   const projectCounts = useProjectCounts();
@@ -342,6 +406,42 @@ export function AppSidebar() {
 
   const tasksExtra = (
     <>
+        <Collapsible open={viewsOpen} onOpenChange={setViewsOpen} asChild>
+          <SidebarGroup className="px-0 py-1" data-saved-views="">
+            <SectionLabel open={viewsOpen}>Views</SectionLabel>
+            <SidebarGroupAction title="Manage views" aria-label="Manage views" onClick={openManageViews} className="top-2.5">
+              <SlidersHorizontalIcon />
+            </SidebarGroupAction>
+            <CollapsibleContent>
+              <SidebarGroupContent>
+                <SidebarMenu>
+                  {saved.views.map((v) => (
+                    <ViewRow
+                      key={v.id}
+                      view={v}
+                      active={route.name === "view" && route.params.id === v.id}
+                      count={viewCounts.get(v.id) ?? null}
+                      modified={saved.modified.has(v.id)}
+                      onDialog={setViewDialog}
+                    />
+                  ))}
+                  {saved.views.length === 0 && (
+                    <SidebarMenuItem>
+                      <p className="px-2 py-1 text-xs text-muted-foreground">Save a filter as a view and it lives here.</p>
+                    </SidebarMenuItem>
+                  )}
+                  <SidebarMenuItem>
+                    <SidebarMenuButton onClick={() => openNewView()} className="text-muted-foreground">
+                      <PlusIcon />
+                      <span>New view</span>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                </SidebarMenu>
+              </SidebarGroupContent>
+            </CollapsibleContent>
+          </SidebarGroup>
+        </Collapsible>
+
         <Collapsible open={projOpen} onOpenChange={setProjOpen} asChild>
           <SidebarGroup className="px-0 py-1">
             <SectionLabel open={projOpen}>Projects</SectionLabel>
@@ -582,6 +682,14 @@ export function AppSidebar() {
       <SidebarRail />
       <AddProjectDialog open={addProject} onOpenChange={setAddProject} />
       <ProjectDialogs dialog={projectDialog} onClose={() => setProjectDialog(null)} />
+      <ViewDialogs
+        dialog={viewDialog}
+        onClose={() => setViewDialog(null)}
+        onDeleted={(id) => {
+          if (route.name === "view" && route.params.id === id) navigate(paths.today());
+        }}
+      />
+      <SavedViewsHost />
     </Sidebar>
   );
 }
