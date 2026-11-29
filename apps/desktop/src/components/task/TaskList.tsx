@@ -34,46 +34,25 @@ import { cn } from "@/lib/utils";
 import type { TaskFilters } from "@/lib/ui-contract";
 import { filtersActive } from "@/lib/view-options";
 import { usePatchMany } from "./actions";
+import { isCollapsible, isGroupCollapsed, type GroupDef } from "./group-def";
 import { FilteredToZero } from "./FilterChips";
 import { useOpenIds, useOpenTaskMap, usePersistentSet, useProjectMap } from "./hooks";
 import { buildTree, compareManual, countTopLevel, descendantCount, ORDER_STEP, openBlockers, planReorder, type TaskNode } from "./model";
 import { KEYBOARD_DRAG, registerPlaces, setKeyboardDrag, type RowPlace } from "./selection";
-import { TaskComposer, type ComposerDefaults } from "./TaskComposer";
+import { TaskComposer } from "./TaskComposer";
 import { TaskRow, type TaskRowProps } from "./TaskRow";
 
-export interface TaskGroupSpec {
-  key: string;
-  /** Header; omit for a headerless group (e.g. the unsectioned head of a project). */
+/** Renderer-only half of a group: nodes the pure `GroupDef` cannot carry. */
+export interface GroupDecor {
+  /** Header; a string for data-driven groups, JSX where a view adds chrome. */
   title?: ReactNode;
   /** Right side of the header (menus, "Reschedule"). */
   actions?: ReactNode;
-  tasks: Task[];
-  /** Root ordering (default manual). */
-  compare?: (a: Task, b: Task) => number;
-  /** Inline composer defaults; `null`/absent hides the composer. */
-  addDefaults?: ComposerDefaults | null;
-  addLabel?: string;
-  /** Dragging within the group writes `order`. */
-  reorder?: boolean;
-  /** What dropping a task from another group into this one writes (null = refuse). */
-  dropArgs?: (t: Task) => TaskUpdateArgs | null;
-  /** Collapsible header (default true when there is a title). */
-  collapsible?: boolean;
-  /** Start collapsed; the viewer's toggle is still remembered. */
-  defaultCollapsed?: boolean;
   /** Shown under the header when the group has no tasks. */
   empty?: ReactNode;
-  /** Muted header tone (e.g. empty day). */
-  dim?: boolean;
-  /** Header accent (e.g. overdue red). */
-  tone?: "default" | "danger";
-  /** Plain-text name for screen readers when `title` is not a string. */
-  label?: string;
-  /** View options leave this group as delivered, at the end (delegated, completed). */
-  fixed?: boolean;
-  /** Shown only while dragging, as a "Move to <group>" drop zone (empty custom groups). */
-  dropZoneOnly?: boolean;
 }
+
+export type TaskGroupSpec = Omit<GroupDef, "title"> & GroupDecor;
 
 export interface TaskListProps {
   groups: TaskGroupSpec[];
@@ -267,9 +246,8 @@ export function TaskList({ groups, storageKey, rowProps, static: isStatic, class
         const ids = containers[spec.key] ?? [];
         // Empty custom groups exist only as drop targets while a row is being dragged.
         if (spec.dropZoneOnly && ids.length === 0 && !drag) return null;
-        const collapsible = spec.collapsible ?? !!spec.title;
-        // The stored set records a toggle away from the group's default.
-        const isCollapsed = collapsible && collapsedGroups.has(spec.key) !== !!spec.defaultCollapsed;
+        const collapsible = isCollapsible(spec);
+        const isCollapsed = isGroupCollapsed(spec, collapsedGroups);
         const lastOrder = (() => {
           let max: number | null = null;
           for (const t of spec.tasks) if (typeof t.order === "number" && (max === null || t.order > max)) max = t.order;
