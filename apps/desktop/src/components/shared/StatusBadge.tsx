@@ -1,9 +1,10 @@
-import { CheckIcon, CircleAlertIcon, HandIcon, LoaderIcon, MoonIcon } from "lucide-react";
+import { CheckIcon, CircleAlertIcon, CircleDashedIcon, HandIcon, LoaderIcon, MoonIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { SESSION_LABEL } from "@/lib/status";
 import type { AgentSessionState } from "@/lib/types";
 
 const STYLE: Record<AgentSessionState, { cls: string; dot: string; Icon: typeof CheckIcon }> = {
+  queued: { cls: "text-muted-foreground bg-muted ring-border", dot: "bg-muted-foreground/40", Icon: CircleDashedIcon },
   working: { cls: "text-status-working bg-status-working/10 ring-status-working/25", dot: "bg-status-working", Icon: LoaderIcon },
   awaiting: { cls: "text-status-awaiting bg-status-awaiting/12 ring-status-awaiting/30", dot: "bg-status-awaiting", Icon: HandIcon },
   done: { cls: "text-status-done bg-status-done/10 ring-status-done/25", dot: "bg-status-done", Icon: CheckIcon },

@@ -292,6 +292,6 @@ export interface ErrorEnvelope {
 /* ----------------------------------------------------------- agent states */
 
 /** D4: the session state an agent-owned/claimed task shows. */
-export type AgentSessionState = "working" | "awaiting" | "done" | "error" | "idle";
+export type AgentSessionState = "queued" | "working" | "awaiting" | "done" | "error" | "idle";
 
 export type JsonObject = Record<string, unknown>;

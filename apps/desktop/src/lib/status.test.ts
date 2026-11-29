@@ -1,7 +1,7 @@
 /** R39: the "Waiting on me" queue — membership, order and the derived wait start. */
 import { describe, expect, it } from "vitest";
-import type { Task } from "@/lib/types";
-import { waitStart, waitingOnMe } from "./status";
+import type { Member, Task } from "@/lib/types";
+import { sessionState, waitStart, waitingOnMe } from "./status";
 
 const task = (id: string, over: Partial<Task> = {}): Task => ({
   id,
@@ -140,5 +140,41 @@ describe("waitStart", () => {
       agent: "claude",
       message: null,
     });
+  });
+});
+
+/* ------------------------------------------------------------------ session state (R16, P29) */
+
+/** The member map a caller holds; `lennard` is the operator, the other two are agents. */
+const kindOf = (id: string): Member["kind"] | undefined =>
+  id === "lennard" ? "human" : id === "claude" || id === "codex" ? "agent" : undefined;
+
+describe("sessionState", () => {
+  it("queues a task assigned to an agent that nobody has taken", () => {
+    expect(sessionState(task("t-q", { owner: "claude" }), kindOf)).toBe("queued");
+  });
+
+  it("does not queue the same task when a human owns it — idle is the negative control", () => {
+    expect(sessionState(task("t-human", { owner: "lennard" }), kindOf)).toBe("idle");
+  });
+
+  it("is idle for an unowned open task and for an owner no map explains", () => {
+    expect(sessionState(task("t-none", { owner: null }), kindOf)).toBe("idle");
+    expect(sessionState(task("t-ghost", { owner: "nobody" }), kindOf)).toBe("idle");
+  });
+
+  it("lets the two reserved labels outrank queued", () => {
+    expect(sessionState(task("t-wait", { owner: "claude", tags: ["needs-input"] }), kindOf)).toBe("awaiting");
+    expect(sessionState(task("t-err", { owner: "claude", tags: ["agent-error"] }), kindOf)).toBe("error");
+  });
+
+  it("keeps a task an agent has taken as working, not queued", () => {
+    expect(sessionState(task("t-taken", { owner: "claude", status: "claimed", claimed_by: "claude" }), kindOf)).toBe(
+      "working",
+    );
+  });
+
+  it("reads done over an agent owner", () => {
+    expect(sessionState(task("t-done", { owner: "claude", status: "done" }), kindOf)).toBe("done");
   });
 });

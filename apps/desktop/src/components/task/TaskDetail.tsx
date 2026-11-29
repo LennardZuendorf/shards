@@ -293,8 +293,12 @@ function TitleEditor({ task, actions }: { task: Task; actions: TaskActions }) {
 function StatusLine({ task, actions }: { task: Task; actions: TaskActions }) {
   const members = useMemberMap();
   const handoff = handoffContext(task, actions.me);
-  if (task.status === "open" && !task.claimed_by) return null;
+  // A task queued for an agent has a state to show although nobody holds it (R16). Only the
+  // member list confirms an owner is an agent; a name heuristic is not proof of one.
+  const state = sessionState(task, (id) => members.get(id)?.kind);
   const kind = task.claimed_by ? (members.get(task.claimed_by)?.kind ?? guessMemberKind(task.claimed_by, actions.me)) : null;
+  const queued = !task.claimed_by && state === "queued";
+  if (task.status === "open" && !task.claimed_by && !queued) return null;
   return (
     <div className="mt-2 ml-[30px] flex flex-wrap items-center gap-2 text-xs">
       {task.status === "done" || task.status === "cancelled" ? (
@@ -311,7 +315,7 @@ function StatusLine({ task, actions }: { task: Task; actions: TaskActions }) {
       ) : task.claimed_by ? (
         <>
           {kind === "agent" ? (
-            <StatusBadge state={sessionState(task)} label={`${statusLabel(task, members).replace("In progress", sessionState(task) === "working" ? "Working" : "In progress")}`} />
+            <StatusBadge state={state} label={`${statusLabel(task, members).replace("In progress", state === "working" ? "Working" : "In progress")}`} />
           ) : (
             <span className="inline-flex items-center gap-1.5 rounded-full bg-secondary px-2 py-0.5 font-medium text-foreground">
               <HandIcon className="size-3" /> {statusLabel(task, members)}
@@ -322,6 +326,8 @@ function StatusLine({ task, actions }: { task: Task; actions: TaskActions }) {
             {handoff.canTakeBack ? "Take back" : "Release"}
           </Button>
         </>
+      ) : queued ? (
+        <StatusBadge state="queued" />
       ) : null}
     </div>
   );

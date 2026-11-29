@@ -3,7 +3,7 @@ type: feature-tech
 feature: desktop-app
 sibling: product.md
 parent: ../../tech/architecture/README.md
-updated: 2026-11-26
+updated: 2026-11-29
 ---
 
 # Feature: Desktop App — Architecture
@@ -413,19 +413,25 @@ re-install that drops one patch turns CI red. Only the vendored files the app im
 
 ### Session state and activity (pure, unit-tested)
 
-- Delivered `sessionState(task)` (`src/lib/status.ts`) → `done | error | awaiting | working | idle`,
-  first match:
+- Delivered `sessionState(task, kindOf?)` (`src/lib/status.ts`) →
+  `done | error | awaiting | working | queued | idle`, first match:
   1. status `done` or `cancelled` → `done`
   2. a label in `error`, `agent-error`, `failed` → `error`
   3. a label in `needs-input`, `awaiting-input` → `awaiting`
   4. status `claimed`: an unready `blocked_by` → `awaiting`, else `working`
-  5. otherwise `idle`
+  5. open, unclaimed, and `kindOf(owner) === "agent"` → `queued`
+  6. otherwise `idle`
+
+  `kindOf` answers "is this identity an agent?" for the owner; the row and the detail both pass
+  only what the host's member list confirms (`members.get(id)?.kind`), never the name heuristic,
+  so a human-owned task cannot read "Queued" while that list is loading. A task queued for an
+  agent therefore reads "Queued" on the row and in the detail, and `idle` stays the answer for a
+  caller that holds no member map.
 - The Agents board (`components/agent/agent-utils.ts`, `buildBoard`) also counts an open task as
   awaiting a human when an open blocker is owned or claimed by a human (`isAwaitingHuman`).
-- Not built: the `queued` state (`AgentSessionState`, `apps/desktop/src/lib/types.ts:295`, has no
-  `queued` member, so `sessionState`, `apps/desktop/src/lib/status.ts:13`, returns `idle` for a task
-  assigned to an agent that nobody has taken unless it carries an `error` or `needs-input` tag), the
-  member-kind checks in the rule, and the S7 agent text.
+- Not built: the "blocked by an open task assigned to a human → Needs input" row of R16's table
+  (the per-task helper would need the whole-task map in the row; `isAwaitingHuman` on the Agents
+  board is per-identity and does see it), and the S7 agent text.
 - Comments: the detail pane appends with `shards_task_append { task_id, text, section:
   "Comments", timestamp: true }` and parses stamped entries back out of the body
   (`components/task/model.ts`, `parseComments`).
