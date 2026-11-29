@@ -3,6 +3,10 @@
  *
  * These are the cases that cost run 46239889775 on `main`, plus the negative control that keeps
  * the duplicate assertion honest.
+ *
+ * Run with `node --test apps/desktop/e2e/vault-files.node.mjs` (the e2e job does). It is named
+ * `.node.mjs`, not `.test.mjs`, because vitest collects `**\/*.test.*` under `apps/desktop` and
+ * this file belongs to node's runner.
  */
 import assert from "node:assert/strict";
 import test from "node:test";

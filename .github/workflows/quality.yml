@@ -243,7 +243,7 @@ jobs:
       # The reader every workflow confirms against. It once counted a live write lock
       # (`tasks/.locks/<id>.lock`) as a second file naming the task and failed the whole job.
       - name: Unit-test the e2e vault reader
-        run: node --test apps/desktop/e2e/vault-files.test.mjs
+        run: node --test apps/desktop/e2e/vault-files.node.mjs
 
       - name: Desktop workflows through the real host, confirmed by the CLI
         run: pnpm -C apps/desktop e2e
