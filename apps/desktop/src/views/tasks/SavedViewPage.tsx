@@ -1,5 +1,5 @@
 import { BookmarkIcon, EllipsisIcon, FilterXIcon, RotateCcwIcon, SlidersHorizontalIcon, TriangleAlertIcon } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { useHeaderTitle } from "@/app/header";
 import { EmptyState } from "@/components/shared/EmptyState";
@@ -8,6 +8,10 @@ import { compareByDue } from "@/components/task/model";
 import type { TaskGroupSpec } from "@/components/task/TaskList";
 import { TaskList } from "@/components/task/TaskList";
 import { QueryBar } from "@/components/task/QueryBar";
+import { LayoutToggle } from "@/components/task/LayoutToggle";
+import { TaskTable } from "@/components/task/table/TaskTable";
+import { TaskBoard } from "@/components/task/TaskBoard";
+import { useTaskViewModel, type ViewStatePatch } from "@/components/task/useTaskTable";
 import { TaskListSkeleton, TaskQueryError, TaskView } from "@/components/task/TaskView";
 import { openManageViews } from "@/components/views/dialog-store";
 import { useViewQueryContext } from "@/components/views/use-view-query";
@@ -17,13 +21,18 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/compon
 import { useTasks } from "@/lib/hooks";
 import { navigate, paths, useRouteParams } from "@/lib/router";
 import { applyOptionsPatch, savedViews, tasksForQuery, useSavedViews, useSavedViewState } from "@/lib/saved-views";
-import { applyViewOptions, isStaticGrouping } from "@/lib/view-options";
-import { toLegacyOptions, type SavedView } from "@/lib/view-state";
+import type { Task } from "@/lib/types";
+import { toLegacyOptions, type SavedView, type ViewStateV2 } from "@/lib/view-state";
+
+const NO_TASKS: Task[] = [];
+const NO_SECTIONS: string[] = [];
+const NO_GROUPS: TaskGroupSpec[] = [];
 
 /**
  * A saved view: every open and claimed task its query matches (R44, ttv/13). The route id picks
  * the view; the body is keyed by it, so going from view A to view B starts from B's own state.
- * Only the List layout renders today: `ViewLayout` is the seam where Table and Board plug in.
+ * List, Table and Board (ttv/16) render the same engine model; the layout is part of the view's
+ * working state, so it is remembered per view and saved with it.
  */
 export function SavedViewPage() {
   const { id = "" } = useRouteParams<{ id: string }>();
@@ -68,11 +77,19 @@ function SavedViewBody({ view }: { view: SavedView }) {
 
   const options = useMemo(() => toLegacyOptions(state), [state]);
   const outcome = useMemo(() => (q.data ? tasksForQuery(q.data, state.query, vq.query) : null), [q.data, state.query, vq.query]);
-  const groups = useMemo(() => {
-    if (!outcome || !outcome.ok) return [];
-    const delivered: TaskGroupSpec[] = [{ key: "view", tasks: outcome.tasks, compare: compareByDue, reorder: false, addDefaults: null }];
-    return applyViewOptions(delivered, options, vq.group);
-  }, [outcome, options, vq.group]);
+  const groups = useMemo<TaskGroupSpec[]>(
+    () => (outcome && outcome.ok ? [{ key: "view", tasks: outcome.tasks, compare: compareByDue, reorder: false, addDefaults: null }] : NO_GROUPS),
+    [outcome],
+  );
+  // The query already chose the rows; the engine groups, sorts and lays them out.
+  const engineState = useMemo<ViewStateV2>(() => {
+    const { filters: _filters, ...rest } = state;
+    return { ...rest, query: "" };
+  }, [state]);
+  const setEngineState = useCallback((patch: ViewStatePatch) => setWorking((prev) => ({ ...prev, ...patch })), [setWorking]);
+  const model = useTaskViewModel<TaskGroupSpec>({ delivered: groups, storageKey: `view.${view.id}`, state: engineState, setState: setEngineState, ctx: vq.group });
+  const layout = state.layout;
+  const pool = outcome && outcome.ok ? outcome.tasks : NO_TASKS;
 
   const n = outcome && outcome.ok ? outcome.tasks.length : 0;
   const editQuery = () => setDialog({ kind: "query", id: view.id, target: "working" });
@@ -89,7 +106,8 @@ function SavedViewBody({ view }: { view: SavedView }) {
       <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={editQuery}>
         <SlidersHorizontalIcon /> Edit query
       </Button>
-      <DisplayMenu options={options} onChange={(patch) => setWorking((prev) => applyOptionsPatch(prev, patch))} defaultLabel="Flat list" />
+      <DisplayMenu options={options} onChange={(patch) => setWorking((prev) => applyOptionsPatch(prev, patch))} state={engineState} setState={setEngineState} defaultLabel="Flat list" />
+      <LayoutToggle value={layout} onChange={(l) => setEngineState({ layout: l })} />
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button variant="ghost" size="icon-sm" aria-label="View actions" className="text-muted-foreground">
@@ -135,6 +153,8 @@ function SavedViewBody({ view }: { view: SavedView }) {
   return (
     <TaskView
       title={view.name}
+      wide={layout !== "list"}
+      layout={layout}
       icon={<BookmarkIcon className="size-5 text-muted-foreground" />}
       toolbar={toolbar}
       below={below}
@@ -170,13 +190,17 @@ function SavedViewBody({ view }: { view: SavedView }) {
             ) : undefined
           }
         />
+      ) : layout === "table" ? (
+        <TaskTable storageKey={`view.${view.id}`} groups={groups} model={model} sorted={state.sorting.length > 0} />
+      ) : layout === "board" ? (
+        <TaskBoard project={null} storageKey={`view.${view.id}`} state={engineState} ctx={vq.group} tasks={pool} completed={NO_TASKS} sections={NO_SECTIONS} />
       ) : (
         <TaskList
           storageKey={`view.${view.id}`}
           groups={groups}
-          rowProps={{ showProject: options.group !== "project", density: options.density }}
-          sorted={options.sort !== "manual"}
-          static={isStaticGrouping(options)}
+          model={model}
+          rowProps={{ showProject: options.group !== "project", density: state.density }}
+          sorted={state.sorting.length > 0}
         />
       )}
     </TaskView>

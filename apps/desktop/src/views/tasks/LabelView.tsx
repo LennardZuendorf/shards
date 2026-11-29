@@ -11,10 +11,17 @@ import { archivedProjectIds, labelGroups, labelViewTasks } from "@/components/ta
 import { useViewOptions } from "@/components/task/hooks";
 import { TaskComposer } from "@/components/task/TaskComposer";
 import { TaskList } from "@/components/task/TaskList";
+import { LayoutToggle } from "@/components/task/LayoutToggle";
+import { TaskTable } from "@/components/task/table/TaskTable";
+import { TaskBoard } from "@/components/task/TaskBoard";
 import { useTaskViewModel } from "@/components/task/useTaskTable";
 import { TaskListSkeleton, TaskQueryError, TaskView } from "@/components/task/TaskView";
 import { useProjects, useTasks } from "@/lib/hooks";
 import { navigate, paths, useRouteParams } from "@/lib/router";
+import type { Task } from "@/lib/types";
+
+const NO_TASKS: Task[] = [];
+const NO_SECTIONS: string[] = [];
 
 /** Every open task carrying one label, grouped by project (Inbox first), soonest due first. */
 export function LabelView() {
@@ -23,10 +30,12 @@ export function LabelView() {
   const projects = useProjects();
   const [dialog, setDialog] = useState<LabelDialog>(null);
   const vo = useViewOptions(`label:${name}`);
+  const layout = vo.state.layout;
   const toolbar = (
     <>
       <FilterMenu filters={vo.options.filters} onChange={vo.setFilters} />
-      <DisplayMenu options={vo.options} onChange={vo.set} defaultLabel="Project" />
+      <DisplayMenu options={vo.options} onChange={vo.set} state={vo.state} setState={vo.setState} defaultLabel="Project" />
+      <LayoutToggle value={layout} onChange={(l) => vo.setState({ layout: l })} />
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button variant="ghost" size="icon-sm" aria-label="Label actions" className="text-muted-foreground">
@@ -65,6 +74,8 @@ export function LabelView() {
   return (
     <TaskView
       title={name}
+      wide={layout !== "list"}
+      layout={layout}
       icon={icon}
       toolbar={toolbar}
       below={<FilterChips filters={vo.options.filters} onChange={vo.setFilters} />}
@@ -84,6 +95,10 @@ export function LabelView() {
             description="Tasks you add here get this label. In quick add, type @ to label anything."
           />
         </>
+      ) : layout === "table" ? (
+        <TaskTable storageKey={`label.${name}`} groups={delivered} model={model} filters={{ value: vo.options.filters, onChange: vo.setFilters }} />
+      ) : layout === "board" ? (
+        <TaskBoard project={null} storageKey={`label.${name}`} state={vo.state} ctx={vo.ctx} tasks={visible} completed={NO_TASKS} sections={NO_SECTIONS} />
       ) : (
         <TaskList
           storageKey={`label.${name}`}

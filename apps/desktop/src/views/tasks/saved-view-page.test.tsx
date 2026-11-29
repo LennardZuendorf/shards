@@ -57,6 +57,12 @@ vi.mock("@/components/task/TaskList", () => ({
     return <div data-list={props.storageKey} />;
   },
 }));
+vi.mock("@/components/task/table/TaskTable", () => ({
+  TaskTable: (props: { storageKey: string }) => <div data-table={props.storageKey} />,
+}));
+vi.mock("@/components/task/TaskBoard", () => ({
+  TaskBoard: (props: { storageKey: string; tasks: { id: string }[] }) => <div data-board={props.storageKey} data-ids={props.tasks.map((t) => t.id).join(",")} />,
+}));
 vi.mock("@/components/task/TaskView", () => ({
   TaskView: ({ title, subtitle, toolbar, below, children }: { title: ReactNode; subtitle?: ReactNode; toolbar?: ReactNode; below?: ReactNode; children: ReactNode }) => (
     <section>
@@ -309,5 +315,38 @@ describe("ttv/12 SavedViewPage query bar and modified strip", () => {
     draw();
     act(() => env.display?.({ sort: "due" }));
     expect(button("Reset").getAttribute("aria-label")).toBe("Reset to saved view");
+  });
+});
+
+describe("ttv/16 saved view layouts", () => {
+  const layoutItem = (label: string) => host.querySelector(`[aria-label="Layout"] [aria-label="${label}"]`) as HTMLElement;
+
+  it("switches List, Table and Board from the toggle, per view, as part of the working state", () => {
+    const a = savedViews.create("Urgent", { ...DEFAULT_VIEW_STATE, query: "p1" }) as string;
+    const b = savedViews.create("All") as string;
+    env.id = a;
+    draw();
+    expect(layoutItem("Table")).not.toBeNull();
+    click(layoutItem("Table"));
+    expect(host.querySelector(`[data-table="view.${a}"]`)).not.toBeNull();
+    expect(host.querySelector("[data-list]")).toBeNull();
+    expect(savedViews.working(a)?.layout).toBe("table");
+    expect(strip()).not.toBeNull();
+    click(layoutItem("Board"));
+    expect(host.querySelector(`[data-board="view.${a}"]`)?.getAttribute("data-ids")?.split(",").sort()).toEqual(["a", "b"]);
+    env.id = b;
+    draw();
+    expect(host.querySelector("[data-list]")).not.toBeNull();
+    expect(savedViews.working(b)?.layout ?? "list").toBe("list");
+    env.id = a;
+    draw();
+    expect(host.querySelector("[data-board]")).not.toBeNull();
+  });
+
+  it("a saved table opens as a table", () => {
+    env.id = savedViews.create("Grid", { ...DEFAULT_VIEW_STATE, layout: "table" }) as string;
+    draw();
+    expect(host.querySelector(`[data-table="view.${env.id}"]`)).not.toBeNull();
+    expect(strip()).toBeNull();
   });
 });

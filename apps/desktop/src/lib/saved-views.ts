@@ -337,8 +337,9 @@ export function createSavedViewsStore(getKV: () => ViewsKV | null = defaultKV, r
     subscribe(cb: () => void): () => void {
       listeners.add(cb);
       const onExternal = (e: Event) => {
-        const key = (e as StorageEvent).key;
-        if (e.type === "storage" && key !== null && key !== SAVED_VIEWS_KEY && !key.startsWith("shards.view.view:")) return;
+        // A keyless storage event (localStorage.clear(), or a bare Event) may have touched any key.
+        const key: unknown = (e as Partial<StorageEvent>).key;
+        if (e.type === "storage" && typeof key === "string" && key !== SAVED_VIEWS_KEY && !key.startsWith("shards.view.view:")) return;
         cb();
       };
       const win = typeof window !== "undefined" ? window : null;

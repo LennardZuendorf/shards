@@ -14,6 +14,9 @@ import { archivedProjectIds, todayGroups, todaySets } from "@/components/task/gr
 import { useViewOptions } from "@/components/task/hooks";
 import { TaskList, type TaskGroupSpec } from "@/components/task/TaskList";
 import { useTaskViewModel } from "@/components/task/useTaskTable";
+import { LayoutToggle } from "@/components/task/LayoutToggle";
+import { TaskTable } from "@/components/task/table/TaskTable";
+import { TaskBoard } from "@/components/task/TaskBoard";
 import { TaskListSkeleton, TaskQueryError, TaskView } from "@/components/task/TaskView";
 import { longDate, moveDueToDay, parseDue, toDateKey } from "@/lib/dates";
 import { useMe, useProjects, useTasks } from "@/lib/hooks";
@@ -24,6 +27,9 @@ import { ScopeToggle } from "@/components/task/ScopeToggle";
 import { toastWithUndo } from "@/lib/query";
 import { taskUpdate } from "@/lib/api";
 import type { Task } from "@/lib/types";
+
+const NO_TASKS: Task[] = [];
+const NO_SECTIONS: string[] = [];
 
 /** Today: an Overdue group (with "Reschedule") and today's tasks. */
 export function TodayView() {
@@ -57,16 +63,22 @@ export function TodayView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sets, others, othersTitle]);
   const model = useTaskViewModel({ delivered, storageKey: "today", state: vo.state, setState: vo.setState, ctx: vo.ctx });
+  const layout = vo.state.layout;
+  const pool = useMemo(() => [...overdue, ...today, ...others], [overdue, today, others]);
+  const filters = { value: vo.options.filters, onChange: vo.setFilters };
 
   return (
     <TaskView
       title="Today"
+      wide={layout !== "list"}
+      layout={layout}
       below={<FilterChips filters={vo.options.filters} onChange={vo.setFilters} />}
       toolbar={
         <>
           <FilterMenu filters={vo.options.filters} onChange={vo.setFilters} />
-          <DisplayMenu options={vo.options} onChange={vo.set} defaultLabel="Overdue, Today" />
+          <DisplayMenu options={vo.options} onChange={vo.set} state={vo.state} setState={vo.setState} defaultLabel="Overdue, Today" />
           <ScopeToggle value={scope} onChange={setScope} />
+          <LayoutToggle value={layout} onChange={(l) => vo.setState({ layout: l })} />
         </>
       }
       subtitle={
@@ -97,14 +109,12 @@ export function TodayView() {
             description="Enjoy the rest of your day. Anything new you add here is due today."
           />
         </>
+      ) : layout === "table" ? (
+        <TaskTable groups={delivered} model={model} storageKey="today" filters={filters} />
+      ) : layout === "board" ? (
+        <TaskBoard project={null} storageKey="today" state={vo.state} ctx={vo.ctx} tasks={pool} completed={NO_TASKS} sections={NO_SECTIONS} />
       ) : (
-        <TaskList
-          groups={delivered}
-          model={model}
-          storageKey="today"
-          rowProps={{ showProject: true, density: vo.options.density }}
-          filters={{ value: vo.options.filters, onChange: vo.setFilters }}
-        />
+        <TaskList groups={delivered} model={model} storageKey="today" rowProps={{ showProject: true, density: vo.options.density }} filters={filters} />
       )}
     </TaskView>
   );

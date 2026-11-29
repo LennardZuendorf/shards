@@ -41,7 +41,10 @@ import { TaskComposer } from "./TaskComposer";
 import { TaskRow } from "./TaskRow";
 
 export interface TaskBoardProps {
-  project: string;
+  /** The project the board belongs to; `null` on other lists, whose default columns are status. */
+  project: string | null;
+  /** Folded columns are remembered under this id off a project (`shards.board.<id>.<dimension>.collapsed`). */
+  storageKey?: string;
   /** The view's shared state: level 0 of `grouping` picks the columns; query and sort shape the cards. */
   state: BoardInput["state"];
   /** Grouping context (project titles, member names, now); open ids and `me` are added here. */
@@ -65,7 +68,7 @@ const STATUS_ICON: Record<BoardStatus, ReactNode> = {
   cancelled: <CircleSlashIcon className="size-3.5 text-muted-foreground" />,
 };
 
-export function TaskBoard({ project, state, ctx, tasks, completed, sections, onAddSection, onBeforeDrop }: TaskBoardProps) {
+export function TaskBoard({ project, storageKey, state, ctx, tasks, completed, sections, onAddSection, onBeforeDrop }: TaskBoardProps) {
   const openIds = useOpenIds();
   const actions = useTaskActions();
   const patchMany = usePatchMany();
@@ -76,7 +79,7 @@ export function TaskBoard({ project, state, ctx, tasks, completed, sections, onA
     [project, tasks, completed, sections, state, boardCtx],
   );
   const dimension = model.dimension;
-  const [toggled, toggleColumn] = usePersistentSet(boardCollapseKey(project, dimension));
+  const [toggled, toggleColumn] = usePersistentSet(boardCollapseKey(project ?? storageKey ?? "list", dimension));
   const columns: Column[] = useMemo(
     () => model.columns.map((c) => (dimension === "status" ? { ...c, icon: STATUS_ICON[c.key as BoardStatus] } : c)),
     [model.columns, dimension],

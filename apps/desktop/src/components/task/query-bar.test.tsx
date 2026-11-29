@@ -260,7 +260,7 @@ describe("ttv/12 chips", () => {
     expect(rows()).toBe("");
     expect(host.textContent).toContain("Priority: Low, Normal · Label: ops, admin");
     localStorage.setItem("shards.view.today", JSON.stringify({ v: 2, query: "p4 | (p3 & @ops)" }));
-    act(() => window.dispatchEvent(new StorageEvent("storage", { key: "shards.view.today" })));
+    act(() => window.dispatchEvent(new Event("storage")));
     expect(host.textContent).toContain("Custom query");
   });
 });

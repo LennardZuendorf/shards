@@ -1,16 +1,17 @@
 import { ProjectDot } from "@/components/shared/ProjectDot";
-import { CheckCircle2Icon, Columns3Icon, EllipsisIcon, FolderOpenIcon, KanbanIcon, ListIcon } from "lucide-react";
+import { CheckCircle2Icon, EllipsisIcon, FolderOpenIcon } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { Button } from "@/components/ui/button";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { DisplayMenu } from "@/components/task/DisplayMenu";
 import { FilterChips } from "@/components/task/FilterChips";
 import { FilterMenu } from "@/components/task/FilterMenu";
 import { readStored, usePersistentState, useViewOptions } from "@/components/task/hooks";
 import { layoutSwitchPatch, layoutSwitchValue, legacyProjectLayout, projectLayoutState, type LegacyProjectLayout } from "@/components/task/board-model";
+import { BoardColumnsToggle, LayoutToggle } from "@/components/task/LayoutToggle";
 import { SectionedList } from "@/components/task/SectionedList";
+import { TaskTable } from "@/components/task/table/TaskTable";
 import { useSectionStore } from "@/components/task/section-store";
 import { ProjectDialogs, ProjectMenuItems } from "@/components/task/ProjectMenu";
 import { useArchiveProject, type ProjectDialog } from "@/components/task/project-actions";
@@ -24,6 +25,8 @@ import { useProjects, useTasks } from "@/lib/hooks";
 import { useRouteParams } from "@/lib/router";
 import { viewOptionsKey, type ViewId } from "@/lib/ui-contract";
 import { cn } from "@/lib/utils";
+import type { ViewLayout } from "@/lib/view-state";
+import { useSectionedModel } from "./layout";
 
 export function ProjectView() {
   const { id = "" } = useRouteParams<{ id: string }>();
@@ -69,15 +72,32 @@ export function ProjectView() {
   const store = useSectionStore(id, tasks);
   const sections = store.sections;
   const title = project?.title ?? (projects.isLoading ? "" : id);
-  const switchTo = (value: LegacyProjectLayout) => {
+  const table = useSectionedModel({
+    project: id,
+    tasks,
+    completed: showDone ? completed : null,
+    sections,
+    storageKey: `project.${id}`,
+    state,
+    setState,
+    ctx: vo.ctx,
+    enabled: layout === "table",
+  });
+  const switchLayout = (next: ViewLayout) => {
+    setState({ layout: next });
+    setLegacy(legacyProjectLayout(next, state.grouping));
+  };
+  const switchColumns = (columns: "section" | "status") => {
+    const value: LegacyProjectLayout = columns === "status" ? "board-status" : "board-section";
     setState(layoutSwitchPatch(value, state.grouping));
     setLegacy(value);
   };
+  const pressedColumns = layoutSwitchValue(layout, state.grouping);
 
   const toolbar = (
     <>
       <FilterMenu filters={vo.options.filters} onChange={vo.setFilters} />
-      <DisplayMenu options={vo.options} onChange={vo.set} defaultLabel="Sections" sections />
+      <DisplayMenu options={vo.options} onChange={vo.set} state={state} setState={setState} defaultLabel="Sections" sections />
       <Tooltip>
         <TooltipTrigger asChild>
           <Button
@@ -93,24 +113,8 @@ export function ProjectView() {
         </TooltipTrigger>
         <TooltipContent side="bottom">{showDone ? "Hide" : "Show"} completed tasks (30 days)</TooltipContent>
       </Tooltip>
-      <ToggleGroup
-        type="single"
-        size="sm"
-        variant="outline"
-        value={layoutSwitchValue(layout, state.grouping)}
-        onValueChange={(v) => v && switchTo(v as LegacyProjectLayout)}
-        aria-label="Layout"
-      >
-        <ToggleGroupItem value="list" aria-label="List" title="List" className="gap-1.5 px-2.5 text-xs">
-          <ListIcon /> <span className="hidden @2xl/view:inline">List</span>
-        </ToggleGroupItem>
-        <ToggleGroupItem value="board-section" aria-label="Board by section" title="Board by section" className="gap-1.5 px-2.5 text-xs">
-          <Columns3Icon /> <span className="hidden @2xl/view:inline">Board</span>
-        </ToggleGroupItem>
-        <ToggleGroupItem value="board-status" aria-label="Board by status" title="Board by status" className="gap-1.5 px-2.5 text-xs">
-          <KanbanIcon /> <span className="hidden @2xl/view:inline">Status</span>
-        </ToggleGroupItem>
-      </ToggleGroup>
+      <LayoutToggle value={layout} onChange={switchLayout} />
+      {board && <BoardColumnsToggle value={pressedColumns === "board-status" ? "status" : pressedColumns === "board-section" ? "section" : ""} onChange={switchColumns} />}
       {project && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -132,7 +136,8 @@ export function ProjectView() {
 
   return (
     <TaskView
-      wide={board}
+      wide={layout !== "list"}
+      layout={layout}
       title={title}
       icon={<ProjectDot id={id} className="size-4" />}
       subtitle={
@@ -171,6 +176,8 @@ export function ProjectView() {
           }
           action={<TaskComposer defaults={{ project: id }} className="w-80" />}
         />
+      ) : layout === "table" ? (
+        <TaskTable groups={table.delivered} model={table.model} storageKey={`project.${id}`} onBeforeDrop={store.ensurePersisted} filters={{ value: vo.options.filters, onChange: vo.setFilters }} />
       ) : board ? (
         <TaskBoard
           project={id}
