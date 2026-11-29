@@ -44,7 +44,7 @@ export function SavedViewPage() {
 function ViewNotFound() {
   useHeaderTitle(null);
   return (
-    <div className="mx-auto w-full max-w-[940px] px-4 pt-7 pb-10 sm:px-8 sm:pt-9">
+    <div className="mx-auto w-full max-w-[940px] px-(--task-gutter) pt-7 pb-10 sm:pt-9">
       <EmptyState
         icon={BookmarkIcon}
         tone="muted"

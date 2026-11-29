@@ -417,10 +417,10 @@ describe("ttv/15 TaskTable groups, subtasks and density", () => {
   it("applies the density from state", () => {
     const comfy = mount();
     expect(q(comfy.host, "table")?.dataset.density).toBe("comfortable");
-    expect(q(comfy.host, "tr[data-task-row] td")?.className).toContain("h-13");
+    expect(q(comfy.host, "tr[data-task-row] td")?.className).toContain("h-(--task-row-h)");
     const compact = mount({ state: { density: "compact" } });
     expect(q(compact.host, "table")?.dataset.density).toBe("compact");
-    expect(q(compact.host, "tr[data-task-row] td")?.className).toContain("h-9");
+    expect(q(compact.host, "tr[data-task-row] td")?.className).toContain("h-(--task-row-h-compact)");
   });
 
   it("shows the R28 filtered-to-zero state with Clear filters", () => {

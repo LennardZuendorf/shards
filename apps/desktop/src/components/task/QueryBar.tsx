@@ -69,18 +69,18 @@ export function QueryChips({ query, setQuery, onEdit }: { query: string; setQuer
   if (!query.trim()) return <span className="text-[13px] text-muted-foreground">No filter. Pick one from Filter, or switch to Query to type one.</span>;
   const memberName = (name: string) => members.get(name)?.name ?? name;
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-1.5" role="group" aria-label="Active filters" data-filter-chips="">
+    <div className="flex min-w-0 flex-wrap items-center gap-2" role="group" aria-label="Active filters" data-filter-chips="">
       {chips ? (
         chips.map((c) => {
           const label = chipLabel(c, memberName);
           return (
-            <span key={`${c.field}:${label}`} className="inline-flex h-6 items-center gap-1 rounded-full bg-muted pr-0.5 pl-2.5 text-xs text-foreground" data-filter-chip={c.field}>
+            <span key={`${c.field}:${label}`} className="inline-flex h-7 items-center gap-1 rounded-full bg-muted pr-1 pl-3 text-[13px] text-foreground" data-filter-chip={c.field}>
               {label}
               <button
                 type="button"
                 aria-label={`Remove filter ${label}`}
                 onClick={() => setQuery(c.remove(query))}
-                className="inline-flex size-5 items-center justify-center rounded-full text-muted-foreground outline-none hover:bg-foreground/10 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                className="inline-flex size-[22px] items-center justify-center rounded-full text-muted-foreground outline-none hover:bg-foreground/10 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <XIcon className="size-3" />
               </button>
@@ -93,7 +93,7 @@ export function QueryChips({ query, setQuery, onEdit }: { query: string; setQuer
           onClick={onEdit}
           title={query}
           aria-label="Custom query: edit as query"
-          className="inline-flex h-6 items-center gap-1 rounded-full bg-muted px-2.5 text-xs text-foreground outline-none hover:bg-foreground/10 focus-visible:ring-2 focus-visible:ring-ring"
+          className="inline-flex h-7 items-center gap-1.5 rounded-full bg-muted px-3 text-[13px] text-foreground outline-none hover:bg-foreground/10 focus-visible:ring-2 focus-visible:ring-ring"
           data-filter-chip="custom"
         >
           <CodeIcon className="size-3" /> Custom query
@@ -226,10 +226,10 @@ export function QueryBar({ view, defaultMode = "chips", showSave = true }: { vie
   const errorAt = error ? text.slice(error.pos, error.pos + error.length).trim() : "";
 
   return (
-    <div className="relative mb-3 grid gap-1.5" data-query-bar="">
+    <div className="relative mb-4 grid gap-2" data-query-bar="">
       <div
         className={cn(
-          "relative flex min-h-10 flex-wrap items-center gap-x-2 gap-y-1 rounded-xl bg-muted/40 px-3 py-1 ring-1 ring-border/70 focus-within:ring-2 focus-within:ring-ring",
+          "relative flex min-h-(--task-query-h) flex-wrap items-center gap-x-3 gap-y-1 rounded-[var(--radius-control)] py-1.5 pr-2 pl-3.5 ring-1 ring-input focus-within:ring-2 focus-within:ring-ring",
           error && "ring-destructive/60 focus-within:ring-destructive",
         )}
       >
@@ -286,9 +286,9 @@ export function QueryBar({ view, defaultMode = "chips", showSave = true }: { vie
             />
           )}
         </div>
-        <div className="ml-auto flex shrink-0 items-center gap-1.5">
+        <div className="ml-auto flex shrink-0 items-center gap-2">
           {count && (
-            <span role="status" className="font-mono text-xs text-muted-foreground tabular-nums" data-query-count="">
+            <span role="status" className="px-1 font-mono text-xs text-muted-foreground tabular-nums" data-query-count="">
               {count.n} of {count.of}
               <span className="sr-only"> tasks match</span>
             </span>
@@ -301,7 +301,7 @@ export function QueryBar({ view, defaultMode = "chips", showSave = true }: { vie
                 aria-pressed={mode === m}
                 onClick={() => setMode(m)}
                 className={cn(
-                  "inline-flex h-6 items-center gap-1 rounded-md px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  "inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring",
                   mode === m ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
                 )}
               >
@@ -313,8 +313,8 @@ export function QueryBar({ view, defaultMode = "chips", showSave = true }: { vie
           {showSave && canSaveAsView(view) && !view.startsWith("view:") && <SaveViewPopover view={view} state={state} />}
         </div>
         {mode === "query" && listOpen && (
-          <div className="absolute top-full left-0 mt-1 z-30 w-[min(30rem,100%)] overflow-hidden rounded-xl bg-popover text-popover-foreground shadow-md ring-1 ring-border">
-            <ul id={listId} role="listbox" aria-label="Filter suggestions" className="max-h-64 overflow-y-auto p-1">
+          <div className="absolute top-full left-0 z-30 mt-1.5 w-[min(30rem,100%)] overflow-hidden rounded-[var(--radius-tray)] bg-popover text-popover-foreground shadow-(--sh-shadow-lift)">
+            <ul id={listId} role="listbox" aria-label="Filter suggestions" className="max-h-80 overflow-y-auto p-2">
               {suggestions.map((s, i) => (
                 <li
                   key={`${s.kind}:${s.label}`}
@@ -324,14 +324,14 @@ export function QueryBar({ view, defaultMode = "chips", showSave = true }: { vie
                   // Keep the focus in the field: a click accepts without a blur.
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => accept(s)}
-                  className={cn("flex cursor-pointer items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 font-mono text-[13px]", i === active ? "bg-muted" : "hover:bg-muted/60")}
+                  className={cn("flex h-9 cursor-pointer items-center justify-between gap-3 rounded-[var(--radius-control)] px-3 font-mono text-[13px]", i === active ? "bg-muted" : "hover:bg-(--task-row-hover)")}
                 >
                   <span className="truncate">{s.label}</span>
-                  <span className="shrink-0 text-[11px] text-muted-foreground">{KIND_HINT[s.kind]}</span>
+                  <span className="shrink-0 text-xs text-muted-foreground">{KIND_HINT[s.kind]}</span>
                 </li>
               ))}
             </ul>
-            <p aria-hidden className="border-t px-3 py-1.5 text-[11px] text-muted-foreground">
+            <p aria-hidden className="border-t px-5 py-2.5 text-xs text-muted-foreground">
               ↑↓ move · Tab accept · Esc close · &amp; and · | or · ! not
             </p>
           </div>

@@ -67,7 +67,7 @@ export function TaskView({ title, subtitle, toolbar, icon, children, className, 
   useLayoutEffect(() => focusModeStore.registerView(route.path, eligible), [route.path, eligible]);
   useHotkey("mod+\\", focusModeStore.toggle, { enabled: eligible, allowInInput: false, description: "Toggle Focus mode", group: "General" });
   return (
-    <div className={cn("@container/view mx-auto w-full px-4 pt-7 pb-10 sm:px-8 sm:pt-9", wide ? "max-w-none" : focus ? "max-w-[700px] pt-10 sm:pt-16" : "max-w-[940px]", className)}>
+    <div className={cn("@container/view mx-auto w-full px-(--task-gutter) pt-7 pb-10 sm:pt-9", wide ? "max-w-none" : focus ? "max-w-[700px] pt-10 sm:pt-16" : "max-w-[940px]", className)}>
       <PageHeader title={title} subtitle={subtitle} actions={<><FocusToggle />{toolbar}</>} icon={icon} className={cn(below && "mb-2", focus && "[&_h1]:text-[44px]")} />
       {below}
       {children}

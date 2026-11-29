@@ -141,7 +141,7 @@ function TaskTableBody({ model, rowProps, static: staticProp, className, onBefor
       data-density={density}
       data-task-table=""
       containerProps={{ "data-zoom-horizontal-scroll-ok": "" }}
-      containerClassName={cn("max-h-[calc(100dvh-12rem)] min-w-0 overflow-auto pb-10", className)}
+      containerClassName={cn("@container/tt -mx-(--task-gutter) max-h-[calc(100dvh-12rem)] w-auto min-w-0 scroll-px-[min(var(--task-row-inset),var(--task-gutter))] scroll-pt-[calc(var(--task-head-h)+var(--task-gh1-h)+var(--task-gh2-h))] overflow-auto border-t border-border px-[min(var(--task-row-inset),var(--task-gutter))] pb-10", className)}
       className="table-fixed border-separate border-spacing-0"
       style={{ width: `max(100%, ${total}px)` }}
     >
@@ -173,7 +173,7 @@ function TaskTableBody({ model, rowProps, static: staticProp, className, onBefor
               </HeaderCell>
             );
           })}
-          <th scope="col" className="sticky top-0 z-20 h-10 bg-background pr-3 text-right align-middle">
+          <th scope="col" className="sticky top-0 z-20 h-(--task-head-h) border-b border-border bg-background pr-3 text-right align-middle">
             <ColumnMenu table={table} columns={state.columns} />
           </th>
         </tr>
@@ -212,9 +212,10 @@ function SelectAll({ ids }: { ids: readonly string[] }) {
   const picked = multiIds().filter((id) => ids.includes(id)).length;
   const all = ids.length > 0 && picked === ids.length;
   return (
-    <span className="inline-flex items-center justify-center">
+    <span className="flex items-center justify-center">
       <Checkbox
         aria-label="Select all tasks"
+        className={cn(SELECT_BOX, "data-[state=indeterminate]:border-primary data-[state=indeterminate]:bg-primary dark:data-[state=indeterminate]:bg-primary data-[state=indeterminate]:text-primary-foreground data-[state=indeterminate]:[&_svg]:hidden data-[state=indeterminate]:before:h-[1.5px] data-[state=indeterminate]:before:w-2 data-[state=indeterminate]:before:rounded-full data-[state=indeterminate]:before:bg-current")}
         checked={all ? true : picked > 0 ? "indeterminate" : false}
         disabled={ids.length === 0}
         onClick={(e) => {
@@ -248,7 +249,10 @@ interface TableTaskRowProps {
   toggleParent: (id: string) => void;
 }
 
-const cellBase = "border-0 align-middle transition-colors group-hover/tr:bg-[color-mix(in_oklch,var(--accent)_55%,var(--background))] first:rounded-l-xl last:rounded-r-xl";
+const cellBase = "border-0 align-middle transition-colors duration-(--dur-instant) group-hover/tr:bg-(--task-row-hover) first:rounded-l-xl last:rounded-r-xl";
+
+/** The square selection box, apart from the round completion circle. */
+const SELECT_BOX = "rounded-[5px] border-[1.5px] dark:bg-transparent";
 
 const TableTaskRow = memo(function TableTaskRow({ row, columns, compact, copy, treegrid, ariaLevel, ariaRowIndex, project, openIds, toggleParent }: TableTaskRowProps) {
   const task = row.task;
@@ -281,8 +285,8 @@ const TableTaskRow = memo(function TableTaskRow({ row, columns, compact, copy, t
     onToggleParent: () => toggleParent(task.id),
     onEditDone: () => startEditing(null),
   };
-  const pad = compact ? "px-2.5" : "px-3";
-  const tdClass = cn(cellBase, raised && "bg-accent group-hover/tr:bg-accent", compact ? "h-9 py-1" : "h-13 py-2");
+  const pad = "px-(--task-cell-px)";
+  const tdClass = cn(cellBase, raised && "bg-(--task-row-selected) group-hover/tr:bg-(--task-row-selected)", compact ? "h-(--task-row-h-compact) py-1" : "h-(--task-row-h) py-2");
 
   const tr = (
     <tr
@@ -339,9 +343,10 @@ const TableTaskRow = memo(function TableTaskRow({ row, columns, compact, copy, t
         if (c.id === "select") {
           return (
             <td key={c.id} style={style} className={cn(tdClass, "px-0 text-center", sticky && "z-[5] bg-background")}>
-              <span className="inline-flex items-center justify-center">
+              <span className="flex items-center justify-center">
                 <Checkbox
                   aria-label={`Select “${task.title}”`}
+                  className={SELECT_BOX}
                   checked={picked}
                   tabIndex={-1}
                   onClick={(e) => {
@@ -356,7 +361,7 @@ const TableTaskRow = memo(function TableTaskRow({ row, columns, compact, copy, t
           );
         }
         return (
-          <td key={c.id} data-cell={c.id} style={style} className={cn(tdClass, pad, "overflow-hidden", sticky && "z-[5] bg-background", raised && sticky && "bg-accent")}>
+          <td key={c.id} data-cell={c.id} style={style} className={cn(tdClass, pad, "overflow-hidden", sticky && "z-[5] bg-background", raised && sticky && "bg-(--task-row-selected)")}>
             <Cell id={c.id} ctx={ctx} />
           </td>
         );

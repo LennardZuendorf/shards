@@ -427,7 +427,7 @@ export function AppSidebar() {
                   ))}
                   {saved.views.length === 0 && (
                     <SidebarMenuItem>
-                      <p className="px-2 py-1 text-xs text-muted-foreground">Save a filter as a view and it lives here.</p>
+                      <p className="mx-1.5 my-1 rounded-xl border border-dashed border-input p-3 text-[13px] leading-[1.45] text-muted-foreground">Save a filter as a view and it lives here.</p>
                     </SidebarMenuItem>
                   )}
                   <SidebarMenuItem>
@@ -629,7 +629,7 @@ export function AppSidebar() {
                 onOpenChange={() => setCollapsed(toggleCollapsed(section.id))}
                 asChild
               >
-                <SidebarGroup className="flint-tray p-1.5">
+                <SidebarGroup className="flint-tray p-2">
                   <SectionLabel open={open}>{section.label}</SectionLabel>
                   <AnimCollapsibleContent transition={reduceMotion ? { duration: 0 } : undefined}>
                     <SidebarGroupContent>

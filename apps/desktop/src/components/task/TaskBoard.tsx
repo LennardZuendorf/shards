@@ -182,7 +182,7 @@ export function TaskBoard({ project, storageKey, state, ctx, tasks, completed, s
       }}
     >
       {model.caption && <p className="mb-3 text-xs text-muted-foreground">{model.caption}</p>}
-      <div className="-mx-5 flex min-h-[60vh] items-start gap-3 overflow-x-auto px-5 pb-10 sm:-mx-10 sm:px-10">
+      <div className="-mx-(--task-gutter) flex min-h-[60vh] items-start gap-4 overflow-x-auto px-(--task-gutter) pt-1 pb-10">
         {columns.map((c) => (
           <BoardColumnView
             key={c.key}
@@ -201,7 +201,7 @@ export function TaskBoard({ project, storageKey, state, ctx, tasks, completed, s
       {createPortal(
         <DragOverlay dropAnimation={{ duration: 160, easing: "cubic-bezier(0.2, 0, 0, 1)" }}>
           {activeNode ? (
-            <div className="w-[272px] cursor-grabbing">
+            <div className="w-[288px] cursor-grabbing">
               <TaskRow task={activeNode.task} variant="card" showProject={false} subtaskCount={descendantCount(activeNode)} drag={{ isOverlay: true }} />
             </div>
           ) : null}
@@ -242,7 +242,7 @@ function BoardColumnView({
         data-board-column={column.key}
         data-collapsed=""
         className={cn(
-          "flex max-h-[calc(100svh-11rem)] min-h-48 w-12 shrink-0 flex-col items-center rounded-xl bg-muted/40 transition-colors dark:bg-muted/25",
+          "flex max-h-[calc(100svh-11rem)] min-h-48 w-12 shrink-0 flex-col items-center rounded-(--radius-sheet) bg-[color-mix(in_oklch,var(--sh-raise)_42%,transparent)] transition-colors",
           isOver && column.accepts && "bg-accent ring-1 ring-ring",
           dragging && !column.accepts && "opacity-60",
         )}
@@ -268,12 +268,12 @@ function BoardColumnView({
       aria-label={column.title}
       data-board-column={column.key}
       className={cn(
-        "flex max-h-[calc(100svh-11rem)] w-[288px] shrink-0 flex-col rounded-xl bg-muted/40 transition-colors dark:bg-muted/25",
+        "flex max-h-[calc(100svh-11rem)] w-[312px] shrink-0 flex-col rounded-(--radius-sheet) bg-[color-mix(in_oklch,var(--sh-raise)_42%,transparent)] transition-colors",
         (highlight || isOver) && column.accepts && "bg-accent ring-1 ring-ring",
         dragging && !column.accepts && "opacity-60",
       )}
     >
-      <header className="group/ch flex h-10 shrink-0 items-center gap-2 px-3">
+      <header className="group/ch flex h-12 shrink-0 items-center gap-2.5 pr-3 pl-4">
         <button
           type="button"
           onClick={onToggle}
@@ -284,7 +284,7 @@ function BoardColumnView({
           <ChevronDownIcon className="size-3.5" />
         </button>
         {column.icon}
-        <h2 className={cn("truncate text-[13px] font-semibold", !column.key && "text-muted-foreground")}>{column.title}</h2>
+        <h2 className={cn("truncate text-sm font-semibold tracking-[-0.005em]", !column.key && "text-muted-foreground")}>{column.title}</h2>
         <span className="text-xs text-muted-foreground tabular-nums">{ids.length}</span>
         {column.addDefaults && (
           <Button variant="ghost" size="icon-xs" className="ml-auto text-muted-foreground" aria-label={`Add task to ${column.title}`} onClick={() => setAdding(true)}>
@@ -292,8 +292,8 @@ function BoardColumnView({
           </Button>
         )}
       </header>
-      <div className="flex min-h-12 flex-1 flex-col gap-2 overflow-y-auto px-2 pb-2">
-        <div role={ids.length > 0 ? "list" : undefined} aria-label={ids.length > 0 ? `${column.title} tasks` : undefined} className="flex flex-col gap-2">
+      <div className="flex min-h-12 flex-1 flex-col gap-3 overflow-y-auto px-3 pt-0.5 pb-3.5">
+        <div role={ids.length > 0 ? "list" : undefined} aria-label={ids.length > 0 ? `${column.title} tasks` : undefined} className="flex flex-col gap-3">
         <SortableContext id={column.key} items={ids} strategy={verticalListSortingStrategy}>
           {ids.map((id) => {
             const node = nodeById.get(id);
@@ -304,8 +304,8 @@ function BoardColumnView({
         {ids.length === 0 && !adding && (
           <div
             className={cn(
-              "flex h-16 items-center justify-center rounded-lg text-xs text-muted-foreground/70",
-              dragging && column.accepts ? "border border-dashed border-foreground/25" : "border border-dashed",
+              "flex h-16 items-center justify-center rounded-xl px-2 text-center text-[13px] text-muted-foreground",
+              dragging && column.accepts ? "border border-dashed border-foreground/25" : "border border-dashed border-border",
             )}
           >
             {column.accepts && dragging ? `Move to ${column.title}` : column.emptyText}
@@ -362,7 +362,7 @@ function AddSectionColumn({ existing, onAdd }: { existing: string[]; onAdd: (nam
       <button
         type="button"
         onClick={() => setEditing(true)}
-        className="flex h-10 w-[272px] shrink-0 items-center gap-2 rounded-xl border border-dashed border-border px-3 text-[13px] font-medium text-muted-foreground transition-colors hover:border-ring hover:text-foreground"
+        className="flex h-12 w-[272px] shrink-0 items-center gap-2 rounded-(--radius-sheet) border border-dashed border-border px-4 text-[13px] font-medium text-muted-foreground transition-colors hover:border-ring hover:text-foreground"
       >
         <PlusIcon className="size-4" /> Add section
       </button>

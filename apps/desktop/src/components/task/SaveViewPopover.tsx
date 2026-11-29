@@ -62,14 +62,14 @@ export function SaveViewPopover({ view, state }: { view: ViewId; state: ViewStat
           <BookmarkIcon /> Save view
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-[min(26rem,calc(100vw-2rem))] p-0" data-save-view-popover="">
+      <PopoverContent align="end" className="w-[min(26rem,calc(100vw-2rem))] rounded-(--radius-sheet) p-0" data-save-view-popover="">
         <form
           onSubmit={(e) => {
             e.preventDefault();
             save();
           }}
         >
-          <div className="grid gap-3 p-3">
+          <div className="grid gap-4 p-(--task-popover-pad)">
             <div className="grid gap-1.5">
               <Label htmlFor={`${ids}-name`}>View name</Label>
               <Input id={`${ids}-name`} autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Urgent this week" />
@@ -97,7 +97,7 @@ export function SaveViewPopover({ view, state }: { view: ViewId; state: ViewStat
             </fieldset>
             <p className="text-xs text-muted-foreground">Unchecked settings start from their defaults. Tasks are never changed by saving a view.</p>
           </div>
-          <div className="flex justify-end gap-2 border-t px-3 py-2.5">
+          <div className="flex justify-end gap-2.5 border-t px-(--task-popover-pad) py-3">
             <Button type="button" variant="ghost" size="sm" onClick={() => setOpen(false)}>
               Cancel
             </Button>

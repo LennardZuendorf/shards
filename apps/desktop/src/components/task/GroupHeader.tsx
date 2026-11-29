@@ -23,17 +23,17 @@ export interface GroupHeaderProps {
 }
 
 const ROOT: Record<GroupHeaderTier, string> = {
-  flat: "h-9 border-b border-border/80",
-  pill: "h-9 rounded-xl bg-surface-header pr-3 pl-1.5",
-  sub: "h-8 border-b border-border/80 pl-3.5",
-  subsub: "h-8 border-b border-border/60 pl-7",
+  flat: "h-11 gap-2 border-b border-border/80 pr-2",
+  pill: "h-(--task-gh1-pill-h) gap-2.5 rounded-xl bg-surface-header pr-4 pl-2.5",
+  sub: "h-[34px] gap-2 pr-2 pl-3.5",
+  subsub: "h-[34px] gap-2 pr-2 pl-7",
 };
 
 const TITLE: Record<GroupHeaderTier, string> = {
   flat: "text-[14px] font-semibold tracking-tight",
   pill: "text-[14px] font-semibold tracking-tight",
-  sub: "text-[13px] font-medium",
-  subsub: "text-[13px] font-medium text-muted-foreground",
+  sub: "font-mono text-xs font-medium tracking-[0.04em] uppercase",
+  subsub: "font-mono text-xs font-medium tracking-[0.04em] text-muted-foreground uppercase",
 };
 
 const CHEVRON: Record<GroupHeaderTier, string> = {
@@ -46,7 +46,7 @@ const CHEVRON: Record<GroupHeaderTier, string> = {
 export function GroupHeader({ tier, title, name, count, collapsible, collapsed, onToggle, dim, tone, actions }: GroupHeaderProps) {
   const Heading = tier === "sub" ? "h3" : tier === "subsub" ? "h4" : "h2";
   return (
-    <header className={cn("group/gh flex items-center gap-1.5", ROOT[tier])} data-group-tier={tier}>
+    <header className={cn("group/gh flex items-center", ROOT[tier])} data-group-tier={tier}>
       {collapsible ? (
         <button
           type="button"

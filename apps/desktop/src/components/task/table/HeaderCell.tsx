@@ -35,7 +35,7 @@ export function HeaderCell<T>({ column, label, width, multiSort, onDraft, onResi
       aria-sort={sortable ? (dir ? ARIA_SORT[dir] : "none") : undefined}
       data-column={id}
       style={style}
-      className={cn("group/th sticky top-0 z-20 h-10 bg-background px-3 text-left align-middle font-mono text-[11px] font-medium tracking-[0.08em] text-muted-foreground uppercase", className)}
+      className={cn("group/th sticky top-0 z-20 h-(--task-head-h) border-b border-border bg-background px-(--task-cell-px) text-left align-middle font-mono text-xs font-medium tracking-[0.04em] text-muted-foreground uppercase", className)}
     >
       {children ??
         (sortable ? (
@@ -52,7 +52,7 @@ export function HeaderCell<T>({ column, label, width, multiSort, onDraft, onResi
             {dir === "asc" && <ArrowUpIcon aria-hidden className="size-3 shrink-0" />}
             {dir === "desc" && <ArrowDownIcon aria-hidden className="size-3 shrink-0" />}
             {dir && multiSort && index >= 0 && (
-              <span data-sort-index={index + 1} className="inline-flex size-4 shrink-0 items-center justify-center rounded bg-accent text-[10px] leading-none text-foreground">
+              <span data-sort-index={index + 1} className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-[5px] bg-accent px-1 text-xs leading-none text-foreground">
                 <span className="sr-only">sort key </span>
                 {index + 1}
               </span>

@@ -54,14 +54,24 @@ export function GroupRow({ row, colSpan, level, top, aria, onToggle }: GroupRowP
         scope="row"
         colSpan={colSpan}
         style={{ top }}
-        className={cn("sticky z-10 bg-background p-0 text-left font-normal", outer ? "h-12 py-1.5" : "h-[38px] border-b border-border/60")}
+        className={cn("sticky z-10 bg-background p-0 text-left font-normal", outer ? "h-(--task-gh1-h) py-1.5" : "h-(--task-gh2-h) border-b border-border/60")}
       >
         {outer ? (
-          <div className="flex h-9 min-w-0 items-center gap-2 rounded-xl bg-accent/60 pr-3 pl-1.5">
+          <div className="sticky left-0 flex h-(--task-gh1-pill-h) max-w-[100cqw] min-w-0 items-center gap-2.5 rounded-xl bg-surface-header pr-4 pl-2.5">
             {heading}
-            <span className="ml-auto flex shrink-0 items-center gap-3 font-mono text-xs">
-              {r && r.overdue > 0 && <span className="text-due-overdue">{r.overdue} overdue</span>}
-              {r && r.working > 0 && <span className="text-muted-foreground">{r.working} working</span>}
+            <span className="ml-auto flex shrink-0 items-center gap-4 font-mono text-xs">
+              {r && r.overdue > 0 && (
+                <span className="inline-flex items-center gap-1.5 text-due-overdue">
+                  <span aria-hidden className="size-1.5 rounded-full bg-current" />
+                  {r.overdue} overdue
+                </span>
+              )}
+              {r && r.working > 0 && (
+                <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                  <span aria-hidden className="size-1 rounded-full bg-current" />
+                  {r.working} working
+                </span>
+              )}
               {r && r.needs > 0 && (
                 <span className="inline-flex items-center gap-1 text-status-awaiting">
                   <HandIcon aria-hidden className="size-3" />
@@ -72,7 +82,7 @@ export function GroupRow({ row, colSpan, level, top, aria, onToggle }: GroupRowP
             </span>
           </div>
         ) : (
-          <div className="flex h-full min-w-0 items-center gap-2 pr-3 pl-3">
+          <div className="sticky left-0 flex h-full max-w-[100cqw] min-w-0 items-center gap-2.5 pr-3 pl-4">
             {heading}
             {def?.actions && <span className="ml-auto flex shrink-0 items-center gap-1">{def.actions}</span>}
           </div>

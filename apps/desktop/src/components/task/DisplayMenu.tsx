@@ -82,7 +82,7 @@ interface Edit {
 
 function Section({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="space-y-1.5" role="group" aria-label={label}>
+    <div className="space-y-2" role="group" aria-label={label}>
       <div className="text-[13px] text-muted-foreground">{label}</div>
       {children}
     </div>
@@ -140,11 +140,11 @@ export function DisplayMenu({ options, onChange, state, setState, defaultLabel, 
           {changed && <span aria-hidden className="absolute top-1 right-1 size-1.5 rounded-full bg-foreground" data-active-dot="" />}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-[22rem] space-y-3.5 p-3" data-display-menu="">
+      <PopoverContent align="end" className="w-[22rem] space-y-4 rounded-(--radius-sheet) p-(--task-popover-pad)" data-display-menu="">
         <Section label="Group by">
           {grouping.map((level, i) => (
             <div key={i} className="flex items-center gap-1" data-group-level={i + 1}>
-              <span aria-hidden className="w-4 shrink-0 text-center font-mono text-[11px] text-muted-foreground tabular-nums">
+              <span aria-hidden className="w-4 shrink-0 text-center font-mono text-xs text-muted-foreground tabular-nums">
                 {i + 1}
               </span>
               <Select value={level} onValueChange={(v) => apply({ grouping: setGroupLevel(grouping, i, v as GroupLevel, scope) })}>
@@ -199,7 +199,7 @@ export function DisplayMenu({ options, onChange, state, setState, defaultLabel, 
         <Section label="Sort by">
           {sorting.map((level, i) => (
             <div key={level.by} className="flex items-center gap-1" data-sort-key={i + 1}>
-              <span aria-hidden className="w-4 shrink-0 text-center font-mono text-[11px] text-muted-foreground tabular-nums">
+              <span aria-hidden className="w-4 shrink-0 text-center font-mono text-xs text-muted-foreground tabular-nums">
                 {i + 1}
               </span>
               <Select value={level.by} onValueChange={(v) => apply({ sorting: setSortKey(sorting, i, v as SortKey, scope) })}>
