@@ -179,15 +179,15 @@ describe("ttv/9 header sort toggling writes the multi-sort state", () => {
     expect(m.state.sorting).toEqual([{ by: "title", dir: "asc" }]);
   });
 
-  it("sorting reorders the rows through the pipeline, and columns the state cannot hold do not sort", () => {
+  it("sorting reorders the rows through the pipeline, and columns without a sort key do not sort", () => {
     const m = mount({ state: withState({ grouping: ["none"] }) });
     const manual = tableTaskIds(m.result);
     click(m, "title");
     const byTitle = tableTaskIds(m.result);
     expect(byTitle).not.toEqual(manual);
     expect(byTitle).toEqual(m.result.pipeline.visibleTaskIds);
-    for (const id of ["owner", "heldBy", "deadline", "section", "labels", "select"]) expect(m.result.table.getColumn(id)?.getCanSort(), id).toBe(false);
-    for (const id of ["title", "priority", "due", "created", "updated"]) expect(m.result.table.getColumn(id)?.getCanSort(), id).toBe(true);
+    for (const id of ["labels", "select", "project", "state"]) expect(m.result.table.getColumn(id)?.getCanSort(), id).toBe(false);
+    for (const id of ["title", "priority", "owner", "heldBy", "due", "deadline", "section", "created", "updated"]) expect(m.result.table.getColumn(id)?.getCanSort(), id).toBe(true);
   });
 });
 

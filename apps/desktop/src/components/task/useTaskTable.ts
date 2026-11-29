@@ -40,18 +40,15 @@ import type { Task } from "@/lib/types";
 import { COLUMN_IDS, COLUMN_MAX_WIDTH, COLUMN_MIN_WIDTH, DEFAULT_VIEW_STATE, isColumnId, type ColumnId, type ColumnState, type SortKey, type SortLevel, type ViewStateV2 } from "@/lib/view-state";
 import { usePersistentSet } from "./persistent";
 
-/** The sort keys a `ViewStateV2` can hold; other sortable columns stay unsortable until it can. */
-const STORABLE: ReadonlySet<ColumnSortKey> = new Set<SortKey>(["due", "priority", "title", "created", "updated"]);
-
 const SORT_COLUMN = new Map<ColumnSortKey, ColumnId>(COLUMNS.flatMap((c) => (c.sortKey ? [[c.sortKey, c.id] as const] : [])));
-const COLUMN_SORT = new Map<string, SortKey>(COLUMNS.flatMap((c) => (c.sortKey && STORABLE.has(c.sortKey) ? [[c.id, c.sortKey as SortKey] as const] : [])));
+const COLUMN_SORT = new Map<string, SortKey>(COLUMNS.flatMap((c) => (c.sortKey ? [[c.id, c.sortKey] as const] : [])));
 
 export type TaskTableRow<D extends DeliveredGroup = DeliveredGroup> = PipelineRow<D>;
 
 function columnDefs<D extends DeliveredGroup>(): ColumnDef<TaskTableRow<D>>[] {
   return COLUMNS.map((spec): ColumnDef<TaskTableRow<D>> => {
     const sortKey = spec.sortKey;
-    const sortable = !!sortKey && spec.sortable && STORABLE.has(sortKey);
+    const sortable = !!sortKey && spec.sortable;
     return {
       id: spec.id,
       header: spec.label,

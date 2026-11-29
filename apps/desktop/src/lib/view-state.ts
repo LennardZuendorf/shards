@@ -7,6 +7,7 @@
  */
 import { BUCKET_ORDER, type DueBucket } from "./dates";
 import { PRIORITIES, type Priority } from "./types";
+import type { SortKey as ColumnSortKey } from "./task-columns";
 import { DEFAULT_VIEW_OPTIONS, type Density, type GroupBy, type SortBy, type SortDir, type TaskFilters, type ViewId, type ViewOptions } from "./ui-contract";
 
 /* ----------------------------------------------------------------- types */
@@ -14,7 +15,9 @@ import { DEFAULT_VIEW_OPTIONS, type Density, type GroupBy, type SortBy, type Sor
 export type ViewLayout = "list" | "table" | "board";
 /** `GroupBy` plus `status`, which the dimension registry (ttv/4) adds to `GroupBy` itself. */
 export type GroupLevel = GroupBy | "status";
-export type SortKey = Exclude<SortBy, "manual">;
+/** Every key the column model can sort by; the v1 mirror writes only the `LegacySortKey` subset. */
+export type SortKey = ColumnSortKey;
+export type LegacySortKey = Exclude<SortBy, "manual">;
 
 export interface SortLevel {
   by: SortKey;
@@ -116,12 +119,15 @@ export const DEFAULT_VIEW_STATE: ViewStateV2 = {
 
 const LAYOUTS: readonly ViewLayout[] = ["list", "table", "board"];
 const GROUP_LEVELS: readonly GroupLevel[] = ["default", "none", "due", "priority", "project", "section", "assignee", "label", "status"];
-const SORT_KEYS: readonly SortKey[] = ["due", "priority", "title", "created", "updated"];
+/** Pinned equal to `task-columns` `SORT_KEYS` by `view-state.test.ts`. */
+export const SORT_KEYS: readonly SortKey[] = ["title", "priority", "owner", "heldBy", "due", "deadline", "section", "created", "updated"];
+export const LEGACY_SORT_KEYS: readonly LegacySortKey[] = ["due", "priority", "title", "created", "updated"];
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 const isDir = (v: unknown): v is SortDir => v === "asc" || v === "desc";
 const isSortKey = (v: unknown): v is SortKey => (SORT_KEYS as readonly unknown[]).includes(v);
+export const isLegacySortKey = (v: unknown): v is LegacySortKey => (LEGACY_SORT_KEYS as readonly unknown[]).includes(v);
 
 function parseFilters(raw: unknown): TaskFilters | undefined {
   if (!isObj(raw)) return undefined;
@@ -201,7 +207,7 @@ function fromV1(raw: Record<string, unknown>, view: ViewId): ViewStateV2 {
     v: 2,
     layout: d.layout,
     grouping: grouping ?? [...d.grouping],
-    sorting: isSortKey(raw.sort) ? [{ by: raw.sort, dir }] : [],
+    sorting: isLegacySortKey(raw.sort) ? [{ by: raw.sort, dir }] : [],
     query: d.query,
     density: raw.density === "comfortable" || raw.density === "compact" ? raw.density : d.density,
     columns: defaultColumns(),
@@ -246,9 +252,15 @@ function legacyGroup(grouping: readonly GroupLevel[]): GroupBy {
   return first === "status" ? "default" : first;
 }
 
+/** The primary sort level v1 can express: the first level whose key has a v1 name. */
+function legacySort(sorting: readonly SortLevel[]): { by: LegacySortKey; dir: SortDir } | undefined {
+  for (const s of sorting) if (isLegacySortKey(s.by)) return { by: s.by, dir: s.dir };
+  return undefined;
+}
+
 /** Storage form: the v2 fields plus the legacy `group`, `sort` and `dir` mirror. */
 export function serializeViewState(state: ViewStateV2): SerializedViewState {
-  const first = state.sorting[0];
+  const first = legacySort(state.sorting);
   return {
     ...state,
     group: legacyGroup(state.grouping),
@@ -266,7 +278,7 @@ export function viewStateFromLegacyOptions(options: ViewOptions, view: ViewId): 
 
 /** The v1 options a v2 state maps to; `status` grouping and the query have no v1 form. */
 export function toLegacyOptions(state: ViewStateV2): ViewOptions {
-  const first = state.sorting[0];
+  const first = legacySort(state.sorting);
   return {
     group: legacyGroup(state.grouping),
     sort: first ? first.by : DEFAULT_VIEW_OPTIONS.sort,
@@ -281,6 +293,98 @@ export function layoutFromLegacyProjectLayout(raw: unknown): { layout: ViewLayou
   if (raw === "board-section") return { layout: "board", grouping: ["section"] };
   if (raw === "board-status") return { layout: "board", grouping: ["status"] };
   return { layout: "list", grouping: ["default"] };
+}
+
+/* ----------------------------------------------------- display menu edits */
+
+export const MAX_GROUP_LEVELS = 3;
+export const MAX_SORT_KEYS = 3;
+
+/** Dimensions a grouping level can take, in menu order; `default` and `none` only stand alone. */
+export const GROUP_CHOICES: readonly GroupLevel[] = ["due", "priority", "project", "section", "assignee", "label", "status"];
+/** Sort keys in menu order. */
+export const SORT_CHOICES: readonly SortKey[] = ["due", "deadline", "priority", "title", "owner", "heldBy", "section", "created", "updated"];
+
+export interface MenuScope {
+  /** A project view: `section` is a dimension and a sort key there. */
+  sections?: boolean;
+}
+
+const isStandalone = (level: GroupLevel | undefined) => level === "default" || level === "none";
+
+/** What level `index` can be: its own value, the dimensions no other level uses, and at level 1 `default` and `none`. */
+export function groupLevelChoices(grouping: readonly GroupLevel[], index: number, scope: MenuScope = {}): GroupLevel[] {
+  const used = new Set(grouping.filter((_, i) => i !== index));
+  const own = grouping[index];
+  const out: GroupLevel[] = index === 0 ? ["default", "none"] : [];
+  for (const g of GROUP_CHOICES) if ((g !== "section" || scope.sections) && (g === own || !used.has(g))) out.push(g);
+  return out;
+}
+
+/** Level `index` set to `level`; `default` and `none` replace the whole path, and a level another one holds is refused. */
+export function setGroupLevel(grouping: readonly GroupLevel[], index: number, level: GroupLevel, scope: MenuScope = {}): GroupLevel[] {
+  if (index < 0 || index >= Math.max(grouping.length, 1) || !groupLevelChoices(grouping, index, scope).includes(level)) return [...grouping];
+  if (isStandalone(level)) return [level];
+  const next = isStandalone(grouping[0]) ? [] : [...grouping];
+  next[index] = level;
+  return next;
+}
+
+/** The dimension "Add level" would append, or `null` when the path is full, standalone or out of dimensions. */
+export function nextGroupLevel(grouping: readonly GroupLevel[], scope: MenuScope = {}): GroupLevel | null {
+  if (grouping.length >= MAX_GROUP_LEVELS || isStandalone(grouping[0])) return null;
+  return GROUP_CHOICES.find((g) => (g !== "section" || scope.sections) && !grouping.includes(g)) ?? null;
+}
+
+export function addGroupLevel(grouping: readonly GroupLevel[], scope: MenuScope = {}): GroupLevel[] {
+  const next = nextGroupLevel(grouping, scope);
+  return next ? [...grouping, next] : [...grouping];
+}
+
+/** Without level `index`; the last level going away leaves the view's delivered grouping. */
+export function removeGroupLevel(grouping: readonly GroupLevel[], index: number): GroupLevel[] {
+  if (index < 0 || index >= grouping.length) return [...grouping];
+  const next = grouping.filter((_, i) => i !== index);
+  return next.length ? next : ["default"];
+}
+
+export function moveGroupLevel(grouping: readonly GroupLevel[], index: number, delta: -1 | 1): GroupLevel[] {
+  const to = index + delta;
+  if (index < 0 || index >= grouping.length || to < 0 || to >= grouping.length) return [...grouping];
+  const next = [...grouping];
+  [next[index], next[to]] = [next[to] as GroupLevel, next[index] as GroupLevel];
+  return next;
+}
+
+/** What sort level `index` can be: its own key and every key no other level uses. */
+export function sortKeyChoices(sorting: readonly SortLevel[], index: number, scope: MenuScope = {}): SortKey[] {
+  const used = new Set(sorting.filter((_, i) => i !== index).map((s) => s.by));
+  const own = sorting[index]?.by;
+  return SORT_CHOICES.filter((k) => (k !== "section" || scope.sections) && (k === own || !used.has(k)));
+}
+
+export function nextSortKey(sorting: readonly SortLevel[], scope: MenuScope = {}): SortKey | null {
+  if (sorting.length >= MAX_SORT_KEYS) return null;
+  return sortKeyChoices(sorting, sorting.length, scope)[0] ?? null;
+}
+
+export function addSortKey(sorting: readonly SortLevel[], scope: MenuScope = {}): SortLevel[] {
+  const by = nextSortKey(sorting, scope);
+  return by ? [...sorting, { by, dir: "asc" }] : [...sorting];
+}
+
+export function setSortKey(sorting: readonly SortLevel[], index: number, by: SortKey, scope: MenuScope = {}): SortLevel[] {
+  const cur = sorting[index];
+  if (!cur || !sortKeyChoices(sorting, index, scope).includes(by)) return [...sorting];
+  return sorting.map((s, i) => (i === index ? { by, dir: s.dir } : s));
+}
+
+export function toggleSortDir(sorting: readonly SortLevel[], index: number): SortLevel[] {
+  return sorting.map((s, i) => (i === index ? { by: s.by, dir: s.dir === "asc" ? "desc" : "asc" } : s));
+}
+
+export function removeSortKey(sorting: readonly SortLevel[], index: number): SortLevel[] {
+  return sorting.filter((_, i) => i !== index);
 }
 
 /* ----------------------------------------------------------------- dirty */
