@@ -3,7 +3,7 @@ type: feature-design
 feature: desktop-app
 sibling: product.md
 parent: ../../tech/design-system/README.md
-updated: 2026-11-02
+updated: 2026-11-29
 ---
 
 # Feature: Desktop App — Design
@@ -36,7 +36,7 @@ These screens retain their existing controls and information even when the refer
 ### Quiet, Focus and responsive detail
 
 Quiet keeps the full navigation available. Focus is available in Inbox, Today, Upcoming,
-project list and label views; board layout has no Focus toggle and choosing board exits Focus.
+project list and label views; Board and Table layouts have no Focus toggle and choosing either exits Focus.
 Focus centers the same task list, hides the trays and redundant header, shows a compact exit
 control and a keyboard-help strip, and keeps quick add and the palette reachable. A small crew
 summary may show existing working/awaiting counts; no derived prose invents what happened today.
@@ -249,7 +249,7 @@ malformed saved preferences, external updates and errors as well as the illustra
 ## Project: list layout
 
 ```
-  ● Shards launch                                    ≡ List  ⊞ Board   ⋯
+  ● Shards launch                                    ≡ List  ▦ Table  ⊞ Board   ⋯
   ───────────────────────────────────────────────────────────────────────
     ○ Draft announcement                                    (L)
   ▾ Next  3                                                       ⋯
@@ -293,27 +293,53 @@ malformed saved preferences, external updates and errors as well as the illustra
   back from claude? It stops working on it." [Take back] [Cancel].
 - While dragging, empty columns show a dashed drop zone "Move to Waiting".
 
-## Display menu and filters (task lists)
+## Display menu, query bar and saved views (task lists)
 
 ```
-  Today                                  ⚲ Filter ▾   ☰ Display ▾   ≡ List  ⊞ Board
-  Label: admin ×   Priority: urgent, high ×                             Clear filters
-  ┌ Display ─────────────────────┐
-  │ Group by    Due bucket     ▾ │   none · due bucket · priority · project · section · assignee · label
-  │ Sort by     Manual         ▾ │   manual · due · priority · title · created · updated   ↑↓
-  │ Density     ◉ Comfortable ○ Compact │
-  │ Manual order is off while sorted     (shown only when sort ≠ manual) │
-  └──────────────────────────────┘
+  Today                        ⚲ Filter ▾   ☰ Display ▾   ≡ List  ▦ Table  ⊞ Board
+  ⌕ (today | overdue) & p1 & assigned to: me                          3 of 7 tasks
+  Due: today, overdue ×   Priority: urgent ×   Assignee: me ×          Clear filters
+  ┌ Display ───────────────────────────────────────────────────────────┐
+  │ Layout      ◉ List  ○ Table  ○ Board                               │
+  │ Group by    1 Due bucket ▾ ×   2 + Add level                       │
+  │             none · due bucket · priority · project · section ·     │
+  │             status · assignee · label                              │
+  │ Sort by     1 Due ↑ ▾ ×   2 + Add key                              │
+  │             due · priority · title · created · updated   ↑↓        │
+  │ Density     ◉ Comfortable ○ Compact                                │
+  │ Columns     visibility, order, width (Table layout only)           │
+  │ Manual order is off while sorted     (shown only with a sort key)  │
+  └────────────────────────────────────────────────────────────────────┘
 ```
 
-- Both triggers are ghost buttons in the view header; an active non-default choice shows a
+- The layout toggle sits in the view header on Inbox, Today, Project, Label and saved views;
+  Upcoming and Waiting on me show no toggle and stay List.
+- Filter and Display are ghost buttons in the view header; an active non-default choice shows a
   `fg` dot on the trigger. Defaults reproduce each view's delivered grouping and order.
-- Group headers follow the existing sticky header style; empty groups show only while dragging,
-  as drop zones named "Move to <group>". Label groups show no drop zone between them.
-- Compact density is 32px rows (`spacing.row-compact`), metadata stays on the second line.
-- Filter menu: one section per filter (priority, due bucket, label, assignee, has deadline,
-  blocked) with checkboxes; chips under the header, × removes one, "Clear filters" removes all.
+- Group headers follow the existing sticky header style; several levels nest, level 0 outermost,
+  each level indented one step. Empty groups show only while dragging, as drop zones named "Move
+  to <group>". Label groups show no drop zone between them.
+- Compact density is 36px rows (`spacing.row-compact`); metadata stays on the second line.
+- Query bar: one line under the header with token highlighting, suggestions for terms and names,
+  the result count at the right, and on an invalid query an inline message with the position
+  while the list keeps its last valid result. Filter chips below are the friendly view of simple
+  queries: × removes one, "Clear filters" removes all, a complex query shows one "Custom query"
+  chip and an "Edit as query" action. The filter menu has one section per filter (priority, due
+  bucket, label, assignee, has deadline, blocked) with checkboxes and edits the query text.
   Zero rows: the R28 filtered-to-zero empty state.
+- **Table layout:** native table with a sticky header row; columns Title, Status, Priority, Due,
+  Project, Labels, Owner, Held by, Updated. Clicking a header sorts by it, Shift-click adds a sort
+  key, and a 16px index badge shows each key's order. The column menu sets visibility, order and
+  width. Group rows are sticky inset pills with roll-up counts; rows reuse the list row controls
+  (priority checkbox, due chip, label chip, avatar). Rows are not draggable, reorder is keyboard
+  only, and the wide table makes Focus unavailable.
+- **Board layout:** columns are grouping level 0; filters and sort apply to the cards, and
+  grouping levels beyond 0 are ignored with a hint in the Display menu.
+- **Saved views:** the sidebar Tasks tray gains a "Views" group listing each saved view with its
+  count and a dot when its working state differs from the saved state. A header strip on a
+  modified saved view offers Save view, Update view, Save as new and Reset. "Save as view" in the
+  Filter menu turns the current list into a new saved view. A manager dialog lists views with
+  their query for rename, duplicate, reorder, delete (confirm) and JSON export and import.
 
 ---
 

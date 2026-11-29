@@ -1,6 +1,6 @@
 ---
 type: concept
-updated: 2026-11-02
+updated: 2026-11-29
 ---
 
 # product-roadmap: Roadmap horizons (3/3)
@@ -10,7 +10,8 @@ updated: 2026-11-02
    within 60 s of a timed task's due time.
 2. **AP2 Global quick add** opens from a system shortcut in under 200 ms.
 3. **AP3 Saved filters** (a first slice without grammar or saving, simple per-view filter chips,
-   was pulled into desktop-app as R44 on 2026-10-16) use a documented grammar, a subset of Todoist's: `today`, `overdue`,
+   was pulled into desktop-app as R44 on 2026-10-16; the grammar and saved views followed in R44 on 2026-11-29)
+   use a documented grammar, a subset of Todoist's: `today`, `overdue`,
    `no date`, `due before: <date>`, `p1`–`p4`, `#project`, `/section`, `@label`,
    `assigned to: <member>`, combined with `&`, `|`, `!` and parentheses. An unknown term is an
    error, never an empty list.
