@@ -53,7 +53,7 @@ export function InboxView() {
           />
         </>
       ) : (
-        <SectionedList project={null} tasks={tasks} storageKey="inbox" options={vo.options} ctx={vo.ctx} onFilters={vo.setFilters} />
+        <SectionedList project={null} tasks={tasks} storageKey="inbox" options={vo.options} state={vo.state} setState={vo.setState} ctx={vo.ctx} onFilters={vo.setFilters} />
       )}
     </TaskView>
   );

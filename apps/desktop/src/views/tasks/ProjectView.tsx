@@ -162,7 +162,7 @@ export function ProjectView() {
         />
       ) : tasks.length === 0 && !showDone ? (
         <>
-          <SectionedList project={id} tasks={tasks} storageKey={`project.${id}`} options={vo.options} ctx={vo.ctx} onFilters={vo.setFilters} />
+          <SectionedList project={id} tasks={tasks} storageKey={`project.${id}`} options={vo.options} state={vo.state} setState={vo.setState} ctx={vo.ctx} onFilters={vo.setFilters} />
           <EmptyState
             compact
             icon={CheckCircle2Icon}
@@ -179,6 +179,8 @@ export function ProjectView() {
           completed={showDone ? completed : null}
           storageKey={`project.${id}`}
           options={vo.options}
+          state={vo.state}
+          setState={vo.setState}
           ctx={vo.ctx}
           onFilters={vo.setFilters}
         />

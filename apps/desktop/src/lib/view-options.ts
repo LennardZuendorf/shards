@@ -12,6 +12,7 @@ import { dropPatch, dueBucketMemo, groupTasks, type GroupContext } from "./task-
 import { filtersQueryText, queryPredicate } from "./task-pipeline";
 import { PRIORITIES, type Priority, type Task } from "./types";
 import { DEFAULT_VIEW_OPTIONS, type GroupBy, type SortBy, type SortDir, type TaskFilters, type ViewId, type ViewOptions } from "./ui-contract";
+import { serializeViewState, toLegacyOptions, type SerializedViewState, type ViewStateV2 } from "./view-state";
 
 /* ------------------------------------------------------------- parse */
 
@@ -172,4 +173,45 @@ export function applyViewOptions(delivered: TaskGroupSpec[], o: ViewOptions, ctx
     dropZoneOnly: g.tasks.length === 0,
   }));
   return [...specs, ...fixed];
+}
+
+/* ------------------------------------------------------ v2 state (ttv/10) */
+
+/** Active v1 filters become the query when the state has none, so the engine filters what `filterTasks` did. */
+export function withFiltersQuery(state: ViewStateV2): ViewStateV2 {
+  if (state.query.trim() || !state.filters || !filtersActive(state.filters)) return state;
+  return { ...state, query: filtersQueryText(state.filters) };
+}
+
+/** The state with `f` as its filters and their query; no active filter clears both. */
+export function withFilters(state: ViewStateV2, f: TaskFilters): ViewStateV2 {
+  const { filters: _old, ...rest } = state;
+  return filtersActive(f) ? { ...rest, filters: { ...f }, query: filtersQueryText(f) } : { ...rest, query: "" };
+}
+
+/**
+ * The v1 options the Display and Filter menus read, equal to `parseViewOptions(raw)` for v1 data.
+ * A manual sort keeps the direction it had through the stored `dir` mirror.
+ */
+export function legacyOptionsOf(state: ViewStateV2, raw: unknown): ViewOptions {
+  const o = toLegacyOptions(state);
+  if (!state.sorting.length && isObj(raw) && (raw.dir === "asc" || raw.dir === "desc")) o.dir = raw.dir;
+  return o;
+}
+
+/** A v1 menu patch applied to a v2 state; only the fields it names change. */
+export function applyLegacyPatch(state: ViewStateV2, cur: ViewOptions, patch: Partial<ViewOptions>): { state: ViewStateV2; dir: SortDir } {
+  const next = { ...cur, ...patch };
+  let s: ViewStateV2 = { ...state };
+  if (patch.group !== undefined) s.grouping = [next.group];
+  if (patch.sort !== undefined || patch.dir !== undefined) s.sorting = next.sort === "manual" ? [] : [{ by: next.sort, dir: next.dir }];
+  if (patch.density !== undefined) s.density = next.density;
+  if (patch.filters !== undefined) s = withFilters(s, next.filters);
+  return { state: s, dir: next.dir };
+}
+
+/** The storage form: `serializeViewState` with `dir` kept for a manual sort. */
+export function storedViewState(state: ViewStateV2, dir: SortDir): SerializedViewState {
+  const out = serializeViewState(state);
+  return state.sorting.length ? out : { ...out, dir };
 }

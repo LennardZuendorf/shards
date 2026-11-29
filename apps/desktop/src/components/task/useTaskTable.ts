@@ -33,11 +33,12 @@ import {
   type VisibilityState,
 } from "@tanstack/react-table";
 import { useMemo } from "react";
-import type { CollapseSets } from "@/lib/collapse";
+import { groupCollapseKey, PARENT_COLLAPSE_KEY, type CollapseSets } from "@/lib/collapse";
 import { COLUMNS, sortValue, type SortKey as ColumnSortKey } from "@/lib/task-columns";
 import { runPipeline, type DeliveredGroup, type PipelineContext, type PipelineFlags, type PipelineResult, type PipelineRow } from "@/lib/task-pipeline";
 import type { Task } from "@/lib/types";
-import { COLUMN_IDS, COLUMN_MAX_WIDTH, COLUMN_MIN_WIDTH, isColumnId, type ColumnId, type ColumnState, type SortKey, type SortLevel, type ViewStateV2 } from "@/lib/view-state";
+import { COLUMN_IDS, COLUMN_MAX_WIDTH, COLUMN_MIN_WIDTH, DEFAULT_VIEW_STATE, isColumnId, type ColumnId, type ColumnState, type SortKey, type SortLevel, type ViewStateV2 } from "@/lib/view-state";
+import { usePersistentSet } from "./persistent";
 
 /** The sort keys a `ViewStateV2` can hold; other sortable columns stay unsortable until it can. */
 const STORABLE: ReadonlySet<ColumnSortKey> = new Set<SortKey>(["due", "priority", "title", "created", "updated"]);
@@ -151,12 +152,19 @@ export function useTaskTable<D extends DeliveredGroup>(args: UseTaskTableArgs<D>
   const selection = args.selection ?? EMPTY_SELECTION;
   const { grouping, sorting, query, filters, columns } = state;
 
+  // Keyed by value: a re-parsed state with the same grouping, sort and filter keeps the rows.
+  const slicesKey = JSON.stringify([grouping, sorting, query, filters ?? null]);
+  const slices = useMemo(
+    () => ({ grouping, sorting, query, filters }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [slicesKey],
+  );
   const pipeline = useMemo(
-    () => runPipeline<D>({ tasks, delivered, state: { grouping, sorting, query, filters }, ctx, collapsed, flags }),
-    [tasks, delivered, grouping, sorting, query, filters, ctx, collapsed, flags],
+    () => runPipeline<D>({ tasks, delivered, state: slices, ctx, collapsed, flags }),
+    [tasks, delivered, slices, ctx, collapsed, flags],
   );
 
-  const sortingState = useMemo(() => toSortingState(sorting), [sorting]);
+  const sortingState = useMemo(() => toSortingState(slices.sorting), [slices]);
   const visibility = useMemo(() => toVisibilityState(columns), [columns]);
   const order = useMemo<ColumnOrderState>(() => [...columns.order], [columns]);
   const sizing = useMemo<ColumnSizingState>(() => ({ ...columns.sizing }), [columns]);
@@ -216,4 +224,54 @@ export function useTaskTable<D extends DeliveredGroup>(args: UseTaskTableArgs<D>
   });
 
   return { table, pipeline };
+}
+
+/* ------------------------------------------------------ the list model */
+
+export interface UseTaskViewModelArgs<D extends DeliveredGroup = DeliveredGroup> {
+  /** The view's delivered groups; memoise them, the pipeline reruns when they change. */
+  delivered: readonly D[];
+  /** The list's collapse key (`shards.collapsed.<storageKey>`). */
+  storageKey: string;
+  /** Absent: the view's defaults (delivered grouping, manual order, no filter). */
+  state?: ViewStateV2;
+  setState?: (patch: ViewStatePatch) => void;
+  ctx?: PipelineContext;
+  /** The pool, used only when `delivered` is empty. */
+  tasks?: readonly Task[];
+  selection?: ReadonlySet<string>;
+}
+
+export interface TaskViewModel<D extends DeliveredGroup = DeliveredGroup> extends UseTaskTableResult<D> {
+  state: ViewStateV2;
+  collapsed: CollapseSets;
+  /** Flip a group key in the stored set (its meaning follows `defaultCollapsed`). */
+  toggleGroup: (key: string) => void;
+  toggleParent: (taskId: string) => void;
+}
+
+const LIST_FLAGS: PipelineFlags = { reorderable: true };
+const EMPTY_CTX: PipelineContext = {};
+const NO_TASKS: readonly Task[] = [];
+
+/**
+ * One list's model (ttv/10): its persisted collapse sets and the engine over its delivered groups.
+ * Every list view computes its rows through this hook; `TaskList` renders the result.
+ */
+export function useTaskViewModel<D extends DeliveredGroup>(args: UseTaskViewModelArgs<D>): TaskViewModel<D> {
+  const state = args.state ?? DEFAULT_VIEW_STATE;
+  const [groups, toggleGroup] = usePersistentSet(groupCollapseKey(args.storageKey));
+  const [parents, toggleParent] = usePersistentSet(PARENT_COLLAPSE_KEY);
+  const collapsed = useMemo<CollapseSets>(() => ({ groups, parents }), [groups, parents]);
+  const { table, pipeline } = useTaskTable<D>({
+    tasks: args.tasks ?? NO_TASKS,
+    delivered: args.delivered,
+    state,
+    setState: args.setState ?? noop,
+    ctx: args.ctx ?? EMPTY_CTX,
+    collapsed,
+    flags: LIST_FLAGS,
+    selection: args.selection,
+  });
+  return useMemo(() => ({ table, pipeline, state, collapsed, toggleGroup, toggleParent }), [table, pipeline, state, collapsed, toggleGroup, toggleParent]);
 }

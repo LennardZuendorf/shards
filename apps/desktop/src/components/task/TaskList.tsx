@@ -1,5 +1,5 @@
 /**
- * Grouped task list: collapsible group headers, subtasks nested under parents (collapsible),
+ * Grouped task list, drawn from the engine's model (`useTaskViewModel`, ttv/10): collapsible group headers, subtasks nested under parents (collapsible),
  * an inline "Add task" row per group, and drag & drop (dnd-kit) that reorders within a group
  * (writing `order` midpoints) and moves between groups (each group says what a drop means,
  * e.g. `{section}` in a project or `{due}` in Upcoming).
@@ -36,8 +36,9 @@ import { filtersActive } from "@/lib/view-options";
 import { usePatchMany } from "./actions";
 import { isCollapsible, isGroupCollapsed, type GroupDef } from "./group-def";
 import { FilteredToZero } from "./FilterChips";
-import { useOpenIds, useOpenTaskMap, usePersistentSet, useProjectMap } from "./hooks";
-import { buildTree, compareManual, countTopLevel, descendantCount, ORDER_STEP, openBlockers, planReorder, type TaskNode } from "./model";
+import type { GroupNode } from "@/lib/task-pipeline";
+import { useOpenIds, useOpenTaskMap, useProjectMap } from "./hooks";
+import { countTopLevel, descendantCount, ORDER_STEP, openBlockers, planReorder, type TaskNode } from "./model";
 import {
   clearVisibleOrder,
   KEYBOARD_DRAG,
@@ -50,6 +51,7 @@ import {
 } from "./selection";
 import { TaskComposer } from "./TaskComposer";
 import { TaskRow, type TaskRowProps } from "./TaskRow";
+import { useTaskViewModel, type TaskViewModel } from "./useTaskTable";
 
 /** Renderer-only half of a group: nodes the pure `GroupDef` cannot carry. */
 export interface GroupDecor {
@@ -64,7 +66,10 @@ export interface GroupDecor {
 export type TaskGroupSpec = Omit<GroupDef, "title"> & GroupDecor;
 
 export interface TaskListProps {
+  /** The view's delivered groups; without `model` the list runs them through the engine at its defaults. */
   groups: TaskGroupSpec[];
+  /** The engine's model of this list (`useTaskViewModel`); the list renders it as given. */
+  model?: TaskViewModel<TaskGroupSpec>;
   /** localStorage key prefix for collapsed groups/parents. */
   storageKey: string;
   rowProps?: Pick<TaskRowProps, "showProject" | "showSection" | "showDue" | "showCompleted" | "renderTitle" | "density">;
@@ -72,7 +77,7 @@ export interface TaskListProps {
   static?: boolean;
   /** Runs right before a drop writes its patch (sectioned lists pin their section order). */
   onBeforeDrop?: () => void;
-  /** A Display sort is on: reorder shortcuts explain that manual order is off. */
+  /** A Display sort is on: reorder shortcuts explain that manual order is off. Defaults to the model's. */
   sorted?: boolean;
   /** Active filters and how to clear them: when they leave no row, the R28 filtered-to-zero state shows. */
   filters?: { value: TaskFilters; onChange: (f: TaskFilters) => void };
@@ -86,18 +91,47 @@ interface Built {
   roots: TaskNode[];
 }
 
-export function TaskList({ groups, storageKey, rowProps, static: isStatic, className, onBeforeDrop, sorted, filters }: TaskListProps) {
-  const [collapsedGroups, toggleGroup] = usePersistentSet(`shards.collapsed.${storageKey}`);
-  const [collapsedParents, toggleParent] = usePersistentSet("shards.collapsed.parents");
+/** A leaf group of the engine as the spec the list draws (the delivered spec where there is one). */
+function shownSpec(n: GroupNode<TaskGroupSpec>): TaskGroupSpec {
+  if (n.def) return n.def.tasks === n.tasks && !!n.def.reorder === n.reorder ? n.def : { ...n.def, tasks: n.tasks, reorder: n.reorder };
+  const drop = n.drop;
+  return {
+    key: n.key,
+    title: n.title,
+    label: n.label,
+    tasks: n.tasks,
+    reorder: n.reorder,
+    dropZoneOnly: n.dropZoneOnly,
+    dropArgs: drop
+      ? (t: Task) => {
+          const plan = drop(t);
+          return plan?.kind === "patch" ? plan.args : null;
+        }
+      : undefined,
+  };
+}
+
+export function TaskList(props: TaskListProps) {
+  return props.model ? <TaskListBody {...props} model={props.model} /> : <DerivedTaskList {...props} />;
+}
+
+/** No model given: the delivered groups through the same engine with the default state. */
+function DerivedTaskList(props: TaskListProps) {
+  const model = useTaskViewModel<TaskGroupSpec>({ delivered: props.groups, storageKey: props.storageKey });
+  return <TaskListBody {...props} model={model} />;
+}
+
+function TaskListBody({ model, rowProps, static: staticProp, className, onBeforeDrop, sorted: sortedProp, filters }: TaskListProps & { model: TaskViewModel<TaskGroupSpec> }) {
+  const { pipeline, collapsed, toggleGroup, toggleParent } = model;
+  const collapsedGroups = collapsed.groups;
+  const collapsedParents = collapsed.parents;
+  const isStatic = !!staticProp || pipeline.copies;
   const openIds = useOpenIds();
   const openMap = useOpenTaskMap();
   const projects = useProjectMap();
   const patchMany = usePatchMany();
 
-  const built: Built[] = useMemo(
-    () => groups.map((spec) => ({ spec, roots: buildTree(spec.tasks, spec.compare ?? compareManual) })),
-    [groups],
-  );
+  const built: Built[] = useMemo(() => pipeline.leaves.map((n) => ({ spec: shownSpec(n), roots: n.roots })), [pipeline.leaves]);
   const nodeById = useMemo(() => {
     const m = new Map<string, TaskNode>();
     const walk = (ns: TaskNode[]) =>
@@ -108,7 +142,12 @@ export function TaskList({ groups, storageKey, rowProps, static: isStatic, class
     built.forEach((b) => walk(b.roots));
     return m;
   }, [built]);
-  const base = useMemo(() => Object.fromEntries(built.map((b) => [b.spec.key, b.roots.map((n) => n.task.id)])), [built]);
+  // A label level repeats a task across groups: each group draws its own node.
+  const rootsByGroup = useMemo(() => new Map(built.map((b) => [b.spec.key, new Map(b.roots.map((n) => [n.task.id, n]))])), [built]);
+  const base = useMemo(
+    () => (pipeline.copies ? Object.fromEntries(built.map((b) => [b.spec.key, b.roots.map((n) => n.task.id)])) : pipeline.containers),
+    [pipeline.copies, pipeline.containers, built],
+  );
 
   const [drag, setDrag] = useState<{ active: string; from: string; containers: Record<string, string[]> } | null>(null);
   const containers = drag?.containers ?? base;
@@ -117,20 +156,12 @@ export function TaskList({ groups, storageKey, rowProps, static: isStatic, class
 
   // Every shown row's place, for the keyboard structure edits in TaskView (⌘⇧↑/↓, Tab, ⇧Tab).
   useEffect(() => {
-    const entries: [string, RowPlace][] = [];
-    for (const { spec, roots } of built) {
-      const manual = !!spec.reorder && !isStatic;
-      const walk = (nodes: TaskNode[], parent: Task | null) => {
-        const siblings = nodes.map((n) => n.task);
-        for (const n of nodes) {
-          entries.push([n.task.id, { siblings, manual, sorted, parent, children: n.children.map((c) => c.task), beforeWrite: onBeforeDrop }]);
-          walk(n.children, n.task);
-        }
-      };
-      walk(roots, null);
-    }
+    const entries: [string, RowPlace][] = pipeline.places.map(([id, p]) => [
+      id,
+      { siblings: p.siblings, manual: p.manual && !isStatic, sorted: sortedProp ?? p.sorted, parent: p.parent, children: p.children, beforeWrite: onBeforeDrop },
+    ]);
     return registerPlaces(entries);
-  }, [built, isStatic, onBeforeDrop, sorted]);
+  }, [pipeline.places, isStatic, onBeforeDrop, sortedProp]);
 
   // The selection store's explicit source: shown rows in render order and every task this list holds.
   const source = useId();
@@ -140,18 +171,10 @@ export function TaskList({ groups, storageKey, rowProps, static: isStatic, class
   }, [source, nodeById]);
   useEffect(() => {
     const ids: string[] = [];
-    const walk = (n: TaskNode) => {
-      ids.push(n.task.id);
-      if (!collapsedParents.has(n.task.id)) n.children.forEach(walk);
-    };
-    for (const { spec, roots } of built) {
-      if (isGroupCollapsed(spec, collapsedGroups)) continue;
-      roots.forEach(walk);
-    }
+    for (const r of pipeline.rows) if (r.kind === "task") ids.push(r.taskId);
     setVisibleOrder(source, ids);
     return () => clearVisibleOrder(source);
-  }, [source, built, collapsedGroups, collapsedParents]);
-
+  }, [source, pipeline.rows]);
   const findContainer = useCallback(
     (id: string, within: Record<string, string[]>) => {
       if (id.startsWith(GROUP_PREFIX)) return id.slice(GROUP_PREFIX.length);
@@ -265,7 +288,7 @@ export function TaskList({ groups, storageKey, rowProps, static: isStatic, class
   };
 
   const activeNode = drag ? nodeById.get(drag.active) : null;
-  if (filters && filtersActive(filters.value) && !groups.some((g) => g.tasks.length > 0)) {
+  if (filters && filtersActive(filters.value) && !built.some((b) => b.spec.tasks.length > 0)) {
     return <FilteredToZero filters={filters.value} onChange={filters.onChange} />;
   }
 
@@ -302,7 +325,7 @@ export function TaskList({ groups, storageKey, rowProps, static: isStatic, class
                   <div role="list">
                     <SortableContext id={spec.key} items={ids} strategy={verticalListSortingStrategy} disabled={isStatic}>
                       {ids.map((id) => {
-                        const node = nodeById.get(id);
+                        const node = rootsByGroup.get(spec.key)?.get(id) ?? nodeById.get(id);
                         if (!node) return null;
                         return (
                           <SortableNode

@@ -13,12 +13,12 @@ import { FilterMenu } from "@/components/task/FilterMenu";
 import { archivedProjectIds, todayGroups, todaySets } from "@/components/task/group-specs";
 import { useViewOptions } from "@/components/task/hooks";
 import { TaskList, type TaskGroupSpec } from "@/components/task/TaskList";
+import { useTaskViewModel } from "@/components/task/useTaskTable";
 import { TaskListSkeleton, TaskQueryError, TaskView } from "@/components/task/TaskView";
 import { longDate, moveDueToDay, parseDue, toDateKey } from "@/lib/dates";
 import { useMe, useProjects, useTasks } from "@/lib/hooks";
 import { useLocaleChanges } from "@/lib/locale";
 import { useTaskScope } from "@/lib/scope";
-import { applyViewOptions, isStaticGrouping } from "@/lib/view-options";
 import { useOthersGroup } from "@/components/task/others-group";
 import { ScopeToggle } from "@/components/task/ScopeToggle";
 import { toastWithUndo } from "@/lib/query";
@@ -44,13 +44,19 @@ export function TodayView() {
   const total = overdue.length + today.length;
   const othersGroup = useOthersGroup(others);
 
-  const delivered: TaskGroupSpec[] = todayGroups(sets, now).map((g) =>
-    g.key === "overdue"
-      ? { ...g, actions: <RescheduleOverdue tasks={overdue} /> }
-      : { ...g, empty: overdue.length ? <p className="py-3 text-[13px] text-muted-foreground">Nothing else due today.</p> : undefined },
-  );
-  if (othersGroup) delivered.push(othersGroup);
-  const groups = applyViewOptions(delivered, vo.options, vo.ctx);
+  const othersTitle = othersGroup?.title;
+  const delivered: TaskGroupSpec[] = useMemo(() => {
+    const list: TaskGroupSpec[] = todayGroups(sets, new Date()).map((g) =>
+      g.key === "overdue"
+        ? { ...g, actions: <RescheduleOverdue tasks={sets.overdue} /> }
+        : { ...g, empty: sets.overdue.length ? <p className="py-3 text-[13px] text-muted-foreground">Nothing else due today.</p> : undefined },
+    );
+    if (othersGroup) list.push(othersGroup);
+    return list;
+    // othersGroup is rebuilt every render; its tasks and title are what it carries.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sets, others, othersTitle]);
+  const model = useTaskViewModel({ delivered, storageKey: "today", state: vo.state, setState: vo.setState, ctx: vo.ctx });
 
   return (
     <TaskView
@@ -93,11 +99,10 @@ export function TodayView() {
         </>
       ) : (
         <TaskList
-          groups={groups}
+          groups={delivered}
+          model={model}
           storageKey="today"
           rowProps={{ showProject: true, density: vo.options.density }}
-          sorted={vo.options.sort !== "manual"}
-          static={isStaticGrouping(vo.options)}
           filters={{ value: vo.options.filters, onChange: vo.setFilters }}
         />
       )}

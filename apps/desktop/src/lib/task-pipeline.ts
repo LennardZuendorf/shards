@@ -203,6 +203,18 @@ export function normalizeGrouping(grouping: readonly DimensionId[]): DimensionId
 
 type DropFn = ((t: Task) => DropPlan) | null;
 
+const counts = new WeakMap<readonly Task[], number>();
+
+/** `countTopLevel`, computed on a node's first read: renderers read it only for the groups they show. */
+function topLevelCount(tasks: readonly Task[]): number {
+  let n = counts.get(tasks);
+  if (n === undefined) {
+    n = countTopLevel(tasks);
+    counts.set(tasks, n);
+  }
+  return n;
+}
+
 const patchDrop = (dropArgs: DeliveredGroup["dropArgs"]): DropFn =>
   dropArgs
     ? (t) => {
@@ -283,7 +295,9 @@ export function runPipeline<D extends DeliveredGroup>(input: PipelineInput<D>): 
         label: title,
         depth: node.depth + 1,
         tasks: g.tasks,
-        count: countTopLevel(g.tasks),
+        get count() {
+          return topLevelCount(this.tasks);
+        },
         drop: pathDrop(path),
         reorder: node.reorder,
         dropZoneOnly: g.tasks.length === 0,
@@ -307,7 +321,9 @@ export function runPipeline<D extends DeliveredGroup>(input: PipelineInput<D>): 
     label: s.g.label,
     depth: 0,
     tasks: s.tasks,
-    count: countTopLevel(s.tasks),
+    get count() {
+      return topLevelCount(this.tasks);
+    },
     drop: patchDrop(s.g.dropArgs),
     reorder,
     dropZoneOnly: !!s.g.dropZoneOnly,
@@ -349,7 +365,9 @@ export function runPipeline<D extends DeliveredGroup>(input: PipelineInput<D>): 
         label: title,
         depth: 0,
         tasks: g.tasks,
-        count: countTopLevel(g.tasks),
+        get count() {
+          return topLevelCount(this.tasks);
+        },
         drop: fn,
         reorder,
         dropZoneOnly: g.tasks.length === 0,

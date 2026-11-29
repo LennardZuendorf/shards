@@ -1,11 +1,14 @@
 /** Small view-level hooks for the task UI. */
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo } from "react";
 import { guessMemberKind } from "@/lib/api/host";
 import { useMe, useMemberMap, useProjects, useTasks } from "@/lib/hooks";
 import { useTodayKey } from "@/lib/now";
 import type { Project, Task } from "@/lib/types";
-import { DEFAULT_VIEW_OPTIONS, viewOptionsKey, type TaskFilters, type ViewId, type ViewOptions } from "@/lib/ui-contract";
-import { parseViewOptions, type GroupContext } from "@/lib/view-options";
+import { DEFAULT_VIEW_OPTIONS, viewOptionsKey, type SortDir, type TaskFilters, type ViewId, type ViewOptions } from "@/lib/ui-contract";
+import { applyLegacyPatch, legacyOptionsOf, storedViewState, withFiltersQuery, type GroupContext } from "@/lib/view-options";
+import { parseViewState, type ViewStateV2 } from "@/lib/view-state";
+import { usePersistentState } from "./persistent";
+import type { ViewStatePatch } from "./useTaskTable";
 
 /** Ids of every open/claimed task (for "blocked" = a blocker still in this set). */
 export function useOpenIds(): ReadonlySet<string> {
@@ -24,48 +27,7 @@ export function useProjectMap(): ReadonlyMap<string, Project> {
   return useMemo(() => new Map((data ?? []).map((p) => [p.id, p])), [data]);
 }
 
-function read<T>(key: string, fallback: T): T {
-  try {
-    const raw = window.localStorage.getItem(key);
-    return raw === null ? fallback : (JSON.parse(raw) as T);
-  } catch {
-    return fallback;
-  }
-}
-
-/** Per-viewer UI preference in localStorage (never vault data). Survives blocked storage. */
-export function usePersistentState<T>(key: string, fallback: T): [T, (v: T | ((prev: T) => T)) => void] {
-  const [state, setState] = useState<{ key: string; value: T }>(() => ({ key, value: read(key, fallback) }));
-  // Key changed (e.g. another project): re-read synchronously.
-  const current = state.key === key ? state.value : read(key, fallback);
-  if (state.key !== key) setState({ key, value: current });
-  const set = useCallback(
-    (v: T | ((prev: T) => T)) => {
-      setState((s) => {
-        const prev = s.key === key ? s.value : read(key, fallback);
-        const next = typeof v === "function" ? (v as (p: T) => T)(prev) : v;
-        try {
-          window.localStorage.setItem(key, JSON.stringify(next));
-        } catch {
-          /* storage unavailable: keep in memory */
-        }
-        return { key, value: next };
-      });
-    },
-    // fallback is a literal at call sites; key drives identity.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [key],
-  );
-  return [current, set];
-}
-
-/** A Set-valued persistent toggle (collapsed groups / parents). */
-export function usePersistentSet(key: string): [ReadonlySet<string>, (id: string) => void] {
-  const [list, setList] = usePersistentState<string[]>(key, []);
-  const set = useMemo(() => new Set(list), [list]);
-  const toggle = useCallback((id: string) => setList((l) => (l.includes(id) ? l.filter((x) => x !== id) : [...l, id])), [setList]);
-  return [set, toggle];
-}
+export { readStored, usePersistentSet, usePersistentState } from "./persistent";
 
 /**
  * The acting human: `host_status.me`, or (older hosts) the human who owns the most open tasks.
@@ -86,20 +48,34 @@ export function useActingMe(): string | null {
 }
 
 /**
- * One view's options (R43, R44), per device: `usePersistentState(viewOptionsKey(view))`, read
- * through `parseViewOptions` so a bad stored value falls back to the defaults field by field.
- * `ctx` carries what grouping needs (sidebar project order and titles, member names, now).
+ * One view's options (R43, R44), per device, at `viewOptionsKey(view)`. The stored value is read
+ * through `parseViewState` (v1 upgrades field by field, v1 filters migrate into `query`) and
+ * written as `ViewStateV2` with the v1 mirror (ttv/10). `options` is the v1 shape the Display and
+ * Filter menus read; `state` and `setState` drive the engine. Re-read synchronously when `view`
+ * changes, so nothing leaks from one project to the next. `ctx` carries what grouping needs
+ * (sidebar project order and titles, member names, now).
  */
 export function useViewOptions(view: ViewId) {
   const [raw, setRaw] = usePersistentState<unknown>(viewOptionsKey(view), DEFAULT_VIEW_OPTIONS);
-  const options = useMemo(() => parseViewOptions(raw, view), [raw, view]);
-  const set = useCallback(
-    (patch: Partial<ViewOptions> | ((o: ViewOptions) => Partial<ViewOptions>)) =>
+  const state = useMemo(() => withFiltersQuery(parseViewState(raw, view)), [raw, view]);
+  const options = useMemo(() => legacyOptionsOf(state, raw), [state, raw]);
+  const write = useCallback(
+    (change: (s: ViewStateV2, o: ViewOptions) => { state: ViewStateV2; dir?: SortDir }) =>
       setRaw((prev: unknown) => {
-        const cur = parseViewOptions(prev, view);
-        return { ...cur, ...(typeof patch === "function" ? patch(cur) : patch) };
+        const cur = withFiltersQuery(parseViewState(prev, view));
+        const old = legacyOptionsOf(cur, prev);
+        const next = change(cur, old);
+        return storedViewState(next.state, next.dir ?? old.dir);
       }),
     [setRaw, view],
+  );
+  const setState = useCallback(
+    (patch: ViewStatePatch | ((s: ViewStateV2) => ViewStatePatch)) => write((s) => ({ state: { ...s, ...(typeof patch === "function" ? patch(s) : patch) } })),
+    [write],
+  );
+  const set = useCallback(
+    (patch: Partial<ViewOptions> | ((o: ViewOptions) => Partial<ViewOptions>)) => write((s, o) => applyLegacyPatch(s, o, typeof patch === "function" ? patch(o) : patch)),
+    [write],
   );
   const setFilters = useCallback((filters: TaskFilters) => set({ filters }), [set]);
   const { data: projects } = useProjects();
@@ -117,5 +93,5 @@ export function useViewOptions(view: ViewId) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [projects, members, openIds, todayKey],
   );
-  return { options, set, setFilters, ctx };
+  return { options, set, setFilters, ctx, state, setState };
 }

@@ -11,10 +11,10 @@ import { archivedProjectIds, labelGroups, labelViewTasks } from "@/components/ta
 import { useViewOptions } from "@/components/task/hooks";
 import { TaskComposer } from "@/components/task/TaskComposer";
 import { TaskList } from "@/components/task/TaskList";
+import { useTaskViewModel } from "@/components/task/useTaskTable";
 import { TaskListSkeleton, TaskQueryError, TaskView } from "@/components/task/TaskView";
 import { useProjects, useTasks } from "@/lib/hooks";
 import { navigate, paths, useRouteParams } from "@/lib/router";
-import { applyViewOptions, isStaticGrouping } from "@/lib/view-options";
 
 /** Every open task carrying one label, grouped by project (Inbox first), soonest due first. */
 export function LabelView() {
@@ -58,7 +58,7 @@ export function LabelView() {
       archived,
     );
   }, [visible, projects.data, name, archived]);
-  const groups = applyViewOptions(delivered, vo.options, vo.ctx);
+  const model = useTaskViewModel({ delivered, storageKey: `label.${name}`, state: vo.state, setState: vo.setState, ctx: vo.ctx });
   const icon = (
     <TagIcon className="size-5 text-muted-foreground" />
   );
@@ -87,10 +87,9 @@ export function LabelView() {
       ) : (
         <TaskList
           storageKey={`label.${name}`}
-          groups={groups}
+          groups={delivered}
+          model={model}
           rowProps={{ showProject: vo.options.group !== "default" && vo.options.group !== "project", density: vo.options.density }}
-          sorted={vo.options.sort !== "manual"}
-          static={isStaticGrouping(vo.options)}
           filters={{ value: vo.options.filters, onChange: vo.setFilters }}
         />
       )}
