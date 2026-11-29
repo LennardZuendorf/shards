@@ -7,6 +7,7 @@ import { DisplayMenu } from "@/components/task/DisplayMenu";
 import { compareByDue } from "@/components/task/model";
 import type { TaskGroupSpec } from "@/components/task/TaskList";
 import { TaskList } from "@/components/task/TaskList";
+import { QueryBar } from "@/components/task/QueryBar";
 import { TaskListSkeleton, TaskQueryError, TaskView } from "@/components/task/TaskView";
 import { openManageViews } from "@/components/views/dialog-store";
 import { useViewQueryContext } from "@/components/views/use-view-query";
@@ -104,16 +105,14 @@ function SavedViewBody({ view }: { view: SavedView }) {
   );
 
   const below = (
-    <div className="mb-3 grid gap-2">
-      <code className="min-w-0 truncate font-mono text-xs text-muted-foreground" title={state.query || undefined} data-view-query="">
-        {state.query || "No filter: every open task"}
-      </code>
+    <>
+      <QueryBar view={`view:${view.id}`} defaultMode="query" />
       {isModified && (
-        <div role="status" data-view-modified="" className="flex flex-wrap items-center gap-2 rounded-lg bg-muted px-3 py-2 text-sm">
+        <div role="status" data-view-modified="" className="mb-3 flex flex-wrap items-center gap-2 rounded-lg bg-muted px-3 py-2 text-sm">
           <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-warning" />
           <span>Modified from the saved view</span>
           <div className="ml-auto flex flex-wrap items-center gap-1.5">
-            <Button variant="ghost" size="xs" onClick={() => savedViews.resetWorking(view.id)}>
+            <Button variant="ghost" size="xs" aria-label="Reset to saved view" onClick={() => savedViews.resetWorking(view.id)}>
               <RotateCcwIcon /> Reset
             </Button>
             <Button variant="outline" size="xs" onClick={saveAsNew}>
@@ -130,7 +129,7 @@ function SavedViewBody({ view }: { view: SavedView }) {
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 
   return (

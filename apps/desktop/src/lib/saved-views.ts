@@ -13,6 +13,7 @@ import { compileQuery, filtersToQuery, parseQuery, printQuery, type QueryContext
 import type { Task } from "./types";
 import { viewStateKey, type ViewId, type ViewOptions } from "./ui-contract";
 import {
+  COLUMN_IDS,
   DEFAULT_VIEW_NAME,
   DEFAULT_VIEW_STATE,
   SAVED_VIEWS_KEY,
@@ -23,7 +24,9 @@ import {
   savedViewId,
   serializeViewState,
   type SavedView,
+  type GroupLevel,
   type SavedViewsDoc,
+  type SortKey,
   type ViewStateV2,
 } from "./view-state";
 
@@ -58,6 +61,49 @@ export interface SavedViewsSnapshot {
   byId: ReadonlyMap<string, SavedView>;
   /** Ids whose working copy differs from the saved snapshot. */
   modified: ReadonlySet<string>;
+}
+
+/** The parts of a list's state a new saved view keeps; the query is always kept. */
+export type SavedViewPart = "layout" | "grouping" | "sorting" | "columns" | "density";
+export const SAVED_VIEW_PARTS: readonly SavedViewPart[] = ["layout", "grouping", "sorting", "columns", "density"];
+
+/* ------------------------------------------------------- summaries */
+
+const LAYOUT_LABEL: Record<ViewStateV2["layout"], string> = { list: "List", table: "Table", board: "Board" };
+const GROUP_LABEL: Record<GroupLevel, string> = {
+  default: "Default",
+  none: "None",
+  due: "Due date",
+  priority: "Priority",
+  project: "Project",
+  section: "Section",
+  assignee: "Assignee",
+  label: "Label",
+  status: "Status",
+};
+const SORT_LABEL: Record<SortKey, string> = {
+  due: "Due",
+  deadline: "Deadline",
+  priority: "Priority",
+  title: "Title",
+  owner: "Owner",
+  heldBy: "Held by",
+  section: "Section",
+  created: "Created",
+  updated: "Updated",
+};
+export const PART_LABEL: Record<SavedViewPart, string> = { layout: "Layout", grouping: "Grouping", sorting: "Sort", columns: "Columns", density: "Density" };
+
+/** One line per stored part, in words. */
+export function summarizeViewState(state: ViewStateV2): Record<SavedViewPart, string> {
+  const shown = COLUMN_IDS.filter((id) => id !== "select" && state.columns.visibility[id]).length;
+  return {
+    layout: LAYOUT_LABEL[state.layout],
+    grouping: state.grouping.map((g) => GROUP_LABEL[g]).join(" › "),
+    sorting: state.sorting.length ? state.sorting.map((s, i) => `${i + 1} ${SORT_LABEL[s.by]} ${s.dir === "asc" ? "↑" : "↓"}`).join(" · ") : "Manual order",
+    columns: `${shown} columns shown`,
+    density: state.density === "compact" ? "Compact" : "Comfortable",
+  };
 }
 
 export interface ScopeContext {
@@ -424,11 +470,15 @@ export function createSavedViewsStore(getKV: () => ViewsKV | null = defaultKV, r
     },
     /**
      * Saves the list `view` as a new view: its working state with the list's implicit scope, any
-     * v1 filters and its own query folded into one query. Returns the new id.
+     * v1 filters and its own query folded into one query. `include` drops parts to their defaults.
+     * Returns the new id.
      */
-    saveCurrentAsView(view: ViewId, name: string, ctx: ScopeContext = {}): string | null {
+    saveCurrentAsView(view: ViewId, name: string, ctx: ScopeContext = {}, include: Partial<Record<SavedViewPart, boolean>> = {}): string | null {
       const state = foldFilters(api.listState(view));
-      return api.create(name, { ...state, query: mergeQueries(scopeQueryFor(view, ctx), state.query) });
+      const kept: ViewStateV2 = { ...state, query: mergeQueries(scopeQueryFor(view, ctx), state.query) };
+      // A part the operator unchecked starts from its default instead of the list's setting.
+      for (const part of SAVED_VIEW_PARTS) if (include[part] === false) Object.assign(kept, { [part]: DEFAULT_VIEW_STATE[part] });
+      return api.create(name, kept);
     },
 
     exportJson(): string {

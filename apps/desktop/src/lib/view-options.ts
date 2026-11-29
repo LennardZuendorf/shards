@@ -7,9 +7,11 @@ import type { TaskGroupSpec } from "@/components/task/TaskList";
 import { compareManual } from "@/components/task/model";
 import { BUCKET_LABEL, BUCKET_ORDER, type DueBucket } from "./dates";
 import { PRIORITY_META, asPriority } from "./priority";
+import { mergeQueries } from "./saved-views";
 import { sortTasksMulti } from "./task-columns";
 import { dropPatch, dueBucketMemo, groupTasks, type GroupContext } from "./task-dimensions";
 import { filtersQueryText, queryPredicate } from "./task-pipeline";
+import { filtersToQuery, parseQuery, printQuery, queryToChips, type AssigneeWho, type QueryChip, type QueryNode, type QueryTerm } from "./task-query";
 import { PRIORITIES, type Priority, type Task } from "./types";
 import { DEFAULT_VIEW_OPTIONS, type GroupBy, type SortBy, type SortDir, type TaskFilters, type ViewId, type ViewOptions } from "./ui-contract";
 import { serializeViewState, toLegacyOptions, type SerializedViewState, type ViewStateV2 } from "./view-state";
@@ -77,9 +79,29 @@ function rankCompare(pool: readonly Task[], sort: SortBy, dir: SortDir): (a: Tas
 
 const hasValues = (v: readonly unknown[] | undefined): v is readonly unknown[] => !!v && v.length > 0;
 
+/**
+ * A query in the v1 `filters` slot. Views that only ask `filtersActive` (the R28 check in
+ * `TaskList`) then see a list narrowed by a query, whatever shape that query has.
+ */
+const STAND_IN = "__query";
+type QueryStandIn = TaskFilters & { [STAND_IN]?: string };
+
+/** The `filters` value that stands for `query`: empty for no query. */
+export function filtersOfQuery(query: string): TaskFilters {
+  return query.trim() ? ({ [STAND_IN]: query } as QueryStandIn) : {};
+}
+
+/** The query a stand-in carries, or `null` for real v1 filters. */
+export function standInQuery(f: TaskFilters): string | null {
+  const q = (f as QueryStandIn)[STAND_IN];
+  return typeof q === "string" && q.trim() ? q : null;
+}
+
 /** Whether any filter narrows the list (an empty value list does not). */
 export function filtersActive(f: TaskFilters): boolean {
-  return hasValues(f.priority) || hasValues(f.due) || hasValues(f.labels) || hasValues(f.assignees) || f.hasDeadline !== undefined || f.blocked !== undefined;
+  return (
+    hasValues(f.priority) || hasValues(f.due) || hasValues(f.labels) || hasValues(f.assignees) || f.hasDeadline !== undefined || f.blocked !== undefined || standInQuery(f) !== null
+  );
 }
 
 /**
@@ -121,6 +143,137 @@ export function filterChips(f: TaskFilters, memberName: (id: string) => string =
   if (f.hasDeadline !== undefined) chips.push({ key: "hasDeadline", label: f.hasDeadline ? "Has deadline" : "No deadline", clear: without("hasDeadline") });
   if (f.blocked !== undefined) chips.push({ key: "blocked", label: f.blocked ? "Blocked" : "Not blocked", clear: without("blocked") });
   return chips;
+}
+
+/* ------------------------------------------------- query chips and menu */
+
+const LEVEL_PRIORITY: readonly Priority[] = ["urgent", "high", "normal", "low"];
+
+function termsOf(node: QueryNode): QueryTerm[] {
+  if (node.kind === "not") return termsOf(node.arg);
+  if (node.kind === "term") return [node.term];
+  if (node.kind === "or") return node.args.flatMap(termsOf);
+  return [];
+}
+
+const whoLabel = (who: AssigneeWho, memberName: (name: string) => string) => ("name" in who ? memberName(who.name) : who.kind === "me" ? "Me" : "Unassigned");
+
+/** The chip text people already know ("Priority: Urgent", "Blocked"), for a query chip. */
+export function chipLabel(chip: QueryChip, memberName: (name: string) => string = (n) => n): string {
+  const terms = termsOf(chip.node);
+  const prefix = chip.negated ? "Not " : "";
+  switch (chip.field) {
+    case "priority":
+      return `${prefix}Priority: ${terms.map((t) => (t.type === "priority" ? PRIORITY_META[LEVEL_PRIORITY[t.level - 1]].label : "")).join(", ")}`;
+    case "due":
+      return `${prefix}Due: ${terms.map((t) => (t.type === "due" ? BUCKET_LABEL[t.bucket] : "")).join(", ")}`;
+    case "label":
+      return `${prefix}Label: ${terms.map((t) => (t.type === "label" ? t.name : "")).join(", ")}`;
+    case "assignee":
+      return `${prefix}Assignee: ${terms.map((t) => (t.type === "assignee" ? whoLabel(t.who, memberName) : "")).join(", ")}`;
+    case "deadline":
+      if (!chip.negated && terms[0]?.type === "deadline") return terms[0].has ? "Has deadline" : "No deadline";
+      return chip.label;
+    case "status":
+      if (terms[0]?.type === "status" && terms[0].status === "blocked") return chip.negated ? "Not blocked" : "Blocked";
+      return chip.label;
+    default:
+      return chip.label;
+  }
+}
+
+/** Chip texts for a stand-in query or real v1 filters (the R28 state names them). */
+export function activeFilterLabels(f: TaskFilters, memberName: (id: string) => string = (id) => id): string[] {
+  const text = standInQuery(f);
+  if (text === null) return filterChips(f, memberName).map((c) => c.label);
+  const parsed = parseQuery(text);
+  const chips = parsed.ok ? queryToChips(parsed.ast) : null;
+  return chips ? chips.map((c) => chipLabel(c, memberName)) : ["Custom query"];
+}
+
+export interface MenuQueryContext {
+  /** The acting human's member id: `assigned to: me` is that checkbox. */
+  me?: string | null;
+  /** Display name to member id; `null` for a name nobody has (it is then taken as an id). */
+  resolveMember?: (name: string) => string | null;
+  /** Display name for a member id. */
+  memberName?: (id: string) => string;
+}
+
+/**
+ * The part of a query the Filter menu owns, as `TaskFilters`, and the conjuncts it does not
+ * (`#Project`, `search:`, `due before:`, anything negated or custom), kept as text. A field that
+ * appears twice is owned once; the second conjunct stays in `rest`.
+ */
+export function splitMenuFilters(query: string, ctx: MenuQueryContext = {}): { filters: TaskFilters; rest: string[] } {
+  const parsed = parseQuery(query);
+  if (!parsed.ok) return { filters: {}, rest: query.trim() ? [query.trim()] : [] };
+  const ast = parsed.ast;
+  const conjuncts = ast.kind === "all" ? [] : ast.kind === "and" ? ast.args : [ast];
+  const filters: TaskFilters = {};
+  const rest: string[] = [];
+  const memberId = (name: string) => (ctx.resolveMember?.(name) ?? name).toLowerCase();
+  for (const c of conjuncts) {
+    if (!takeMenuConjunct(c, filters, ctx, memberId)) rest.push(printQuery(c));
+  }
+  return { filters, rest };
+}
+
+function takeMenuConjunct(c: QueryNode, filters: TaskFilters, ctx: MenuQueryContext, memberId: (name: string) => string): boolean {
+  if (c.kind === "not") {
+    const t = c.arg.kind === "term" ? c.arg.term : null;
+    if (t?.type === "status" && t.status === "blocked" && filters.blocked === undefined) {
+      filters.blocked = false;
+      return true;
+    }
+    return false;
+  }
+  const terms = c.kind === "term" ? [c.term] : c.kind === "or" && c.args.every((a) => a.kind === "term") ? c.args.flatMap((a) => (a.kind === "term" ? [a.term] : [])) : null;
+  if (!terms || terms.length === 0) return false;
+  const field = terms[0].type;
+  if (terms.some((t) => t.type !== field)) return false;
+  switch (field) {
+    case "priority":
+      if (filters.priority) return false;
+      filters.priority = terms.flatMap((t) => (t.type === "priority" ? [LEVEL_PRIORITY[t.level - 1]] : []));
+      return true;
+    case "due":
+      if (filters.due) return false;
+      filters.due = terms.flatMap((t) => (t.type === "due" ? [t.bucket] : []));
+      return true;
+    case "label":
+      if (filters.labels) return false;
+      filters.labels = terms.flatMap((t) => (t.type === "label" ? [t.name] : []));
+      return true;
+    case "assignee": {
+      if (filters.assignees) return false;
+      const ids: string[] = [];
+      for (const t of terms) {
+        if (t.type !== "assignee") return false;
+        if ("name" in t.who) ids.push(memberId(t.who.name));
+        else if (t.who.kind === "none") ids.push("");
+        else if (ctx.me) ids.push(ctx.me);
+        else return false;
+      }
+      filters.assignees = ids;
+      return true;
+    }
+    case "deadline":
+      if (terms.length !== 1 || filters.hasDeadline !== undefined || terms[0].type !== "deadline") return false;
+      filters.hasDeadline = terms[0].has;
+      return true;
+    case "status":
+      if (terms.length !== 1 || filters.blocked !== undefined || terms[0].type !== "status" || terms[0].status !== "blocked") return false;
+      filters.blocked = true;
+      return true;
+    default:
+      return false;
+  }
+}
+
+/** The query for menu `filters` plus the `rest` conjuncts the menu leaves alone. */
+export function composeMenuQuery(filters: TaskFilters, rest: readonly string[], ctx: MenuQueryContext = {}): string {
+  return mergeQueries(filtersToQuery(filters, { me: ctx.me, memberName: ctx.memberName }), ...rest);
 }
 
 /* ------------------------------------------------------------- group */

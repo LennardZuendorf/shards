@@ -252,3 +252,62 @@ describe("ttv/13 SavedViewPage", () => {
     }
   });
 });
+
+describe("ttv/12 SavedViewPage query bar and modified strip", () => {
+  const input = () => host.querySelector<HTMLInputElement>('input[aria-label="Filter query"]') as HTMLInputElement;
+  function type(el: HTMLInputElement, value: string) {
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(el, value);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+
+  it("shows the saved query in the bar, and editing it filters the list and marks the view modified", () => {
+    env.id = savedViews.create("Urgent", { ...DEFAULT_VIEW_STATE, query: "p1" }) as string;
+    draw();
+    expect(input().value).toBe("p1");
+    expect(strip()).toBeNull();
+    type(input(), "p1 & @ui");
+    expect(host.textContent).toContain("Nothing matches this view");
+    type(input(), "p1 & status: claimed");
+    expect(ids()).toEqual(["b"]);
+    expect(strip()).not.toBeNull();
+    expect(savedViews.snapshot().byId.get(env.id)?.state.query).toBe("p1");
+    expect(savedViews.working(env.id)?.query).toBe("p1 & status: claimed");
+  });
+
+  it("an invalid query keeps the last valid result and leaves the saved view alone", () => {
+    env.id = savedViews.create("Urgent", { ...DEFAULT_VIEW_STATE, query: "p1" }) as string;
+    draw();
+    type(input(), "p1 &");
+    expect(ids().sort()).toEqual(["a", "b"]);
+    expect(host.querySelector("[data-query-error]")?.textContent).toContain("Expected a term");
+    expect(strip()).toBeNull();
+  });
+
+  it("Reset restores the saved query and clears the marker; Update view stores the edit", () => {
+    env.id = savedViews.create("Urgent", { ...DEFAULT_VIEW_STATE, query: "p1" }) as string;
+    draw();
+    type(input(), "p1 & status: claimed");
+    click(button("Reset"));
+    expect(strip()).toBeNull();
+    expect(input().value).toBe("p1");
+    expect(ids().sort()).toEqual(["a", "b"]);
+    expect(button("Reset")).toBeUndefined();
+
+    type(input(), "p1 & status: claimed");
+    click(button("Update view"));
+    expect(strip()).toBeNull();
+    expect(savedViews.snapshot().byId.get(env.id)?.state.query).toBe("p1 & status: claimed");
+    act(() => env.display?.({ sort: "title" }));
+    click(button("Save as new"));
+    expect(savedViews.snapshot().views[1].state).toMatchObject({ query: "p1 & status: claimed", sorting: [{ by: "title", dir: "asc" }] });
+  });
+
+  it("the Reset button says what it resets", () => {
+    env.id = savedViews.create("Urgent", { ...DEFAULT_VIEW_STATE, query: "p1" }) as string;
+    draw();
+    act(() => env.display?.({ sort: "due" }));
+    expect(button("Reset").getAttribute("aria-label")).toBe("Reset to saved view");
+  });
+});

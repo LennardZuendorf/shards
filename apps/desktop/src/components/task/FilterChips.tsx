@@ -1,53 +1,41 @@
-/** Active filter chips under a task view's header (R44) and the "filtered to zero" state (R28). */
-import { FilterXIcon, XIcon } from "lucide-react";
+/** The filter strip under a task view's header (R44): the query bar with its chips, and the "filtered to zero" state (R28). */
+import { FilterXIcon } from "lucide-react";
 import { useEffect } from "react";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { Button } from "@/components/ui/button";
 import { useMemberMap } from "@/lib/hooks";
-import type { TaskFilters } from "@/lib/ui-contract";
-import { filterChips, filtersActive } from "@/lib/view-options";
-import { enterFilteredToZero, useFilteredToZero } from "./filtered-to-zero";
+import { useRoute } from "@/lib/router";
+import { viewIdForRoute } from "@/lib/saved-views";
+import type { TaskFilters, ViewId } from "@/lib/ui-contract";
+import { activeFilterLabels } from "@/lib/view-options";
+import { enterFilteredToZero } from "./filtered-to-zero";
+import { QueryBar } from "./QueryBar";
 
 export interface FilterChipsProps {
+  /** Kept for the views that pass their v1 filters; the strip reads and writes the list's query itself. */
+  filters?: TaskFilters;
+  onChange?: (filters: TaskFilters) => void;
+  /** The list this strip filters; defaults to the list the route shows. */
+  view?: ViewId | null;
+}
+
+/** The query bar (chips or query text) for the list on screen; nothing on a route that is no task list. */
+export function FilterChips({ view }: FilterChipsProps) {
+  const route = useRoute();
+  const id = view !== undefined ? view : viewIdForRoute(route.name, route.params);
+  if (!id || id === "waiting") return null;
+  return <QueryBar key={id} view={id} />;
+}
+
+export interface FilteredToZeroProps {
   filters: TaskFilters;
   onChange: (filters: TaskFilters) => void;
 }
 
-/** Nothing when no filter is active. Each chip's × removes that filter; "Clear filters" all. */
-export function FilterChips({ filters, onChange }: FilterChipsProps) {
+/** R28: every row is filtered out. Names the active filters and offers "Clear filters", which empties the query. */
+export function FilteredToZero({ filters, onChange }: FilteredToZeroProps) {
   const members = useMemberMap();
-  const zero = useFilteredToZero();
-  if (!filtersActive(filters)) return null;
-  const chips = filterChips(filters, (id) => members.get(id)?.name ?? id);
-  return (
-    <div className="mb-3 flex flex-wrap items-center gap-1.5" role="group" aria-label="Active filters" data-filter-chips="">
-      {chips.map((c) => (
-        <span key={c.key} className="inline-flex h-6 items-center gap-1 rounded-full bg-muted pr-0.5 pl-2.5 text-xs text-foreground" data-filter-chip={c.key}>
-          {c.label}
-          <button
-            type="button"
-            aria-label={`Remove filter ${c.label}`}
-            onClick={() => onChange(c.clear(filters))}
-            className="inline-flex size-5 items-center justify-center rounded-full text-muted-foreground hover:bg-foreground/10 hover:text-foreground"
-          >
-            <XIcon className="size-3" />
-          </button>
-        </span>
-      ))}
-      {/* The "filtered to zero" empty state carries the one Clear filters button. */}
-      {!zero && (
-        <Button variant="ghost" size="xs" className="ml-auto text-muted-foreground" onClick={() => onChange({})}>
-          Clear filters
-        </Button>
-      )}
-    </div>
-  );
-}
-
-/** R28: every row is filtered out. Names the active filters and offers "Clear filters". */
-export function FilteredToZero({ filters, onChange }: FilterChipsProps) {
-  const members = useMemberMap();
-  const names = filterChips(filters, (id) => members.get(id)?.name ?? id).map((c) => c.label);
+  const names = activeFilterLabels(filters, (id) => members.get(id)?.name ?? id);
   useEffect(() => enterFilteredToZero(), []);
   return (
     <EmptyState
