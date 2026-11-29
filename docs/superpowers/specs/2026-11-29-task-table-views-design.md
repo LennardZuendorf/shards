@@ -136,8 +136,12 @@ A Todoist-style syntax over the open and claimed task pool, evaluated client-sid
 `|`, `!` and parentheses; `|` binds weaker than `&`. Terms (final catalogue fixed in U6 against
 `lib/types.ts`): `p1`..`p4`, `today`, `overdue`, `tomorrow`, `no date`, `has deadline`,
 `due before: <date>`, `due after: <date>`, `#Project`, `@label`, `assigned to: me|<member>|none`,
-`held by: <member>|any|none`, `status: open|working|blocked|waiting`, `search: <text>`. Example:
-`(today | overdue) & p1 & assigned to: me`.
+`held by: <member>|any|none`, `status: open|claimed|blocked|ready`, `search: <text>`. Example:
+`(today | overdue) & p1 & assigned to: me`. Mapping to `Task`: `pN` priority rank, due terms the
+existing `DueBucket` (`next 7 days` is `week`), `#Project` `project`, `@label` `tags`, `assigned to`
+`owner`, `held by` `claimed_by`, `status` `status` plus derived blocked/ready (open blockers, as
+rows show them), `search` the title (case-insensitive). Names match case-insensitively; `me` is
+the configured acting human. Waiting-on-me stays its own route and has no term.
 
 - Pure lexer, parser, evaluator, printer and suggester in `lib/task-query.ts`; an invalid query
   never throws: it returns a message and a position, the view keeps the last valid result and
