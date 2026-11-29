@@ -16,10 +16,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { dropPatch, filterTasks, groupTasks, sortTasks, applyViewOptions } from "./view-options";
 import { resetLocalePrefs, setWeekStart } from "./locale";
 import { DEFAULT_VIEW_OPTIONS, type GroupBy } from "./ui-contract";
-import { buildTree, compareByDue, compareByToday, compareManual, type TaskNode } from "@/components/task/model";
+import { buildTree, compareByDue, compareByToday, compareManual } from "@/components/task/model";
 import type { TaskGroupSpec } from "@/components/task/TaskList";
 import type { Task } from "./types";
-import { ALL_GROUPS, ALPHA_SECTIONS, DIRS, FILTER_SETS, NOW, OPEN_IDS, POOL, REP_NONE, REP_TIMED, SORTS, buildViewFixtures, memberName, SIDEBAR_PROJECTS, type ViewFixture } from "./golden-fixtures";
+import { ALL_GROUPS, ALPHA_SECTIONS, DIRS, FILTER_SETS, NOW, OPEN_IDS, POOL, REP_NONE, REP_TIMED, SORTS, buildViewFixtures, ids, line, memberName, metaOf, SIDEBAR_PROJECTS, treeDigest, type ViewFixture } from "./golden-fixtures";
 
 // pinned: the Today view's "today" group builds its drop patch from the real clock
 // (`startOfDay(new Date())` in group-specs.ts), not from the `now` it is given. Freezing `Date`
@@ -35,47 +35,8 @@ beforeEach(() => {
   setWeekStart(1);
 });
 
-const ids = (ts: readonly Task[]) => ts.map((t) => t.id).join(" ");
-
 /** Depth-first tree as one string: `.` per depth, `^parent` marks a subtask whose parent is not in the list. */
-function treeString(g: TaskGroupSpec): string {
-  const out: string[] = [];
-  const walk = (ns: TaskNode[], depth: number) => {
-    for (const n of ns) {
-      out.push(`${".".repeat(depth)}${n.task.id}${n.orphanOf ? `^${n.orphanOf}` : ""}`);
-      walk(n.children, depth + 1);
-    }
-  };
-  walk(buildTree(g.tasks, g.compare ?? compareManual), 0);
-  return out.join(" ");
-}
-
-/** What a drop of the two representative tasks writes: `-` no `dropArgs`, `null` refused, else the patch. */
-const dropDigest = (g: TaskGroupSpec): string => [REP_TIMED, REP_NONE].map((t) => (g.dropArgs ? JSON.stringify(g.dropArgs(t)) : "-")).join("|");
-
-/** Everything about a group except its (compare-ordered) tree and the function identities. */
-function metaOf(g: TaskGroupSpec): Record<string, unknown> {
-  const text = (v: unknown) => (v === undefined || typeof v === "string" ? v : "<node>");
-  return {
-    k: g.key,
-    ti: text(g.title),
-    la: g.label,
-    ids: ids(g.tasks),
-    re: g.reorder,
-    dr: dropDigest(g),
-    zo: g.dropZoneOnly,
-    fx: g.fixed,
-    co: g.collapsible,
-    dc: g.defaultCollapsed,
-    dm: g.dim,
-    to: g.tone,
-    ad: g.addDefaults ? JSON.stringify(g.addDefaults) : undefined,
-    cs: g.compare ? "y" : "n",
-  };
-}
-
-/** One line per entry, so a changed case shows as one changed line in the diff. */
-const line = (v: unknown) => JSON.stringify(v);
+const treeString = (g: TaskGroupSpec): string => treeDigest(buildTree(g.tasks, g.compare ?? compareManual));
 
 interface ViewGolden {
   meta: string[];
@@ -211,17 +172,7 @@ function recordPure(): Record<string, unknown> {
     out[`groupTasks|bare|${g}`] = groupTasks(POOL, g, {}).map((x) => `${x.key}=${JSON.stringify(x.title)}:${ids(x.tasks)}`);
   }
 
-  const whole = (compare: (a: Task, b: Task) => number) => {
-    const roots = buildTree([...POOL], compare);
-    const lines: string[] = [];
-    const walk = (ns: TaskNode[], d: number) =>
-      ns.forEach((n) => {
-        lines.push(`${".".repeat(d)}${n.task.id}${n.orphanOf ? `^${n.orphanOf}` : ""}`);
-        walk(n.children, d + 1);
-      });
-    walk(roots, 0);
-    return lines.join(" ");
-  };
+  const whole = (compare: (a: Task, b: Task) => number) => treeDigest(buildTree([...POOL], compare));
   // pinned: tasks in a parent cycle (a08, a09) have no root, so no tree contains them; a self-parent is a root.
   const manualTree = whole(compareManual);
   expect(manualTree).not.toMatch(/\ba0[89]\b/);

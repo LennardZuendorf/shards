@@ -4,10 +4,12 @@
  * total: ties fall back to manual order, then id, so a list never jitters between refetches.
  */
 import type { TaskGroupSpec } from "@/components/task/TaskList";
-import { compareManual, openBlockers } from "@/components/task/model";
-import { BUCKET_LABEL, BUCKET_ORDER, dueSortKey, type DueBucket } from "./dates";
-import { PRIORITY_META, asPriority, priorityRank } from "./priority";
+import { compareManual } from "@/components/task/model";
+import { BUCKET_LABEL, BUCKET_ORDER, type DueBucket } from "./dates";
+import { PRIORITY_META, asPriority } from "./priority";
+import { sortTasksMulti } from "./task-columns";
 import { dropPatch, dueBucketMemo, groupTasks, type GroupContext } from "./task-dimensions";
+import { filtersQueryText, queryPredicate } from "./task-pipeline";
 import { PRIORITIES, type Priority, type Task } from "./types";
 import { DEFAULT_VIEW_OPTIONS, type GroupBy, type SortBy, type SortDir, type TaskFilters, type ViewId, type ViewOptions } from "./ui-contract";
 
@@ -55,46 +57,12 @@ export function parseViewOptions(raw: unknown, view: ViewId): ViewOptions {
 
 /* -------------------------------------------------------------- sort */
 
-const collator = new Intl.Collator("en", { sensitivity: "base", numeric: true });
-
-/** Primary sort key; `null` sorts last in both directions. */
-function keyOf(t: Task, sort: Exclude<SortBy, "manual">): number | string | null {
-  switch (sort) {
-    case "due": {
-      const k = dueSortKey(t.due);
-      return Number.isFinite(k) ? k : null;
-    }
-    case "priority":
-      return priorityRank(t.priority);
-    case "title":
-      return t.title;
-    case "created":
-      return t.created || null;
-    case "updated":
-      return t.updated || null;
-  }
-}
-
 /**
  * Stable sort by `sort` (`desc` reverses the primary key only). Ties keep manual order, then id.
- * Keys are computed once per task, not once per comparison.
+ * The column model's `sortTasksMulti` with one key; `null` sorts last in both directions.
  */
 export function sortTasks(tasks: readonly Task[], sort: SortBy, dir: SortDir): Task[] {
-  const manual = [...tasks].sort(compareManual);
-  if (sort === "manual") return manual;
-  const sign = dir === "desc" ? -1 : 1;
-  const text = sort === "title";
-  const rows = manual.map((t, i) => ({ t, i, k: keyOf(t, sort) }));
-  rows.sort((a, b) => {
-    if (a.k !== b.k) {
-      if (a.k === null) return 1;
-      if (b.k === null) return -1;
-      const c = text ? collator.compare(a.k as string, b.k as string) : a.k < b.k ? -1 : a.k > b.k ? 1 : 0;
-      if (c) return sign * c;
-    }
-    return a.i - b.i;
-  });
-  return rows.map((r) => r.t);
+  return sortTasksMulti(tasks, sort === "manual" ? [] : [{ by: sort, dir }]);
 }
 
 /** A comparator that reproduces `sortTasks(pool, …)` for any task in `pool` (roots of a tree). */
@@ -116,25 +84,13 @@ export function filtersActive(f: TaskFilters): boolean {
 /**
  * Tasks matching every active filter (AND); several values inside one filter match any (OR).
  * `blocked` is the readiness a row shows: an open blocker, not a bare `blocked_by` entry. A label
- * nobody carries any more still filters (to nothing), so a stored chip stays honest.
+ * nobody carries any more still filters (to nothing), so a stored chip stays honest. Runs the
+ * filters' migrated query (`filtersToQuery`), parsed once per distinct filter set.
  */
 export function filterTasks(tasks: readonly Task[], f: TaskFilters, ctx: Pick<GroupContext, "now" | "openIds"> = {}): Task[] {
   if (!filtersActive(f)) return tasks as Task[];
-  const bucketOf = f.due?.length ? dueBucketMemo(ctx.now ?? new Date()) : null;
-  const openIds = ctx.openIds ?? new Set<string>();
-  const priority = f.priority?.length ? new Set<string>(f.priority) : null;
-  const due = f.due?.length ? new Set<string>(f.due) : null;
-  const labels = f.labels?.length ? new Set(f.labels) : null;
-  const assignees = f.assignees?.length ? new Set(f.assignees) : null;
-  return tasks.filter(
-    (t) =>
-      (!priority || priority.has(asPriority(t.priority))) &&
-      (!due || (bucketOf !== null && due.has(bucketOf(t.due)))) &&
-      (!labels || t.tags.some((l) => labels.has(l))) &&
-      (!assignees || assignees.has(t.owner ?? "")) &&
-      (f.hasDeadline === undefined || !!t.deadline === f.hasDeadline) &&
-      (f.blocked === undefined || openBlockers(t, openIds).length > 0 === f.blocked),
-  );
+  const { predicate } = queryPredicate(filtersQueryText(f), { now: ctx.now, openIds: ctx.openIds });
+  return predicate ? tasks.filter(predicate) : [...tasks];
 }
 
 export interface FilterChip {

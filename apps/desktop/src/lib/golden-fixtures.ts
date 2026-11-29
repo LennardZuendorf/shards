@@ -9,7 +9,7 @@ import type { GroupBy, TaskFilters } from "@/lib/ui-contract";
 import type { Task } from "@/lib/types";
 import { archivedProjectIds, inboxTasks, labelGroups, labelViewTasks, sectionGroups, todayGroups, todaySets, upcomingGroups, upcomingRange } from "@/components/task/group-specs";
 import type { TaskGroupSpec } from "@/components/task/TaskList";
-import { compareByDue } from "@/components/task/model";
+import { compareByDue, type TaskNode } from "@/components/task/model";
 import type { GroupContext } from "./view-options";
 
 /** Thu 15 Oct 2026, 09:00 local. */
@@ -203,4 +203,48 @@ export function buildViewFixtures(): ViewFixture[] {
   };
 
   return [inbox, today, upcoming, label, project];
+}
+
+/* -------------------------------------------------------------- digests */
+
+export const ids = (ts: readonly Task[]) => ts.map((t) => t.id).join(" ");
+
+/** One line per entry, so a changed case shows as one changed line in the diff. */
+export const line = (v: unknown) => JSON.stringify(v);
+
+/** Depth-first tree as one string: `.` per depth, `^parent` marks a subtask whose parent is not in the list. */
+export function treeDigest(roots: readonly TaskNode[]): string {
+  const out: string[] = [];
+  const walk = (ns: readonly TaskNode[], depth: number) => {
+    for (const n of ns) {
+      out.push(`${".".repeat(depth)}${n.task.id}${n.orphanOf ? `^${n.orphanOf}` : ""}`);
+      walk(n.children, depth + 1);
+    }
+  };
+  walk(roots, 0);
+  return out.join(" ");
+}
+
+/** What a drop of the two representative tasks writes: `-` no `dropArgs`, `null` refused, else the patch. */
+export const dropDigest = (g: Pick<TaskGroupSpec, "dropArgs">): string => [REP_TIMED, REP_NONE].map((t) => (g.dropArgs ? JSON.stringify(g.dropArgs(t)) : "-")).join("|");
+
+/** Everything about a group except its (compare-ordered) tree and the function identities. */
+export function metaOf(g: TaskGroupSpec): Record<string, unknown> {
+  const text = (v: unknown) => (v === undefined || typeof v === "string" ? v : "<node>");
+  return {
+    k: g.key,
+    ti: text(g.title),
+    la: g.label,
+    ids: ids(g.tasks),
+    re: g.reorder,
+    dr: dropDigest(g),
+    zo: g.dropZoneOnly,
+    fx: g.fixed,
+    co: g.collapsible,
+    dc: g.defaultCollapsed,
+    dm: g.dim,
+    to: g.tone,
+    ad: g.addDefaults ? JSON.stringify(g.addDefaults) : undefined,
+    cs: g.compare ? "y" : "n",
+  };
 }
