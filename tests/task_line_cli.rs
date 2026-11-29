@@ -468,3 +468,53 @@ fn a_frontmatter_hand_edit_outranks_an_untouched_line() {
         "{text}"
     );
 }
+
+#[test]
+fn an_unlinked_recurring_task_still_advances_locally() {
+    let f = VaultFixture::new();
+    let id = new_task(
+        &f,
+        &[
+            "Water plants",
+            "--due",
+            "2026-11-05",
+            "--recur",
+            "FREQ=DAILY",
+        ],
+    );
+    let path = path_of(&f, &id);
+    f.write(
+        &path,
+        &f.read(&path)
+            .replace("- [ ] Water plants", "- [x] Water plants"),
+    );
+    let task = get(&f, &id);
+    assert_eq!(task["status"], json!("open"), "{task}");
+    assert_ne!(task["due"], json!("2026-11-05"), "{task}");
+    assert!(task["completed"].is_string(), "{task}");
+}
+
+#[test]
+fn a_tick_on_a_task_linked_to_todoist_completes_it_and_leaves_due_alone() {
+    let f = VaultFixture::new();
+    let id = new_task(
+        &f,
+        &[
+            "Water plants",
+            "--due",
+            "2026-11-05",
+            "--recur",
+            "FREQ=DAILY",
+        ],
+    );
+    let path = path_of(&f, &id);
+    let linked = f
+        .read(&path)
+        .replacen("type: task\n", "type: task\ntodoist_id: \"777\"\n", 1)
+        .replace("- [ ] Water plants", "- [x] Water plants");
+    assert!(linked.contains("todoist_id"), "{linked}");
+    f.write(&path, &linked);
+    let task = get(&f, &id);
+    assert_eq!(task["status"], json!("done"), "{task}");
+    assert_eq!(task["due"], json!("2026-11-05"), "{task}");
+}

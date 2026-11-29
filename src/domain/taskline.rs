@@ -87,10 +87,8 @@ pub fn parse(text: &str) -> Option<Line> {
         (rest, true, false)
     } else if let Some(rest) = line.strip_prefix("- [-] ") {
         (rest, false, true)
-    } else if let Some(rest) = line.strip_prefix("- [ ]") {
-        (rest, false, false)
     } else {
-        return None;
+        (line.strip_prefix("- [ ]")?, false, false)
     };
     let (before_id, id) = rest.rsplit_once(&format!(" {ID_MARK} "))?;
     let id = id.trim();
@@ -277,6 +275,12 @@ pub fn tick_instant(date: Option<NaiveDate>) -> DateTime<Utc> {
         .unwrap_or_else(now_utc)
 }
 
+/// A task mirrored from Todoist. Todoist owns its recurrence: a tick is a plain completion here,
+/// pushed as one close, and the next `due` arrives with the next pull.
+fn is_linked(meta: &Meta) -> bool {
+    meta.get("todoist_id").is_some()
+}
+
 /// Advance a recurring task by exactly one occurrence for a completion an editor recorded.
 ///
 /// Returns `false` — and touches nothing — for a task with no readable rule, so a malformed
@@ -285,6 +289,9 @@ pub fn tick_instant(date: Option<NaiveDate>) -> DateTime<Utc> {
 /// the task stays open with the completion stamped. The managed line is then re-rendered
 /// unchecked from the moved frontmatter, so the tick cannot be consumed a second time.
 pub fn advance_on_tick(meta: &mut Meta, at: DateTime<Utc>) -> bool {
+    if is_linked(meta) {
+        return false;
+    }
     let Some(rule) = meta
         .get("recur")
         .and_then(Value::as_scalar_text)
@@ -351,11 +358,12 @@ pub fn reconcile(meta: &mut Meta, line: &Line) -> bool {
         changed = true;
     }
 
-    let recurring = meta
-        .get("recur")
-        .and_then(Value::as_str)
-        .and_then(|raw| Rule::parse(raw).ok())
-        .is_some();
+    let recurring = !is_linked(meta)
+        && meta
+            .get("recur")
+            .and_then(Value::as_str)
+            .and_then(|raw| Rule::parse(raw).ok())
+            .is_some();
     let status = meta_str(meta, "status").unwrap_or("open").to_string();
     if line.cancelled {
         if status != "cancelled" {

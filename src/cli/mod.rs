@@ -201,7 +201,7 @@ pub enum Command {
     Dashboard(DashboardArgs),
     #[command(
         display_order = 17,
-        about = "Pull Todoist projects into the tasks space (read-only)."
+        about = "Mirror Todoist into the tasks space; sync pushes allow-listed changes back."
     )]
     Todoist(TodoistArgs),
     #[command(display_order = 18, about = "Inspect and edit the shards config.")]
@@ -1588,10 +1588,31 @@ pub struct TodoistArgs {
 pub enum TodoistSub {
     #[command(
         display_order = 1,
-        about = "Pull the allow-listed Todoist projects into tasks (read-only, never writes back)."
+        about = "Pull every Todoist project into tasks (read-only, never writes to Todoist)."
     )]
     Pull {
         #[arg(long, help = "Print the intended creates and updates; write nothing.")]
+        dry_run: bool,
+        #[command(flatten)]
+        out: OutFlags,
+    },
+    #[command(
+        display_order = 2,
+        about = "List Todoist projects and whether each is pushed (on the allow-list)."
+    )]
+    Projects {
+        #[command(flatten)]
+        out: OutFlags,
+    },
+    #[command(
+        display_order = 3,
+        about = "Pull every project, merge per field, push allow-listed local changes to Todoist."
+    )]
+    Sync {
+        #[arg(
+            long,
+            help = "Report the intended pulls and pushes; write and send nothing."
+        )]
         dry_run: bool,
         #[command(flatten)]
         out: OutFlags,

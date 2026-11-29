@@ -109,7 +109,27 @@ next to this file.
    server. 3. "Identity is not a security boundary" → still true locally; the server enforces it.
 4. "No daemon" → still true for the CLI and core; the desktop app and `shards sync --watch` are
    long-running processes by choice, and nothing depends on them. 5. Surface growth is signed off
-   by the owner for: task fields above, recurrence, host tools, `[[members]]`.
+   by the owner for: task fields above, recurrence, host tools, `[[members]]`, and (2026-11-29)
+   the `shards todoist projects` and `shards todoist sync` verbs (see below).
+
+## Todoist sync and task format (owner, 2026-11-29)
+
+Owner sign-off, 2026-11-29: surface growth for `shards todoist projects` and `shards todoist sync`
+(with `--dry-run`), beside the existing `shards todoist pull`. Design decisions D1-D9 accepted:
+
+| # | Decision |
+|---|---|
+| D1 | Task format A: one file per task, frontmatter `id` plus a managed checkbox line. |
+| D2 | `line_digest` stays a task frontmatter key. |
+| D3 | The `shards watch` sweep performs the one-time legacy migration. |
+| D4 | A recurring tick in an editor advances the series at read time; `finish` right after is a no-op. |
+| D5 | Conflict copies stay in `tasks/.conflicts/<id>.<stamp>.md`. |
+| D6 | Everything from Todoist is in Shards; not everything from Shards goes to Todoist. The allow-list limits push. |
+| D7 | On a same-field conflict Todoist wins the live copy; the local version is kept in `.conflicts/`. |
+| D8 | Todoist owns the next occurrence of a linked recurring task. |
+| D9 | The core library is the sync engine; every service calls it. |
+
+Contract: `docs/spec/features/todoist-sync/`.
 
 ## Roadmap (Feature Sequence — binary gates)
 

@@ -1,6 +1,6 @@
 //! Todoist sync, slice 1: a read-only pull into the tasks space.
 //!
-//! One pull reads the allow-listed projects, maps every task onto the vault's fields, and either
+//! One pull reads every project, maps every task onto the vault's fields, and either
 //! creates, updates, or refuses to touch it. Nothing is ever sent to Todoist. A task is matched by
 //! `todoist_id`, so a second pull is an update — or a no-op — never a duplicate.
 //!
@@ -11,9 +11,12 @@
 //! - Anything Todoist holds that the vault cannot represent is named in the per-task field
 //!   report. That list is the input to the write-back slice, so it is printed, not dropped.
 
+pub(crate) mod base;
 pub mod client;
+pub(crate) mod merge;
 pub mod model;
 pub mod store;
+pub mod sync;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
@@ -21,12 +24,66 @@ use std::path::Path;
 use chrono::Duration as ChronoDuration;
 use serde_json::{json, Map, Value as Json};
 
-use crate::config::Config;
+use crate::config::{Config, TodoistConfig};
 use crate::error::{Result, ShardsError};
 use crate::timefmt::{iso_z, now_utc};
 use client::Client;
 use model::{Project, Section, TaskIn};
 use store::Applied;
+
+pub use sync::{sync, SyncReport};
+
+/// How far back the completed-task fetch reaches. Todoist allows "up to 3 months" for
+/// `GET /api/v1/tasks/completed/by_completion_date` (`research.md`); 90 days stays inside that.
+/// A linked task that left the active list and is not in this window is either deleted or was
+/// completed longer ago than a sync gap this wide; see `sync::removals`.
+pub const COMPLETED_WINDOW_DAYS: i64 = 90;
+
+/// One Todoist project as `shards todoist projects` shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProjectRow {
+    pub id: String,
+    pub name: String,
+    /// Whether the project is on the `[todoist].projects` push allow-list.
+    pub pushed: bool,
+    pub parent_id: Option<String>,
+}
+
+/// Whether `[todoist].projects` (the push allow-list) names this project.
+pub fn is_pushed(cfg: &TodoistConfig, project_name: &str) -> bool {
+    cfg.projects.iter().any(|name| name.trim() == project_name)
+}
+
+/// List every Todoist project and mark which ones are on the push allow-list.
+pub fn projects(cfg: &Config, config_path: &Path) -> Result<Vec<ProjectRow>> {
+    let (todoist, client) = connect(cfg, config_path)?;
+    let projects: Vec<Project> = client.get_all("/api/v1/projects")?;
+    Ok(projects
+        .into_iter()
+        .map(|project| ProjectRow {
+            pushed: is_pushed(todoist, &project.name),
+            id: project.id,
+            name: project.name,
+            parent_id: project.parent_id,
+        })
+        .collect())
+}
+
+/// The `[todoist]` section, or the one error every command gives when it is missing.
+pub(crate) fn todoist_cfg(cfg: &Config) -> Result<&TodoistConfig> {
+    cfg.todoist.as_ref().ok_or_else(|| {
+        ShardsError::Validation(
+            "todoist: no [todoist] section in the config (add projects = [\"…\"])".to_string(),
+        )
+    })
+}
+
+/// The `[todoist]` section and a client holding its token.
+fn connect<'a>(cfg: &'a Config, config_path: &Path) -> Result<(&'a TodoistConfig, Client)> {
+    let todoist = todoist_cfg(cfg)?;
+    let token = client::resolve_token(todoist, config_path, cfg.vault())?;
+    Ok((todoist, Client::new(&todoist.base_url, token)))
+}
 
 /// What a pull did to one task (or would do, in a dry run).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,13 +118,26 @@ pub struct TaskReport {
     pub note: Option<String>,
 }
 
+impl TaskReport {
+    /// A task the run left alone, with the reason.
+    fn skipped(task: &TaskIn, title: String, unsupported: Vec<String>, note: String) -> TaskReport {
+        TaskReport {
+            todoist_id: task.id.clone(),
+            vault_id: None,
+            title,
+            action: Action::Skipped,
+            unsupported,
+            note: Some(note),
+        }
+    }
+}
+
 /// Everything one pull has to say.
 #[derive(Clone, Debug)]
 pub struct Report {
     pub dry_run: bool,
     pub allow_list: Vec<String>,
     pub mirrored_projects: Vec<String>,
-    pub skipped_projects: Vec<String>,
     pub missing_projects: Vec<String>,
     pub tasks: Vec<TaskReport>,
     pub retries: u32,
@@ -108,7 +178,6 @@ impl Report {
         let mut projects = Map::new();
         projects.insert("allow_list".into(), json!(self.allow_list));
         projects.insert("mirrored".into(), json!(self.mirrored_projects));
-        projects.insert("skipped".into(), json!(self.skipped_projects));
         projects.insert("missing".into(), json!(self.missing_projects));
 
         let mut counts = Map::new();
@@ -146,36 +215,65 @@ impl Report {
     }
 }
 
-/// Pull every allow-listed Todoist project into the vault. `dry_run` reads and reports only.
-pub fn pull(cfg: &Config, config_path: &Path, dry_run: bool) -> Result<Report> {
-    let todoist = cfg.todoist.as_ref().ok_or_else(|| {
-        ShardsError::Validation(
-            "todoist: no [todoist] section in the config (add projects = [\"…\"])".to_string(),
-        )
-    })?;
+/// Everything one run read from Todoist, shared by `pull` and `sync`.
+pub(crate) struct Remote {
+    pub(crate) client: Client,
+    pub(crate) allow_list: Vec<String>,
+    pub(crate) projects: Vec<Project>,
+    pub(crate) sections: Vec<Section>,
+    /// One entry per Todoist id, completed window included, in id order.
+    pub(crate) tasks: Vec<TaskIn>,
+}
+
+impl Remote {
+    /// Project id to name.
+    pub(crate) fn project_names(&self) -> HashMap<&str, &str> {
+        self.projects
+            .iter()
+            .map(|project| (project.id.as_str(), project.name.as_str()))
+            .collect()
+    }
+
+    /// Section id to name.
+    pub(crate) fn section_names(&self) -> HashMap<&str, &str> {
+        self.sections
+            .iter()
+            .map(|section| (section.id.as_str(), section.name.as_str()))
+            .collect()
+    }
+}
+
+/// Map one Todoist task onto the vault's fields, resolving its section name.
+pub(crate) fn desired_for(
+    task: &TaskIn,
+    project_name: &str,
+    section_names: &HashMap<&str, &str>,
+    parent_vault: Option<&str>,
+) -> model::Desired {
+    let section = task
+        .section_id
+        .as_deref()
+        .and_then(|id| section_names.get(id).copied());
+    model::desired(task, project_name, section, parent_vault)
+}
+
+/// Read projects, sections, active tasks and the recently completed window.
+pub(crate) fn fetch(cfg: &Config, config_path: &Path) -> Result<Remote> {
+    let (todoist, client) = connect(cfg, config_path)?;
     let allow_list: Vec<String> = todoist
         .projects
         .iter()
         .map(|name| name.trim().to_string())
         .filter(|name| !name.is_empty())
         .collect();
-    if allow_list.is_empty() {
-        return Err(ShardsError::Validation(
-            "todoist: [todoist].projects is empty (name every project to mirror)".to_string(),
-        ));
-    }
-
-    let token = client::resolve_token(todoist, config_path, cfg.vault())?;
-    let client = Client::new(&todoist.base_url, token);
 
     let projects: Vec<Project> = client.get_all("/api/v1/projects")?;
     let sections: Vec<Section> = client.get_all("/api/v1/sections")?;
     let active: Vec<TaskIn> = client.get_all("/api/v1/tasks")?;
 
     // Completion state is a first-class pull field, so recently completed tasks are fetched too.
-    // Todoist caps this window; 30 days keeps a pull cheap and is enough to mirror a completion.
     let until = now_utc();
-    let since = until - ChronoDuration::days(30);
+    let since = until - ChronoDuration::days(COMPLETED_WINDOW_DAYS);
     let completed_path = format!(
         "/api/v1/tasks/completed/by_completion_date?since={}&until={}",
         client::encode_component(&iso_z(&since)),
@@ -183,62 +281,77 @@ pub fn pull(cfg: &Config, config_path: &Path, dry_run: bool) -> Result<Report> {
     );
     let completed: Vec<TaskIn> = client.get_all(&completed_path)?;
 
-    let mut by_project: BTreeMap<String, Project> = BTreeMap::new();
-    for project in &projects {
-        by_project.insert(project.id.clone(), project.clone());
+    // One entry per Todoist id: the completed window can repeat a task that is active again,
+    // and the active row is the current state.
+    let mut all: BTreeMap<String, TaskIn> = BTreeMap::new();
+    for task in completed.into_iter().chain(active) {
+        all.insert(task.id.clone(), task);
     }
-    let mut mirrored: Vec<String> = Vec::new();
-    let mut skipped_projects: Vec<String> = Vec::new();
-    for project in &projects {
-        if allow_list.contains(&project.name) {
-            mirrored.push(project.name.clone());
-        } else {
-            skipped_projects.push(project.name.clone());
-        }
-    }
+    Ok(Remote {
+        client,
+        allow_list,
+        projects,
+        sections,
+        tasks: all.into_values().collect(),
+    })
+}
+
+/// Pull every Todoist project into the vault; the allow-list only governs push. `dry_run` reads and reports only.
+pub fn pull(cfg: &Config, config_path: &Path, dry_run: bool) -> Result<Report> {
+    let remote = fetch(cfg, config_path)?;
+    apply_pull(cfg, &remote, dry_run, false, &HashSet::new())
+}
+
+/// Create (and, unless `create_only`, update) vault tasks from one fetch.
+///
+/// `create_only` leaves every already-linked task to the caller: `sync` merges those three-way.
+/// `no_create` holds Todoist ids that must never be re-created: a linked task whose file is
+/// missing or unreadable is the caller's to resolve, not a new task.
+pub(crate) fn apply_pull(
+    cfg: &Config,
+    remote: &Remote,
+    dry_run: bool,
+    create_only: bool,
+    no_create: &HashSet<String>,
+) -> Result<Report> {
+    let Remote {
+        client,
+        allow_list,
+        projects,
+        tasks,
+        ..
+    } = remote;
+    let allow_list = allow_list.clone();
+
+    let project_names = remote.project_names();
+    let section_names = remote.section_names();
+    let mirrored: Vec<String> = projects
+        .iter()
+        .map(|project| project.name.clone())
+        .collect();
     let missing_projects: Vec<String> = allow_list
         .iter()
         .filter(|name| !projects.iter().any(|project| &project.name == *name))
         .cloned()
         .collect();
-    let mirrored_ids: HashSet<&str> = projects
-        .iter()
-        .filter(|project| allow_list.contains(&project.name))
-        .map(|project| project.id.as_str())
-        .collect();
-    let section_names: HashMap<&str, &str> = sections
-        .iter()
-        .map(|section| (section.id.as_str(), section.name.as_str()))
-        .collect();
+    let mirrored_ids: HashSet<&str> = project_names.keys().copied().collect();
 
-    // One entry per Todoist id: the completed window can repeat a task that is active again,
-    // and the active row is the current state.
-    let mut all: BTreeMap<String, TaskIn> = BTreeMap::new();
-    for task in completed.into_iter().chain(active.into_iter()) {
-        all.insert(task.id.clone(), task);
-    }
-    let tasks: Vec<TaskIn> = all.into_values().collect();
-    let depths = depths(&tasks, &mirrored_ids);
+    let depths = depths(tasks, &mirrored_ids);
 
     let vault = store::index(cfg);
     let mut vault_ids: HashMap<String, String> = HashMap::new();
     let mut reports: Vec<TaskReport> = Vec::new();
 
-    for task in ordered(&tasks, &depths) {
-        let Some(project) = by_project.get(&task.project_id) else {
-            reports.push(TaskReport {
-                todoist_id: task.id.clone(),
-                vault_id: None,
-                title: store::display_title(&task.content),
-                action: Action::Skipped,
-                unsupported: Vec::new(),
-                note: Some(format!("project {} is not in the mirror", task.project_id)),
-            });
+    for task in ordered(tasks, &depths) {
+        let Some(&project_name) = project_names.get(task.project_id.as_str()) else {
+            reports.push(TaskReport::skipped(
+                task,
+                store::display_title(&task.content),
+                Vec::new(),
+                format!("project {} is not in the mirror", task.project_id),
+            ));
             continue;
         };
-        if !mirrored_ids.contains(project.id.as_str()) {
-            continue;
-        }
 
         let mut note: Option<String> = None;
         let mut parent_vault: Option<String> = None;
@@ -254,11 +367,7 @@ pub fn pull(cfg: &Config, config_path: &Path, dry_run: bool) -> Result<Report> {
             }
         }
 
-        let section = task
-            .section_id
-            .as_deref()
-            .and_then(|id| section_names.get(id).copied());
-        let desired = model::desired(task, &project.name, section, parent_vault.as_deref());
+        let desired = desired_for(task, project_name, &section_names, parent_vault.as_deref());
 
         let mut unsupported = desired.unsupported.clone();
         if let Some(section_id) = task.section_id.as_deref() {
@@ -269,33 +378,57 @@ pub fn pull(cfg: &Config, config_path: &Path, dry_run: bool) -> Result<Report> {
         unsupported.sort();
         unsupported.dedup();
 
-        if note.is_some() {
-            reports.push(TaskReport {
-                todoist_id: task.id.clone(),
-                vault_id: None,
-                title: store::display_title(&desired.snapshot.title),
-                action: Action::Skipped,
+        if let Some(note) = note {
+            reports.push(TaskReport::skipped(
+                task,
+                store::display_title(&desired.snapshot.title),
                 unsupported,
                 note,
-            });
+            ));
             continue;
         }
 
         let existing = store::find(&vault, &task.id);
         if existing.len() > 1 {
-            reports.push(TaskReport {
-                todoist_id: task.id.clone(),
-                vault_id: None,
-                title: store::display_title(&desired.snapshot.title),
-                action: Action::Skipped,
+            reports.push(TaskReport::skipped(
+                task,
+                store::display_title(&desired.snapshot.title),
                 unsupported,
-                note: Some("more than one vault task carries this todoist_id".to_string()),
-            });
+                "more than one vault task carries this todoist_id".to_string(),
+            ));
             continue;
         }
 
         match existing.first() {
+            None if no_create.contains(&task.id) => continue,
             None => {
+                if let Some(stone) = base::tombstone_of(cfg.vault(), &task.id)? {
+                    let complete = sync::is_complete(task);
+                    // Active with the stamp the delete saw: Todoist has said nothing new, so the
+                    // delete stands. Only a pull-only project leaves an active task here (an
+                    // allow-listed one was closed in Todoist).
+                    let unchanged = !complete
+                        && stone.remote_updated.is_some()
+                        && stone.remote_updated == sync::updated_at(task);
+                    if complete || unchanged {
+                        let note = if complete {
+                            "deleted here earlier; not re-created (reopen it in Todoist to bring it back)"
+                        } else {
+                            "deleted here; pull-only project, not closed in Todoist; ignored until reopened"
+                        };
+                        reports.push(TaskReport::skipped(
+                            task,
+                            store::display_title(&desired.snapshot.title),
+                            unsupported,
+                            note.to_string(),
+                        ));
+                        continue;
+                    }
+                    // Active again: Todoist reopened or changed it, so it is a new task here.
+                    if !dry_run {
+                        base::clear_tombstone(cfg.vault(), &task.id)?;
+                    }
+                }
                 let vault_id = if dry_run {
                     None
                 } else {
@@ -317,6 +450,9 @@ pub fn pull(cfg: &Config, config_path: &Path, dry_run: bool) -> Result<Report> {
             }
             Some(vault_task) => {
                 vault_ids.insert(task.id.clone(), vault_task.id.clone());
+                if create_only {
+                    continue;
+                }
                 let action = if !store::is_local_baseline(vault_task) {
                     Action::Diverged
                 } else if store::local_snapshot(vault_task).digest() == desired.digest() {
@@ -350,7 +486,6 @@ pub fn pull(cfg: &Config, config_path: &Path, dry_run: bool) -> Result<Report> {
         dry_run,
         allow_list,
         mirrored_projects: mirrored,
-        skipped_projects,
         missing_projects,
         tasks: reports,
         retries: client.retries(),

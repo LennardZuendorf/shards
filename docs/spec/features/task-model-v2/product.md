@@ -3,7 +3,7 @@ type: feature-product
 feature: task-model-v2
 sibling: tech.md
 parent: ../../concepts/product/README.md
-updated: 2026-11-22
+updated: 2026-11-29
 ---
 
 # Feature: Task Model v2 — Product
@@ -713,6 +713,12 @@ provider-owned proposal in #114.
 **Legacy files.** A file written before this change SHALL read unchanged with no line. The next
 Shards write to it, or the next `watch` sweep, SHALL add the line and `line_digest` and keep the
 frontmatter keys and body verbatim. No other file is rewritten by a read.
+
+**Decisions D1-D5 (owner, 2026-11-29; accepted).** D1: one file per task, frontmatter `id` plus
+the managed line. D2: `line_digest` stays a frontmatter key. D3: the `shards watch` sweep does
+the one-time legacy migration. D4: a recurring tick in an editor advances the series at read time,
+and `finish` right after a tick is a no-op. D5: conflict copies stay in `tasks/.conflicts/`. For
+a task linked to Todoist, D4 yields to `features/todoist-sync` R9: Todoist owns the next due date.
 
 #### Scenario: Rename in a plain editor
 

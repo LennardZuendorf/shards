@@ -83,9 +83,10 @@ pub struct TasksConfig {
     pub strict: bool,
 }
 
-/// `[todoist]` — the read-only pull's token source and project allow-list.
+/// `[todoist]` — the token source and the push allow-list.
 ///
-/// Nothing is mirrored implicitly: `projects` names every Todoist project to pull. The token
+/// A pull mirrors every Todoist project. `projects` names the projects whose tasks may be
+/// pushed back; an empty list means nothing is pushed. The token
 /// is never stored here, only the name of the variable that holds it (environment first, then
 /// a `.env` beside the config, then one in the vault root).
 #[derive(Clone, Debug)]

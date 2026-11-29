@@ -5,6 +5,8 @@
 
 #![allow(dead_code)]
 
+pub mod todoist;
+
 use std::path::{Path, PathBuf};
 
 use tempfile::TempDir;

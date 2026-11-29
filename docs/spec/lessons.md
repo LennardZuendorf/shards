@@ -1079,3 +1079,27 @@ after credential repair. Never print the secret while diagnosing repository perm
 **Rule:** inspect the producing API before constructing fixtures, derive fixture paths from verified storage contracts, poll only live handles returned by the current call, and read formatted anchors immediately before patching. Verify SSH signatures with an explicit trusted-key allowlist when the host has none configured. Setup failures do not count as behavioral RED.
 **Tags:** fixtures, tooling, patches, tests, verification
 **Date:** 2026-11-02
+
+### A missing linked file must not become a create or a remote delete
+**Pattern:** a pull that creates a task for every Todoist id without a vault file would re-create a task whose file was deleted or truncated, and a sync that reads "no file" as "deleted" would close the remote task.
+**Rule:** treat a base with no readable file as unresolved: skip creation for it, scan task folders for unreadable files that might hold the link (default to yes when frontmatter is not closed), and only a clean absence ends the link. Tell deleted from completed-long-ago with `GET /tasks/<id>` (404 is a delete); any other error changes nothing.
+**Tags:** todoist, sync, removals, safety
+**Date:** 2026-11-29
+
+### Verify a new API client against the live docs before writing "unverified"
+**Pattern:** a review of the Todoist client held that reminders had no REST endpoint, that moving a task needed the Sync API and that the completed window was fixed at 30 days. The live docs showed REST reminder endpoints, `POST /tasks/{id}/move`, and a 3-month range.
+**Rule:** check each endpoint, limit and field against the provider's current reference (context7 or the OpenAPI document) before recording a claim as unverified or unavailable. Mark what stays unconfirmed as unverified in the note.
+**Tags:** todoist, api, research, verification
+**Date:** 2026-11-29
+
+### Priority encodings can be inverted between a provider and a mapper
+**Pattern:** the slice-1 mapper read Todoist API priority 1 as urgent; the API uses 4 for very urgent (shown as p1) and 1 for natural.
+**Rule:** take the encoding from the provider's object docs, then test the round trip in both directions (pull and push) with one value per level.
+**Tags:** todoist, priority, mapping, tests
+**Date:** 2026-11-29
+
+### A sync that closes a remote copy needs a tombstone
+**Pattern:** a local delete closed the Todoist task, but the next pull saw it in the completed window (or still active in a pull-only project) and created the file again.
+**Rule:** record each processed delete as a tombstone before dropping the base. A pull skips a tombstoned task until the remote reports a change or a reopen.
+**Tags:** todoist, sync, tombstone, removals
+**Date:** 2026-11-29
