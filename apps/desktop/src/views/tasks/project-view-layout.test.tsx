@@ -1,15 +1,16 @@
+// @vitest-environment jsdom
 /**
- * P15 — the list/board layout switch and the key it persists under (parity row P15).
+ * P15 and ttv/14 — the project's layout switch on the shared view state.
  *
- * `ProjectView` reads the layout from `shards.project.<id>.layout` (default `list`) and renders
- * either the sectioned list or the board — by section, or by status with the completed tail. The
- * harness has no DOM, so the view is rendered with `renderToStaticMarkup`, its data hooks are
- * stubbed, and the two children it can pick between record what they were handed. The stored
- * value lives in a fake `localStorage` the real `usePersistentState` reads.
+ * The layout and the board's columns live in `ViewStateV2` (`layout`, `grouping`) at
+ * `shards.view.project:<id>`. The legacy `shards.project.<id>.layout` key seeds them when no v2
+ * state exists and is dual-written for one release, so the a11y seeds and a downgrade keep
+ * working. The view mounts in jsdom (effects run: the seed and the mirror are effects) with its
+ * data hooks stubbed; the board, the list, the menus and `TaskView` record what they were handed.
  */
-import { renderToStaticMarkup } from "react-dom/server";
-import type { ReactNode } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { act, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => {
   const task = (id: string, over: Record<string, unknown>) => ({
@@ -30,11 +31,12 @@ const h = vi.hoisted(() => {
   });
   return {
     route: { id: "n-1" },
-    storage: new Map<string, string>(),
-    open: [task("t-a", { section: "Next", order: 1 }), task("t-b", { section: "Later", order: 2, status: "claimed" })],
+    open: [task("t-a", { section: "Next", order: 1 }), task("t-b", { section: "Later", order: 2, status: "claimed" }), task("t-c", { project: "n-2" })],
     done: [task("t-old", { status: "done", completed: "2026-11-01T09:00:00Z" })],
     boards: [] as Record<string, unknown>[],
     lists: [] as Record<string, unknown>[],
+    views: [] as Record<string, unknown>[],
+    menus: [] as string[],
     groups: [] as { value: string; onValueChange: (v: string) => void }[],
   };
 });
@@ -53,9 +55,18 @@ vi.mock("@/lib/router", async (importOriginal) => {
 
 vi.mock("@/app/header", () => ({ useHeaderTitle: () => {}, HEADER_ACTIONS_ID: "x" }));
 vi.mock("@/components/task/TaskComposer", () => ({ TaskComposer: () => null }));
-vi.mock("@/components/task/DisplayMenu", () => ({ DisplayMenu: () => null }));
-vi.mock("@/components/task/FilterChips", () => ({ FilterChips: () => null }));
-vi.mock("@/components/task/FilterMenu", () => ({ FilterMenu: () => null }));
+vi.mock("@/components/task/DisplayMenu", () => ({ DisplayMenu: () => {
+    h.menus.push("display");
+    return null;
+  } }));
+vi.mock("@/components/task/FilterChips", () => ({ FilterChips: () => {
+    h.menus.push("chips");
+    return null;
+  } }));
+vi.mock("@/components/task/FilterMenu", () => ({ FilterMenu: () => {
+    h.menus.push("filter");
+    return null;
+  } }));
 vi.mock("@/components/task/ProjectMenu", () => ({ ProjectDialogs: () => null, ProjectMenuItems: () => null }));
 vi.mock("@/components/task/project-actions", () => ({ useArchiveProject: () => vi.fn() }));
 vi.mock("@/components/task/section-store", () => ({
@@ -68,8 +79,8 @@ vi.mock("@/components/ui/dropdown-menu", () => ({
 }));
 
 vi.mock("@/components/ui/toggle-group", () => ({
-  // The real group is an animate-ui primitive that mounts a motion projection node, which needs a
-  // DOM. The switch's own binding is ProjectView's: the current value and the change handler.
+  // The real group is an animate-ui primitive with a motion projection node. The switch's own
+  // binding is ProjectView's: the current value and the change handler.
   ToggleGroup: (props: { value: string; onValueChange: (v: string) => void; "aria-label": string; children: ReactNode }) => {
     h.groups.push(props);
     return (
@@ -100,12 +111,16 @@ vi.mock("@/components/task/SectionedList", () => ({
 }));
 
 vi.mock("@/components/task/TaskView", () => ({
-  TaskView: ({ children, toolbar }: { children: unknown; toolbar: unknown }) => (
-    <>
-      {toolbar}
-      {children}
-    </>
-  ),
+  TaskView: (props: { children: unknown; toolbar: unknown; below?: unknown; wide?: boolean }) => {
+    h.views.push(props);
+    return (
+      <>
+        {props.toolbar as ReactNode}
+        {props.below as ReactNode}
+        {props.children as ReactNode}
+      </>
+    );
+  },
   TaskListSkeleton: () => null,
   TaskQueryError: () => null,
 }));
@@ -113,69 +128,166 @@ vi.mock("@/components/task/TaskView", () => ({
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ProjectView } from "./ProjectView";
 
-/** Render the project view with `stored` in browser storage (layout keys are JSON-encoded). */
-function render(stored: Record<string, string> = {}) {
+const LEGACY = (id = "n-1") => `shards.project.${id}.layout`;
+const V2 = (id = "n-1") => `shards.view.project:${id}`;
+
+let root: Root | null = null;
+let host: HTMLElement;
+
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  localStorage.clear();
+  h.route.id = "n-1";
+  host = document.createElement("div");
+  document.body.append(host);
+});
+
+afterEach(() => {
+  act(() => root?.unmount());
+  root = null;
+  host.remove();
+});
+
+const stored = (key: string) => {
+  const raw = localStorage.getItem(key);
+  return raw === null ? null : (JSON.parse(raw) as unknown);
+};
+
+/** Mount (or re-render after navigation) with `seed` written to storage first (values JSON-encoded). */
+function render(seed: Record<string, unknown> = {}) {
+  for (const [k, v] of Object.entries(seed)) localStorage.setItem(k, JSON.stringify(v));
   h.boards.length = 0;
   h.lists.length = 0;
+  h.views.length = 0;
+  h.menus.length = 0;
   h.groups.length = 0;
-  h.storage.clear();
-  for (const [k, v] of Object.entries(stored)) h.storage.set(k, JSON.stringify(v));
-  (globalThis as unknown as { window: unknown }).window = {
-    location: { hash: "" },
-    localStorage: {
-      getItem: (k: string) => h.storage.get(k) ?? null,
-      setItem: (k: string, v: string) => void h.storage.set(k, v),
-      removeItem: (k: string) => void h.storage.delete(k),
-      clear: () => h.storage.clear(),
-      key: () => null,
-      length: 0,
-    },
-  };
-  const html = renderToStaticMarkup(
-    <TooltipProvider>
-      <ProjectView />
-    </TooltipProvider>,
-  );
-  return { html, board: h.boards.at(-1), list: h.lists.at(-1), switch: h.groups.at(-1) };
+  act(() => {
+    root ??= createRoot(host);
+    root.render(
+      <TooltipProvider>
+        <ProjectView />
+      </TooltipProvider>,
+    );
+  });
+  return last();
 }
 
-const LAYOUT_KEY = "shards.project.n-1.layout";
+const last = () => ({
+  html: host.innerHTML,
+  board: h.boards.at(-1) as { state: { layout: string; grouping: string[]; query: string; sorting: unknown[] }; completed: { id: string }[]; tasks: { id: string }[] } | undefined,
+  list: h.lists.at(-1),
+  switch: h.groups.at(-1),
+  view: h.views.at(-1),
+});
 
-describe("project layout switch (P15)", () => {
+const flip = (value: string) => {
+  act(() => h.groups.at(-1)?.onValueChange(value));
+  return last();
+};
+
+describe("project layout switch (P15, ttv/14: layout key moved into ViewStateV2)", () => {
   it("renders the list by default, with the layout switch offering list, board and status", () => {
     const { html, board, list, switch: control } = render();
-    expect(list).toBeTruthy();
-    expect(board).toBeUndefined();
     expect(list?.project).toBe("n-1");
+    expect(board).toBeUndefined();
     expect(control?.value).toBe("list");
     expect(html).toContain('aria-label="Layout"');
     expect([...html.matchAll(/data-value="([^"]+)"/g)].map((m) => m[1])).toEqual(["list", "board-section", "board-status"]);
     for (const label of ["List", "Board by section", "Board by status"]) expect(html).toContain(`aria-label="${label}"`);
+    expect(stored(V2())).toBeNull();
+    expect(stored(LEGACY())).toBeNull();
   });
 
-  it("shows the stored layout as the switch's current value", () => {
-    expect(render({ [LAYOUT_KEY]: "board-section" }).switch?.value).toBe("board-section");
-    expect(render({ [LAYOUT_KEY]: "board-status" }).switch?.value).toBe("board-status");
-  });
-
-  it("renders the section board when the stored layout is board-section", () => {
-    const { board, list } = render({ [LAYOUT_KEY]: "board-section" });
+  it("seeds the section board from the legacy key when no v2 state exists, and stores the seed", () => {
+    const { board, list, switch: control } = render({ [LEGACY()]: "board-section" });
     expect(list).toBeUndefined();
-    expect(board?.mode).toBe("section");
+    expect(control?.value).toBe("board-section");
+    expect(board?.state).toMatchObject({ layout: "board", grouping: ["default"] });
     // Completed tasks stay off until the Completed toggle is on.
     expect(board?.completed).toEqual([]);
+    expect(stored(V2())).toMatchObject({ v: 2, layout: "board", grouping: ["default"] });
+    expect(stored(LEGACY())).toBe("board-section");
   });
 
-  it("renders the status board with the completed tail when the stored layout is board-status", () => {
-    const { board } = render({ [LAYOUT_KEY]: "board-status" });
-    expect(board?.mode).toBe("status");
-    const completed = (board?.completed ?? []) as { id: string }[];
-    expect(completed.map((t) => t.id)).toEqual(["t-old"]);
+  it("seeds the status board, with the completed tail, from the legacy key", () => {
+    const { board, switch: control } = render({ [LEGACY()]: "board-status" });
+    expect(control?.value).toBe("board-status");
+    expect(board?.state.grouping).toEqual(["status"]);
+    expect(board?.completed.map((t) => t.id)).toEqual(["t-old"]);
+    expect(stored(V2())).toMatchObject({ v: 2, layout: "board", grouping: ["status"] });
   });
 
-  it("keys the preference per project, so another project's layout does not leak in", () => {
-    const { board, list } = render({ "shards.project.n-2.layout": "board-status" });
-    expect(list).toBeTruthy();
+  it("a legacy seed keeps the v1 filters and sort already stored for the project", () => {
+    const { board } = render({ [LEGACY()]: "board-section", [V2()]: { group: "default", sort: "due", dir: "desc", density: "compact", filters: { priority: ["urgent"] } } });
+    expect(board?.state).toMatchObject({ layout: "board", sorting: [{ by: "due", dir: "desc" }], query: expect.stringContaining("p1") });
+  });
+
+  it("a stored v2 state owns the layout, and the legacy key is rewritten to match it", () => {
+    const { list, board } = render({ [LEGACY()]: "board-status", [V2()]: { v: 2, layout: "list", grouping: ["default"] } });
     expect(board).toBeUndefined();
+    expect(list).toBeTruthy();
+    expect(stored(LEGACY())).toBe("list");
+  });
+
+  it("passes the shared query, sort and grouping to the board; another dimension presses no switch item", () => {
+    const { board, switch: control } = render({ [V2()]: { v: 2, layout: "board", grouping: ["priority", "label"], sorting: [{ by: "title", dir: "asc" }], query: "p1" } });
+    expect(board?.state).toMatchObject({ layout: "board", grouping: ["priority", "label"], sorting: [{ by: "title", dir: "asc" }], query: "p1" });
+    expect(board?.tasks.map((t) => t.id)).toEqual(["t-a", "t-b"]);
+    expect(control?.value).toBe("");
+    expect(stored(LEGACY())).toBe("board-section");
+  });
+
+  it("dual-writes the switch: v2 state and the legacy key move together", () => {
+    render();
+    let r = flip("board-status");
+    expect(r.board?.state.grouping).toEqual(["status"]);
+    expect(stored(V2())).toMatchObject({ v: 2, layout: "board", grouping: ["status"] });
+    expect(stored(LEGACY())).toBe("board-status");
+    r = flip("board-section");
+    expect(r.board?.state.grouping).toEqual(["section"]);
+    expect(stored(LEGACY())).toBe("board-section");
+    r = flip("list");
+    expect(r.list).toBeTruthy();
+    expect(stored(V2())).toMatchObject({ layout: "list", grouping: ["section"] });
+    expect(stored(LEGACY())).toBe("list");
+  });
+
+  it("shows the Filter and Display menus and the chips on the board as well as the list", () => {
+    render({ [LEGACY()]: "board-section" });
+    expect(h.menus).toEqual(expect.arrayContaining(["filter", "display", "chips"]));
+    render({ [V2()]: { v: 2, layout: "list", grouping: ["default"] } });
+    expect(h.menus).toEqual(expect.arrayContaining(["filter", "display", "chips"]));
+  });
+
+  it("keeps Focus ineligible on the board: TaskView is told the layout is wide", () => {
+    expect(render({ [LEGACY()]: "board-status" }).view?.wide).toBe(true);
+    act(() => root?.unmount());
+    root = null;
+    localStorage.clear();
+    expect(render().view?.wide).toBe(false);
+  });
+
+  it("navigating project A to B re-reads B's state without leaking A's layout or writing B's keys", () => {
+    render({ [V2("n-1")]: { v: 2, layout: "board", grouping: ["status"] } });
+    expect(h.boards.at(-1)).toBeTruthy();
+    h.route.id = "n-2";
+    const b = render();
+    expect(b.board).toBeUndefined();
+    expect(b.list?.project).toBe("n-2");
+    expect(b.switch?.value).toBe("list");
+    expect(stored(V2("n-2"))).toBeNull();
+    expect(stored(LEGACY("n-2"))).toBeNull();
+    h.route.id = "n-1";
+    expect(render().switch?.value).toBe("board-status");
+    expect(stored(LEGACY("n-1"))).toBe("board-status");
+  });
+
+  it("a legacy board on B seeds B alone", () => {
+    render();
+    h.route.id = "n-2";
+    const b = render({ [LEGACY("n-2")]: "board-status" });
+    expect(b.board?.state.grouping).toEqual(["status"]);
+    expect(stored(V2("n-1"))).toBeNull();
+    expect(stored(V2("n-2"))).toMatchObject({ layout: "board", grouping: ["status"] });
   });
 });

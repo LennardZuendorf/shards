@@ -172,7 +172,8 @@ export function queryPredicate(text: string, ctx: QueryContext = {}): CompiledFi
   return { predicate: compileQuery(parsed.ast, ctx), error: null };
 }
 
-function pipelineFilter(state: PipelineInput["state"], ctx: PipelineContext): CompiledFilter {
+/** The compiled filter of a view state: its query, else its v1 filters. */
+export function pipelineFilter(state: Pick<PipelineInput["state"], "query" | "filters">, ctx: PipelineContext): CompiledFilter {
   const qctx: QueryContext = { now: ctx.now, me: ctx.me, openIds: ctx.openIds, projects: ctx.projects, resolveMember: ctx.resolveMember };
   if (state.query.trim()) return queryPredicate(state.query, qctx);
   return state.filters ? queryPredicate(filtersQueryText(state.filters), qctx) : { predicate: null, error: null };
