@@ -1,5 +1,7 @@
 # Task table views — plan
 
+**Spec:** [`docs/superpowers/specs/2026-11-29-task-table-views-design.md`](../specs/2026-11-29-task-table-views-design.md)
+
 Design: [`../specs/2026-11-29-task-table-views-design.md`](../specs/2026-11-29-task-table-views-design.md)
 (frozen: approved by the owner 2026-11-29 for autonomous execution). Status: FINAL. Unit IDs are `ttv/n`; cite them in tests and commits.
 
