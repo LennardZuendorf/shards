@@ -3,12 +3,11 @@
  * drop and parse helpers over the loaded active set. No React, no I/O. Every sort is stable and
  * total: ties fall back to manual order, then id, so a list never jitters between refetches.
  */
-import { addDays, startOfDay } from "date-fns";
 import type { TaskGroupSpec } from "@/components/task/TaskList";
-import { compareManual, groupByProject, groupBySection, openBlockers } from "@/components/task/model";
-import type { TaskUpdateArgs } from "./api";
-import { BUCKET_LABEL, BUCKET_ORDER, dueBucket, dueSortKey, moveDueToDay, weekStartsOn, type DueBucket } from "./dates";
+import { compareManual, openBlockers } from "@/components/task/model";
+import { BUCKET_LABEL, BUCKET_ORDER, dueSortKey, type DueBucket } from "./dates";
 import { PRIORITY_META, asPriority, priorityRank } from "./priority";
+import { dropPatch, dueBucketMemo, groupTasks, type GroupContext } from "./task-dimensions";
 import { PRIORITIES, type Priority, type Task } from "./types";
 import { DEFAULT_VIEW_OPTIONS, type GroupBy, type SortBy, type SortDir, type TaskFilters, type ViewId, type ViewOptions } from "./ui-contract";
 
@@ -169,143 +168,8 @@ export function filterChips(f: TaskFilters, memberName: (id: string) => string =
 
 /* ------------------------------------------------------------- group */
 
-export interface GroupContext {
-  now?: Date;
-  /** Projects in sidebar order. */
-  projects?: readonly { id: string; title: string }[];
-  /** Known section names (project views), in order. */
-  sections?: readonly string[];
-  /** Display name for a member id. */
-  memberName?: (id: string) => string;
-  /** Ids of every open task, for the derived "blocked" state the rows show. */
-  openIds?: ReadonlySet<string>;
-}
-
-export interface TaskGroup {
-  key: string;
-  title: string;
-  tasks: Task[];
-}
-
-/** `dueBucket` memoised per due string for one pass (date-fns day maths is the hot path). */
-export function dueBucketMemo(now: Date): (due: string | null | undefined) => DueBucket {
-  const memo = new Map<string, DueBucket>();
-  return (due) => {
-    if (!due) return "none";
-    let b = memo.get(due);
-    if (b === undefined) {
-      b = dueBucket(due, now);
-      memo.set(due, b);
-    }
-    return b;
-  };
-}
-
-const byTitle = (a: TaskGroup, b: TaskGroup) => collator.compare(a.title, b.title) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
-
-/** Bucket a list by one key per task, keeping input order inside each bucket. */
-function bucket(tasks: readonly Task[], keyOfTask: (t: Task) => string): Map<string, Task[]> {
-  const map = new Map<string, Task[]>();
-  for (const t of tasks) {
-    const k = keyOfTask(t);
-    const list = map.get(k);
-    if (list) list.push(t);
-    else map.set(k, [t]);
-  }
-  return map;
-}
-
-/**
- * Groups for a grouping other than `default`. Priority lists every priority and due lists every
- * bucket a drop can date (empty ones are drop targets only); the other groupings list what is
- * there. A task carrying several labels is in each of its label groups.
- */
-export function groupTasks(tasks: readonly Task[], group: Exclude<GroupBy, "default">, ctx: GroupContext): TaskGroup[] {
-  switch (group) {
-    case "none":
-      return [{ key: "all", title: "", tasks: [...tasks] }];
-    case "due": {
-      const bucketOf = dueBucketMemo(ctx.now ?? new Date());
-      const map = bucket(tasks, (t) => bucketOf(t.due));
-      return BUCKET_ORDER.filter((b) => map.has(b) || DUE_TARGETS.includes(b)).map((b) => ({ key: b, title: BUCKET_LABEL[b], tasks: map.get(b) ?? [] }));
-    }
-    case "priority": {
-      const map = bucket(tasks, (t) => asPriority(t.priority));
-      return PRIORITIES.map((p) => ({ key: p, title: PRIORITY_META[p].label, tasks: map.get(p) ?? [] }));
-    }
-    case "project": {
-      const list = ctx.projects ?? [];
-      const title = (id: string | null) => (id ? (list.find((p) => p.id === id)?.title ?? id) : "Inbox");
-      return groupByProject(
-        tasks,
-        list.map((p) => p.id),
-      ).map((g) => ({ key: g.project ?? "", title: title(g.project), tasks: g.tasks }));
-    }
-    case "section":
-      return groupBySection([...tasks], [...(ctx.sections ?? [])]).map((g) => ({ key: g.section, title: g.section || "No section", tasks: g.tasks }));
-    case "assignee": {
-      const name = ctx.memberName ?? ((id: string) => id);
-      const map = bucket(tasks, (t) => t.owner ?? "");
-      const named = [...map.keys()].filter(Boolean).map((k) => ({ key: k, title: name(k), tasks: map.get(k) ?? [] }));
-      named.sort(byTitle);
-      return map.has("") ? [...named, { key: "", title: "Unassigned", tasks: map.get("") ?? [] }] : named;
-    }
-    case "label": {
-      const map = new Map<string, Task[]>();
-      for (const t of tasks) {
-        const tags = t.tags.length ? [...new Set(t.tags)] : [""];
-        for (const k of tags) {
-          const list = map.get(k);
-          if (list) list.push(t);
-          else map.set(k, [t]);
-        }
-      }
-      const named = [...map.keys()].filter(Boolean).map((k) => ({ key: k, title: `@${k}`, tasks: map.get(k) ?? [] }));
-      named.sort(byTitle);
-      return map.has("") ? [...named, { key: "", title: "No label", tasks: map.get("") ?? [] }] : named;
-    }
-  }
-}
-
-/* -------------------------------------------------------------- drop */
-
-/** Buckets a drop can give a date to (overdue and later are refused). */
-const DUE_TARGETS: readonly DueBucket[] = ["today", "tomorrow", "week", "none"];
-
-/**
- * "Next 7 days": the first day of the next week unless that falls outside the bucket (on the
- * week's last day it is tomorrow, on its first a week away); then the day after tomorrow.
- */
-function weekTarget(today: Date): Date {
-  const toNextWeek = (7 - today.getDay() + weekStartsOn()) % 7 || 7;
-  return addDays(today, toNextWeek >= 2 && toNextWeek <= 6 ? toNextWeek : 2);
-}
-
-/**
- * The update a drop into group `key` of grouping `group` writes, or `null` to refuse it.
- * Label groups refuse: a task may carry several labels. Assignee "" refuses: the core cannot
- * clear an owner. A due drop keeps the task's time of day.
- */
-export function dropPatch(group: GroupBy, key: string, opts: { task?: Task; now?: Date } = {}): TaskUpdateArgs | null {
-  switch (group) {
-    case "priority":
-      return (PRIORITIES as readonly string[]).includes(key) ? { priority: key as Priority } : null;
-    case "project":
-      return { project: key, section: null };
-    case "section":
-      return { section: key || null };
-    case "assignee":
-      return key ? { owner: key } : null;
-    case "due": {
-      const today = startOfDay(opts.now ?? new Date());
-      const day = key === "today" ? today : key === "tomorrow" ? addDays(today, 1) : key === "week" ? weekTarget(today) : null;
-      if (key === "none") return { due: null };
-      return day ? { due: moveDueToDay(opts.task?.due, day) } : null;
-    }
-    default:
-      return null;
-  }
-}
+export { dropPatch, dueBucketMemo, groupTasks };
+export type { GroupContext, TaskGroup } from "./task-dimensions";
 
 /* ------------------------------------------------------------- apply */
 

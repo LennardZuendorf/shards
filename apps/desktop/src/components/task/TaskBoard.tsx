@@ -31,10 +31,8 @@ import { cn } from "@/lib/utils";
 import { usePatchMany, usePendingTakeBack, useTaskActions } from "./actions";
 import { errorText } from "./patch";
 import { useOpenIds, usePersistentSet } from "./hooks";
+import { BOARD_STATUSES, BOARD_STATUS_LABEL, boardStatusOf, statusDrop, type BoardStatus } from "@/lib/task-dimensions";
 import {
-  BOARD_STATUSES,
-  BOARD_STATUS_LABEL,
-  boardStatusOf,
   buildTree,
   columnCollapsed,
   compareManual,
@@ -43,8 +41,6 @@ import {
   needsTakeBack,
   openBlockers,
   planReorder,
-  statusDrop,
-  type BoardStatus,
   type TaskNode,
 } from "./model";
 import { completeAnimated, KEYBOARD_DRAG, setKeyboardDrag } from "./selection";
