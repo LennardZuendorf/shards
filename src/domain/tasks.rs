@@ -1609,24 +1609,45 @@ pub fn list_with_counted(
     let admitted: Vec<Row> = match av {
         Availability::Any => all,
         Availability::Available => all.into_iter().filter(|r| is_available(&r.meta)).collect(),
-        Availability::Ready => all
-            .into_iter()
-            .filter(|r| {
-                is_available(&r.meta)
-                    && meta_str(&r.meta, "id")
-                        .is_some_and(|id| deps::readiness(&snapshot, id).ready)
-            })
-            .collect(),
-        Availability::Blocked => all
-            .into_iter()
-            .filter(|r| {
-                !is_terminal(meta_str(&r.meta, "status").unwrap_or("open"))
-                    && meta_str(&r.meta, "id")
-                        .is_some_and(|id| !deps::readiness(&snapshot, id).unsatisfied.is_empty())
-            })
-            .collect(),
+        Availability::Ready => {
+            // One graph build for the whole slice: readiness is a property of the scan, not of
+            // the row, so asking `deps::readiness` per row rebuilt the index O(n) times.
+            let readiness = deps::readiness_all(&snapshot);
+            let today = today_local();
+            all.into_iter()
+                .filter(|r| {
+                    is_available(&r.meta)
+                        && !rests(&r.meta, today)
+                        && meta_str(&r.meta, "id").is_some_and(|id| readiness.readiness(id).ready)
+                })
+                .collect()
+        }
+        Availability::Blocked => {
+            let readiness = deps::readiness_all(&snapshot);
+            all.into_iter()
+                .filter(|r| {
+                    !is_terminal(meta_str(&r.meta, "status").unwrap_or("open"))
+                        && meta_str(&r.meta, "id")
+                            .is_some_and(|id| !readiness.readiness(id).unsatisfied.is_empty())
+                })
+                .collect()
+        }
     };
     Ok(crate::domain::select_counted(admitted, f))
+}
+
+/// R14: a recurring task whose due date is after today is resting — it is not ready work until
+/// the day arrives. A non-recurring task with a future due stays ready, and a task with no due
+/// date (a deadline alone, or neither) can never rest.
+fn rests(meta: &Meta, today: NaiveDate) -> bool {
+    let Some(recur) = meta_str(meta, "recur") else {
+        return false;
+    };
+    Rule::parse(recur).is_ok()
+        && meta
+            .get("due")
+            .and_then(Due::from_value)
+            .is_some_and(|due| due.date > today)
 }
 
 /// `status == open && claimed_by == null` — excludes a hand-edited open task that still
@@ -2484,6 +2505,105 @@ mod tests {
         let f = Filter::unbounded();
         assert_eq!(list(&cfg, &f, Availability::Any).unwrap().len(), 1);
         assert!(list(&cfg, &f, Availability::Available).unwrap().is_empty());
+    }
+
+    #[test]
+    fn resting_recurring_tasks_leave_ready_but_stay_in_every_other_list() {
+        let (_d, cfg) = vault();
+        let today = today_local();
+        let tomorrow = recur::date_text(recur::shift_days(today, 1));
+        let daily = |due: String| NewTask {
+            due: Some(due),
+            recur: Some("FREQ=DAILY".into()),
+            ..NewTask::default()
+        };
+
+        // R14: recurring and due after today = resting, so it is not ready work.
+        let resting = new_task(&cfg, "daily tomorrow", daily(tomorrow.clone())).id;
+        // The same future due without `recur` is work now — the rule keys on `recur`, not on a
+        // future date.
+        let plain_future = new_task(
+            &cfg,
+            "plain tomorrow",
+            NewTask {
+                due: Some(tomorrow.clone()),
+                ..NewTask::default()
+            },
+        )
+        .id;
+        // Edge: due today with no time is today, not after it, so a recurring task is ready.
+        let due_today = new_task(&cfg, "daily today", daily(recur::date_text(today))).id;
+        // Edge: a past due is overdue, not resting.
+        let due_past = new_task(
+            &cfg,
+            "daily yesterday",
+            daily(recur::date_text(recur::shift_days(today, -1))),
+        )
+        .id;
+        // Edge: a deadline with no due can never rest — the rule reads `due` only.
+        let deadline_only = new_task(
+            &cfg,
+            "deadline only",
+            NewTask {
+                deadline: Some(tomorrow.clone()),
+                ..NewTask::default()
+            },
+        )
+        .id;
+        // Edge: a task with neither date has nothing to compare against today.
+        let undated = new_task(&cfg, "undated", NewTask::default()).id;
+
+        let f = Filter::unbounded();
+        let ready = view_ids(&list(&cfg, &f, Availability::Ready).unwrap());
+        assert!(
+            !ready.contains(&resting),
+            "a recurring task due tomorrow is resting: {ready:?}"
+        );
+        for id in [
+            &plain_future,
+            &due_today,
+            &due_past,
+            &deadline_only,
+            &undated,
+        ] {
+            assert!(ready.contains(id), "{id} is not rest: {ready:?}");
+        }
+        // R14 removes it from ready work only; every other listing still shows it.
+        assert!(view_ids(&list(&cfg, &f, Availability::Any).unwrap()).contains(&resting));
+        assert!(view_ids(&list(&cfg, &f, Availability::Blocked).unwrap()).is_empty());
+    }
+
+    #[test]
+    fn next_skips_a_resting_recurring_task_and_takes_the_same_task_without_recur() {
+        let (_d, cfg) = vault();
+        let tomorrow = recur::date_text(recur::shift_days(today_local(), 1));
+        new_task(
+            &cfg,
+            "daily tomorrow",
+            NewTask {
+                due: Some(tomorrow.clone()),
+                recur: Some("FREQ=DAILY".into()),
+                ..NewTask::default()
+            },
+        );
+        // `task next` reads the same Ready slice, so it inherits the rule.
+        assert!(deps::next(&cfg, &Filter::unbounded(), false, false, None)
+            .unwrap()
+            .is_none());
+        let plain = new_task(
+            &cfg,
+            "plain tomorrow",
+            NewTask {
+                due: Some(tomorrow),
+                ..NewTask::default()
+            },
+        );
+        assert_eq!(
+            deps::next(&cfg, &Filter::unbounded(), false, false, None)
+                .unwrap()
+                .map(|v| v.item.id),
+            Some(plain.id)
+        );
     }
 
     #[test]
