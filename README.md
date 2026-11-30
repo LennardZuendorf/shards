@@ -138,7 +138,9 @@ are free members.
 Six things to know before you point it at a folder you care about.
 
 - **It does not verify who is calling, locally.**
-  - `owner` and `claimed_by` are strings that a caller supplies.
+  - `owner` and `claimed_by` are strings that a caller supplies. So are the
+    `created_by`/`updated_by` stamps: they name the identity the process resolved, not a
+    verified caller.
   - `[tasks].collections` checks the *spelling* of `--owner` against a roster. Nothing checks
     that the process passing `--owner alice` is alice, and nothing checks `claimed_by` at all.
   - Treat a claim as a cooperation signal between agents you already trust on one machine. It is
@@ -465,8 +467,8 @@ task update  TASK_ID [--priority P] [--tags SPEC] [--title T] [--project ID] [--
                      [--parent ID] [--section NAME] [--order NUM]      ("" clears each)
 task append  TASK_ID TEXT [--section S] [--timestamp]
 task set-body TASK_ID TEXT [--expect-sha256 HEX]
-task claim   TASK_ID [--strict | --no-strict]
-task release TASK_ID [--force] [--note TEXT]
+task claim   TASK_ID [--strict | --no-strict] [--takeover]
+task release TASK_ID [--force] [--takeover] [--note TEXT]
 task finish  TASK_ID [--outcome TEXT] [--expected-due DUE] [--final]
 task cancel  TASK_ID [--reason TEXT]
 task get     TASK_ID [--full] [--meta-only]
@@ -497,9 +499,10 @@ always answers `{"tasks": [...], "total": N}` where `total` is the true match co
 cap. `--all` and an uncapped result keep that same shape with `total` equal to `len(tasks)`.
 
 `claim` is an atomic test-and-set under an `O_EXCL` lock: reclaiming your own task is a no-op
-that does not rewrite the file, and another agent's claim is exit 4. `release`, `finish` and
-`cancel` are idempotent the same way — a second `finish` adds no second `## Outcome` section and
-does not bump `updated`. `--since` is a recency floor, `--stale` its exact inverse.
+that does not rewrite the file, and another agent's claim is exit 4. `release`, `cancel` and a
+non-recurring `finish` are idempotent the same way — a second `finish` adds no second
+`## Outcome` section and does not bump `updated`; a recurring `finish` advances `due` each time,
+so it is not idempotent. `--since` is a recency floor, `--stale` its exact inverse.
 
 `task set-body` replaces a task's description instead of extending it. `task get --json` reports
 `body_sha256` for the description it handed you; pass that back as `--expect-sha256` and the write
@@ -512,16 +515,24 @@ racing writer must not do.
 **Priorities** (highest first): `urgent`, `high`, `normal`, `low`. They map Todoist's P1–P4, and
 `--sort priority` puts unset last.
 
-**Task model v2 fields** are optional and written only when set:
+**Task model v2 fields** are written when set, plus two actor stamps written whenever an identity
+resolves:
 
 - `due`: `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM`, floating local time (no zone). `deadline`:
-  `YYYY-MM-DD`, a hard limit separate from `due`.
+  `YYYY-MM-DD`, a hard limit separate from `due`; it may fall before the due date.
 - `recur`: an RRULE subset: `FREQ=DAILY|WEEKLY|MONTHLY|YEARLY`, `INTERVAL=n`, `BYDAY=MO,WE`
   (weekly), `BYMONTHDAY=1,-1` (monthly), `BYMONTH=2;BYMONTHDAY=29` (yearly). Anything else is
   exit 2. `recur_from`: `due` (default, Todoist "every") or `completion` ("every!").
+  A rule written without a `due` starts on the first occurrence on or after today; clearing
+  `due` while the rule stays is `recur requires due`, and `recur_from` without a rule is
+  `recur_from requires recur` (both exit 2, writing nothing). Clearing `recur` also clears
+  `recur_from`.
 - `parent` (an existing task id, no self or cycle), `section` (free text) and `order` (a number;
   lower sorts first).
 - `completed`: set on finish, cleared on reopen (`task update ID --status open`).
+- `created_by` (once, on create) and `updated_by` (on every write that changes the file): the
+  acting identity from `[core].agent` / `SHARDS_AGENT`, never `--owner`; a write with no identity
+  removes `updated_by`.
 
 **Finishing a recurring task** does not close it. `due` moves to the next occurrence (and
 `deadline` by the same number of days), any claim is released, `completed` is set, the body is
@@ -547,9 +558,11 @@ its own transaction and there is no stored flag to go stale.
 - `task block T --on B1,B2` adds edges (additive, order-preserving); `task unblock T --on B1` or
   `--all` removes them. Both are idempotent, and a self-edge or a cycle is exit 2
   (`dependency cycle: t-a -> t-b -> t-a`).
-- `task list --ready` = `--available` **and** unblocked; `task list --blocked` = open or claimed
+- `task list --ready` = `--available`, unblocked **and** not resting (a recurring task due after
+  today); `task list --blocked` = open or claimed
   with at least one unsatisfied blocker. `--available` stays deliberately dependency-blind.
-- `task get` prints a `ready: true|false` line and appends `"ready"` last in `--json`.
+- `task get` prints a `ready: true|false` line and appends `"ready"` after `body`, with
+  `body_sha256` last, in `--json`.
 - `task claim --strict` refuses a blocked task with **exit 5**, writing nothing. Without
   `--strict` the claim succeeds and prints `task t-x is blocked by t-a, t-b` on stderr. The
   default comes from `[tasks].strict`.
@@ -578,7 +591,8 @@ returns a ready, unclaimed task. Wrap it in a loop you bound yourself — the CL
   the two writes the task is still held by you while already assigned to them, and the moment you
   release it, anyone may claim it whoever `owner` names.
 - **recovery** — your own abandoned claim is cleared by re-running `task release ID`; a peer's
-  needs `task release ID --force` (CLI-only: `shards_task_release` has no `force`). Forcing is
+  needs `task release ID --takeover` once it is two days stale (`shards_task_release` has
+  `takeover`, not `force`), or `--force` to override a live one. Forcing is
   the override — you stay yourself and do not act as the stale holder. Find one with
   `task list --status claimed --stale <dur>`.
 
@@ -810,7 +824,7 @@ bare dates, naive datetimes, non-UTC offsets, quoted scalars, anchors and aliase
 and any unknown key including one literally named `extra`. Unknown keys round-trip in place and
 are never dropped; a file shards only reads is never rewritten.
 
-On the **first write** to a file, shards re-emits it in its own canonical form. Three things
+On the **first write** to a file, shards re-emits it in its own canonical form. Four things
 change, and nothing else does:
 
 1. **Key order** is the model's declaration order (`id, type, title, tags, owner, created,
@@ -820,6 +834,8 @@ change, and nothing else does:
    non-zero) instead of PyYAML's space-separated `+00:00` form. Scalars shards did not modify are
    re-emitted verbatim from their preserved raw text.
 3. **One trailing newline** at end of file, where the Python era stripped it.
+4. **The actor stamp appears** — `updated_by` (and, on a create, `created_by`) is added when an
+   identity resolves, plus `line_digest` for the managed body line a legacy file gains.
 
 Compatibility is *semantic*, not byte-level: a checked-in Python-written vault
 (`tests/fixtures/python-vault/`) gates the test suite on every typed field, every unknown key and
@@ -847,11 +863,14 @@ annotations (RO = read-only, IDEM = idempotent):
 | Family | Tools |
 |---|---|
 | notes | `shards_note_get` (RO), `shards_note_list` (RO), `shards_note_new`, `shards_note_append`, `shards_note_update` (IDEM), `shards_note_adopt` (IDEM), `shards_note_claim`, `shards_note_release` (IDEM) |
-| tasks | `shards_task_get` (RO), `shards_task_list` (RO), `shards_task_new`, `shards_task_append`, `shards_task_claim` (IDEM), `shards_task_release` (IDEM), `shards_task_finish` (IDEM), `shards_task_update` (IDEM), **`shards_task_cancel` (DESTRUCTIVE)**, `shards_task_block` (IDEM), `shards_task_unblock` (IDEM), `shards_task_next` |
+| tasks | `shards_task_get` (RO), `shards_task_list` (RO), `shards_task_new`, `shards_task_append`, `shards_task_claim` (IDEM), `shards_task_release` (IDEM), `shards_task_finish`, `shards_task_update` (IDEM), **`shards_task_cancel` (DESTRUCTIVE)**, `shards_task_block` (IDEM), `shards_task_unblock` (IDEM), `shards_task_next` |
 | memories | `shards_memory_new`, `shards_memory_append`, `shards_memory_update` (IDEM), `shards_memory_supersede` (IDEM), **`shards_memory_forget` (DESTRUCTIVE)**, `shards_memory_get` (RO), `shards_memory_list` (RO), `shards_memory_recall` (RO) |
 | scratch | `shards_scratch_set` (IDEM), `shards_scratch_append`, `shards_scratch_get` (RO), `shards_scratch_list` (RO) |
 | assets | `shards_asset_get` (RO), `shards_asset_list` (RO), `shards_asset_attach` (IDEM) |
 | search + lenses | `shards_search` (RO), `shards_health` (RO), `shards_recent_activity` (RO), `shards_build_context` (RO), `shards_graph` (RO), `shards_project` (RO), `shards_session_start` (RO) |
+
+`shards_task_finish` carries no `idempotentHint`: a recurring finish advances the series, so a
+repeat is not a no-op.
 
 Memory is the one space an agent curates rather than only appends to: `shards_memory_supersede`
 retires a belief in favour of the memory that replaces it, and `shards_memory_forget` deletes one
@@ -1036,7 +1055,8 @@ does the config. Five things changed on the surface:
 - **New keys are appended, never moved.** `shards status` keeps every key at its old position and
   adds the per-space, dependency, spaces and watcher groups after `agents` (with
   `dangling_links` now capped at 50 and `dangling_links_total` carrying the real count);
-  `task get` appends `"ready"` last; `session-start` gains `reason: "memory"` entries,
+  `task get` appends `"ready"` after `body`, with `body_sha256` last; `session-start` gains
+  `reason: "memory"` entries,
   `--no-memories` and `--budget`. Unknown config tables and keys are now ignored rather than
   rejected, so a fleet mid-upgrade keeps working.
 

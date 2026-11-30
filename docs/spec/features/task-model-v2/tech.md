@@ -87,7 +87,8 @@ tests/compat_corpus.rs   # v2 reads are byte-neutral on the corpus              
 
 ### Frontmatter on disk and JSON on the wire
 
-The canonical key order is `TASK_FIELDS`, 25 keys. The first 14 are unchanged. The v2 keys come
+The canonical key order is `TASK_FIELDS`: 25 model keys, then the three `todoist_*` importer keys
+when sync owns them. The first 14 are unchanged. The v2 keys come
 after them, in the decision-brief order, then the actor stamps (R19), then the managed-line
 baseline (R20). The existing prefix of a v1 file never moves:
 
@@ -225,8 +226,8 @@ invalid recur: '<x>' (<why>)                                  # why: expected KE
                                                               #   unsupported part '<KEY>'; use FREQ, INTERVAL, BYDAY, BYMONTHDAY,
                                                               #   FREQ is required, BYDAY/BYMONTHDAY is only supported with …
 invalid recur_from: '<x>' (use due, completion)
-recur_from requires recur                                     # NOT BUILT (accepted today)
-recur requires due                                            # NOT BUILT (accepted today)
+recur_from requires recur
+recur requires due
 invalid recur on <id>: '<raw>' — fix it, or finish for good with --final   # NOT BUILT (see below)
 invalid order: '<x>' (use a finite number)
 invalid parent: '<x>' (no such task) | (a task cannot be its own parent)
@@ -373,7 +374,7 @@ pub struct Config { /* … */ pub members: Vec<Member> }
    `parse_deadline`, `Rule::parse` → `Display`, `validate_recur_from`, the trimmed section, and
    `order_value`. `validate_parent` runs on the `rows(cfg)` scan that `create` and `update` already
    take for the dependency graph.
-2. **Add (not built):** the cross-field checks, run on the merged map.
+2. **Landed (task-model-v2/3):** the cross-field checks, run on the merged map.
    - `recur` set and `due` absent on the merged map: fill `due` from
      `first_on_or_after(today_local(), today_local())`. This applies to `create`, and to an
      `update` that sets `recur` on a task with no due date.

@@ -164,7 +164,9 @@ re-deriving it from the body. A task with a `recur` rule is the exception: finis
 close it but moves `due` to the next occurrence and returns `next_due`, and the outcome text is
 not recorded — put what happened in a `task_append` first. Each call advances once more, so pass
 `expected_due` (the `due` you saw; CLI `--expected-due`) whenever you might retry: a stale call
-then writes nothing and comes back with a `warnings` entry.
+then writes nothing and comes back with a `warnings` entry. To end the series instead of advancing
+it, pass `final: true` (CLI `--final`): the task closes like an ordinary finish and no `next_due`
+is reported.
 
 **7. Cancel is for tasks that shouldn't exist, not tasks you failed.** `task_cancel` removes a
 task from the open queue for good, with a reason. Attempting a task and not finishing it is not
@@ -201,7 +203,8 @@ The rules above assume you have already decided the vault is the right place. Of
 - **The repository already owns code, configs and specs.** Do not mirror them into notes; link
   to the path instead. Shards is a second place to look, and a second place to look is a cost.
 - **Secrets and tokens do not go in.** Every file here is plain Markdown that any agent, editor
-  or backup on this machine can read, and delete is a hard unlink with no recovery.
+  or backup on this machine can read; a delete only moves the file to the platform Trash, where
+  it stays readable to anything that can read the Trash.
 - **Anything you would not want the operator to read does not go in.** It is their folder; they
   read it.
 - **Do not paste something enormous.** A Markdown file over 4 MiB drops out of every list,
@@ -225,8 +228,8 @@ exists precisely because this is a convention that can be overridden, not a lock
 for you. Reaching for it is choosing to override a peer, never something the system stopped
 someone else from doing in the first place.
 
-A claim whose holder is gone is not a peer to route around. The claim writes `updated` and nothing
-else, so that stamp is its age: once the file has not been touched for two days, a different actor
+A claim whose holder is gone is not a peer to route around. The claim moves `updated` and stamps
+`updated_by`, so that stamp is its age: once the file has not been touched for two days, a different actor
 recovers the work with `shards_task_claim {task_id, takeover:true}` (take it) or
 `shards_task_release {task_id, takeover:true}` (put it back in the open queue). Either way the
 previous holder and their last `updated` are recorded under `## Claim history` in the task body,
@@ -257,7 +260,8 @@ CLI, one verb family per space:
 - `task {new,get,list,append,update,set-body,claim,release,finish,cancel,delete,block,unblock,next}`.
   `task list` takes `--stale`/`--available`/`--ready`/`--blocked` alongside
   `--status`/`--owner`/`--mine`/`--tags`, the date filters `--due-before`/`--due-after`/
-  `--overdue`/`--has-due`, `--parent`/`--section`, and `--sort due|order`; `task new` and
+  `--overdue`/`--has-due`, `--parent`/`--section` (each also takes `none` for tasks without that
+  relation), and `--sort due|order`; `task new` and
   `task update` take `--priority urgent|high|normal|low`, `--due` (`YYYY-MM-DD` or
   `YYYY-MM-DDTHH:MM`, local time), `--deadline`, `--recur` (an RRULE subset such as
   `FREQ=WEEKLY;BYDAY=MO`), `--recur-from due|completion`, `--parent`, `--section` and `--order`
@@ -265,7 +269,9 @@ CLI, one verb family per space:
   replaces the description and takes `--expect-sha256` (the `body_sha256` `task get --json`
   reported) so a write against a description another writer changed is refused at exit 4 and the
   draft is kept under `.conflicts/`; `task claim` takes `--strict` (exit 5 rather than
-  claiming blocked work); `task finish` takes `--outcome`; `task block --on` and
+  claiming blocked work) and, like `task release`, `--takeover` for a claim untouched for two
+  days; `task finish` takes `--outcome`, `--expected-due` and `--final` (end a series instead of
+  advancing it); `task block --on` and
   `task unblock --on|--all` edit the dependency edges; `task next` selects the next ready task
   and `--claim` takes it in the same call.
 - `memory {new,get,list,append,update,recall,forget}` — `--kind`, `--scope`, `--importance`,
@@ -300,5 +306,6 @@ retires a belief in favour of the memory that replaces it (the old one leaves re
 replaces it. Every other removal verb (`note delete`, `task delete`,
 `scratch clear`, `asset remove`), asset ingest (`asset add`, which reads an arbitrary path on
 your filesystem), `asset gc` and every admin command (`init`, `status`, `reindex`, `watch`,
-`config`, `completions`) are CLI-only, withheld from MCP entirely — a hard `unlink` with no trash
-is never something this skill pre-approves, and never something an MCP client can reach.
+`config`, `completions`) are CLI-only, withheld from MCP entirely — a delete a human can undo
+from the platform Trash is still never something this skill pre-approves, and never something an
+MCP client can reach.
