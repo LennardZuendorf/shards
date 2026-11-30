@@ -3,7 +3,7 @@ type: feature-design
 feature: desktop-app
 sibling: product.md
 parent: ../../tech/design-system/README.md
-updated: 2026-11-29
+updated: 2026-11-30
 ---
 
 # Feature: Desktop App — Design
@@ -331,7 +331,9 @@ malformed saved preferences, external updates and errors as well as the illustra
   removes one, "Clear filters" removes all, a complex query shows one "Custom query" chip and an
   "Edit as query" action. The filter menu has one section per filter (priority, due bucket,
   label, assignee, has deadline, blocked) with checkboxes and edits the query text. Zero rows:
-  the R28 filtered-to-zero empty state. Popovers pad 16px.
+  the R28 filtered-to-zero empty state. The saved-view query editor shows the canonical text (a
+  project as its id, an ambiguous member as an id) with a hint line for validity and match count,
+  while chips and the manager preview show titles and display names. Popovers pad 16px.
 - **Table layout:** native table with a 40px sticky header row inset 24px from the card edge.
   Columns Task, Priority, Owner, Due, Labels and Project show by default; State, Held by,
   Deadline, Section, Created and Updated are optional. Clicking a header sorts by it, Shift-click
@@ -349,7 +351,8 @@ malformed saved preferences, external updates and errors as well as the illustra
   count and a dot when its working state differs from the saved state. A view's menu offers
   Move up and Move down (no drag reorder), and `g v` opens the first view, or the manager when
   none exist. A header strip on a modified saved view offers Save view, Update view, Save as new
-  and Reset. "Save as view" in the Filter menu turns the current list into a new saved view. A
+  and Reset. "Save as view" in the Filter menu turns the current list into a new saved view; a project list's
+  scope is baked as `#<project id>`. A
   manager dialog lists views with their query and the same actions menu (rename, duplicate,
   edit query, move, delete with confirm), plus JSON export and import.
 

@@ -3,7 +3,7 @@ type: feature-product
 feature: desktop-app
 sibling: tech.md
 parent: ../../concepts/product/README.md
-updated: 2026-11-29
+updated: 2026-11-30
 ---
 
 # Feature: Desktop App — Product
@@ -1097,7 +1097,10 @@ columns and density. Saved views are local to the device, never written to the v
 export and import as JSON. The operator can create, rename, duplicate, reorder, delete, update
 from the current state, save as new and reset to the saved state; a view whose working state
 differs from its saved state shows a modified marker. "Save as view" from any list bakes that
-list's scope into the query (a project list adds `#Project`, a label list adds `@label`).
+list's scope into the query (a project list adds `#<project id>`, so a rename or a second project of
+the same title never changes it; a label list adds `@label`). Chips and the manager's preview show
+the project's title. A member or project reference is written as an id whenever its name is
+ambiguous.
 Regular lists remember their working state but are not saved views.
 
 #### Scenario: Filter chips

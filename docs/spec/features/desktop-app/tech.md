@@ -3,7 +3,7 @@ type: feature-tech
 feature: desktop-app
 sibling: product.md
 parent: ../../tech/architecture/README.md
-updated: 2026-11-29
+updated: 2026-11-30
 ---
 
 # Feature: Desktop App — Architecture
@@ -410,9 +410,9 @@ default.
 ## Task table views (task-table-views)
 
 Amended 2026-11-29, owner-approved. Frontend only, inside `apps/desktop`: no `host_*` tool, no
-config key, no task field, no vault write. Design and plan:
-[design](../../../superpowers/specs/2026-11-29-task-table-views-design.md),
-[plan](../../../superpowers/plans/2026-11-29-task-table-views.md).
+config key, no task field, no vault write. Durable notes:
+[engine decision](../../decisions/task-views-engine.md), [view state](../../concepts/view-state-v2.md),
+[rules](../../tech/task-view-rules.md).
 
 - **Engine seam.** `components/task/useTaskTable.ts` wraps a fully controlled `useReactTable` over
   the rows of the pure pipeline (`runPipeline`) with `manualFiltering`, `manualSorting`,
@@ -436,9 +436,12 @@ config key, no task field, no vault write. Design and plan:
   `shards.views` as `{v:1, order, views}` with `{id, name, state}` entries; an unknown version
   falls back to empty. State is keyed by `ViewId` and re-read synchronously on navigation, so
   project A to B never leaks sizing or visibility.
-- **Board layout key.** `shards.project.<id>.layout` seeds `layout` on first read (`board-section`
-  and `board-status` become layout board with grouping `section` or `status`) and stays readable
-  for the a11y suite. The Board is a projection of the same row model: columns are grouping
+- **Board layout key.** `shards.project.<id>.layout` seeds `layout` on first read: a legacy board
+  value always seeds grouping level 0 (`board-section` becomes `section`, `board-status` becomes
+  `status`). A stored v1 grouping that is not default or none is kept as the following levels
+  (each once, at most three, for example `[status, label]`); a legacy `list` value changes
+  nothing. The key is dual-written for one release, left untouched when level 0 is another
+  dimension, and stays readable for the a11y suite. The Board is a projection of the same row model: columns are grouping
   level 0, section drops write `{section}` plus `planReorder`, status drops run `statusDrop`.
   Filters and sort apply to the cards. A label level is refused as a column dimension (a task may
   carry several labels), and `boardCaption` in `board-model.ts` tells the operator which
@@ -455,7 +458,11 @@ config key, no task field, no vault write. Design and plan:
   dot, and the `g v` chord opens the first view (the manager when none exist). The palette adds
   "Go to view" and "Save current view".
 - **Query matching.** Label, project and assignee names in a query and in filter chips match
-  case-insensitively; `me` is the configured acting human.
+  case-insensitively; `me` is the configured acting human. Saved-view scope bakes the project id
+  (`#<id>`), and assignee and held-by references are written as ids when a display name is
+  ambiguous; the suggester, chips, filter menu and evaluator share one member resolver
+  (`memberDirectory`). Stored view state is read only through the shared `lib/view-storage.ts`
+  adapter.
 - **Task-surface tokens.** `styles/flint.css` defines `--task-row-h` (52px comfortable),
   `--task-row-h-compact` (36px), `--task-gutter`, `--task-row-inset`, `--task-cell-px`,
   `--task-head-h`, `--task-gh1-h`, `--task-gh2-h`, `--task-query-h` and `--task-popover-pad`;
