@@ -224,6 +224,7 @@ requires recur`, clearing `recur` also clears `recur_from` — plus the create-t
 `Rule::first_on_or_after`. Evidence: `cargo test -p shards --lib -- domain::tasks domain::deps
 model::task domain::recur` → 0 failed, including
 `a_rule_without_due_starts_on_the_first_occurrence_on_or_after_today`,
+`a_defaulted_rule_pins_the_day_its_first_occurrence_clamped`,
 `recur_from_without_recur_is_refused_on_create_and_on_update`,
 `clearing_due_on_a_recurring_task_is_refused_but_clearing_recur_is_not` and
 `first_on_or_after_starts_the_series_on_its_schedule`; through the binary,

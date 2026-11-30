@@ -306,6 +306,7 @@ retires a belief in favour of the memory that replaces it (the old one leaves re
 replaces it. Every other removal verb (`note delete`, `task delete`,
 `scratch clear`, `asset remove`), asset ingest (`asset add`, which reads an arbitrary path on
 your filesystem), `asset gc` and every admin command (`init`, `status`, `reindex`, `watch`,
-`config`, `completions`) are CLI-only, withheld from MCP entirely — a delete a human can undo
-from the platform Trash is still never something this skill pre-approves, and never something an
-MCP client can reach.
+`config`, `completions`) are CLI-only, withheld from MCP entirely — a `note delete`,
+`task delete` or `scratch clear` a human can undo from the platform Trash is still never something
+this skill pre-approves (`asset remove` unlinks the blob outright and is not recoverable), and
+never something an MCP client can reach.

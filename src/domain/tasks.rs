@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, Utc};
 
 use crate::config::Config;
 use crate::domain::recur::{self, Due, Rule};
@@ -592,6 +592,14 @@ fn recur_rules(
                 "recur '{rule}' has no occurrence on or after {today}"
             ))
         })?;
+        // A defaulted first occurrence can itself clamp (yearly `BYMONTH=2` from the 31st):
+        // pin the day the series was meant to fall on, or the next finish would anchor on the
+        // clamped date and drift. An unclamped default keeps the rule exactly as written.
+        if next.day() != today.day() {
+            if let Some(pinned) = rule.pinned_to(today) {
+                meta.insert("recur".into(), Value::str(pinned.to_string()));
+            }
+        }
         meta.insert(
             "due".into(),
             Due {
@@ -2888,6 +2896,36 @@ mod tests {
         )
         .unwrap();
         assert_eq!(updated.due.map(|due| due.date), Some(today));
+    }
+
+    #[test]
+    fn a_defaulted_rule_pins_the_day_its_first_occurrence_clamped() {
+        let today = NaiveDate::from_ymd_opt(2027, 1, 31).unwrap();
+        let mut meta = Meta::new();
+        meta.insert("recur".into(), Value::str("FREQ=YEARLY;BYMONTH=2,3"));
+        recur_rules(&mut meta, false, true, today).unwrap();
+        // February has no 31st, so the first occurrence is the 28th — and the rule keeps the
+        // day the series was meant to fall on, or the next finish would anchor on the 28th.
+        let due = meta
+            .get("due")
+            .and_then(Due::from_value)
+            .expect("a due date");
+        assert_eq!(due.to_string(), "2027-02-28");
+        assert_eq!(
+            meta_str(&meta, "recur"),
+            Some("FREQ=YEARLY;BYMONTH=2,3;BYMONTHDAY=31")
+        );
+
+        // An unclamped default stores the rule exactly as written.
+        let mut monthly = Meta::new();
+        monthly.insert("recur".into(), Value::str("FREQ=MONTHLY"));
+        recur_rules(&mut monthly, false, true, today).unwrap();
+        let due = monthly
+            .get("due")
+            .and_then(Due::from_value)
+            .expect("a due date");
+        assert_eq!(due.to_string(), "2027-01-31");
+        assert_eq!(meta_str(&monthly, "recur"), Some("FREQ=MONTHLY"));
     }
 
     #[test]

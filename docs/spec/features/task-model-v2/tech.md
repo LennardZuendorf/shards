@@ -377,7 +377,8 @@ pub struct Config { /* … */ pub members: Vec<Member> }
 2. **Landed (task-model-v2/3):** the cross-field checks, run on the merged map.
    - `recur` set and `due` absent on the merged map: fill `due` from
      `first_on_or_after(today_local(), today_local())`. This applies to `create`, and to an
-     `update` that sets `recur` on a task with no due date.
+     `update` that sets `recur` on a task with no due date. If that first occurrence clamps
+     (yearly `BYMONTH=2` from the 31st), the rule is stored with the intended day pinned.
    - An `update` that clears `due` while `recur` stays set is refused with `recur requires due`.
    - `recur_from` set without `recur`: `recur_from requires recur`.
    - `recur` cleared: also remove `recur_from`.

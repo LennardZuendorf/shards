@@ -443,7 +443,7 @@ fn read_only_v2_verbs_keep_the_corpus_byte_identical() {
         vec!["task", "list", "--ready"],
     ] {
         let (_, stderr, code) = run(&fixture, &args);
-        assert!(code != 1, "{args:?} failed to run: {stderr}");
+        assert_eq!(code, 0, "{args:?} exited {code}: {stderr}");
     }
     assert_eq!(
         snapshot(&fixture),

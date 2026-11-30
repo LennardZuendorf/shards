@@ -521,7 +521,7 @@ impl Rule {
     /// that starts from a clamped date still knows the day the series was meant to fall on.
     ///
     /// `None` when the rule already names its days, or its frequency never clamps.
-    fn pinned_to(&self, anchor: NaiveDate) -> Option<Rule> {
+    pub(crate) fn pinned_to(&self, anchor: NaiveDate) -> Option<Rule> {
         let day = i32::try_from(anchor.day()).ok()?;
         match self.freq {
             Freq::Monthly if self.bymonthday.is_empty() => Some(Rule {

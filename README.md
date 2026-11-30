@@ -523,7 +523,8 @@ resolves:
 - `recur`: an RRULE subset: `FREQ=DAILY|WEEKLY|MONTHLY|YEARLY`, `INTERVAL=n`, `BYDAY=MO,WE`
   (weekly), `BYMONTHDAY=1,-1` (monthly), `BYMONTH=2;BYMONTHDAY=29` (yearly). Anything else is
   exit 2. `recur_from`: `due` (default, Todoist "every") or `completion` ("every!").
-  A rule written without a `due` starts on the first occurrence on or after today; clearing
+  A rule written without a `due` starts on the first occurrence on or after today (pinning the
+  intended day when that occurrence itself clamps); clearing
   `due` while the rule stays is `recur requires due`, and `recur_from` without a rule is
   `recur_from requires recur` (both exit 2, writing nothing). Clearing `recur` also clears
   `recur_from`.
