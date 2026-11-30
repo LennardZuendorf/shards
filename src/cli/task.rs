@@ -5,7 +5,9 @@ use serde_json::Value as Json;
 use crate::cli::{out, TaskSub};
 use crate::ctx::Ctx;
 use crate::domain::recur::parse_filter_date;
-use crate::domain::tasks::{self, Availability, DueFilter, NewTask, Terminal, UpdateTask};
+use crate::domain::tasks::{
+    self, Availability, DueFilter, NewTask, Sel, TaskQuery, Terminal, UpdateTask,
+};
 use crate::domain::{deps, select::parse_csv, AppendOpts, Filter, SortKey};
 use crate::error::{Result, ShardsError};
 use crate::fm::Meta;
@@ -167,6 +169,7 @@ fn dispatch(ctx: &Ctx, sub: TaskSub) -> Result<()> {
             task_id,
             outcome,
             expected_due,
+            r#final,
             ..
         } => terminate(
             ctx,
@@ -174,10 +177,18 @@ fn dispatch(ctx: &Ctx, sub: TaskSub) -> Result<()> {
             Terminal::Finish,
             outcome.as_deref(),
             expected_due.as_deref(),
+            r#final,
         ),
         TaskSub::Cancel {
             task_id, reason, ..
-        } => terminate(ctx, &task_id, Terminal::Cancel, reason.as_deref(), None),
+        } => terminate(
+            ctx,
+            &task_id,
+            Terminal::Cancel,
+            reason.as_deref(),
+            None,
+            false,
+        ),
         TaskSub::Get {
             task_id,
             full,
@@ -332,9 +343,18 @@ fn terminate(
     kind: Terminal,
     text: Option<&str>,
     expected_due: Option<&str>,
+    final_: bool,
 ) -> Result<()> {
     let actor = ctx.actor().map(str::to_string);
-    let done = tasks::terminate_with(ctx.cfg()?, id, kind, text, actor.as_deref(), expected_due)?;
+    let done = tasks::terminate_with(
+        ctx.cfg()?,
+        id,
+        kind,
+        text,
+        actor.as_deref(),
+        expected_due,
+        final_,
+    )?;
     for warning in &done.warnings {
         out::notice(ctx, &format!("warning: {warning}"));
     }
@@ -501,25 +521,29 @@ fn list(ctx: &Ctx, args: ListArgs) -> Result<()> {
     // The `--status` union is a membership set, which `Filter::extra` now expresses, so the
     // one select engine applies filter → sort → limit in that order with no second pass.
     .with_extra_any("status", statuses.as_deref())
-    .with_extra("project", args.project.as_deref())
-    .with_extra("parent", args.parent.as_deref())
-    .with_extra("section", args.section.as_deref());
-    let due = DueFilter {
-        before: args
-            .due_before
-            .as_deref()
-            .map(|v| parse_filter_date("--due-before", v))
-            .transpose()?,
-        after: args
-            .due_after
-            .as_deref()
-            .map(|v| parse_filter_date("--due-after", v))
-            .transpose()?,
-        overdue: args.overdue,
-        has_due: args.has_due,
+    .with_extra("project", args.project.as_deref());
+    // `--parent none` / `--section none` are predicates on the absence of the relation, not a
+    // match on the literal word "none", so they travel in the task query, not `Filter::extra`.
+    let query = TaskQuery {
+        due: DueFilter {
+            before: args
+                .due_before
+                .as_deref()
+                .map(|v| parse_filter_date("--due-before", v))
+                .transpose()?,
+            after: args
+                .due_after
+                .as_deref()
+                .map(|v| parse_filter_date("--due-after", v))
+                .transpose()?,
+            overdue: args.overdue,
+            has_due: args.has_due,
+        },
+        parent: Sel::parse(args.parent.as_deref()),
+        section: Sel::parse(args.section.as_deref()),
     };
 
-    let (views, total) = tasks::list_with_counted(cfg, &filter, availability, &due)?;
+    let (views, total) = tasks::list_with_counted(cfg, &filter, availability, &query)?;
     let entries: Vec<Json> = views
         .iter()
         .map(|v| {

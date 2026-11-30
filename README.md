@@ -467,13 +467,13 @@ task append  TASK_ID TEXT [--section S] [--timestamp]
 task set-body TASK_ID TEXT [--expect-sha256 HEX]
 task claim   TASK_ID [--strict | --no-strict]
 task release TASK_ID [--force] [--note TEXT]
-task finish  TASK_ID [--outcome TEXT] [--expected-due DUE]
+task finish  TASK_ID [--outcome TEXT] [--expected-due DUE] [--final]
 task cancel  TASK_ID [--reason TEXT]
 task get     TASK_ID [--full] [--meta-only]
 task list    [--status CSV] [--owner ID] [--mine] [--tags CSV] [--any-tag] [--project ID]
              [--since DUR|ISO] [--stale DUR|ISO] [--available] [--ready] [--blocked]
              [--due-before DATE] [--due-after DATE] [--overdue] [--has-due]
-             [--parent ID] [--section NAME]
+             [--parent ID|none] [--section NAME|none]
              [--sort updated|created|title|priority|due|order] [--limit 20 | --all]
 task delete  TASK_ID [--force]
 task block   TASK_ID --on CSV
@@ -529,7 +529,13 @@ not touched, and the result reports `next_due`. A day that does not exist in a m
 the last day, and the rule is then stored with that day pinned, so the series does not drift.
 Each finish advances once more, so a caller that may retry passes `--expected-due` (the `due` it
 saw): when the stored `due` differs, the finish writes nothing and warns. A stored `recur` that
-does not parse never blocks a finish: the task closes and a warning says why.
+does not parse never blocks a finish: the task closes and a warning says why. **`--final`** ends
+a series instead of advancing it: the ordinary finish applies (status `done`, `completed`, an
+`## Outcome` section, the file in `<tasks>/done/`) and no `next_due` is reported; the rule stays
+in the file as history.
+
+On `task list`, `--parent none` and `--section none` keep only tasks where that relation is
+absent — a predicate on the frontmatter, not a match on the word "none".
 
 ### The task dependency graph
 

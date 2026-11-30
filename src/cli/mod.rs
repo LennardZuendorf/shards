@@ -615,6 +615,11 @@ pub enum TaskSub {
             help = "The due you saw (YYYY-MM-DD[THH:MM], \"\" for none). A recurring finish whose stored due differs writes nothing, so a retry cannot skip an occurrence."
         )]
         expected_due: Option<String>,
+        #[arg(
+            long = "final",
+            help = "End a recurring series: finish for good (done, completed, ## Outcome, file in done/) instead of advancing due. No effect on a one-off task."
+        )]
+        r#final: bool,
         #[command(flatten)]
         out: OutFlags,
     },
@@ -710,13 +715,13 @@ pub enum TaskSub {
         #[arg(
             long,
             value_name = "ID",
-            help = "Only direct subtasks of this task id; a blank value is an error."
+            help = "Only direct subtasks of this task id, or none for tasks with no parent; a blank value is an error."
         )]
         parent: Option<String>,
         #[arg(
             long,
             value_name = "TEXT",
-            help = "Only tasks in this section (exact match)."
+            help = "Only tasks in this section (exact match), or none for tasks with no section."
         )]
         section: Option<String>,
         #[arg(

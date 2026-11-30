@@ -3,7 +3,7 @@ type: feature-product
 feature: task-model-v2
 sibling: tech.md
 parent: ../../concepts/product/README.md
-updated: 2026-11-22
+updated: 2026-11-30
 ---
 
 # Feature: Task Model v2 — Product
@@ -283,8 +283,6 @@ to the intended day.
 > The earlier draft refused the finish with exit 2 and a `--final` hint. Owner may revisit.
 
 ### Requirement: Ending a series (R6)
-
-> `--final` / MCP `final` is not built (2026-10-16). Cancel works today.
 
 The system SHALL let a user end a recurring series in two ways:
 
