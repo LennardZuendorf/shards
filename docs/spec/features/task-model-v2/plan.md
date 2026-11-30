@@ -327,19 +327,21 @@ src/domain/deps.rs    # test call sites of terminate (signature unchanged via th
 
 ### task-model-v2/5 — List predicates and the rest rule
 
-**Status:** PARTIAL (2026-11-30). Landed: `DueFilter` (`before`, `after`, timed `overdue`,
+**Status:** DONE (2026-11-30). Landed: `DueFilter` (`before`, `after`, timed `overdue`,
 `has_due`) applied after the readiness snapshot (defect fixed:
 `domain::tasks::tests::due_filters_never_hide_an_undated_blocker_from_readiness`), exact-match
-`parent` and `section`, and `TaskQuery` with `Sel` for both relations, so `--parent none` /
-`--section none` select the absence of the relation instead of matching the literal word.
+`parent` and `section`, `TaskQuery` with `Sel` for both relations, so `--parent none` /
+`--section none` select the absence of the relation instead of matching the literal word, the
+R14 rest rule in `Availability::Ready`
+(`domain::tasks::tests::resting_recurring_tasks_leave_ready_but_stay_in_every_other_list`,
+`next_skips_a_resting_recurring_task_and_takes_the_same_task_without_recur`), and
+`deps::readiness_all` — one graph build per list, with the set verdict
+`ReadinessAll::all_ready` covering unsatisfied blockers, `needs-input` and `agent-error`.
 Evidence: `tests/task_v2_cli.rs::{list_filters_by_due_window_overdue_parent_and_section,
 none_selects_the_absence_of_a_parent_or_section}`,
-`domain::tasks::tests::none_selects_the_absence_of_a_relation`.
-
-To do:
-
-- the rest rule in `Availability::Ready`;
-- `deps::readiness_all` (O(n²) readiness on `--ready`/`--blocked`, root plan gap).
+`domain::tasks::tests::none_selects_the_absence_of_a_relation`,
+`domain::deps::tests::{readiness_all_answers_for_a_whole_set_from_one_snapshot,
+the_batch_snapshot_matches_per_task_readiness}`.
 
 **Goal:** `task list` filters by due window, overdue, has-due, parent and section, and resting
 recurring tasks drop out of ready work.
@@ -594,8 +596,6 @@ Checked against the working tree on 2026-11-30 (code, `--help`, and binary probe
 | Gap | Tracked in | Notes |
 |---|---|---|
 | Cross-field rules and the create-time due default are missing | task-model-v2/3 | `recur` without `due` and `recur_from` without `recur` are accepted; the first finish anchors on today |
-| No rest rule | task-model-v2/5 | `Availability::Ready` ignores it, so a recurring task due tomorrow still counts as ready work |
-| `--ready`/`--blocked` readiness is O(n²) | task-model-v2/5 | `deps::readiness_all` not built; blocks the host 5k budget |
 | `[[members]]` and `[core].me` are not read by the core | task-model-v2/8 | `shards-host` reads both for display only |
 | Instructions block, `docs/concepts.md` and the corpus proof are not updated | task-model-v2/9 | README and SKILL.md are |
 
@@ -609,7 +609,7 @@ Checked against the working tree on 2026-11-30 (code, `--help`, and binary probe
 | task-model-v2/2 | DONE | `domain::recur` unit tests; monthly-31 and Feb-29 tests in `tests/task_v2_cli.rs` |
 | task-model-v2/3 | PARTIAL | R19 stamps (`created_by`/`updated_by`, 25 keys) and `update` no-op detection landed; cross-field rules open |
 | task-model-v2/4 | DONE | `--final` and the plain recurring finish; `finish_final_ends_a_recurring_series_and_plain_finish_still_advances`, `final_ends_a_series_in_done_and_keeps_the_rule`, plus the landed recurring/`expected_due`/reopen tests |
-| task-model-v2/5 | PARTIAL | `none` selectors (`none_selects_the_absence_of_a_parent_or_section`); rest rule, `readiness_all` open |
+| task-model-v2/5 | DONE | `none` selectors (`none_selects_the_absence_of_a_parent_or_section`); rest rule (`resting_recurring_tasks_leave_ready_but_stay_in_every_other_list`, `next_skips_a_resting_recurring_task_…`); `readiness_all` (`readiness_all_answers_for_a_whole_set_from_one_snapshot`, `the_batch_snapshot_matches_per_task_readiness`) |
 | task-model-v2/6 | DONE | `shards task … --help`; `--final` and `none` landed; `create_and_finish_stamp_the_acting_identity_with_no_new_flag` |
 | task-model-v2/7 | DONE | `the_mcp_schemas_carry_the_v2_parameters`, `mcp_round_trips_…`, `mcp_and_cli_agree_on_none_selectors_and_a_final_finish`; tool count unchanged (42) |
 | task-model-v2/8 | NOT STARTED | core `src/config.rs` has no members code |

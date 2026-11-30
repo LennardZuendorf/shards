@@ -647,7 +647,15 @@ pub enum TaskSub {
         #[command(flatten)]
         out: OutFlags,
     },
-    #[command(display_order = 10, about = "List tasks.")]
+    #[command(
+        display_order = 10,
+        about = "List tasks.",
+        long_about = "List tasks.\n\n\
+            --ready and --blocked read the dependency graph once for the whole result set, not \
+            once per row. --ready also leaves out resting work: a recurring task whose due date \
+            is after today stays out of ready work until the day arrives, and out of `task next` \
+            (R14). A resting task still appears in every other listing."
+    )]
     List {
         #[arg(
             long,
@@ -688,10 +696,13 @@ pub enum TaskSub {
         available: bool,
         #[arg(
             long,
-            help = "Only ready work: available and unblocked (defaults --sort to priority)."
+            help = "Only ready work: available and unblocked, excluding resting recurring tasks due after today (defaults --sort to priority)."
         )]
         ready: bool,
-        #[arg(long, help = "Only open or claimed tasks with an unsatisfied blocker.")]
+        #[arg(
+            long,
+            help = "Only open or claimed tasks with an unsatisfied blocker; resting recurring tasks still appear here."
+        )]
         blocked: bool,
         #[arg(
             long = "due-before",

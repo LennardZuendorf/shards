@@ -39,6 +39,8 @@ struct Node {
     claimed: bool,
     blocks: Vec<String>,
     blocked_by: Vec<String>,
+    /// The labels the agent surface uses to signal a wait or a failure.
+    tags: Vec<String>,
 }
 
 impl Node {
@@ -64,6 +66,7 @@ fn index(rows: &[Row]) -> BTreeMap<String, Node> {
                 claimed: meta_str(&row.meta, "claimed_by").is_some(),
                 blocks: meta_strings(&row.meta, "blocks"),
                 blocked_by: meta_strings(&row.meta, "blocked_by"),
+                tags: meta_strings(&row.meta, "tags"),
             },
         );
     }
@@ -134,11 +137,31 @@ pub fn effective_blockers(rows: &[Row], id: &str) -> Vec<String> {
 ///
 /// `satisfied(B) ⇔ B.status ∈ {done, cancelled} ∨ B does not exist` — a dangling blocker fails
 /// open, so a typo can never wedge a task permanently with no error surface.
+///
+/// This rebuilds the whole graph on every call, so a caller asking about many ids wants
+/// [`readiness_all`] instead.
 pub fn readiness(rows: &[Row], id: &str) -> Readiness {
     let nodes = index(rows);
-    let unsatisfied: Vec<String> = blockers_of(&nodes, id)
-        .into_iter()
-        .filter(|b| nodes.get(b).is_some_and(|n| !n.satisfied()))
+    let adj = adjacency(&nodes);
+    readiness_of(&nodes, &adj, id)
+}
+
+/// The readiness answer for one id against an already-built graph.
+///
+/// `adj` already holds every task's effective blockers (both edge directions, sorted), so the
+/// per-id cost is its degree, not a fresh graph walk.
+fn readiness_of(
+    nodes: &BTreeMap<String, Node>,
+    adj: &BTreeMap<String, Vec<String>>,
+    id: &str,
+) -> Readiness {
+    let unsatisfied: Vec<String> = adj
+        .get(id)
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .filter(|b| nodes.get(*b).is_some_and(|n| !n.satisfied()))
+        .cloned()
         .collect();
     let ready = nodes
         .get(id)
@@ -148,13 +171,89 @@ pub fn readiness(rows: &[Row], id: &str) -> Readiness {
     // A node is in a cycle exactly when a blocker path leaves it and comes back. One BFS
     // answers that; enumerating every cycle in the whole graph, once per node, did not —
     // `tasks::list` calls this per row, so that was a whole-graph pass per task.
-    let adj = adjacency(&nodes);
-    let cycle = cycle_through(&adj, id);
+    let cycle = cycle_through(adj, id);
     Readiness {
         ready,
         unsatisfied,
         cycle,
     }
+}
+
+/// Whether every task in a set is ready to be worked.
+///
+/// A set is ready only when nothing stops any member: each one is open and unclaimed, its
+/// blockers are all satisfied, and it carries neither `needs-input` (waiting for a human) nor
+/// `agent-error` (an error state). The three failure lists name the members responsible, so a
+/// caller can say *why* a set is not ready without re-reading the graph.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SetReadiness {
+    /// No member is blocked, waiting or in error.
+    pub ready: bool,
+    /// Members that cannot be taken: terminal, claimed, or blocked by an unfinished task.
+    pub blocked: Vec<String>,
+    /// Members tagged `needs-input` — waiting for a human answer.
+    pub waiting: Vec<String>,
+    /// Members tagged `agent-error` — an error state.
+    pub errors: Vec<String>,
+}
+
+/// A readiness snapshot for a whole scan: one index and one adjacency build, reused for every
+/// question about its rows.
+///
+/// [`readiness`] rebuilds the graph per call, so `--ready`/`--blocked` over a 5k vault paid
+/// O(n²). A list builds this once and asks it about each row instead.
+#[derive(Clone, Debug, Default)]
+pub struct ReadinessAll {
+    nodes: BTreeMap<String, Node>,
+    adj: BTreeMap<String, Vec<String>>,
+}
+
+impl ReadinessAll {
+    /// Index the whole scan once.
+    pub fn compute(rows: &[Row]) -> Self {
+        let nodes = index(rows);
+        let adj = adjacency(&nodes);
+        Self { nodes, adj }
+    }
+
+    /// The same answer as [`readiness`], without rebuilding the graph.
+    pub fn readiness(&self, id: &str) -> Readiness {
+        readiness_of(&self.nodes, &self.adj, id)
+    }
+
+    /// The whole-set verdict for `ids`, computed from this one snapshot.
+    pub fn all_ready(&self, ids: &[&str]) -> SetReadiness {
+        let mut out = SetReadiness::default();
+        for id in ids {
+            let node = self.nodes.get(*id);
+            let takeable = node.is_some_and(|n| {
+                n.status == "open"
+                    && !n.claimed
+                    && self.adj.get(*id).is_none_or(|blockers| {
+                        blockers
+                            .iter()
+                            .all(|b| self.nodes.get(b).is_none_or(|n| n.satisfied()))
+                    })
+            });
+            if !takeable {
+                out.blocked.push((*id).to_string());
+            }
+            let tagged = |tag: &str| node.is_some_and(|n| n.tags.iter().any(|t| t == tag));
+            if tagged("needs-input") {
+                out.waiting.push((*id).to_string());
+            }
+            if tagged("agent-error") {
+                out.errors.push((*id).to_string());
+            }
+        }
+        out.ready = out.blocked.is_empty() && out.waiting.is_empty() && out.errors.is_empty();
+        out
+    }
+}
+
+/// Build one readiness snapshot for a whole scan; see [`ReadinessAll`].
+pub fn readiness_all(rows: &[Row]) -> ReadinessAll {
+    ReadinessAll::compute(rows)
 }
 
 /// The tasks that depend on `id`, in both directions, sorted ascending.
@@ -790,6 +889,73 @@ mod tests {
         let mut r = row("t-x", "open", &[], &[]);
         r.meta.insert("claimed_by".into(), Value::str("ghost"));
         assert!(!readiness(&[r], "t-x").ready);
+    }
+
+    /// A row whose frontmatter carries `tags`, the labels the agent surface signals with.
+    fn tagged_row(id: &str, tags: &[&str]) -> Row {
+        let mut r = row(id, "open", &[], &[]);
+        let listed: Vec<String> = tags.iter().map(|t| format!("  - {t}")).collect();
+        r.meta = parse_meta(&format!(
+            "id: {id}\ntype: task\ntitle: {id}\ncreated: 2026-01-01T00:00:00Z\n\
+             updated: 2026-01-01T00:00:00Z\nstatus: open\ntags:\n{}\n",
+            listed.join("\n")
+        ))
+        .unwrap();
+        r
+    }
+
+    #[test]
+    fn readiness_all_answers_for_a_whole_set_from_one_snapshot() {
+        // Case 1: a member blocked by an open task outside the set → not ready.
+        let rows = vec![
+            row("t-blocker", "open", &[], &[]),
+            row("t-work", "open", &[], &["t-blocker"]),
+        ];
+        let set = readiness_all(&rows).all_ready(&["t-work"]);
+        assert!(!set.ready, "{set:?}");
+        assert_eq!(set.blocked, ["t-work"]);
+        assert!(set.waiting.is_empty() && set.errors.is_empty());
+
+        // Case 2: remove that blocker → the same set is ready. A dangling edge fails open.
+        let rows = vec![row("t-work", "open", &[], &["t-blocker"])];
+        let set = readiness_all(&rows).all_ready(&["t-work"]);
+        assert!(set.ready, "{set:?}");
+        assert!(set.blocked.is_empty());
+
+        // Case 3: nothing blocks this task, but it is waiting for a human → not ready.
+        let rows = vec![tagged_row("t-ask", &["needs-input"])];
+        let set = readiness_all(&rows).all_ready(&["t-ask"]);
+        assert!(!set.ready, "{set:?}");
+        assert!(set.blocked.is_empty());
+        assert_eq!(set.waiting, ["t-ask"]);
+    }
+
+    #[test]
+    fn a_set_with_an_agent_error_is_not_ready() {
+        let rows = vec![tagged_row("t-bug", &["agent-error"])];
+        let set = readiness_all(&rows).all_ready(&["t-bug"]);
+        assert!(!set.ready, "{set:?}");
+        assert_eq!(set.errors, ["t-bug"]);
+        // Only the flagged member names itself; an empty set is vacuously ready.
+        assert!(readiness_all(&rows).all_ready(&[]).ready);
+    }
+
+    #[test]
+    fn the_batch_snapshot_matches_per_task_readiness() {
+        let rows = vec![
+            row("t-a", "done", &[], &[]),
+            row("t-b", "open", &[], &["t-a"]),
+            row("t-c", "open", &[], &["t-b"]),
+            row("t-d", "claimed", &[], &[]),
+        ];
+        let all = readiness_all(&rows);
+        for id in ["t-a", "t-b", "t-c", "t-d", "t-missing"] {
+            let one = readiness(&rows, id);
+            let batch = all.readiness(id);
+            assert_eq!(one.ready, batch.ready, "{id}");
+            assert_eq!(one.unsatisfied, batch.unsatisfied, "{id}");
+            assert_eq!(one.cycle, batch.cycle, "{id}");
+        }
     }
 
     #[test]

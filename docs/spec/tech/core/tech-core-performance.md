@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-11-02
+updated: 2026-11-30
 ---
 
 # tech-core: Performance
@@ -19,8 +19,10 @@ constructed off the MCP path and that the dashboard's TUI crates, linked but imp
 Rust is milliseconds, which is what let the warm daemon be deleted rather than ported.
 
 **Known hot spots for long-running callers** (research: codebase §2.6): every list is a full
-disk scan; `tasks::list` with `--ready`/`--blocked` is O(n²) because `deps::readiness` rebuilds the
-index per row; `Filter::default()` caps at 20 rows; `Server::ctx` reloads config on every call.
+disk scan; `Filter::default()` caps at 20 rows; `Server::ctx` reloads config on every call.
+`tasks::list` with `--ready`/`--blocked` now reads readiness once per list through
+`deps::readiness_all` instead of rebuilding the graph per row (landed 2026-11-30), so that hot
+spot is closed.
 The CLI does not care; `shards-host` budgets in [tech.md](../architecture/README.md) § Performance budgets do.
 
 **The Rust rewrite decision was reversed (2026-09).** It was shelved when the trade was a ~2–10 ms
