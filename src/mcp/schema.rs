@@ -314,8 +314,8 @@ pub const TOOLS: [ToolDef; 42] = [
             p("since", Kind::OptStr, "Recency floor on updated: duration shorthand ('7d', '12h', '2w') or an ISO-8601 date/datetime; keeps updated >= since."),
             p("stale", Kind::OptStr, "Recency ceiling on updated — the inverse of since: keeps updated < stale. Conjunctive with since when both are given."),
             p("available", Kind::Bool, "Takeable work only: status == 'open' and claimed_by is unset."),
-            p("ready", Kind::Bool, "Takeable work whose blockers are all satisfied; sorts by priority like available."),
-            p("blocked", Kind::Bool, "Open or claimed tasks with an unsatisfied blocker."),
+            p("ready", Kind::Bool, "Takeable work whose blockers are all satisfied and that is not resting: a recurring task due after today is left out until the day arrives (R14), and readiness is read once for the whole result set. Sorts by priority like available."),
+            p("blocked", Kind::Bool, "Open or claimed tasks with an unsatisfied blocker; a resting recurring task still appears here and in every other listing."),
             p("due_before", Kind::OptStr, "Only tasks due strictly before this date (YYYY-MM-DD)."),
             p("due_after", Kind::OptStr, "Only tasks due strictly after this date (YYYY-MM-DD)."),
             p("overdue", Kind::Bool, "Only tasks not done/cancelled whose due has passed (local time): a date before today, or a timed due earlier than now."),
@@ -772,7 +772,7 @@ pub const TOOLS: [ToolDef; 42] = [
     },
     ToolDef {
         name: "shards_task_next",
-        description: "Pick the highest-priority ready task, optionally claiming it.",
+        description: "Pick the highest-priority ready task, optionally claiming it. A resting recurring task (due after today) is skipped until its day arrives.",
         ann: Ann::Write,
         params: &[
             p("claim", Kind::Bool, "Claim the picked task, re-selecting up to three times on a lost race."),
