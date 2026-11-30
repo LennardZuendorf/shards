@@ -63,16 +63,18 @@ function Highlight({ text, tokens }: { text: string; tokens: readonly QueryToken
 /** The applied query as removable chips; a query chips cannot show is one "Custom query" chip. */
 export function QueryChips({ query, setQuery, onEdit }: { query: string; setQuery: (q: string) => void; onEdit: () => void }) {
   const members = useMemberMap();
+  const projects = useProjects();
   const zero = useFilteredToZero();
   const parsed = useMemo(() => parseQuery(query), [query]);
   const chips = parsed.ok ? queryToChips(parsed.ast) : null;
   if (!query.trim()) return <span className="text-[13px] text-muted-foreground">No filter. Pick one from Filter, or switch to Query to type one.</span>;
   const memberName = (name: string) => members.get(name)?.name ?? name;
+  const projectName = (name: string) => projects.data?.find((p) => p.id.toLowerCase() === name.toLowerCase())?.title ?? name;
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2" role="group" aria-label="Active filters" data-filter-chips="">
       {chips ? (
         chips.map((c) => {
-          const label = chipLabel(c, memberName);
+          const label = chipLabel(c, memberName, projectName);
           return (
             <span key={`${c.field}:${label}`} className="inline-flex h-7 items-center gap-1 rounded-full bg-muted pr-1 pl-3 text-[13px] text-foreground" data-filter-chip={c.field}>
               {label}
@@ -117,7 +119,6 @@ export function QueryBar({ view, defaultMode = "chips", showSave = true }: { vie
   const { query, setQuery, state } = useListQuery(view);
   const ctx = useViewQueryContext();
   const tasks = useTasks();
-  const projects = useProjects();
   const [pref, setPref] = usePersistentState<unknown>(MODE_KEY, null);
   const mode: QueryBarMode = isMode(pref) ? pref : defaultMode;
   const ids = useId();
@@ -159,12 +160,11 @@ export function QueryBar({ view, defaultMode = "chips", showSave = true }: { vie
   // The result count: the list's own scope narrowed by the query, out of that scope.
   const count = useMemo(() => {
     if (!tasks.data || !query.trim()) return null;
-    const projectTitle = (id: string) => projects.data?.find((p) => p.id === id)?.title;
-    const scope = scopeQueryFor(view, { projectTitle });
+    const scope = scopeQueryFor(view);
     const all = tasksForQuery(tasks.data, scope, ctx.query);
     const hit = tasksForQuery(tasks.data, mergeQueries(scope, query), ctx.query);
     return all.ok && hit.ok ? { n: hit.tasks.length, of: all.tasks.length } : null;
-  }, [tasks.data, projects.data, view, query, ctx.query]);
+  }, [tasks.data, view, query, ctx.query]);
 
   const edit = (next: string, caret: number, arm = true) => {
     setCursor(caret);

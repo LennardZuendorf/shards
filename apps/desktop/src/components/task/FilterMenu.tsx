@@ -15,6 +15,7 @@ import { BUCKET_LABEL, BUCKET_ORDER } from "@/lib/dates";
 import { useLabels, useMembers } from "@/lib/hooks";
 import { PRIORITY_META } from "@/lib/priority";
 import { canSaveAsView } from "@/lib/saved-views";
+import { memberDirectory } from "@/lib/task-query";
 import { PRIORITIES, type Priority } from "@/lib/types";
 import type { TaskFilters, ViewId } from "@/lib/ui-contract";
 import { composeMenuQuery, splitMenuFilters, type MenuQueryContext } from "@/lib/view-options";
@@ -69,9 +70,7 @@ export function FilterMenu({ view }: FilterMenuProps) {
   const me = useActingMe();
   const [open, setOpen] = useState(false);
   const ctx: MenuQueryContext = useMemo(() => {
-    const byName = new Map((members ?? []).map((m) => [m.name.toLowerCase(), m.id]));
-    const byId = new Map((members ?? []).map((m) => [m.id, m.name]));
-    return { me, resolveMember: (name) => byName.get(name.toLowerCase()) ?? null, memberName: (id) => byId.get(id) ?? id };
+    return { me, ...memberDirectory(members ?? []) };
   }, [members, me]);
   const { filters, rest } = useMemo(() => splitMenuFilters(list.query, ctx), [list.query, ctx]);
   const apply = (next: TaskFilters) => list.setQuery(composeMenuQuery(next, rest, ctx));

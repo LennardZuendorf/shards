@@ -12,6 +12,7 @@ import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { compileQuery, filtersToQuery, parseQuery, printQuery, type QueryContext, type QueryError, type QueryNode } from "./task-query";
 import type { Task } from "./types";
 import { viewStateKey, type ViewId, type ViewOptions } from "./ui-contract";
+import { createViewStorage, viewStorage, type ViewsKV, type ViewStorage } from "./view-storage";
 import {
   COLUMN_IDS,
   DEFAULT_VIEW_NAME,
@@ -32,8 +33,7 @@ import {
 
 /* ----------------------------------------------------------------- types */
 
-/** The slice of `Storage` the store uses, so tests can pass a fake. */
-export type ViewsKV = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+export type { ViewsKV };
 
 export const MAX_SAVED_VIEWS = 100;
 export const MAX_VIEW_NAME = 80;
@@ -106,11 +106,6 @@ export function summarizeViewState(state: ViewStateV2): Record<SavedViewPart, st
   };
 }
 
-export interface ScopeContext {
-  /** A project's display title; unknown ids are used as written (a query matches ids too). */
-  projectTitle?: (id: string) => string | undefined;
-}
-
 /* ----------------------------------------------------------- name + query */
 
 export function cleanViewName(name: string): string {
@@ -151,18 +146,19 @@ export function canSaveAsView(view: ViewId): boolean {
 }
 
 /**
- * The implicit scope of a list as query text: a project list is `#Project`, a label list
+ * The implicit scope of a list as query text: a project list is `#<project id>` (a title is not
+ * unique and changes on rename; the query matches ids before titles), a label list
  * `@label`, Inbox `#Inbox`, Today `today | overdue` and Upcoming everything dated and not
  * overdue. Saved views and unsupported lists have none (`""`).
  */
-export function scopeQueryFor(view: ViewId, ctx: ScopeContext = {}): string {
+export function scopeQueryFor(view: ViewId): string {
   let node: QueryNode | null = null;
   if (view === "inbox") node = term({ type: "project", name: "Inbox" });
   else if (view === "today") node = { kind: "or", args: [term({ type: "due", bucket: "overdue" }), term({ type: "due", bucket: "today" })] };
   else if (view === "upcoming") node = { kind: "and", args: [{ kind: "not", arg: term({ type: "due", bucket: "none" }) }, { kind: "not", arg: term({ type: "due", bucket: "overdue" }) }] };
   else if (view.startsWith("project:")) {
     const id = view.slice("project:".length);
-    node = term({ type: "project", name: ctx.projectTitle?.(id) ?? id });
+    if (id) node = term({ type: "project", name: id });
   } else if (view.startsWith("label:")) node = term({ type: "label", name: view.slice("label:".length) });
   return node ? printQuery(node) : "";
 }
@@ -229,49 +225,15 @@ export function applyOptionsPatch(prev: ViewStateV2, patch: Partial<ViewOptions>
 
 /* -------------------------------------------------------------- the store */
 
-function defaultKV(): ViewsKV | null {
-  try {
-    return globalThis.localStorage ?? null;
-  } catch {
-    return null;
-  }
-}
-
 const EMPTY: SavedViewsSnapshot = { doc: { v: 1, order: [], views: [] }, views: [], byId: new Map(), modified: new Set() };
 const emptySnapshot = () => EMPTY;
 
-export function createSavedViewsStore(getKV: () => ViewsKV | null = defaultKV, random: () => number = Math.random) {
-  /** Values a blocked storage refused, kept for the session. */
-  const memory = new Map<string, string>();
+/** `storage` is shared with the lists' own hooks in the app; a store built from `getKV` alone has its own. */
+export function createSavedViewsStore(getKV?: () => ViewsKV | null, random: () => number = Math.random, storage: ViewStorage = createViewStorage(getKV)) {
   const listeners = new Set<() => void>();
   let cache: { key: string; snap: SavedViewsSnapshot } | null = null;
 
-  const read = (key: string): string | null => {
-    if (memory.has(key)) return memory.get(key) ?? null;
-    try {
-      return getKV()?.getItem(key) ?? null;
-    } catch {
-      return null;
-    }
-  };
-  const write = (key: string, value: string) => {
-    try {
-      const kv = getKV();
-      if (!kv) throw new Error("no storage");
-      kv.setItem(key, value);
-      memory.delete(key);
-    } catch {
-      memory.set(key, value);
-    }
-  };
-  const remove = (key: string) => {
-    memory.delete(key);
-    try {
-      getKV()?.removeItem(key);
-    } catch {
-      /* storage unavailable */
-    }
-  };
+  const { read, write, remove } = storage;
   const emit = () => {
     for (const l of [...listeners]) l();
   };
@@ -474,9 +436,9 @@ export function createSavedViewsStore(getKV: () => ViewsKV | null = defaultKV, r
      * v1 filters and its own query folded into one query. `include` drops parts to their defaults.
      * Returns the new id.
      */
-    saveCurrentAsView(view: ViewId, name: string, ctx: ScopeContext = {}, include: Partial<Record<SavedViewPart, boolean>> = {}): string | null {
+    saveCurrentAsView(view: ViewId, name: string, include: Partial<Record<SavedViewPart, boolean>> = {}): string | null {
       const state = foldFilters(api.listState(view));
-      const kept: ViewStateV2 = { ...state, query: mergeQueries(scopeQueryFor(view, ctx), state.query) };
+      const kept: ViewStateV2 = { ...state, query: mergeQueries(scopeQueryFor(view), state.query) };
       // A part the operator unchecked starts from its default instead of the list's setting.
       for (const part of SAVED_VIEW_PARTS) if (include[part] === false) Object.assign(kept, { [part]: DEFAULT_VIEW_STATE[part] });
       return api.create(name, kept);
@@ -546,7 +508,7 @@ export function createSavedViewsStore(getKV: () => ViewsKV | null = defaultKV, r
 export type SavedViewsStore = ReturnType<typeof createSavedViewsStore>;
 
 /** The one store the app uses: localStorage, shared by every hook instance. */
-export const savedViews: SavedViewsStore = createSavedViewsStore();
+export const savedViews: SavedViewsStore = createSavedViewsStore(undefined, Math.random, viewStorage);
 
 /** Tells every mounted hook that a working key or the document changed outside the store. */
 export function announceViewStateChange() {

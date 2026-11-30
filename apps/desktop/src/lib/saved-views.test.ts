@@ -14,6 +14,7 @@ import {
   type ViewsKV,
 } from "./saved-views";
 import type { Task } from "./types";
+import type { ViewId } from "./ui-contract";
 import { parseQuery } from "./task-query";
 import { DEFAULT_VIEW_STATE, SAVED_VIEWS_KEY, serializeViewState, type ViewStateV2 } from "./view-state";
 
@@ -319,11 +320,8 @@ describe("ttv/13 export and import", () => {
 });
 
 describe("ttv/13 scopeQueryFor and saving a list as a view", () => {
-  const ctx = { projectTitle: (id: string) => (id === "n-1" ? "Shards launch" : undefined) };
-
   it("bakes each list's implicit scope into canonical query text", () => {
-    expect(scopeQueryFor("project:n-1", ctx)).toBe("#Shards launch");
-    expect(scopeQueryFor("project:n-9", ctx)).toBe("#n-9");
+    expect(scopeQueryFor("project:n-1")).toBe("#n-1");
     expect(scopeQueryFor("label:backend")).toBe("@backend");
     expect(scopeQueryFor("inbox")).toBe("#Inbox");
     expect(scopeQueryFor("today")).toBe("overdue | today");
@@ -332,9 +330,34 @@ describe("ttv/13 scopeQueryFor and saving a list as a view", () => {
     expect(scopeQueryFor("view:v-1")).toBe("");
   });
 
-  it("quotes names that hold operators, and every scope parses back", () => {
-    expect(scopeQueryFor("project:n-2", { projectTitle: () => 'R&D "lab"' })).toBe('#"R&D \\"lab\\""');
-    for (const v of ["inbox", "today", "upcoming", "project:n-1", "label:a b", "label:x&y"] as const) expect(parseQuery(scopeQueryFor(v, ctx)).ok).toBe(true);
+  it("quotes values that hold operators, and every scope parses back", () => {
+    expect(scopeQueryFor("project:a&b")).toBe('#"a&b"');
+    for (const v of ["inbox", "today", "upcoming", "project:n-1", "label:a b", "label:x&y"] as const) expect(parseQuery(scopeQueryFor(v)).ok).toBe(true);
+  });
+
+  it("review-fix: a project scope is its id, so renames, repeated titles and an Inbox title do not move it", () => {
+    for (const id of ["n-1", "p-3f9a", "n-1-2"]) {
+      const text = scopeQueryFor(`project:${id}`);
+      expect(text).toBe(`#${id}`);
+      const parsed = parseQuery(text);
+      expect(parsed.ok && parsed.ast).toMatchObject({ term: { type: "project", name: id } });
+    }
+    expect(scopeQueryFor("project:")).toBe("");
+    const projects = [
+      { id: "n-1", title: "Personal" },
+      { id: "n-2", title: "Personal" },
+      { id: "n-3", title: "Inbox" },
+    ];
+    const task = (id: string, project: string | null) => ({ id, type: "task", title: id, tags: [], status: "open", priority: "normal", owner: "me", claimed_by: null, project }) as unknown as Task;
+    const pool = [task("a", "n-1"), task("b", "n-2"), task("c", "n-3"), task("d", null)];
+    const ids = (view: ViewId) => {
+      const r = tasksForQuery(pool, scopeQueryFor(view), { projects });
+      return r.ok ? r.tasks.map((t) => t.id) : null;
+    };
+    expect(ids("project:n-1")).toEqual(["a"]);
+    expect(ids("project:n-3")).toEqual(["c"]);
+    const renamed = tasksForQuery(pool, scopeQueryFor("project:n-1"), { projects: [{ id: "n-1", title: "Renamed" }] });
+    expect(renamed.ok && renamed.tasks.map((t) => t.id)).toEqual(["a"]);
   });
 
   it("knows which lists can be saved", () => {
@@ -357,14 +380,14 @@ describe("ttv/13 scopeQueryFor and saving a list as a view", () => {
       "shards.view.project:n-1": JSON.stringify({ v: 2, layout: "table", grouping: ["due"], sorting: [{ by: "priority", dir: "desc" }], query: "p1 | p2", density: "compact", filters: { labels: ["ui"] } }),
     });
     const store = newStore(kv);
-    const id = store.saveCurrentAsView("project:n-1", "Launch urgent", ctx) as string;
+    const id = store.saveCurrentAsView("project:n-1", "Launch urgent") as string;
     const saved = store.snapshot().byId.get(id);
     expect(saved?.name).toBe("Launch urgent");
     expect(saved?.state).toMatchObject({ layout: "table", grouping: ["due"], sorting: [{ by: "priority", dir: "desc" }], density: "compact" });
     expect(saved?.state.filters).toBeUndefined();
     const q = saved?.state.query ?? "";
     expect(parseQuery(q).ok).toBe(true);
-    expect(q).toContain("#Shards launch");
+    expect(q).toContain("#n-1");
     expect(q).toContain("@ui");
     expect(q).toContain("(p1 | p2)");
   });
@@ -374,8 +397,19 @@ describe("ttv/13 scopeQueryFor and saving a list as a view", () => {
     const store = newStore(kv);
     const a = store.saveCurrentAsView("label:ui", "UI") as string;
     expect(store.snapshot().byId.get(a)?.state.query).toBe("@ui");
-    const b = store.saveCurrentAsView("project:n-1", "P", ctx) as string;
-    expect(store.snapshot().byId.get(b)?.state).toMatchObject({ query: "#Shards launch", grouping: ["default"], sorting: [{ by: "due", dir: "asc" }] });
+    const b = store.saveCurrentAsView("project:n-1", "P") as string;
+    expect(store.snapshot().byId.get(b)?.state).toMatchObject({ query: "#n-1", grouping: ["default"], sorting: [{ by: "due", dir: "asc" }] });
+  });
+});
+
+describe("review-fix save as view keeps the other grouping levels", () => {
+  it("a project list grouped by section then priority saves the priority level", () => {
+    const kv = fakeKV({ "shards.view.project:n-1": JSON.stringify({ v: 2, grouping: ["section", "priority"], sorting: [{ by: "due", dir: "asc" }] }) });
+    const store = newStore(kv);
+    const id = store.saveCurrentAsView("project:n-1", "P") as string;
+    expect(store.snapshot().byId.get(id)?.state).toMatchObject({ grouping: ["priority"], sorting: [{ by: "due", dir: "asc" }] });
+    const other = store.create("Made", state({ grouping: ["section", "due", "priority"] })) as string;
+    expect(store.snapshot().byId.get(other)?.state.grouping).toEqual(["due", "priority"]);
   });
 });
 

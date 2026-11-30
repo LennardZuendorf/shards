@@ -140,8 +140,8 @@ describe("ttv/2 section grouping", () => {
     for (const view of [INBOX, "today", "label:x", "upcoming", "view:v-1"] as ViewId[]) {
       expect(parseViewState({ group: "section" }, view).grouping).toEqual(["default"]);
       expect(parseViewState({ v: 2, grouping: ["section"] }, view).grouping).toEqual(["default"]);
-      expect(parseViewState({ v: 2, grouping: ["due", "section"] }, view).grouping).toEqual(["default"]);
     }
+    for (const view of [INBOX, "today", "label:x", "upcoming"] as ViewId[]) expect(parseViewState({ v: 2, grouping: ["due", "section"] }, view).grouping).toEqual(["default"]);
     expect(parseViewState({ v: 2, grouping: ["priority", "section"] }, PROJECT).grouping).toEqual(["priority", "section"]);
   });
 });
@@ -382,5 +382,36 @@ describe("ttv/2 saved views", () => {
     expect(doc.views[1].name).toBe("Untitled view");
     expect(doc.views[1].state).toEqual(DEFAULT_VIEW_STATE);
     expect(doc.views[2].state).toEqual(DEFAULT_VIEW_STATE);
+  });
+});
+
+describe("review-fix saved view grouping repair", () => {
+  const g = (grouping: unknown) => parseViewState({ v: 2, grouping }, "view:v-1").grouping;
+
+  it("drops only the invalid level and keeps the rest", () => {
+    expect(g(["section", "priority"])).toEqual(["priority"]);
+    expect(g(["priority", "section", "due"])).toEqual(["priority", "due"]);
+    expect(g(["priority", "bogus", "due"])).toEqual(["priority", "due"]);
+    expect(g(["due", "due", "priority"])).toEqual(["due", "priority"]);
+  });
+
+  it("keeps default and none only alone and first", () => {
+    expect(g(["default", "priority"])).toEqual(["priority"]);
+    expect(g(["priority", "none"])).toEqual(["priority"]);
+    expect(g(["none"])).toEqual(["none"]);
+    expect(g(["default"])).toEqual(["default"]);
+    expect(g(["section"])).toEqual(["default"]);
+    expect(g([])).toEqual(["default"]);
+  });
+
+  it("is stable when parsed again", () => {
+    const once = g(["section", "default", "priority", "priority", "label"]);
+    expect(once).toEqual(["priority", "label"]);
+    expect(g(once)).toEqual(once);
+  });
+
+  it("a saved project list grouped by section and priority keeps priority in parseSavedViews", () => {
+    const doc = parseSavedViews({ v: 1, views: [{ id: "v-a", name: "A", state: { v: 2, grouping: ["section", "priority"] } }] });
+    expect(doc.views[0].state.grouping).toEqual(["priority"]);
   });
 });

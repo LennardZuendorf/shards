@@ -484,3 +484,32 @@ describe("ttv/6 task query performance", () => {
     expect(best).toBeLessThan(8);
   });
 });
+
+describe("review-fix project term matches ids before titles", () => {
+  const pool = [task("a", { project: "p-1" }), task("b", { project: "p-2" }), task("c", { project: "p-3" }), task("d", { project: null })];
+  const pctx: QueryContext = {
+    projects: [
+      { id: "p-1", title: "Personal" },
+      { id: "p-2", title: "Personal" },
+      { id: "p-3", title: "p-1" },
+    ],
+  };
+
+  it("an id selects that project alone when titles repeat", () => {
+    expect(select("#p-1", pctx, pool)).toEqual(["a"]);
+    expect(select("#p-2", pctx, pool)).toEqual(["b"]);
+  });
+
+  it("an id wins over another project's title", () => {
+    expect(select("#p-1", pctx, pool)).toEqual(["a"]);
+    expect(select("#P-3", pctx, pool)).toEqual(["c"]);
+  });
+
+  it("a title shared by several projects still selects them all", () => {
+    expect(select("#Personal", pctx, pool)).toEqual(["a", "b"]);
+  });
+
+  it("an id that is not a known project is not an inbox", () => {
+    expect(select("#p-9", pctx, pool)).toEqual([]);
+  });
+});

@@ -69,7 +69,7 @@ export function InboxView() {
       ) : layout === "table" ? (
         <TaskTable groups={table.delivered} model={table.model} storageKey="inbox" onBeforeDrop={store.ensurePersisted} filters={filters} />
       ) : layout === "board" ? (
-        <TaskBoard project={null} storageKey="inbox" state={vo.state} ctx={vo.ctx} tasks={tasks} completed={NO_TASKS} sections={store.sections} onBeforeDrop={store.ensurePersisted} />
+        <TaskBoard project={null} reorderable storageKey="inbox" state={vo.state} ctx={vo.ctx} tasks={tasks} completed={NO_TASKS} sections={store.sections} onBeforeDrop={store.ensurePersisted} />
       ) : (
         <SectionedList project={null} tasks={tasks} storageKey="inbox" options={vo.options} state={vo.state} setState={vo.setState} ctx={vo.ctx} onFilters={vo.setFilters} />
       )}

@@ -181,6 +181,7 @@ export function ProjectView() {
       ) : board ? (
         <TaskBoard
           project={id}
+          reorderable
           state={state}
           ctx={vo.ctx}
           tasks={tasks}

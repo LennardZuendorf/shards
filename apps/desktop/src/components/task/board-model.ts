@@ -80,6 +80,8 @@ export interface BoardModel {
 export interface BoardInput {
   /** The project the board belongs to; `null` outside a project. */
   project: string | null;
+  /** The view delivers manual order: only then can a section board's drag write `order`. */
+  reorderable: boolean;
   /** Open and claimed tasks. */
   tasks: readonly Task[];
   /** Done and cancelled tasks; only the status board shows them. */
@@ -137,7 +139,7 @@ function statusColumns(input: BoardInput, cards: readonly Task[], openIds: Reado
   }));
 }
 
-function dimensionColumns(input: BoardInput, dim: BoardDimension, pool: readonly Task[], cards: readonly Task[], compare: (a: Task, b: Task) => number, reorder: boolean): BoardColumn[] {
+function dimensionColumns(input: BoardInput, dim: BoardDimension, pool: readonly Task[], cards: readonly Task[], compare: (a: Task, b: Task) => number): BoardColumn[] {
   const d = DIMENSIONS[dim];
   const ctx: GroupContext = input.ctx;
   const shown = new Map(d.groups(cards, ctx).map((g) => [g.key, g.tasks]));
@@ -151,7 +153,7 @@ function dimensionColumns(input: BoardInput, dim: BoardDimension, pool: readonly
       title: g.title || (dim === "none" ? "All tasks" : g.key),
       nodes: buildTree([...(shown.get(g.key) ?? [])], compare),
       accepts,
-      reorder,
+      reorder: false,
       addDefaults: accepts ? composerDefaults(input.project, args) : null,
       defaultCollapsed: false,
       emptyText: accepts ? "No tasks" : "Can’t drop here",
@@ -170,13 +172,13 @@ export function buildBoard(input: BoardInput): BoardModel {
   const sorted = input.state.sorting.length > 0;
   const rank = sorted ? rankCompare(cards, input.state.sorting) : null;
   const compare = rank ?? compareManual;
-  const reorder = !sorted;
+  const reorder = input.reorderable && !sorted;
   const columns =
     dim === "status"
       ? statusColumns(input, cards, openIds, rank)
       : dim === "section"
         ? sectionColumns(input, pool, cards, compare, reorder)
-        : dimensionColumns(input, dim, pool, cards, compare, reorder);
+        : dimensionColumns(input, dim, pool, cards, compare);
   return { axis, dimension: dim, columns, sorted, filtered: keep !== null, queryError: filter.error, caption: boardCaption(axis) };
 }
 
@@ -211,10 +213,10 @@ export interface BoardDropInput {
 const NONE: BoardDrop = { kind: "none" };
 
 /**
- * The writes a drop makes. Section: `{section}` plus `planReorder`, no toast. Status: the
- * `statusDrop` action, never an order. Other dimensions: the dimension's drop plan plus
- * `planReorder`, with a "Moved to" toast and its Undo. A sort turns in-column reorder off; a
- * column that refuses drops takes nothing.
+ * The writes a drop makes. Section: `{section}` plus `planReorder` where the view delivers manual
+ * order, no toast. Status: the `statusDrop` action, never an order. Other dimensions: the
+ * dimension's drop plan only, with a "Moved to" toast and its Undo; they never write `order`. A
+ * sort turns in-column reorder off; a column that refuses drops takes nothing.
  */
 export function planBoardDrop({ model, task, from, to, ids, base, taskOf, ctx }: BoardDropInput): BoardDrop {
   const col = model.columns.find((c) => c.key === to);
@@ -342,13 +344,16 @@ const isV2 = (raw: unknown) => typeof raw === "object" && raw !== null && (raw a
 
 /**
  * A project's layout and grouping. A stored v2 state owns them; without one, a board in the legacy
- * key seeds `layout: board` with its columns as level 0 (later levels kept for List and Table).
+ * key seeds `layout: board`. Its columns become level 0 only when the stored v1 state has no
+ * grouping of its own (default or sections); a v1 grouping the operator chose stays as it was, so
+ * the List keeps it and the board's columns follow it.
  */
 export function projectLayoutState(stored: unknown, legacy: unknown, state: Pick<ViewStateV2, "layout" | "grouping">): { layout: ViewLayout; grouping: GroupLevel[]; seeded: boolean } {
   if (isV2(stored)) return { layout: state.layout, grouping: [...state.grouping], seeded: false };
   const seed = layoutFromLegacyProjectLayout(legacy);
   if (seed.layout !== "board") return { layout: state.layout, grouping: [...state.grouping], seeded: false };
-  return { layout: "board", grouping: columnsGrouping(state.grouping, seed.grouping[0] === "status" ? "status" : "section"), seeded: true };
+  const own = state.grouping[0] !== undefined && state.grouping[0] !== "default" && state.grouping[0] !== "section";
+  return { layout: "board", grouping: own ? [...state.grouping] : columnsGrouping(state.grouping, seed.grouping[0] === "status" ? "status" : "section"), seeded: true };
 }
 
 /** `grouping` whose board columns are `columns`; a project's default grouping already is its sections. */

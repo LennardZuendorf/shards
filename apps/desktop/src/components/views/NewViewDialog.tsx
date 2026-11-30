@@ -6,7 +6,6 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { useProjects } from "@/lib/hooks";
 import { navigate, paths, useRoute } from "@/lib/router";
 import { canSaveAsView, canonicalQuery, cleanViewName, foldFilters, mergeQueries, savedViews, scopeQueryFor, viewIdForRoute } from "@/lib/saved-views";
 import { parseQuery } from "@/lib/task-query";
@@ -15,15 +14,13 @@ import { QueryField } from "./QueryField";
 
 export function NewViewDialog({ open, onOpenChange, fromCurrent = false }: { open: boolean; onOpenChange: (v: boolean) => void; fromCurrent?: boolean }) {
   const route = useRoute();
-  const projects = useProjects();
   const current = viewIdForRoute(route.name, route.params);
   const source = current && canSaveAsView(current) ? current : null;
-  const projectTitle = (id: string) => projects.data?.find((p) => p.id === id)?.title;
   // The query the list on screen stands for: its implicit scope, any old filters and its own query.
   const listQuery = () => {
     if (!source) return "";
     const state = foldFilters(savedViews.listState(source));
-    return mergeQueries(scopeQueryFor(source, { projectTitle }), state.query);
+    return mergeQueries(scopeQueryFor(source), state.query);
   };
   const [name, setName] = useState("");
   const [useCurrent, setUseCurrent] = useState(fromCurrent && !!source);

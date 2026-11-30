@@ -6,8 +6,10 @@ import { useTodayKey } from "@/lib/now";
 import type { Project, Task } from "@/lib/types";
 import { viewOptionsKey, type SortDir, type TaskFilters, type ViewId, type ViewOptions } from "@/lib/ui-contract";
 import type { PipelineContext } from "@/lib/task-pipeline";
+import { memberDirectory } from "@/lib/task-query";
 import { applyLegacyPatch, filtersOfQuery, legacyOptionsOf, storedViewState, withFiltersQuery } from "@/lib/view-options";
 import { parseViewState, type ViewStateV2 } from "@/lib/view-state";
+import { viewStorage } from "@/lib/view-storage";
 import type { ViewStatePatch } from "./useTaskTable";
 
 /** Ids of every open/claimed task (for "blocked" = a blocker still in this set). */
@@ -49,27 +51,12 @@ export function useActingMe(): string | null {
 
 /* -------------------------------------------------- shared list state */
 
-/** Values a blocked storage refused, kept for the session. */
-const memory = new Map<string, string>();
 const listeners = new Set<() => void>();
 
-function readRaw(key: string | null): string | null {
-  if (key === null) return null;
-  if (memory.has(key)) return memory.get(key) ?? null;
-  try {
-    return window.localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
+const readRaw = (key: string | null): string | null => (key === null ? null : viewStorage.read(key));
 
 function writeRaw(key: string, value: string) {
-  try {
-    window.localStorage.setItem(key, value);
-    memory.delete(key);
-  } catch {
-    memory.set(key, value);
-  }
+  viewStorage.write(key, value);
   for (const l of [...listeners]) l();
 }
 
@@ -159,15 +146,14 @@ export function useViewOptions(view: ViewId) {
   const me = useActingMe();
   const todayKey = useTodayKey();
   const ctx: PipelineContext = useMemo(() => {
-    const byName = new Map<string, string>();
-    for (const m of members.values()) byName.set(m.name.toLowerCase(), m.id);
+    const directory = memberDirectory(members.values());
     return {
       now: new Date(),
       projects: (projects ?? []).map((p) => ({ id: p.id, title: p.title })),
-      memberName: (id: string) => members.get(id)?.name ?? id,
+      memberName: directory.memberName,
       openIds,
       me,
-      resolveMember: (name: string) => byName.get(name.toLowerCase()) ?? null,
+      resolveMember: directory.resolveMember,
     };
     // todayKey: a new day re-buckets due groups.
     // eslint-disable-next-line react-hooks/exhaustive-deps

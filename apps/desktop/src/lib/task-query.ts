@@ -488,7 +488,9 @@ export function compileQuery(ast: QueryNode, ctx: QueryContext = {}): (t: Task) 
       }
       case "project": {
         const want = term.name.toLowerCase();
-        const ids = new Set((ctx.projects ?? []).filter((p) => p.title.toLowerCase() === want || p.id.toLowerCase() === want).map((p) => p.id));
+        const projects = ctx.projects ?? [];
+        const byId = projects.filter((p) => p.id.toLowerCase() === want);
+        const ids = new Set((byId.length ? byId : projects.filter((p) => p.title.toLowerCase() === want)).map((p) => p.id));
         const inbox = want === "inbox" && ids.size === 0;
         return (t) => (t.project ? ids.has(t.project) : inbox);
       }
@@ -811,6 +813,41 @@ export interface FiltersToQueryOptions {
   me?: string | null;
   /** Display name for a member id; defaults to the id. */
   memberName?: (id: string) => string;
+  /** What a member prints as in the query text; wins over `memberName` (see `memberDirectory`). */
+  memberRef?: (id: string) => string;
+}
+
+export interface MemberDirectory {
+  /** An exact member id wins; otherwise the display name (the last member of that name). `null` when nobody matches. */
+  resolveMember: (text: string) => string | null;
+  memberName: (id: string) => string;
+  /** The display name when it names this member alone, else the id: a query must not point at another member. */
+  memberRef: (id: string) => string;
+}
+
+export function memberDirectory(members: Iterable<{ id: string; name: string }>): MemberDirectory {
+  const list = [...members];
+  const ids = new Map(list.map((m) => [m.id.toLowerCase(), m.id]));
+  const byName = new Map<string, string[]>();
+  for (const m of list) {
+    const key = m.name.toLowerCase();
+    byName.set(key, [...(byName.get(key) ?? []), m.id]);
+  }
+  const names = new Map(list.map((m) => [m.id, m.name]));
+  return {
+    resolveMember: (text) => {
+      const key = text.toLowerCase();
+      return ids.get(key) ?? byName.get(key)?.at(-1) ?? null;
+    },
+    memberName: (id) => names.get(id) ?? id,
+    memberRef: (id) => {
+      const name = names.get(id);
+      if (!name) return id;
+      const key = name.toLowerCase();
+      const other = ids.get(key);
+      return (other !== undefined && other !== id) || (byName.get(key)?.length ?? 0) > 1 ? id : name;
+    },
+  };
 }
 
 /**
@@ -824,7 +861,7 @@ export function filtersToQuery(f: TaskFilters, opts: FiltersToQueryOptions = {})
   if (f.due?.length) groups.push(anyOf(f.due.map((bucket) => termNode({ type: "due", bucket }))));
   if (f.labels?.length) groups.push(anyOf(f.labels.map((l) => termNode({ type: "label", name: l }))));
   if (f.assignees?.length) {
-    const who = (id: string): AssigneeWho => (id === "" ? { kind: "none" } : opts.me && id === opts.me ? { kind: "me" } : { kind: "member", name: opts.memberName?.(id) ?? id });
+    const who = (id: string): AssigneeWho => (id === "" ? { kind: "none" } : opts.me && id === opts.me ? { kind: "me" } : { kind: "member", name: opts.memberRef?.(id) ?? opts.memberName?.(id) ?? id });
     groups.push(anyOf(f.assignees.map((id) => termNode({ type: "assignee", who: who(id) }))));
   }
   if (f.hasDeadline !== undefined) groups.push(termNode({ type: "deadline", has: f.hasDeadline }));

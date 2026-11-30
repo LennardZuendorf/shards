@@ -207,3 +207,11 @@ Every unit is done on the branch. Commit subjects, in plan order:
 - Virtualisation stays out of scope.
 - The main bundle grew by about 60 kB (about 20 kB gzip), because the pipeline, query language
   and saved views load in the main chunk.
+- Independent review fixes: only section boards reorder cards, and only where manual order is
+  delivered (Project and Inbox); assignee filters write the member id when a display name is
+  ambiguous; saved-view scope bakes the project id; Save as view shares the live view state when
+  storage is blocked; an invalid grouping level is dropped alone; a stored v1 grouping survives
+  the legacy board layout seed.
+- Known gaps: a project titled "Inbox" still collides with the Inbox list's own `#Inbox` scope;
+  the Table's Priority header truncates beside its sort badge at 1280px; wide tables scroll
+  sideways; the Board has no due sub-groups.

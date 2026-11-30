@@ -45,6 +45,7 @@ function board(over: { grouping?: GroupLevel[]; sorting?: SortLevel[]; query?: s
     project: "n-1",
     completed: [],
     sections: [],
+    reorderable: true,
     ...rest,
     tasks,
     state: { grouping, sorting, query },
@@ -160,9 +161,9 @@ describe("ttv/14 board columns per dimension", () => {
     expect(m.columns[0]?.addDefaults).toBeNull();
   });
 
-  it("none: one column of every card that still reorders", () => {
+  it("none: one column of every card, no in-column order writes", () => {
     const m = board({ tasks: [task("a", { order: 2 }), task("b", { order: 1 })], grouping: ["none"] });
-    expect(m.columns.map((c) => [c.key, c.title, c.accepts, c.reorder])).toEqual([["all", "All tasks", true, true]]);
+    expect(m.columns.map((c) => [c.key, c.title, c.accepts, c.reorder])).toEqual([["all", "All tasks", true, false]]);
     expect(cards(m).all).toEqual(["b", "a"]);
   });
 
@@ -189,7 +190,7 @@ describe("ttv/14 board cards follow the shared filter and sort", () => {
   });
 
   it("v1 filters apply when the query is empty", () => {
-    const m = buildBoard({ project: "n-1", tasks, completed: [], sections: ["Next", "Later"], state: { grouping: ["default"], sorting: [], query: "", filters: { priority: ["urgent"] } }, ctx: { now: NOW } });
+    const m = buildBoard({ project: "n-1", reorderable: true, tasks, completed: [], sections: ["Next", "Later"], state: { grouping: ["default"], sorting: [], query: "", filters: { priority: ["urgent"] } }, ctx: { now: NOW } });
     expect(cards(m)).toEqual({ Next: ["a", "c"], Later: [] });
   });
 
@@ -408,7 +409,7 @@ describe("ttv/14 project layout: v2 state, legacy seed and dual-write", () => {
   it("without v2 state the legacy key seeds the board", () => {
     expect(projectLayoutState(null, "board-section", DEFAULT_VIEW_STATE)).toEqual({ layout: "board", grouping: ["default"], seeded: true });
     expect(projectLayoutState(null, "board-status", DEFAULT_VIEW_STATE)).toEqual({ layout: "board", grouping: ["status"], seeded: true });
-    expect(projectLayoutState({ group: "priority" }, "board-status", { layout: "list", grouping: ["priority", "label"] })).toEqual({ layout: "board", grouping: ["status", "label"], seeded: true });
+    expect(projectLayoutState({ group: "due" }, "board-status", { layout: "list", grouping: ["default"] })).toEqual({ layout: "board", grouping: ["status"], seeded: true });
     expect(projectLayoutState(null, "list", DEFAULT_VIEW_STATE)).toEqual({ layout: "list", grouping: ["default"], seeded: false });
     expect(projectLayoutState(null, "garbage", DEFAULT_VIEW_STATE).seeded).toBe(false);
   });
@@ -430,5 +431,68 @@ describe("ttv/14 project layout: v2 state, legacy seed and dual-write", () => {
     expect(layoutSwitchPatch("board-section", ["status", "priority"])).toEqual({ layout: "board", grouping: ["section", "priority"] });
     expect(layoutSwitchPatch("board-section", ["label"])).toEqual({ layout: "board", grouping: ["section"] });
     expect(layoutSwitchPatch("list", ["status"])).toEqual({ layout: "list", grouping: ["status"] });
+  });
+});
+
+describe("review-fix board manual order", () => {
+  const mk = (id: string, priority: Task["priority"], over: Partial<Task> = {}) => task(id, { priority, project: `p-${id}`, ...over });
+  const pool = [mk("a", "normal"), mk("b", "normal"), mk("c", "high"), mk("d", "normal", { order: 5 })];
+  const writes = (d: BoardDrop) => (d.kind === "patch" ? d.items.map((i) => [i.task.id, Object.keys(i.args)]) : []);
+
+  it("a non-reorderable priority board (Today, Label, saved view) never writes order in a column", () => {
+    const m = board({ project: null, reorderable: false, tasks: pool, grouping: ["priority"] });
+    expect(m.columns.every((c) => !c.reorder)).toBe(true);
+    const drop = planBoardDrop({ model: m, task: pool[0] as Task, from: "normal", to: "normal", ids: ["b", "a", "d"], base: base(m), taskOf: taskOf(pool), ctx: {} });
+    expect(drop).toEqual({ kind: "none" });
+  });
+
+  it("a cross-column drop writes the dimension's field only and Undo restores exactly that", () => {
+    const m = board({ project: null, reorderable: false, tasks: pool, grouping: ["priority"] });
+    const drop = planBoardDrop({ model: m, task: pool[0] as Task, from: "normal", to: "high", ids: ["c", "a"], base: base(m), taskOf: taskOf(pool), ctx: {} });
+    expect(writes(drop)).toEqual([["a", ["priority"]]]);
+    expect(drop.kind === "patch" && drop.toast?.undo).toEqual({ priority: "normal" });
+  });
+
+  it("a project board on a non-section dimension never reorders either", () => {
+    const m = board({ tasks: pool, grouping: ["priority"] });
+    expect(m.columns.every((c) => !c.reorder)).toBe(true);
+    const drop = planBoardDrop({ model: m, task: pool[0] as Task, from: "normal", to: "high", ids: ["c", "a"], base: base(m), taskOf: taskOf(pool), ctx: {} });
+    expect(writes(drop)).toEqual([["a", ["priority"]]]);
+  });
+
+  it("a section board that does not deliver manual order does not reorder", () => {
+    const tasks = [task("a", { section: "Next" }), task("b", { section: "Next" })];
+    const m = board({ reorderable: false, tasks, sections: ["Next", "Later"] });
+    expect(m.columns.every((c) => !c.reorder)).toBe(true);
+    expect(planBoardDrop({ model: m, task: tasks[0] as Task, from: "Next", to: "Next", ids: ["b", "a"], base: base(m), taskOf: taskOf(tasks), ctx: {} })).toEqual({ kind: "none" });
+  });
+
+  it("a project section board still reorders and a cross-column move renumbers the destination", () => {
+    const tasks = [task("a", { section: "Next", order: 1000 }), task("b", { section: "Next", order: 2000 }), task("c", { section: "Later" })];
+    const m = board({ tasks, sections: ["Next", "Later"] });
+    expect(m.columns.every((c) => c.reorder)).toBe(true);
+    const inColumn = planBoardDrop({ model: m, task: tasks[0] as Task, from: "Next", to: "Next", ids: ["b", "a"], base: base(m), taskOf: taskOf(tasks), ctx: {} });
+    expect(writes(inColumn)).toEqual([["a", ["order"]]]);
+    const cross = planBoardDrop({ model: m, task: tasks[0] as Task, from: "Next", to: "Later", ids: ["c", "a"], base: base(m), taskOf: taskOf(tasks), ctx: {} });
+    expect(cross.kind === "patch" && cross.items.some((i) => i.task.id === "a" && i.args.section === "Later")).toBe(true);
+  });
+});
+
+describe("review-fix project layout seed keeps a stored v1 grouping", () => {
+  const v1 = (grouping: GroupLevel[]) => ({ layout: "list" as const, grouping });
+
+  it("a v1 Priority grouping stays when the legacy key seeds a board", () => {
+    expect(projectLayoutState({ group: "priority" }, "board-section", v1(["priority"]))).toEqual({ layout: "board", grouping: ["priority"], seeded: true });
+    expect(projectLayoutState({ group: "priority" }, "board-status", v1(["priority"]))).toEqual({ layout: "board", grouping: ["priority"], seeded: true });
+    expect(projectLayoutState({ group: "due", sort: "title" }, "board-section", v1(["due"]))).toEqual({ layout: "board", grouping: ["due"], seeded: true });
+  });
+
+  it("a v1 state with only the sections grouping still takes its board columns from the legacy key", () => {
+    expect(projectLayoutState({ group: "section" }, "board-status", v1(["section"]))).toEqual({ layout: "board", grouping: ["status"], seeded: true });
+    expect(projectLayoutState({ sort: "due" }, "board-status", v1(["default"]))).toEqual({ layout: "board", grouping: ["status"], seeded: true });
+  });
+
+  it("a list-only legacy key never touches the v1 grouping", () => {
+    expect(projectLayoutState({ group: "priority" }, "list", v1(["priority"]))).toEqual({ layout: "list", grouping: ["priority"], seeded: false });
   });
 });

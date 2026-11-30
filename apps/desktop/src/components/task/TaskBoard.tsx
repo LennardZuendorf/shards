@@ -45,6 +45,8 @@ export interface TaskBoardProps {
   project: string | null;
   /** Folded columns are remembered under this id off a project (`shards.board.<id>.<dimension>.collapsed`). */
   storageKey?: string;
+  /** The view delivers manual order (Project and Inbox), so a section board's drag may write `order`. */
+  reorderable?: boolean;
   /** The view's shared state: level 0 of `grouping` picks the columns; query and sort shape the cards. */
   state: BoardInput["state"];
   /** Grouping context (project titles, member names, now); open ids and `me` are added here. */
@@ -68,15 +70,15 @@ const STATUS_ICON: Record<BoardStatus, ReactNode> = {
   cancelled: <CircleSlashIcon className="size-3.5 text-muted-foreground" />,
 };
 
-export function TaskBoard({ project, storageKey, state, ctx, tasks, completed, sections, onAddSection, onBeforeDrop }: TaskBoardProps) {
+export function TaskBoard({ project, storageKey, reorderable = false, state, ctx, tasks, completed, sections, onAddSection, onBeforeDrop }: TaskBoardProps) {
   const openIds = useOpenIds();
   const actions = useTaskActions();
   const patchMany = usePatchMany();
   const [, setPendingTakeBack] = usePendingTakeBack();
   const boardCtx = useMemo<PipelineContext>(() => ({ ...ctx, openIds, me: ctx?.me ?? actions.me, sections }), [ctx, openIds, actions.me, sections]);
   const model = useMemo(
-    () => buildBoard({ project, tasks, completed, sections, state, ctx: boardCtx }),
-    [project, tasks, completed, sections, state, boardCtx],
+    () => buildBoard({ project, reorderable, tasks, completed, sections, state, ctx: boardCtx }),
+    [project, reorderable, tasks, completed, sections, state, boardCtx],
   );
   const dimension = model.dimension;
   const [toggled, toggleColumn] = usePersistentSet(boardCollapseKey(project ?? storageKey ?? "list", dimension));

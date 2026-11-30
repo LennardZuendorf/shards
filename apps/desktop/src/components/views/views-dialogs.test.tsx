@@ -111,19 +111,19 @@ describe("ttv/13 New view dialog", () => {
     localStorage.setItem("shards.view.project:n-1", JSON.stringify({ v: 2, layout: "table", grouping: ["due"], sorting: [{ by: "priority", dir: "asc" }], query: "p1", density: "comfortable" }));
     draw(<NewViewDialog open fromCurrent onOpenChange={() => {}} />);
     const query = q<HTMLInputElement>('input[placeholder^="(today"]') as HTMLInputElement;
-    expect(query.value).toBe("#Shards launch & p1");
+    expect(query.value).toBe("#n-1 & p1");
     expect(q("#new-view-current")?.getAttribute("aria-checked")).toBe("true");
 
     click(q("#new-view-current"));
     expect(query.value).toBe("");
     click(q("#new-view-current"));
-    expect(query.value).toBe("#Shards launch & p1");
+    expect(query.value).toBe("#n-1 & p1");
 
     type(q<HTMLInputElement>("#new-view-name") as HTMLInputElement, "Launch urgent");
     submit(q<HTMLFormElement>("form") as HTMLFormElement);
     expect(savedViews.snapshot().views[0]).toMatchObject({
       name: "Launch urgent",
-      state: { query: "#Shards launch & p1", layout: "table", grouping: ["due"], sorting: [{ by: "priority", dir: "asc" }] },
+      state: { query: "#n-1 & p1", layout: "table", grouping: ["due"], sorting: [{ by: "priority", dir: "asc" }] },
     });
   });
 

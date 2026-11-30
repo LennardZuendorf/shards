@@ -159,7 +159,7 @@ function termsOf(node: QueryNode): QueryTerm[] {
 const whoLabel = (who: AssigneeWho, memberName: (name: string) => string) => ("name" in who ? memberName(who.name) : who.kind === "me" ? "Me" : "Unassigned");
 
 /** The chip text people already know ("Priority: Urgent", "Blocked"), for a query chip. */
-export function chipLabel(chip: QueryChip, memberName: (name: string) => string = (n) => n): string {
+export function chipLabel(chip: QueryChip, memberName: (name: string) => string = (n) => n, projectName: (name: string) => string = (n) => n): string {
   const terms = termsOf(chip.node);
   const prefix = chip.negated ? "Not " : "";
   switch (chip.field) {
@@ -171,6 +171,8 @@ export function chipLabel(chip: QueryChip, memberName: (name: string) => string 
       return `${prefix}Label: ${terms.map((t) => (t.type === "label" ? t.name : "")).join(", ")}`;
     case "assignee":
       return `${prefix}Assignee: ${terms.map((t) => (t.type === "assignee" ? whoLabel(t.who, memberName) : "")).join(", ")}`;
+    case "project":
+      return `${prefix}Project: ${terms.map((t) => (t.type === "project" ? projectName(t.name) : "")).join(", ")}`;
     case "deadline":
       if (!chip.negated && terms[0]?.type === "deadline") return terms[0].has ? "Has deadline" : "No deadline";
       return chip.label;
@@ -198,6 +200,8 @@ export interface MenuQueryContext {
   resolveMember?: (name: string) => string | null;
   /** Display name for a member id. */
   memberName?: (id: string) => string;
+  /** What a member prints as in the query text (the id when the name is ambiguous). */
+  memberRef?: (id: string) => string;
 }
 
 /**
@@ -273,7 +277,7 @@ function takeMenuConjunct(c: QueryNode, filters: TaskFilters, ctx: MenuQueryCont
 
 /** The query for menu `filters` plus the `rest` conjuncts the menu leaves alone. */
 export function composeMenuQuery(filters: TaskFilters, rest: readonly string[], ctx: MenuQueryContext = {}): string {
-  return mergeQueries(filtersToQuery(filters, { me: ctx.me, memberName: ctx.memberName }), ...rest);
+  return mergeQueries(filtersToQuery(filters, { me: ctx.me, memberName: ctx.memberName, memberRef: ctx.memberRef }), ...rest);
 }
 
 /* ------------------------------------------------------------- group */

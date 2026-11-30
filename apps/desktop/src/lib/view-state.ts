@@ -147,9 +147,26 @@ function parseFilters(raw: unknown): TaskFilters | undefined {
 
 const isProjectView = (view: ViewId) => view.startsWith("project:");
 
+/**
+ * A saved view's path with its invalid levels dropped one by one (unknown, repeated, `section`, a
+ * `default` or `none` that does not stand alone), so a project list grouped by section and
+ * priority keeps its priority level. `null` when no level is left.
+ */
+function repairGrouping(raw: readonly unknown[]): GroupLevel[] | null {
+  const levels: GroupLevel[] = [];
+  for (const level of raw) {
+    if (!GROUP_LEVELS.includes(level as GroupLevel) || levels.includes(level as GroupLevel) || level === "section") continue;
+    levels.push(level as GroupLevel);
+  }
+  const rest = levels.filter((l) => l !== "default" && l !== "none");
+  const out = rest.length > 0 ? rest : levels.slice(0, 1);
+  return out.length > 0 ? out : null;
+}
+
 /** Valid levels: known, no repeat, `section` in project views only, `default` and `none` alone at index 0. */
 function parseGrouping(raw: unknown, view: ViewId): GroupLevel[] | null {
   if (!Array.isArray(raw) || raw.length === 0) return null;
+  if (view.startsWith("view:")) return repairGrouping(raw);
   const seen = new Set<GroupLevel>();
   for (const [i, level] of raw.entries()) {
     if (!GROUP_LEVELS.includes(level as GroupLevel) || seen.has(level as GroupLevel)) return null;

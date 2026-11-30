@@ -32,7 +32,7 @@ export function SaveViewPopover({ view, state }: { view: ViewId; state: ViewStat
   const [keep, setKeep] = useState<Record<SavedViewPart, boolean>>({ layout: true, grouping: true, sorting: true, columns: true, density: true });
   const ids = useId();
   const summary = summarizeViewState(state);
-  const query = mergeQueries(scopeQueryFor(view, { projectTitle }), state.query);
+  const query = mergeQueries(scopeQueryFor(view), state.query);
   const clean = cleanViewName(name);
 
   const onOpenChange = (next: boolean) => {
@@ -45,7 +45,7 @@ export function SaveViewPopover({ view, state }: { view: ViewId; state: ViewStat
 
   const save = () => {
     if (!clean) return;
-    const id = savedViews.saveCurrentAsView(view, clean, { projectTitle }, keep);
+    const id = savedViews.saveCurrentAsView(view, clean, keep);
     if (!id) {
       toast.error("You have too many saved views. Delete one first.");
       return;

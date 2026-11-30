@@ -3,7 +3,7 @@ import { useMemo } from "react";
 import { useActingMe, useOpenIds } from "@/components/task/hooks";
 import { useMemberMap, useProjects, useTasks } from "@/lib/hooks";
 import { useTodayKey } from "@/lib/now";
-import type { QueryContext } from "@/lib/task-query";
+import { memberDirectory, type QueryContext } from "@/lib/task-query";
 import type { GroupContext } from "@/lib/task-dimensions";
 
 export function useViewQueryContext(): { query: QueryContext; group: GroupContext } {
@@ -16,8 +16,7 @@ export function useViewQueryContext(): { query: QueryContext; group: GroupContex
   return useMemo(() => {
     const now = new Date();
     const list = (projects ?? []).map((p) => ({ id: p.id, title: p.title }));
-    const byName = new Map<string, string>();
-    for (const m of members.values()) byName.set(m.name.toLowerCase(), m.id);
+    const directory = memberDirectory(members.values());
     const counts = new Map<string, number>();
     for (const t of tasks ?? []) for (const tag of t.tags) counts.set(tag, (counts.get(tag) ?? 0) + 1);
     const labels = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "en")).map(([name]) => name);
@@ -26,11 +25,11 @@ export function useViewQueryContext(): { query: QueryContext; group: GroupContex
       me,
       openIds,
       projects: list,
-      resolveMember: (name) => byName.get(name.toLowerCase()) ?? null,
+      resolveMember: directory.resolveMember,
       members: [...members.values()].map((m) => m.name),
       labels,
     };
-    const group: GroupContext = { now, projects: list, memberName: (id) => members.get(id)?.name ?? id, openIds };
+    const group: GroupContext = { now, projects: list, memberName: directory.memberName, openIds };
     return { query, group };
     // todayKey: a new day re-buckets due terms.
     // eslint-disable-next-line react-hooks/exhaustive-deps

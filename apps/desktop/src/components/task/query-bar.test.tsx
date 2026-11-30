@@ -6,6 +6,7 @@
  */
 import { act, useMemo } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { format, subDays } from "date-fns";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Task } from "@/lib/types";
 
@@ -43,11 +44,14 @@ import { TaskView } from "./TaskView";
 import type { TaskGroupSpec } from "./TaskList";
 import { useTaskViewModel } from "./useTaskTable";
 
+const TODAY = format(new Date(), "yyyy-MM-dd");
+const LAST_WEEK = format(subDays(new Date(), 10), "yyyy-MM-dd");
+
 const TASKS = [
-  mk("a", { title: "Alpha", priority: "urgent", due: "2026-11-29", tags: ["ops"] }),
+  mk("a", { title: "Alpha", priority: "urgent", due: TODAY, tags: ["ops"] }),
   mk("b", { title: "Bravo", priority: "urgent", owner: "maya", tags: ["admin"] }),
   mk("c", { title: "Charlie", priority: "low", project: "n-1" }),
-  mk("d", { title: "Delta", priority: "high", due: "2026-11-20", tags: ["ops"] }),
+  mk("d", { title: "Delta", priority: "high", due: LAST_WEEK, tags: ["ops"] }),
 ];
 
 function Page() {
