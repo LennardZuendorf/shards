@@ -38,6 +38,7 @@ const h = vi.hoisted(() => {
     lists: [] as Record<string, unknown>[],
     views: [] as Record<string, unknown>[],
     menus: [] as string[],
+    displays: [] as { setState: (patch: Record<string, unknown>) => void }[],
     groups: [] as { value: string; onValueChange: (v: string) => void; "aria-label": string }[],
   };
 });
@@ -56,8 +57,9 @@ vi.mock("@/lib/router", async (importOriginal) => {
 
 vi.mock("@/app/header", () => ({ useHeaderTitle: () => {}, HEADER_ACTIONS_ID: "x" }));
 vi.mock("@/components/task/TaskComposer", () => ({ TaskComposer: () => null }));
-vi.mock("@/components/task/DisplayMenu", () => ({ DisplayMenu: () => {
+vi.mock("@/components/task/DisplayMenu", () => ({ DisplayMenu: (props: { setState: (patch: Record<string, unknown>) => void }) => {
     h.menus.push("display");
+    h.displays.push(props);
     return null;
   } }));
 vi.mock("@/components/task/FilterChips", () => ({ FilterChips: () => {
@@ -134,6 +136,7 @@ vi.mock("@/components/task/TaskView", () => ({
 }));
 
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { viewStorage } from "@/lib/view-storage";
 import { ProjectView } from "./ProjectView";
 
 const LEGACY = (id = "n-1") => `shards.project.${id}.layout`;
@@ -151,6 +154,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
+  for (const id of ["n-1", "n-2"]) viewStorage.remove(V2(id));
   act(() => root?.unmount());
   root = null;
   host.remove();
@@ -169,6 +174,7 @@ function render(seed: Record<string, unknown> = {}) {
   h.lists.length = 0;
   h.views.length = 0;
   h.menus.length = 0;
+  h.displays.length = 0;
   h.groups.length = 0;
   act(() => {
     root ??= createRoot(host);
@@ -222,9 +228,9 @@ describe("project layout switch (P15, ttv/14, ttv/16: List | Table | Board, Colu
     expect(control?.value).toBe("board");
     expect(columns?.value).toBe("section");
     for (const label of ["Board by section", "Board by status"]) expect(html).toContain(`aria-label="${label}"`);
-    expect(board?.state).toMatchObject({ layout: "board", grouping: ["default"] });
+    expect(board?.state).toMatchObject({ layout: "board", grouping: ["section"] });
     expect(board?.completed).toEqual([]);
-    expect(stored(V2())).toMatchObject({ v: 2, layout: "board", grouping: ["default"] });
+    expect(stored(V2())).toMatchObject({ v: 2, layout: "board", grouping: ["section"] });
     expect(stored(LEGACY())).toBe("board-section");
   });
 
@@ -253,7 +259,7 @@ describe("project layout switch (P15, ttv/14, ttv/16: List | Table | Board, Colu
     expect(board?.state).toMatchObject({ layout: "board", grouping: ["priority", "label"], sorting: [{ by: "title", dir: "asc" }], query: "p1" });
     expect(board?.tasks.map((t) => t.id)).toEqual(["t-a", "t-b"]);
     expect(columns?.value).toBe("");
-    expect(stored(LEGACY())).toBe("board-section");
+    expect(localStorage.getItem(LEGACY())).toBeNull();
   });
 
   it("dual-writes the switch: v2 state and the legacy key move together", () => {
@@ -343,5 +349,83 @@ describe("project layout switch (P15, ttv/14, ttv/16: List | Table | Board, Colu
     expect(b.board?.state.grouping).toEqual(["status"]);
     expect(stored(V2("n-1"))).toBeNull();
     expect(stored(V2("n-2"))).toMatchObject({ layout: "board", grouping: ["status"] });
+  });
+});
+
+describe("re-review: the legacy board key is level 0 of the seeded grouping", () => {
+  it("a status board survives a stored v1 grouping: columns, completed tail and legacy key", () => {
+    for (const group of ["default", "none", "label", "priority", "section", "due"]) {
+      localStorage.clear();
+      viewStorage.remove(V2());
+      act(() => root?.unmount());
+      root = null;
+      const { board, columns } = render({ [LEGACY()]: "board-status", [V2()]: { group } });
+      expect(columns?.value, group).toBe("status");
+      expect(board?.state.grouping[0], group).toBe("status");
+      expect(board?.completed.map((t) => t.id), group).toEqual(["t-old"]);
+      expect(stored(LEGACY()), group).toBe("board-status");
+      expect(stored(V2()), group).toMatchObject({ v: 2, layout: "board", grouping: group === "default" || group === "none" ? ["status"] : ["status", group] });
+    }
+  });
+
+  it("a section board keeps the v1 grouping as the following level and the legacy key stays", () => {
+    for (const group of ["default", "none", "label", "priority", "section", "due"]) {
+      localStorage.clear();
+      viewStorage.remove(V2());
+      act(() => root?.unmount());
+      root = null;
+      const { board, columns } = render({ [LEGACY()]: "board-section", [V2()]: { group } });
+      expect(columns?.value, group).toBe("section");
+      expect(stored(LEGACY()), group).toBe("board-section");
+      expect(board?.state.grouping, group).toEqual(group === "default" || group === "none" || group === "section" ? ["section"] : ["section", group]);
+    }
+  });
+
+  it("a list legacy key with a v1 grouping stays a list with that grouping", () => {
+    const { list, board } = render({ [LEGACY()]: "list", [V2()]: { group: "label" } });
+    expect(board).toBeUndefined();
+    expect(list?.state).toMatchObject({ grouping: ["label"] });
+    expect(stored(LEGACY())).toBe("list");
+  });
+
+  it("a stored v2 board on another dimension leaves the legacy key untouched", () => {
+    render({ [LEGACY()]: "board-status", [V2()]: { v: 2, layout: "board", grouping: ["priority"] } });
+    expect(stored(LEGACY())).toBe("board-status");
+    render({ [V2()]: { v: 2, layout: "board", grouping: ["label"] } });
+    expect(stored(LEGACY())).toBe("board-status");
+  });
+
+  it("navigating A to B to A keeps A's seeded status board and leaves B a list", () => {
+    render({ [LEGACY("n-1")]: "board-status", [V2("n-1")]: { group: "label" } });
+    h.route.id = "n-2";
+    const b = render();
+    expect(b.switch?.value).toBe("list");
+    expect(stored(V2("n-2"))).toBeNull();
+    h.route.id = "n-1";
+    const a = render();
+    expect(a.columns?.value).toBe("status");
+    expect(a.board?.state.grouping).toEqual(["status", "label"]);
+    expect(stored(LEGACY("n-1"))).toBe("board-status");
+  });
+});
+
+describe("re-review: ProjectView reads the view state through the shared storage adapter", () => {
+  it("with storage that refuses writes, changing the columns on a seeded status board stays", () => {
+    localStorage.setItem(LEGACY(), JSON.stringify("board-status"));
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("full", "QuotaExceededError");
+    });
+    let r = render();
+    expect(r.columns?.value).toBe("status");
+    act(() => h.displays.at(-1)?.setState({ grouping: ["section"] }));
+    r = last();
+    expect(r.board?.state.grouping).toEqual(["section"]);
+    expect(r.columns?.value).toBe("section");
+    act(() => h.displays.at(-1)?.setState({ grouping: ["priority", "label"] }));
+    expect(last().board?.state.grouping).toEqual(["priority", "label"]);
+    act(() => h.displays.at(-1)?.setState({ grouping: ["status", "priority"] }));
+    expect(last().board?.state.grouping).toEqual(["status", "priority"]);
+    act(() => h.displays.at(-1)?.setState({ grouping: ["section"] }));
+    expect(last().board?.state.grouping).toEqual(["section"]);
   });
 });

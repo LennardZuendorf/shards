@@ -85,6 +85,8 @@ const parseJson = (raw: string | null): unknown => {
  * written as `ViewStateV2` with the v1 mirror. A write of `query` folds the v1 filters into it,
  * so the state has one filter source from then on. Re-read synchronously when `view` changes, so
  * nothing leaks from one project to the next. `null` is no list: nothing is read or written.
+ * `stored` is the raw parsed value, `undefined` when none: callers that must tell a v2 state from
+ * a v1 one read it here, through the same adapter, never from `localStorage` directly.
  */
 export function useStoredViewState(view: ViewId | null) {
   const key = view === null ? null : viewOptionsKey(view);
@@ -129,7 +131,7 @@ export function useStoredViewState(view: ViewId | null) {
       }),
     [write],
   );
-  return { state, options, set, setState, setFilters, setQuery };
+  return { state, options, stored: rawValue, set, setState, setFilters, setQuery };
 }
 
 /**

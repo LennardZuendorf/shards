@@ -171,6 +171,8 @@ export function chipLabel(chip: QueryChip, memberName: (name: string) => string 
       return `${prefix}Label: ${terms.map((t) => (t.type === "label" ? t.name : "")).join(", ")}`;
     case "assignee":
       return `${prefix}Assignee: ${terms.map((t) => (t.type === "assignee" ? whoLabel(t.who, memberName) : "")).join(", ")}`;
+    case "heldBy":
+      return `${prefix}Held by: ${terms.map((t) => (t.type === "heldBy" ? ("name" in t.who ? memberName(t.who.name) : t.who.kind === "any" ? "Anyone" : "Nobody") : "")).join(", ")}`;
     case "project":
       return `${prefix}Project: ${terms.map((t) => (t.type === "project" ? projectName(t.name) : "")).join(", ")}`;
     case "deadline":

@@ -11,6 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useTasks } from "@/lib/hooks";
 import { navigate, paths } from "@/lib/router";
 import { savedViews, tasksForQuery, useSavedViews, type ImportResult } from "@/lib/saved-views";
+import { displayQuery } from "@/lib/task-query";
 import type { ViewLayout } from "@/lib/view-state";
 import { openNewView } from "./dialog-store";
 import { useViewQueryContext } from "./use-view-query";
@@ -179,7 +180,7 @@ export function ManageViewsDialog({ open, onOpenChange }: { open: boolean; onOpe
                       {modified && <span className="ml-1.5 text-xs font-normal text-muted-foreground">· modified</span>}
                     </a>
                     <code className="block truncate font-mono text-xs text-muted-foreground" title={state.query || undefined}>
-                      {state.query || "No filter"}
+                      {state.query ? displayQuery(state.query, ctx.query.projects ?? []) : "No filter"}
                     </code>
                   </div>
                   <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{count === null ? "" : `${count} open`}</span>

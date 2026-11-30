@@ -12,7 +12,7 @@ import { DIMENSIONS, type DimensionId, type GroupContext } from "@/lib/task-dime
 import { normalizeGrouping, pipelineFilter, rankCompare, type PipelineContext, type PipelineInput } from "@/lib/task-pipeline";
 import { undoFor } from "@/lib/patch";
 import type { Task } from "@/lib/types";
-import { layoutFromLegacyProjectLayout, type GroupLevel, type ViewLayout, type ViewStateV2 } from "@/lib/view-state";
+import { layoutFromLegacyProjectLayout, MAX_GROUP_LEVELS, type GroupLevel, type ViewLayout, type ViewStateV2 } from "@/lib/view-state";
 import type { useTaskActions } from "./actions";
 import { BOARD_STATUSES, BOARD_STATUS_LABEL, boardStatusOf, buildTree, compareManual, needsTakeBack, planReorder, statusDrop, type BoardStatus, type StatusDrop, type TaskNode } from "./model";
 import type { ComposerDefaults } from "./TaskComposer";
@@ -334,26 +334,35 @@ export function runBoardDrop(drop: BoardDrop, task: Task, fx: BoardDropEffects):
 
 export type LegacyProjectLayout = "list" | "board-section" | "board-status";
 
-/** The value dual-written to `shards.project.<id>.layout` so the a11y seeds and a downgrade keep working. */
-export function legacyProjectLayout(layout: ViewLayout, grouping: readonly GroupLevel[]): LegacyProjectLayout {
+/**
+ * The value dual-written to `shards.project.<id>.layout` so the a11y seeds and a downgrade keep
+ * working. `null` when the board's level 0 is a dimension the legacy key cannot name: the key then
+ * stays as it was.
+ */
+export function legacyProjectLayout(layout: ViewLayout, grouping: readonly GroupLevel[]): LegacyProjectLayout | null {
   if (layout !== "board") return "list";
-  return boardAxis(grouping, true).dimension === "status" ? "board-status" : "board-section";
+  const axis = boardAxis(grouping, true);
+  if (axis.refused) return null;
+  return axis.dimension === "status" ? "board-status" : axis.dimension === "section" ? "board-section" : null;
 }
 
 const isV2 = (raw: unknown) => typeof raw === "object" && raw !== null && (raw as { v?: unknown }).v === 2;
 
 /**
  * A project's layout and grouping. A stored v2 state owns them; without one, a board in the legacy
- * key seeds `layout: board`. Its columns become level 0 only when the stored v1 state has no
- * grouping of its own (default or sections); a v1 grouping the operator chose stays as it was, so
- * the List keeps it and the board's columns follow it.
+ * key seeds `layout: board` and always takes its columns as grouping level 0 (`section` or
+ * `status`). The stored v1 grouping, when it is a real one (not default or none), follows as the
+ * next levels, once each and at most three in all; the List keeps it and the board shows only
+ * level 0. A legacy `list` key never changes the grouping.
  */
 export function projectLayoutState(stored: unknown, legacy: unknown, state: Pick<ViewStateV2, "layout" | "grouping">): { layout: ViewLayout; grouping: GroupLevel[]; seeded: boolean } {
   if (isV2(stored)) return { layout: state.layout, grouping: [...state.grouping], seeded: false };
   const seed = layoutFromLegacyProjectLayout(legacy);
   if (seed.layout !== "board") return { layout: state.layout, grouping: [...state.grouping], seeded: false };
-  const own = state.grouping[0] !== undefined && state.grouping[0] !== "default" && state.grouping[0] !== "section";
-  return { layout: "board", grouping: own ? [...state.grouping] : columnsGrouping(state.grouping, seed.grouping[0] === "status" ? "status" : "section"), seeded: true };
+  const column: GroupLevel = seed.grouping[0] === "status" ? "status" : "section";
+  const rest: GroupLevel[] = [];
+  for (const level of state.grouping) if (level !== "default" && level !== "none" && level !== column && !rest.includes(level)) rest.push(level);
+  return { layout: "board", grouping: [column, ...rest].slice(0, MAX_GROUP_LEVELS), seeded: true };
 }
 
 /** `grouping` whose board columns are `columns`; a project's default grouping already is its sections. */

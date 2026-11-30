@@ -137,6 +137,26 @@ describe("ttv/13 New view dialog", () => {
   });
 });
 
+describe("re-review project ids stay readable", () => {
+  it("the manager previews a baked project id as its title and keeps the id in the tooltip", () => {
+    savedViews.create("Launch", { ...DEFAULT_VIEW_STATE, query: "#n-1 & p1" });
+    draw(<ManageViewsDialog open onOpenChange={() => {}} />);
+    const code = q("[data-view-manage-row] code") as HTMLElement;
+    expect(code.textContent).toBe('#Shards launch & p1');
+    expect(code.getAttribute("title")).toBe("#n-1 & p1");
+  });
+
+  it("the query field keeps the editable id text and explains each id under it", () => {
+    draw(<NewViewDialog open onOpenChange={() => {}} />);
+    const query = q<HTMLInputElement>('input[placeholder^="(today"]') as HTMLInputElement;
+    type(query, "#n-1 & p1");
+    expect(query.value).toBe("#n-1 & p1");
+    expect(q("[data-query-project-hint]")?.textContent).toContain("n-1 = Shards launch");
+    type(query, "#Inbox");
+    expect(q("[data-query-project-hint]")).toBeNull();
+  });
+});
+
 describe("ttv/13 Manage views dialog", () => {
   it("lists every view with its query, layout and live count, and its menu offers the actions", () => {
     savedViews.create("Open work", { ...DEFAULT_VIEW_STATE, query: "p1", layout: "table" });

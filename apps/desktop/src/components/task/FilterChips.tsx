@@ -7,6 +7,7 @@ import { useMemberMap } from "@/lib/hooks";
 import { useRoute } from "@/lib/router";
 import { viewIdForRoute } from "@/lib/saved-views";
 import type { TaskFilters, ViewId } from "@/lib/ui-contract";
+import { memberDirectory } from "@/lib/task-query";
 import { activeFilterLabels } from "@/lib/view-options";
 import { enterFilteredToZero } from "./filtered-to-zero";
 import { QueryBar } from "./QueryBar";
@@ -35,7 +36,7 @@ export interface FilteredToZeroProps {
 /** R28: every row is filtered out. Names the active filters and offers "Clear filters", which empties the query. */
 export function FilteredToZero({ filters, onChange }: FilteredToZeroProps) {
   const members = useMemberMap();
-  const names = activeFilterLabels(filters, (id) => members.get(id)?.name ?? id);
+  const names = activeFilterLabels(filters, memberDirectory(members.values()).memberLabel);
   useEffect(() => enterFilteredToZero(), []);
   return (
     <EmptyState

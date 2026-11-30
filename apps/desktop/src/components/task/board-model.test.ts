@@ -407,7 +407,7 @@ describe("ttv/14 project layout: v2 state, legacy seed and dual-write", () => {
   });
 
   it("without v2 state the legacy key seeds the board", () => {
-    expect(projectLayoutState(null, "board-section", DEFAULT_VIEW_STATE)).toEqual({ layout: "board", grouping: ["default"], seeded: true });
+    expect(projectLayoutState(null, "board-section", DEFAULT_VIEW_STATE)).toEqual({ layout: "board", grouping: ["section"], seeded: true });
     expect(projectLayoutState(null, "board-status", DEFAULT_VIEW_STATE)).toEqual({ layout: "board", grouping: ["status"], seeded: true });
     expect(projectLayoutState({ group: "due" }, "board-status", { layout: "list", grouping: ["default"] })).toEqual({ layout: "board", grouping: ["status"], seeded: true });
     expect(projectLayoutState(null, "list", DEFAULT_VIEW_STATE)).toEqual({ layout: "list", grouping: ["default"], seeded: false });
@@ -419,7 +419,7 @@ describe("ttv/14 project layout: v2 state, legacy seed and dual-write", () => {
     expect(legacyProjectLayout("table", ["default"])).toBe("list");
     expect(legacyProjectLayout("board", ["default"])).toBe("board-section");
     expect(legacyProjectLayout("board", ["status", "priority"])).toBe("board-status");
-    expect(legacyProjectLayout("board", ["priority"])).toBe("board-section");
+    expect(legacyProjectLayout("board", ["priority"])).toBeNull();
     expect(layoutSwitchValue("board", ["priority"])).toBe("");
     expect(layoutSwitchValue("board", ["status"])).toBe("board-status");
     expect(layoutSwitchValue("list", ["status"])).toBe("list");
@@ -478,21 +478,66 @@ describe("review-fix board manual order", () => {
   });
 });
 
-describe("review-fix project layout seed keeps a stored v1 grouping", () => {
+describe("re-review project layout seed: the legacy board key is level 0, a stored v1 grouping follows it", () => {
   const v1 = (grouping: GroupLevel[]) => ({ layout: "list" as const, grouping });
+  const seed = (legacy: string, group: string, grouping: GroupLevel[]) => projectLayoutState({ group }, legacy, v1(grouping)).grouping;
 
-  it("a v1 Priority grouping stays when the legacy key seeds a board", () => {
-    expect(projectLayoutState({ group: "priority" }, "board-section", v1(["priority"]))).toEqual({ layout: "board", grouping: ["priority"], seeded: true });
-    expect(projectLayoutState({ group: "priority" }, "board-status", v1(["priority"]))).toEqual({ layout: "board", grouping: ["priority"], seeded: true });
-    expect(projectLayoutState({ group: "due", sort: "title" }, "board-section", v1(["due"]))).toEqual({ layout: "board", grouping: ["due"], seeded: true });
+  it("every legacy board value x v1 grouping combination", () => {
+    const cases: [string, string, GroupLevel[], GroupLevel[]][] = [
+      ["board-status", "default", ["default"], ["status"]],
+      ["board-status", "none", ["none"], ["status"]],
+      ["board-status", "label", ["label"], ["status", "label"]],
+      ["board-status", "priority", ["priority"], ["status", "priority"]],
+      ["board-status", "section", ["section"], ["status", "section"]],
+      ["board-status", "due", ["due"], ["status", "due"]],
+      ["board-section", "default", ["default"], ["section"]],
+      ["board-section", "none", ["none"], ["section"]],
+      ["board-section", "label", ["label"], ["section", "label"]],
+      ["board-section", "priority", ["priority"], ["section", "priority"]],
+      ["board-section", "section", ["section"], ["section"]],
+      ["board-section", "due", ["due"], ["section", "due"]],
+    ];
+    for (const [legacy, group, grouping, want] of cases) {
+      expect(projectLayoutState({ group }, legacy, v1(grouping)), `${legacy} x ${group}`).toEqual({ layout: "board", grouping: want, seeded: true });
+    }
   });
 
-  it("a v1 state with only the sections grouping still takes its board columns from the legacy key", () => {
-    expect(projectLayoutState({ group: "section" }, "board-status", v1(["section"]))).toEqual({ layout: "board", grouping: ["status"], seeded: true });
-    expect(projectLayoutState({ sort: "due" }, "board-status", v1(["default"]))).toEqual({ layout: "board", grouping: ["status"], seeded: true });
+  it("a stored multi-level v1 grouping keeps its levels after the column, once each, at most three", () => {
+    expect(seed("board-status", "x", ["priority", "label"])).toEqual(["status", "priority", "label"]);
+    expect(seed("board-status", "x", ["section", "status", "priority"])).toEqual(["status", "section", "priority"]);
+    expect(seed("board-section", "x", ["section", "priority", "label"])).toEqual(["section", "priority", "label"]);
+    expect(seed("board-section", "x", ["due", "section", "priority"])).toEqual(["section", "due", "priority"]);
+    expect(seed("board-status", "x", ["due", "priority", "label"])).toEqual(["status", "due", "priority"]);
   });
 
-  it("a list-only legacy key never touches the v1 grouping", () => {
+  it("the seeded state's mirror never turns a status legacy key into anything else", () => {
+    for (const group of ["default", "none", "label", "priority", "section", "due"] as const) {
+      const { layout, grouping } = projectLayoutState({ group }, "board-status", v1([group]));
+      expect(legacyProjectLayout(layout, grouping), group).toBe("board-status");
+    }
+    for (const group of ["default", "none", "label", "priority", "section", "due"] as const) {
+      const { layout, grouping } = projectLayoutState({ group }, "board-section", v1([group]));
+      expect(legacyProjectLayout(layout, grouping), group).toBe("board-section");
+    }
+  });
+
+  it("a status seed keeps the status axis: no refused label, completed tasks are fetched", () => {
+    const { grouping } = projectLayoutState({ group: "label" }, "board-status", v1(["label"]));
+    expect(boardAxis(grouping, true)).toEqual({ dimension: "status", refused: null, ignored: 1 });
+  });
+
+  it("a list-only or unknown legacy key never touches the v1 grouping", () => {
     expect(projectLayoutState({ group: "priority" }, "list", v1(["priority"]))).toEqual({ layout: "list", grouping: ["priority"], seeded: false });
+    expect(projectLayoutState({ group: "label" }, "garbage", v1(["label"]))).toEqual({ layout: "list", grouping: ["label"], seeded: false });
+  });
+
+  it("the mirror leaves the legacy key alone when level 0 is another dimension", () => {
+    expect(legacyProjectLayout("board", ["label"])).toBeNull();
+    expect(legacyProjectLayout("board", ["priority"])).toBeNull();
+    expect(legacyProjectLayout("board", ["none"])).toBeNull();
+    expect(legacyProjectLayout("board", ["default"])).toBe("board-section");
+    expect(legacyProjectLayout("board", ["section", "label"])).toBe("board-section");
+    expect(legacyProjectLayout("board", ["status", "label"])).toBe("board-status");
+    expect(legacyProjectLayout("table", ["label"])).toBe("list");
   });
 });

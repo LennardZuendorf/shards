@@ -68,7 +68,13 @@ export interface QueryContext {
   resolveMember?: (name: string) => string | null;
   /** Suggestion sources. */
   labels?: readonly string[];
-  members?: readonly string[];
+  members?: readonly (string | MemberSuggestion)[];
+}
+
+/** A member the suggester offers: shown by `name`, inserted as `ref` (see `MemberDirectory.memberRef`). */
+export interface MemberSuggestion {
+  name: string;
+  ref: string;
 }
 
 const MATCH_ALL: QueryNode = { kind: "all" };
@@ -626,18 +632,38 @@ export function suggest(src: string, cursor: number, ctx: QueryContext = {}): Su
   const prefix = src.slice(start, at);
   const lower = prefix.toLowerCase();
 
-  const valueList = (from: number, typed: string, items: readonly string[], kind: Suggestion["kind"], format: (s: string) => string): Suggestion[] => {
+  interface Choice {
+    label: string;
+    text: string;
+    key?: string;
+    terms?: readonly string[];
+  }
+  const choices = (from: number, typed: string, items: readonly Choice[], kind: Suggestion["kind"]): Suggestion[] => {
     const q = typed.replace(/^"/, "").toLowerCase();
     const seen = new Set<string>();
     const out: Suggestion[] = [];
     for (const item of items) {
-      const key = item.toLowerCase();
-      if (seen.has(key) || !key.includes(q)) continue;
+      const key = (item.key ?? item.label).toLowerCase();
+      if (seen.has(key) || ![item.label, ...(item.terms ?? [])].some((t) => t.toLowerCase().includes(q))) continue;
       seen.add(key);
-      out.push({ label: item, text: format(item), from, to: Math.max(end, at), kind });
+      out.push({ label: item.label, text: item.text, from, to: Math.max(end, at), kind });
     }
     out.sort((a, b) => Number(!a.label.toLowerCase().startsWith(q)) - Number(!b.label.toLowerCase().startsWith(q)));
     return out.slice(0, MAX_SUGGESTIONS);
+  };
+  const valueList = (from: number, typed: string, items: readonly string[], kind: Suggestion["kind"], format: (s: string) => string): Suggestion[] =>
+    choices(from, typed, items.map((item) => ({ label: item, text: format(item) })), kind);
+  const memberList = (from: number, typed: string, specials: readonly ("me" | "none" | "any")[]): Suggestion[] => {
+    const members = (ctx.members ?? []).map((m) => (typeof m === "string" ? { name: m, ref: m } : m));
+    return choices(
+      from,
+      typed,
+      [
+        ...specials.map((s) => ({ label: s, text: printWho({ kind: s }) })),
+        ...members.map((m) => ({ label: m.ref === m.name ? m.name : `${m.name} (${m.ref})`, key: m.ref, terms: [m.ref], text: printWho({ kind: "member", name: m.ref }) })),
+      ],
+      "member",
+    );
   };
 
   if (lower.startsWith("#")) {
@@ -652,8 +678,8 @@ export function suggest(src: string, cursor: number, ctx: QueryContext = {}): Su
       let from = start + colon + 1;
       while (from < at && isWs(src[from])) from++;
       const typed = src.slice(from, at);
-      if (key === "assigned to") return valueList(from, typed, ["me", "none", ...(ctx.members ?? [])], "member", (s) => printWho(s === "me" || s === "none" ? { kind: s } : { kind: "member", name: s }));
-      if (key === "held by") return valueList(from, typed, ["any", "none", ...(ctx.members ?? [])], "member", (s) => printWho(s === "any" || s === "none" ? { kind: s } : { kind: "member", name: s }));
+      if (key === "assigned to") return memberList(from, typed, ["me", "none"]);
+      if (key === "held by") return memberList(from, typed, ["any", "none"]);
       if (key === "status") return valueList(from, typed, STATUSES, "value", (s) => s);
       if (key === "due before" || key === "due after") return valueList(from, typed, ["today", "tomorrow"], "value", (s) => s);
       return [];
@@ -672,6 +698,53 @@ export function suggest(src: string, cursor: number, ctx: QueryContext = {}): Su
     ];
   }
   return TERM_STARTS.filter((s) => s.startsWith(q)).map((s) => ({ label: s.trim(), text: s, from: start, to: Math.max(end, at), kind: "term" as const }));
+}
+
+/* ------------------------------------------------- project ids for display */
+
+type ProjectRef = { id: string; title: string };
+
+function projectOfRef(name: string, projects: readonly ProjectRef[]): ProjectRef | undefined {
+  const want = name.toLowerCase();
+  return projects.find((p) => p.id.toLowerCase() === want);
+}
+
+function mapProjectTerms(node: QueryNode, f: (name: string) => string): QueryNode {
+  switch (node.kind) {
+    case "all":
+      return node;
+    case "not":
+      return { kind: "not", arg: mapProjectTerms(node.arg, f) };
+    case "and":
+    case "or":
+      return { kind: node.kind, args: node.args.map((a) => mapProjectTerms(a, f)) };
+    case "term":
+      return node.term.type === "project" ? { kind: "term", term: { type: "project", name: f(node.term.name) } } : node;
+  }
+}
+
+/** The projects a query names by id, once each in query order. Nothing for a query that does not parse. */
+export function queryProjectRefs(query: string, projects: readonly ProjectRef[]): ProjectRef[] {
+  const parsed = parseQuery(query);
+  if (!parsed.ok) return [];
+  const out: ProjectRef[] = [];
+  mapProjectTerms(parsed.ast, (name) => {
+    const hit = projectOfRef(name, projects);
+    if (hit && !out.includes(hit)) out.push(hit);
+    return name;
+  });
+  return out;
+}
+
+/**
+ * The query as read-only surfaces show it: each `#<project id>` as `#<title>`. The text is for
+ * reading, never for parsing back into a view; a query with no known id, or one that does not
+ * parse, comes back byte for byte.
+ */
+export function displayQuery(query: string, projects: readonly ProjectRef[]): string {
+  const parsed = parseQuery(query);
+  if (!parsed.ok || queryProjectRefs(query, projects).length === 0) return query;
+  return printQuery(mapProjectTerms(parsed.ast, (name) => projectOfRef(name, projects)?.title ?? name));
 }
 
 /* -------------------------------------------------------------- chips */
@@ -820,32 +893,39 @@ export interface FiltersToQueryOptions {
 export interface MemberDirectory {
   /** An exact member id wins; otherwise the display name (the last member of that name). `null` when nobody matches. */
   resolveMember: (text: string) => string | null;
+  /** The display name for a member id, whatever the id's case. */
   memberName: (id: string) => string;
   /** The display name when it names this member alone, else the id: a query must not point at another member. */
   memberRef: (id: string) => string;
+  /** The display name of whoever a query reference (`resolveMember`) points at; the text itself when nobody. */
+  memberLabel: (text: string) => string;
 }
 
 export function memberDirectory(members: Iterable<{ id: string; name: string }>): MemberDirectory {
   const list = [...members];
-  const ids = new Map(list.map((m) => [m.id.toLowerCase(), m.id]));
+  const byId = new Map(list.map((m) => [m.id.toLowerCase(), m]));
   const byName = new Map<string, string[]>();
   for (const m of list) {
     const key = m.name.toLowerCase();
     byName.set(key, [...(byName.get(key) ?? []), m.id]);
   }
-  const names = new Map(list.map((m) => [m.id, m.name]));
+  const resolveMember = (text: string): string | null => {
+    const key = text.toLowerCase();
+    return byId.get(key)?.id ?? byName.get(key)?.at(-1) ?? null;
+  };
   return {
-    resolveMember: (text) => {
-      const key = text.toLowerCase();
-      return ids.get(key) ?? byName.get(key)?.at(-1) ?? null;
-    },
-    memberName: (id) => names.get(id) ?? id,
+    resolveMember,
+    memberName: (id) => byId.get(id.toLowerCase())?.name ?? id,
     memberRef: (id) => {
-      const name = names.get(id);
-      if (!name) return id;
-      const key = name.toLowerCase();
-      const other = ids.get(key);
-      return (other !== undefined && other !== id) || (byName.get(key)?.length ?? 0) > 1 ? id : name;
+      const m = byId.get(id.toLowerCase());
+      if (!m || !m.name) return id;
+      const key = m.name.toLowerCase();
+      const other = byId.get(key);
+      return (other !== undefined && other.id.toLowerCase() !== id.toLowerCase()) || (byName.get(key)?.length ?? 0) > 1 ? m.id : m.name;
+    },
+    memberLabel: (text) => {
+      const id = resolveMember(text);
+      return (id !== null ? byId.get(id.toLowerCase())?.name : undefined) || text;
     },
   };
 }

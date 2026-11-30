@@ -26,7 +26,7 @@ export function useViewQueryContext(): { query: QueryContext; group: GroupContex
       openIds,
       projects: list,
       resolveMember: directory.resolveMember,
-      members: [...members.values()].map((m) => m.name),
+      members: [...members.values()].map((m) => ({ name: m.name || m.id, ref: directory.memberRef(m.id) })),
       labels,
     };
     const group: GroupContext = { now, projects: list, memberName: directory.memberName, openIds };

@@ -12,7 +12,7 @@ import { useViewQueryContext } from "@/components/views/use-view-query";
 import { useListQuery } from "@/components/views/use-list-query";
 import { useMemberMap, useProjects, useTasks } from "@/lib/hooks";
 import { canSaveAsView, canonicalQuery, mergeQueries, scopeQueryFor, tasksForQuery } from "@/lib/saved-views";
-import { parseQuery, queryToChips, suggest, tokenize, type QueryToken, type Suggestion } from "@/lib/task-query";
+import { memberDirectory, parseQuery, queryToChips, suggest, tokenize, type QueryToken, type Suggestion } from "@/lib/task-query";
 import type { ViewId } from "@/lib/ui-contract";
 import { chipLabel } from "@/lib/view-options";
 import { cn } from "@/lib/utils";
@@ -66,9 +66,10 @@ export function QueryChips({ query, setQuery, onEdit }: { query: string; setQuer
   const projects = useProjects();
   const zero = useFilteredToZero();
   const parsed = useMemo(() => parseQuery(query), [query]);
+  const directory = useMemo(() => memberDirectory(members.values()), [members]);
   const chips = parsed.ok ? queryToChips(parsed.ast) : null;
   if (!query.trim()) return <span className="text-[13px] text-muted-foreground">No filter. Pick one from Filter, or switch to Query to type one.</span>;
-  const memberName = (name: string) => members.get(name)?.name ?? name;
+  const memberName = directory.memberLabel;
   const projectName = (name: string) => projects.data?.find((p) => p.id.toLowerCase() === name.toLowerCase())?.title ?? name;
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2" role="group" aria-label="Active filters" data-filter-chips="">

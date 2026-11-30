@@ -7,8 +7,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { DisplayMenu } from "@/components/task/DisplayMenu";
 import { FilterChips } from "@/components/task/FilterChips";
 import { FilterMenu } from "@/components/task/FilterMenu";
-import { readStored, usePersistentState, useViewOptions } from "@/components/task/hooks";
-import { layoutSwitchPatch, layoutSwitchValue, legacyProjectLayout, projectLayoutState, type LegacyProjectLayout } from "@/components/task/board-model";
+import { usePersistentState, useViewOptions } from "@/components/task/hooks";
+import { boardAxis, layoutSwitchPatch, layoutSwitchValue, legacyProjectLayout, projectLayoutState, type LegacyProjectLayout } from "@/components/task/board-model";
 import { BoardColumnsToggle, LayoutToggle } from "@/components/task/LayoutToggle";
 import { SectionedList } from "@/components/task/SectionedList";
 import { TaskTable } from "@/components/task/table/TaskTable";
@@ -23,7 +23,7 @@ import { TaskListSkeleton, TaskQueryError, TaskView } from "@/components/task/Ta
 import { useHeaderTitle } from "@/app/header";
 import { useProjects, useTasks } from "@/lib/hooks";
 import { useRouteParams } from "@/lib/router";
-import { viewOptionsKey, type ViewId } from "@/lib/ui-contract";
+import type { ViewId } from "@/lib/ui-contract";
 import { cn } from "@/lib/utils";
 import type { ViewLayout } from "@/lib/view-state";
 import { useSectionedModel } from "./layout";
@@ -37,8 +37,7 @@ export function ProjectView() {
   const vo = useViewOptions(view);
   // Layout and grouping live in the view state; the legacy key seeds them and is dual-written for one release.
   const [legacy, setLegacy] = usePersistentState<LegacyProjectLayout>(`shards.project.${id}.layout`, "list");
-  const stored = readStored<unknown>(viewOptionsKey(view), null);
-  const placed = projectLayoutState(stored, legacy, vo.state);
+  const placed = projectLayoutState(vo.stored, legacy, vo.state);
   const { seeded } = placed;
   const layout = placed.layout;
   const groupingKey = placed.grouping.join(",");
@@ -53,14 +52,14 @@ export function ProjectView() {
   }, [seeded, setState, layout, state.grouping]);
   const mirror = legacyProjectLayout(layout, state.grouping);
   useEffect(() => {
-    if (!seeded && mirror !== legacy) setLegacy(mirror);
+    if (!seeded && mirror !== null && mirror !== legacy) setLegacy(mirror);
   }, [seeded, mirror, legacy, setLegacy]);
   const [showDone, setShowDone] = usePersistentState<boolean>(`shards.project.${id}.done`, false);
   const [dialog, setDialog] = useState<ProjectDialog>(null);
   const archive = useArchiveProject();
   const doneArgs = useMemo(() => ({ status: "done,cancelled", project: id, since: "30d" }), [id]);
   const board = layout === "board";
-  const statusBoard = board && mirror === "board-status";
+  const statusBoard = board && boardAxis(state.grouping, true).dimension === "status";
   const done = useTasks(doneArgs, { enabled: showDone || statusBoard });
   useHeaderTitle(project?.title ?? null);
 
@@ -85,7 +84,8 @@ export function ProjectView() {
   });
   const switchLayout = (next: ViewLayout) => {
     setState({ layout: next });
-    setLegacy(legacyProjectLayout(next, state.grouping));
+    const mirrored = legacyProjectLayout(next, state.grouping);
+    if (mirrored) setLegacy(mirrored);
   };
   const switchColumns = (columns: "section" | "status") => {
     const value: LegacyProjectLayout = columns === "status" ? "board-status" : "board-section";
