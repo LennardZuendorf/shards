@@ -440,6 +440,15 @@ impl Rule {
         None
     }
 
+    /// The first occurrence of a series anchored at `from` that falls on or after `from`.
+    ///
+    /// This is the due default for a rule written without one (task-model-v2/3): the series
+    /// starts on the first date its schedule allows from today, never in the past.
+    pub fn first_on_or_after(&self, from: NaiveDate) -> Option<NaiveDate> {
+        let before = from.checked_sub_signed(Duration::try_days(1)?)?;
+        self.next_after(from, before)
+    }
+
     /// The occurrences inside the period `offset` units (days, weeks, months, years) after
     /// the anchor's period.
     fn period_dates(&self, anchor: NaiveDate, offset: i64) -> Option<Vec<NaiveDate>> {
@@ -512,7 +521,7 @@ impl Rule {
     /// that starts from a clamped date still knows the day the series was meant to fall on.
     ///
     /// `None` when the rule already names its days, or its frequency never clamps.
-    fn pinned_to(&self, anchor: NaiveDate) -> Option<Rule> {
+    pub(crate) fn pinned_to(&self, anchor: NaiveDate) -> Option<Rule> {
         let day = i32::try_from(anchor.day()).ok()?;
         match self.freq {
             Freq::Monthly if self.bymonthday.is_empty() => Some(Rule {
@@ -1056,6 +1065,35 @@ mod tests {
         // No due: anchors on today.
         let a = advance(&r, false, None, d("2026-10-15")).unwrap();
         assert_eq!(a.due.to_string(), "2026-10-16");
+    }
+
+    #[test]
+    fn first_on_or_after_starts_the_series_on_its_schedule() {
+        let weekly = rule("FREQ=WEEKLY;BYDAY=MO");
+        // Thursday 2026-10-15: the first Monday on or after today.
+        assert_eq!(
+            weekly.first_on_or_after(d("2026-10-15")),
+            Some(d("2026-10-19"))
+        );
+        // On a Monday the same day is the first occurrence, not the next week.
+        assert_eq!(
+            weekly.first_on_or_after(d("2026-10-19")),
+            Some(d("2026-10-19"))
+        );
+        // A daily rule starts today; a monthly rule with no day starts today.
+        assert_eq!(
+            rule("FREQ=DAILY").first_on_or_after(d("2026-10-15")),
+            Some(d("2026-10-15"))
+        );
+        assert_eq!(
+            rule("FREQ=MONTHLY").first_on_or_after(d("2026-01-31")),
+            Some(d("2026-01-31"))
+        );
+        // A named day that already passed this month moves to the next month.
+        assert_eq!(
+            rule("FREQ=MONTHLY;BYMONTHDAY=5").first_on_or_after(d("2026-10-15")),
+            Some(d("2026-11-05"))
+        );
     }
 
     #[test]

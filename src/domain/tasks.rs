@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, Utc};
 
 use crate::config::Config;
 use crate::domain::recur::{self, Due, Rule};
@@ -553,6 +553,65 @@ fn v2_edits(
     Ok(edits)
 }
 
+/// The model's cross-field rules (task-model-v2/3), applied to the map a write would persist.
+///
+/// `due_cleared` is true when this write explicitly emptied `due`: a recurrence rule that
+/// stays set then refuses the write instead of silently picking a new date. `recur_written` is
+/// true when this write set a freshly validated rule, the only case where a missing `due` is
+/// filled from the schedule — an unrelated update never invents a date on a hand-edited file.
+///
+/// A stored key is read leniently here: `recur` counts by presence (a hand-edited rule still
+/// makes the task recurring), while the default needs a rule this write parsed.
+fn recur_rules(
+    meta: &mut Meta,
+    due_cleared: bool,
+    recur_written: bool,
+    today: NaiveDate,
+) -> Result<()> {
+    let recurring = meta_str(meta, "recur").is_some_and(|rule| !rule.trim().is_empty());
+    if !recurring {
+        // R11 removes `recur_from` alongside `recur`; a survivor means no rule is left to
+        // anchor it.
+        if meta_str(meta, "recur_from").is_some_and(|from| !from.trim().is_empty()) {
+            return Err(ShardsError::Validation("recur_from requires recur".into()));
+        }
+        return Ok(());
+    }
+    let has_due = meta.get("due").is_some_and(|value| !value.is_null());
+    if has_due {
+        return Ok(());
+    }
+    if due_cleared {
+        return Err(ShardsError::Validation("recur requires due".into()));
+    }
+    if recur_written {
+        let raw = meta_str(meta, "recur").unwrap_or_default();
+        let rule = Rule::parse(raw)?;
+        let next = rule.first_on_or_after(today).ok_or_else(|| {
+            ShardsError::Validation(format!(
+                "recur '{rule}' has no occurrence on or after {today}"
+            ))
+        })?;
+        // A defaulted first occurrence can itself clamp (yearly `BYMONTH=2` from the 31st):
+        // pin the day the series was meant to fall on, or the next finish would anchor on the
+        // clamped date and drift. An unclamped default keeps the rule exactly as written.
+        if next.day() != today.day() {
+            if let Some(pinned) = rule.pinned_to(today) {
+                meta.insert("recur".into(), Value::str(pinned.to_string()));
+            }
+        }
+        meta.insert(
+            "due".into(),
+            Due {
+                date: next,
+                time: None,
+            }
+            .to_value(),
+        );
+    }
+    Ok(())
+}
+
 /// A finite rank as a frontmatter number: an integral value stays an integer on disk.
 fn order_value(order: f64) -> Result<Value> {
     if !order.is_finite() {
@@ -890,7 +949,7 @@ pub(crate) fn create_imported(
     let parent = required("parent", "needs a task id", &o.parent)?;
     let project = required("project", "needs a note id", &o.project)?;
     // Every other v2 value has an empty default on a fresh task, so "" is a true no-op there.
-    let v2 = v2_edits(
+    let mut v2 = v2_edits(
         set(&o.due),
         set(&o.deadline),
         set(&o.recur),
@@ -898,6 +957,17 @@ pub(crate) fn create_imported(
         set(&o.section),
         o.order.map(Some),
     )?;
+    // Cross-field rules on the map this create would write, before any lock: a rule with no
+    // due date starts on its first occurrence on or after today (task-model-v2/3). Only the
+    // due default can add a key here, so re-emitting it from the plan keeps `v2` complete.
+    let mut planned = Meta::new();
+    apply_edits(&mut planned, v2.clone());
+    recur_rules(&mut planned, false, set(&o.recur).is_some(), today_local())?;
+    if let Some(due) = planned.get("due") {
+        if !v2.iter().any(|(key, _)| *key == "due") {
+            v2.push(("due", Some(due.clone())));
+        }
+    }
 
     // The graph is the full dependency authority, independent of a principal's visible paths.
     let existing = graph_rows(cfg);
@@ -1000,6 +1070,15 @@ pub fn update(cfg: &Config, id: &str, o: UpdateTask) -> Result<Task> {
         o.section.as_deref(),
         o.order,
     )?;
+    let due_cleared = matches!(text_edit(o.due.as_deref()), Some(None));
+    let recur_written = matches!(text_edit(o.recur.as_deref()), Some(Some(_)));
+    // R11: clearing `recur` also clears `recur_from`, unless this write sets a new
+    // `recur_from` too — the cross-field rule then refuses that pair instead.
+    if matches!(text_edit(o.recur.as_deref()), Some(None))
+        && !edits.iter().any(|(key, _)| *key == "recur_from")
+    {
+        edits.push(("recur_from", None));
+    }
 
     let before = graph_rows(cfg);
     if let Some(parent) = text_edit(o.parent.as_deref()) {
@@ -1020,6 +1099,17 @@ pub fn update(cfg: &Config, id: &str, o: UpdateTask) -> Result<Task> {
             &with_lists(&before, id, &new_blocks, &new_blocked_by),
             &proposed_edges(id, &new_blocks, &new_blocked_by),
         )?;
+    }
+    // The cross-field rules run on the map this write would leave on disk, from the same graph
+    // scan the parent check uses, so a violation fails before the entity lock. The write
+    // re-checks the map it actually reads: a plain editor can change the file in between.
+    if let Some(row) = before
+        .iter()
+        .find(|row| meta_str(&row.meta, "id") == Some(id))
+    {
+        let mut planned = row.meta.clone();
+        apply_edits(&mut planned, edits.clone());
+        recur_rules(&mut planned, due_cleared, recur_written, today_local())?;
     }
 
     let task = {
@@ -1071,6 +1161,9 @@ pub fn update(cfg: &Config, id: &str, o: UpdateTask) -> Result<Task> {
         if o.status.is_some() {
             reopen(&mut doc.meta, id)?;
         }
+        // The same rules on the map actually read under the lock, so a file that moved between
+        // the pre-lock scan and here is still refused before it is written.
+        recur_rules(&mut doc.meta, due_cleared, recur_written, today_local())?;
         // No-op detection, before `updated` and before `persist`: an update that changes nothing
         // writes nothing, so the file stays byte-identical and both `updated` and `updated_by`
         // keep the values the last real write gave them.
@@ -1869,6 +1962,7 @@ mod tests {
     use crate::config::test_support::config_for;
     use crate::domain::SortKey;
     use crate::fm::{read_doc, read_meta_only};
+    use chrono::Datelike;
 
     fn vault() -> (tempfile::TempDir, Config) {
         let dir = tempfile::tempdir().unwrap();
@@ -2766,6 +2860,159 @@ mod tests {
             assert!(err.to_string().starts_with(prefix), "{err}");
         }
         assert!(rows(&cfg).is_empty(), "nothing was created");
+    }
+
+    #[test]
+    fn a_rule_without_due_starts_on_the_first_occurrence_on_or_after_today() {
+        let (_d, cfg) = vault();
+        let today = today_local();
+        let t = new_task(
+            &cfg,
+            "Review",
+            NewTask {
+                recur: Some("FREQ=WEEKLY;BYDAY=MO".into()),
+                ..NewTask::default()
+            },
+        );
+        let due = t.due.expect("a rule without a due date fills one");
+        assert!(due.date >= today, "due {due} is not before today {today}");
+        assert_eq!(due.date.weekday(), chrono::Weekday::Mon);
+        assert!(
+            (due.date - today).num_days() < 7,
+            "the first Monday is within a week of {today}"
+        );
+        let text = std::fs::read_to_string(resolve(&cfg, &t.id).unwrap()).unwrap();
+        assert!(text.contains(&format!("\ndue: {due}\n")), "{text}");
+
+        // The same default applies to an update that sets a rule on a task with no due date.
+        let plain = new_task(&cfg, "Plain", NewTask::default());
+        let updated = update(
+            &cfg,
+            &plain.id,
+            UpdateTask {
+                recur: Some("FREQ=MONTHLY".into()),
+                ..UpdateTask::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(updated.due.map(|due| due.date), Some(today));
+    }
+
+    #[test]
+    fn a_defaulted_rule_pins_the_day_its_first_occurrence_clamped() {
+        let today = NaiveDate::from_ymd_opt(2027, 1, 31).unwrap();
+        let mut meta = Meta::new();
+        meta.insert("recur".into(), Value::str("FREQ=YEARLY;BYMONTH=2,3"));
+        recur_rules(&mut meta, false, true, today).unwrap();
+        // February has no 31st, so the first occurrence is the 28th — and the rule keeps the
+        // day the series was meant to fall on, or the next finish would anchor on the 28th.
+        let due = meta
+            .get("due")
+            .and_then(Due::from_value)
+            .expect("a due date");
+        assert_eq!(due.to_string(), "2027-02-28");
+        assert_eq!(
+            meta_str(&meta, "recur"),
+            Some("FREQ=YEARLY;BYMONTH=2,3;BYMONTHDAY=31")
+        );
+
+        // An unclamped default stores the rule exactly as written.
+        let mut monthly = Meta::new();
+        monthly.insert("recur".into(), Value::str("FREQ=MONTHLY"));
+        recur_rules(&mut monthly, false, true, today).unwrap();
+        let due = monthly
+            .get("due")
+            .and_then(Due::from_value)
+            .expect("a due date");
+        assert_eq!(due.to_string(), "2027-01-31");
+        assert_eq!(meta_str(&monthly, "recur"), Some("FREQ=MONTHLY"));
+    }
+
+    #[test]
+    fn recur_from_without_recur_is_refused_on_create_and_on_update() {
+        let (_d, cfg) = vault();
+        let err = create(
+            &cfg,
+            "T",
+            NewTask {
+                recur_from: Some("completion".into()),
+                ..NewTask::default()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.code(), 2);
+        assert_eq!(err.to_string(), "recur_from requires recur");
+        assert!(rows(&cfg).is_empty(), "a rejected create writes nothing");
+
+        let t = new_task(&cfg, "T", NewTask::default());
+        let path = resolve(&cfg, &t.id).unwrap();
+        let before = std::fs::read_to_string(&path).unwrap();
+        let err = update(
+            &cfg,
+            &t.id,
+            UpdateTask {
+                recur_from: Some("completion".into()),
+                ..UpdateTask::default()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.code(), 2);
+        assert_eq!(err.to_string(), "recur_from requires recur");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            before,
+            "a rejected update leaves the file byte-identical"
+        );
+    }
+
+    #[test]
+    fn clearing_due_on_a_recurring_task_is_refused_but_clearing_recur_is_not() {
+        let (_d, cfg) = vault();
+        let t = new_task(
+            &cfg,
+            "Standup",
+            NewTask {
+                due: Some("2026-12-01".into()),
+                recur: Some("FREQ=DAILY".into()),
+                recur_from: Some("completion".into()),
+                ..NewTask::default()
+            },
+        );
+        let path = resolve(&cfg, &t.id).unwrap();
+        let before = std::fs::read_to_string(&path).unwrap();
+        let err = update(
+            &cfg,
+            &t.id,
+            UpdateTask {
+                due: Some(String::new()),
+                ..UpdateTask::default()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.code(), 2);
+        assert_eq!(err.to_string(), "recur requires due");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            before,
+            "the refused clear leaves the file byte-identical"
+        );
+
+        // Clearing the rule instead is allowed, and takes `recur_from` with it.
+        let cleared = update(
+            &cfg,
+            &t.id,
+            UpdateTask {
+                recur: Some(String::new()),
+                ..UpdateTask::default()
+            },
+        )
+        .unwrap();
+        assert!(cleared.recur.is_none());
+        assert!(
+            cleared.recur_from.is_none(),
+            "clearing recur also removes recur_from"
+        );
+        assert!(cleared.due.is_some(), "the planned date itself stays");
     }
 
     #[test]

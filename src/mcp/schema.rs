@@ -322,7 +322,7 @@ pub const TOOLS: [ToolDef; 42] = [
             p("has_due", Kind::Bool, "Only tasks with a due date."),
             p("parent", Kind::OptStr, "Only direct subtasks of this task id, or 'none' for tasks with no parent (a predicate on absence, not the literal word)."),
             p("section", Kind::OptStr, "Exact match on the task's section, or 'none' for tasks with no section (a predicate on absence, not the literal word)."),
-            p("sort", Kind::OptStr, "'updated'/'created' (newest first), 'title' (A-Z), 'priority' (urgent, high, normal, low, unset), 'due' (soonest first, undated last) or 'order' (manual rank). Omit to default to 'priority' under available=True and 'updated' otherwise."),
+            p("sort", Kind::OptStr, "'updated'/'created' (newest first), 'title' (A-Z), 'priority' (urgent, high, normal, low, unset), 'due' (soonest first, undated last) or 'order' (manual rank). Omit to default to 'priority' under available or ready, and 'updated' otherwise."),
             p("limit", Kind::IntDefault(20), D_LIMIT),
         ],
     },
