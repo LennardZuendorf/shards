@@ -1,6 +1,6 @@
 ---
 type: flow
-updated: 2026-11-26
+updated: 2026-11-30
 ---
 
 # plan: Current Focus
@@ -28,7 +28,8 @@ MCP deployment gates release, not the dogfood.
 1. **15 task-model-v2 to DONE** (horizon milestone 15, target 2026-11-21). 7 of the 10 units are
    not DONE at `ec92858`, counted 2026-11-26: 3 DONE, 6 PARTIAL, 1 NOT STARTED. Units 3–7 and 9
    are PARTIAL and /8 (`[[members]]` in the core) is NOT STARTED — `--final`, the `none`
-   selectors, the rest rule, `readiness_all` and the cross-field recur rules are the named gaps
+   selectors and the cross-field recur rules are the named gaps; the rest rule and
+   `readiness_all` landed 2026-11-30
    ([progress](../../features/task-model-v2/plan.md#progress)).
 2. **16 desktop-app to DONE** (horizon milestone 16, target 2026-12-12). 22 of the 48 units are
    not DONE at `ec92858`, counted 2026-11-26: 26 DONE, 20 PARTIAL, 1 NOT STARTED (desktop-app/22),

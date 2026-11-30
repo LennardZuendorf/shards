@@ -3,7 +3,7 @@ type: feature-tech
 feature: task-model-v2
 sibling: product.md
 parent: ../../tech/architecture/README.md
-updated: 2026-11-26
+updated: 2026-11-30
 ---
 
 # Feature: Task Model v2 — Architecture
@@ -41,8 +41,9 @@ Four rules keep v1 compatibility:
 >   `Ann::Write` on `shards_task_finish`. Evidence: `tests/task_v2_cli.rs` (18 tests),
 >   `cargo test -p shards` passed on 2026-10-16.
 > - **Not in the code:** `--final` / `final`, members in the core, the parent/section `none`
->   selectors, the rest rule, the cross-field rules (`recur` without `due` and `recur_from`
->   without `recur` are accepted today) and `pin_monthly` at write time.
+>   selectors, the cross-field rules (`recur` without `due` and `recur_from`
+>   without `recur` are accepted today) and `pin_monthly` at write time. The rest rule and
+>   `deps::readiness_all` landed 2026-11-30.
 >
 > § Spec vs Implementation in [plan.md](plan.md) lists the deltas.
 
@@ -64,7 +65,7 @@ src/domain/taskline.rs   # NEW: the managed body line (parse/render/canonical/di
 src/domain/select.rs     # SortKey::{Due, Order}; SortValue::{Due, Order}; due_key, order_cmp [landed]
 src/domain/tasks.rs      # NewTask/UpdateTask v2 fields (raw text), v2_edits, apply_edits,
                          #   validate_parent, parse_order, reopen, Terminated, terminate_report,
-                         #   DueFilter, list_with, terminate_with (expected_due, warnings)   [landed; TaskQuery, rest rule, final not built]
+                         #   DueFilter, list_with, rests (R14), terminate_with (expected_due, warnings)   [landed; TaskQuery, final not built]
                          #   persist(.., actor) stamps updated_by; create stamps created_by  [landed, R19]
 src/domain/owner.rs      # roster = [tasks].collections ∪ [[members]].id                    [todo]
 src/config.rs            # Member, MemberKind, Config.members, [[members]] parse             [todo]
@@ -502,9 +503,11 @@ Order of operations in `list_with`:
 | `parent` | exact match on `parent` (delivered); `Unset`/`none` not built |
 | `section` | exact match (delivered); `Unset`/`none` not built |
 
-**Add (not built), the rest rule:** in the `Availability::Ready` branch, drop rows where `recur` parses and
-`due.date > today_local()`. `deps::candidates` (`src/domain/deps.rs`) calls
-`tasks::list(.., Ready)`, so `task next` inherits the rule. Dashboard and lens ready counts follow.
+**Landed, the rest rule:** in the `Availability::Ready` branch, rows where `recur` parses and
+`due.date > today_local()` are dropped (`domain::tasks::rests`). `deps::candidates`
+(`src/domain/deps.rs`) calls `tasks::list(.., Ready)`, so `task next` inherits the rule.
+Dashboard and lens ready counts follow. The same branch, and `Blocked`, read readiness through
+one `deps::readiness_all` snapshot per list instead of rebuilding the graph per row.
 
 ### Sorting (landed)
 

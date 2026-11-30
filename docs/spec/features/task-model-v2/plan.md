@@ -3,7 +3,7 @@ type: feature-plan
 feature: task-model-v2
 sibling: tech.md
 parent: ../../flows/delivery/README.md
-updated: 2026-11-24
+updated: 2026-11-30
 ---
 
 # Feature: Task Model v2 — Implementation Plan
@@ -328,16 +328,21 @@ src/domain/deps.rs    # test call sites of terminate (signature unchanged via th
 
 ### task-model-v2/5 — List predicates and the rest rule
 
-**Status:** PARTIAL (2026-10-16). Landed: `DueFilter` (`before`, `after`, timed `overdue`,
+**Status:** PARTIAL (2026-11-30). Landed: `DueFilter` (`before`, `after`, timed `overdue`,
 `has_due`) applied after the readiness snapshot (defect fixed:
 `domain::tasks::tests::due_filters_never_hide_an_undated_blocker_from_readiness`), exact-match
-`parent` and `section`. Evidence: `tests/task_v2_cli.rs::list_filters_by_due_window_overdue_parent_and_section`.
+`parent` and `section`, the R14 rest rule in `Availability::Ready`
+(`domain::tasks::tests::resting_recurring_tasks_leave_ready_but_stay_in_every_other_list`,
+`next_skips_a_resting_recurring_task_and_takes_the_same_task_without_recur`), and
+`deps::readiness_all` — one graph build per list, with the set verdict
+`ReadinessAll::all_ready` covering unsatisfied blockers, `needs-input` and `agent-error`.
+Evidence: `tests/task_v2_cli.rs::list_filters_by_due_window_overdue_parent_and_section`.
 
 To do:
 
-- `TaskQuery` with `Sel` for parent and section (`none` today matches the literal value);
-- the rest rule in `Availability::Ready`;
-- `deps::readiness_all` (O(n²) readiness on `--ready`/`--blocked`, root plan gap).
+- `TaskQuery` with `Sel` for parent and section (`none` today matches the literal value;
+  landing with `--final` in the sibling change (the same PR lands the `none` selectors), so this
+  row stays PARTIAL until that lands).
 
 **Goal:** `task list` filters by due window, overdue, has-due, parent and section, and resting
 recurring tasks drop out of ready work.
@@ -590,8 +595,7 @@ Checked against the working tree on 2026-10-16 (code, `--help`, and binary probe
 |---|---|---|
 | Cross-field rules and the create-time due default are missing | task-model-v2/3 | `recur` without `due` and `recur_from` without `recur` are accepted; the first finish anchors on today |
 | `--final` / `final` missing | task-model-v2/4, /6, /7 | A corrupt stored rule now closes the task with a warning instead of refusing (product R5 updated) |
-| No `none` selector for `--parent`/`--section`; no rest rule | task-model-v2/5, /6, /7 | `none` matches the literal value |
-| `--ready`/`--blocked` readiness is O(n²) | task-model-v2/5 | `deps::readiness_all` not built; blocks the host 5k budget |
+| No `none` selector for `--parent`/`--section` | task-model-v2/5, /6, /7 | `none` matches the literal value |
 | `[[members]]` and `[core].me` are not read by the core | task-model-v2/8 | `shards-host` reads both for display only |
 | Instructions block, `docs/concepts.md` and the corpus proof are not updated | task-model-v2/9 | README and SKILL.md are |
 
@@ -605,7 +609,7 @@ Checked against the working tree on 2026-10-16 (code, `--help`, and binary probe
 | task-model-v2/2 | DONE | `domain::recur` unit tests; monthly-31 and Feb-29 tests in `tests/task_v2_cli.rs` |
 | task-model-v2/3 | PARTIAL | R19 stamps (`created_by`/`updated_by`, 25 keys) and `update` no-op detection landed; cross-field rules open |
 | task-model-v2/4 | PARTIAL | recurring finish, `expected_due`, reopen tests; `--final` open |
-| task-model-v2/5 | PARTIAL | `list_filters_by_due_window_overdue_parent_and_section`; `none`, rest rule, `readiness_all` open |
+| task-model-v2/5 | PARTIAL | `list_filters_by_due_window_overdue_parent_and_section`; rest rule + `readiness_all` landed (`domain::tasks::tests::resting_recurring_tasks_…`, `domain::deps::tests::readiness_all_…`); `none` open in the sibling PR that lands `--final` and the selectors |
 | task-model-v2/6 | PARTIAL | `shards task … --help`; `--final`, `none` open |
 | task-model-v2/7 | PARTIAL | `the_mcp_schemas_carry_the_v2_parameters`, `mcp_round_trips_…`; `final`, `none` open |
 | task-model-v2/8 | NOT STARTED | core `src/config.rs` has no members code |
