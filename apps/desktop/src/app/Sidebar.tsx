@@ -36,6 +36,7 @@ import { LabelDialogs, LabelMenuItems, type LabelDialog } from "@/components/tas
 import { useFavoriteLabels } from "@/components/task/label-actions";
 import { useReorderProjects, type ProjectDialog } from "@/components/task/project-actions";
 import { ProjectDot } from "@/components/shared/ProjectDot";
+import { TodoistIndicator } from "@/components/todoist/TodoistIndicator";
 import { explainError } from "@/lib/errors";
 import { useHostStatus, useLabels, useMemberMap, useMembers, useProjectCounts, useProjects, useTaskCounts, useTasks } from "@/lib/hooks";
 import { readCollapsed, shellRoutes, toggleCollapsed } from "@/lib/nav";
@@ -578,6 +579,7 @@ export function AppSidebar() {
             <TooltipContent side="top">Settings</TooltipContent>
           </Tooltip>
         </div>
+        <TodoistIndicator />
       </SidebarFooter>
       <SidebarRail />
       <AddProjectDialog open={addProject} onOpenChange={setAddProject} />
