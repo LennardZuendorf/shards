@@ -42,7 +42,7 @@ updated: 2026-11-29
 | Quick add parsing in the CLI (`shards task add "…"`) | n/a | v1 | planned | app-polish | AP9 | app-polish plan |
 | Reminders from the tray and while the window is closed | All | v1 | planned | app-polish | AP1 | app-polish plan |
 | Global quick-add window | All | v1 | planned | app-polish | AP2 | app-polish plan |
-| Saved filters and a filter query language | 3 free / 150 Pro | v1 | planned | app-polish | AP3 | app-polish plan |
+| Saved filters and a filter query language | 3 free / 150 Pro | v1 | building (implemented on the task-table-views branch; reads `have` once its tests pass on `main`) | desktop-app | desktop-app R44; AP3 | `lib/task-query.test.ts`; `lib/saved-views.test.ts`; `components/views/views-dialogs.test.tsx`; `views/tasks/saved-view-page.test.tsx` |
 | View options: sort and group per view (date, priority, project, assignee), remembered per view | All | v1 | have | app-polish | AP10 | `lib/view-options.test.ts`; `lib/ui-contract.test.ts` (per-view preference key) |
 | Task links: a `shards://task/<id>` URL scheme and "Copy link" | All | v1 | planned | app-polish | AP12 | app-polish plan |
 | Calendar view | Pro | v1 | not planned (owner decision 2026-11-26: not needed) | app-polish | AP4 | app-polish plan |

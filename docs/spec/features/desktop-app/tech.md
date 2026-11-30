@@ -339,10 +339,10 @@ Kept as the target design; each item is a row in [plan.md](plan.md) § Spec vs I
   `hourCycle` for defaults; overrides in per-device prefs; date-fns `weekStartsOn` and the
   chrono-node locale (`en` month-first, `en-GB` day-first) follow them.
 - **Accessibility (R37).** The `a11y` script uses `@axe-core/playwright` with fixture data to scan
-  Tasks list, Tasks table, Tasks board, Memories and the command palette in light and dark themes; the
-  Tasks table route loads a seeded table layout (a stated baseline if axe finds existing
-  violations). CI fails on any serious or critical violation. The 200 % zoom check keeps the wide
-  Table scroller on its allowlist attribute.
+  Tasks list, Tasks board, Tasks table (`tasks-table`, a seeded table layout on a project),
+  saved-view Table (`tasks-view-table`, a seeded saved view in the table layout), Memories and the
+  command palette in light and dark themes. CI fails on any serious or critical violation. The
+  200 % zoom check keeps the wide Table scroller on its allowlist attribute.
 
 ## Planned: notes trees, sidebar sections, view options, monochrome (desktop-app/34–41)
 
@@ -385,7 +385,7 @@ export const PREF_KEYS: { sidebarOpen; navCollapsed; notesTree };   // shards.si
 **New dependencies** (exact versions pinned at install, recorded in `package.json` and AGENTS.md
 § 3): `motion` and `react-use-measure` 2.1.7 (both pulled by animate-ui items; the latter by `sliding-number`), `@tanstack/react-virtual` 3.x (notes list; task
 lists keep dnd-kit and stay unvirtualised until desktop-app/21; virtualisation is out of scope for
-task-table-views), `@tanstack/react-table` 8.x (task views; exact 8.x pin recorded when added). animate-ui items install with
+task-table-views), `@tanstack/react-table` 8.21.3 (task views; exact pin). animate-ui items install with
 `pnpm dlx shadcn@latest add @animate-ui/<item>` from `apps/desktop` (registry already in the
 shadcn index); the CLI's overwrite prompts for existing `components/ui/*` are answered No, never
 `--overwrite`. Two items need a type-only import fix under `verbatimModuleSyntax`.
@@ -415,17 +415,19 @@ config key, no task field, no vault write. Design and plan:
 [plan](../../../superpowers/plans/2026-11-29-task-table-views.md).
 
 - **Engine seam.** `components/task/useTaskTable.ts` wraps a fully controlled `useReactTable` over
-  the flat task pool. TanStack Table owns state, row identity, header and column models, sizing,
-  visibility and order. The pure modules plug in as custom row-model stages (filter, group, sort,
-  `manualExpanding`) because built-in grouping cannot express empty drop-target groups,
-  label-duplicated tasks (`${taskId}@${groupKey}`) or subtask trees built after filtering. The
-  fallback variant feeds TanStack rows from the pure pipeline (`manualFiltering`, `manualSorting`,
-  `manualGrouping`); the pure modules are identical in both variants.
+  the rows of the pure pipeline (`runPipeline`) with `manualFiltering`, `manualSorting`,
+  `manualGrouping` and `manualExpanding`. TanStack Table owns the column and header model, sort
+  state and header handlers (Shift adds a key), visibility, order, sizing, pinning and row
+  identity; the pipeline owns filter, grouping, subtask trees, sort and collapse, because
+  built-in grouping cannot express empty drop-target groups, label-duplicated tasks
+  (`${taskId}@${groupKey}`) or subtask trees built after filtering. Every controlled slice derives
+  from the view state on each render.
 - **Pure modules** (no React): `lib/task-dimensions.ts` (dimensions, `DropPlan`, `mergeDrops`),
   `lib/task-columns.ts` (column specs, sort keys, collator), `lib/task-query.ts` (lexer, parser,
   evaluator, printer, suggester, `chipsToQuery`, `queryToChips`, `filtersToQuery`),
   `lib/task-pipeline.ts` (pipeline, `flattenVisible`, `rowPlaces`, `containers`),
-  `lib/view-state.ts` (state, migration, saved views), `lib/collapse.ts` and
+  `lib/view-state.ts` (state, migration), `lib/saved-views.ts` (saved views store, JSON
+  import and export), `lib/collapse.ts` and
   `components/task/group-def.ts` (`GroupDef`, with `TaskGroupSpec = GroupDef & GroupDecor`).
 - **View state.** `ViewStateV2` keeps the key `shards.view.<ViewId>`; `ViewId` gains
   `view:<savedId>`. A v1 value upgrades field by field on read, an invalid field resets alone,
@@ -438,11 +440,33 @@ config key, no task field, no vault write. Design and plan:
   and `board-status` become layout board with grouping `section` or `status`) and stays readable
   for the a11y suite. The Board is a projection of the same row model: columns are grouping
   level 0, section drops write `{section}` plus `planReorder`, status drops run `statusDrop`.
+  Filters and sort apply to the cards. A label level is refused as a column dimension (a task may
+  carry several labels), and `boardCaption` in `board-model.ts` tells the operator which
+  dimension the columns use instead and that levels beyond 0 apply to List and Table only.
+  `LayoutToggle` (accessible name "Layout", items List, Table, Board) sits in the header of Inbox,
+  Today, Project, Label and saved views; Upcoming, Waiting, Search and Completed stay List only.
+  A project header adds `BoardColumnsToggle` ("Columns: Section | Status", names "Board by
+  section" and "Board by status"), which writes grouping level 0.
+- **Drops in nested List levels.** A drop whose merged plan changes status is refused with
+  "Use the board to change status"; the board owns status moves.
+- **Saved views UI.** `components/views/` holds the dialogs (new, rename, edit query, delete,
+  manage with JSON export and import), `ViewMenu` (Move up and Move down, no drag reorder) and the
+  `SavedViewPage` route `view:<id>`. The sidebar Tasks tray lists them with a count and a modified
+  dot, and the `g v` chord opens the first view (the manager when none exist). The palette adds
+  "Go to view" and "Save current view".
+- **Query matching.** Label, project and assignee names in a query and in filter chips match
+  case-insensitively; `me` is the configured acting human.
+- **Task-surface tokens.** `styles/flint.css` defines `--task-row-h` (52px comfortable),
+  `--task-row-h-compact` (36px), `--task-gutter`, `--task-row-inset`, `--task-cell-px`,
+  `--task-head-h`, `--task-gh1-h`, `--task-gh2-h`, `--task-query-h` and `--task-popover-pad`;
+  values are in [design tokens](../../tech/design-system/design-tokens.md). Focus rows use
+  `max(46px, var(--task-row-h))`.
 - **Selection.** `components/task/selection.ts` gains `setVisibleOrder` and `registerTasks`; the
   DOM walk over `[data-task-row]` stays as the fallback (Waiting renders its own rows). The Table
   puts `data-task-row` on `<tr>`.
-- **Focus.** `canFocus` stays false for Board and also for Table, whose wide layout registers
-  `wide` with `TaskView`; the eligibility rules above otherwise apply unchanged.
+- **Focus.** `canFocus(route, layout)` is true only for the List layout on Inbox, Today,
+  Upcoming, project and label routes; Board, Table and saved views are never eligible.
+  `TaskView` takes the layout as a prop (default Board when `wide`, else List).
 - **Performance.** Rows stay unvirtualised (desktop-app/21 owns that). The 2,000-task timing pin
   stays at most 8 ms for the pure pipeline; row-creation cost at 2k and 5k is measured in the
   engine spike and escalated to the owner if it breaks the first-render budget.
@@ -702,12 +726,12 @@ at `docs/design/shards-flint.html`; SHA-256: `c3c44683a282651da35195d2118c31e6f4
   `registerView(routeKey: string, allowed: boolean): () => void`. Registration tokens prevent
   an old view's cleanup from clearing a newer registration. `set(true)` and `toggle()` refuse
   entry without an eligible registered view; `set(false)` always works.
-- New `canFocus(route: RouteName, board: boolean): boolean` allows Inbox, Today, Upcoming,
-  project list and label; the `board` flag is true for the Board and Table layouts. `TaskView` registers its current route and `wide` board flag through
-  a layout effect keyed by `route.path` and `wide`; `ProjectView` already passes `wide={board}`.
+- New `canFocus(route: RouteName, layout: ViewLayout): boolean` allows the List layout on Inbox,
+  Today, Upcoming, project and label. `TaskView` registers its current route and layout through
+  a layout effect keyed by `route.path` and eligibility; each view passes its layout.
   Pass `route.path` as `routeKey`, not `route.name`: changing project or label ids is a new
   destination even when the React view stays mounted. Query-only filter/detail changes retain
-  the same destination and do not exit Focus. Changing to a board immediately
+  the same destination and do not exit Focus. Changing to a Board or Table layout immediately
   clears Focus. Changing route unregisters the old view and clears Focus without changing the
   saved sidebar preference. The shell and palette read this registered eligibility.
 - Register `mod+\` in `TaskView`, with `allowInInput: false` and eligible-view enablement, not

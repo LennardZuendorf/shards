@@ -35,8 +35,9 @@ These screens retain their existing controls and information even when the refer
 
 ### Quiet, Focus and responsive detail
 
-Quiet keeps the full navigation available. Focus is available in Inbox, Today, Upcoming,
-project list and label views; Board and Table layouts have no Focus toggle and choosing either exits Focus.
+Quiet keeps the full navigation available. Focus is available only in the List layout of Inbox,
+Today, Upcoming, project and label views; Board and Table layouts and saved views have no Focus
+toggle, and choosing Board or Table exits Focus.
 Focus centers the same task list, hides the trays and redundant header, shows a compact exit
 control and a keyboard-help strip, and keeps quick add and the palette reachable. A small crew
 summary may show existing working/awaiting counts; no derived prose invents what happened today.
@@ -123,7 +124,7 @@ malformed saved preferences, external updates and errors as well as the illustra
 
 ```
 ┌──────────────────────┬──────────────────────────────────────────┬────────────────────────────┐
-│ ● ● ●   Shards    [ │  Today                    ≡ List  ⊞ Board │  (detail sheet, 420px)     │
+│ ● ● ●   Shards    [ │  Today             ≡ List ▦ Table ⊞ Board │  (detail sheet, 420px)     │
 │ ─────────────────── │  Wed 15 Oct · 7 tasks                      │                            │
 │ ⌕ Search        /   │                                            │                            │
 │ TASKS             ▾ │  ▾ Overdue  3              Reschedule ›    │                            │
@@ -274,7 +275,7 @@ malformed saved preferences, external updates and errors as well as the illustra
 ## Project: board layout
 
 ```
-  Group by: Section ▾                                                        
+  Columns: Section | Status
   ┌ (no section) 1 ┐ ┌ Next 3 ──────────┐ ┌ Waiting 1 ─────┐ ┌▸┐ ┌ + Section ┐
   │ Draft announce │ │ Ship release     │ │ Legal review   │ │L│ └──────────┘
   │          (L)   │ │ ⌖ Today (L)◂(c)● │ │ Mon     (L)    │ │a│
@@ -284,10 +285,11 @@ malformed saved preferences, external updates and errors as well as the illustra
                      └──────────────────┘                    └─┘
 ```
 
-- Columns 280–360px on `subtle`, header `heading` + count; collapsed column = 48px strip with the
-  rotated name and count (Later above).
-- Cards are the row content on two lines (`rounded.lg`, `border`); the drag overlay tilts 2° with
-  the md shadow.
+- Columns are 312px wide with a 16px radius, filled with `raise` at 42% and spaced 16px apart;
+  header `heading` + count; a collapsed column is a 48px strip with the rotated name and count
+  (Later above).
+- Cards are the row content on two lines with 14px by 16px padding and a `line` ring; the drag
+  overlay tilts 2° with the md shadow.
 - Group by Status: To do · In progress (each card names the worker) · Done · Cancelled (collapsed).
   Dropping an agent-held card on To do opens a small confirm popover anchored to the card: "Take
   back from claude? It stops working on it." [Take back] [Cancel].
@@ -300,46 +302,56 @@ malformed saved preferences, external updates and errors as well as the illustra
   ⌕ (today | overdue) & p1 & assigned to: me                          3 of 7 tasks
   Due: today, overdue ×   Priority: urgent ×   Assignee: me ×          Clear filters
   ┌ Display ───────────────────────────────────────────────────────────┐
-  │ Layout      ◉ List  ○ Table  ○ Board                               │
   │ Group by    1 Due bucket ▾ ×   2 + Add level                       │
   │             none · due bucket · priority · project · section ·     │
   │             status · assignee · label                              │
   │ Sort by     1 Due ↑ ▾ ×   2 + Add key                              │
   │             due · priority · title · created · updated   ↑↓        │
   │ Density     ◉ Comfortable ○ Compact                                │
-  │ Columns     visibility, order, width (Table layout only)           │
   │ Manual order is off while sorted     (shown only with a sort key)  │
   └────────────────────────────────────────────────────────────────────┘
 ```
 
-- The layout toggle sits in the view header on Inbox, Today, Project, Label and saved views;
-  Upcoming and Waiting on me show no toggle and stay List.
+- The **Layout** toggle (List, Table, Board) sits in the view header on Inbox, Today, Project,
+  Label and saved views. Upcoming, Waiting on me, Search and Completed show no toggle and stay
+  List. A project header adds **Columns: Section | Status** (accessible names "Board by section"
+  and "Board by status") for the Board.
 - Filter and Display are ghost buttons in the view header; an active non-default choice shows a
   `fg` dot on the trigger. Defaults reproduce each view's delivered grouping and order.
 - Group headers follow the existing sticky header style; several levels nest, level 0 outermost,
   each level indented one step. Empty groups show only while dragging, as drop zones named "Move
-  to <group>". Label groups show no drop zone between them.
-- Compact density is 36px rows (`spacing.row-compact`); metadata stays on the second line.
-- Query bar: one line under the header with token highlighting, suggestions for terms and names,
-  the result count at the right, and on an invalid query an inline message with the position
-  while the list keeps its last valid result. Filter chips below are the friendly view of simple
-  queries: × removes one, "Clear filters" removes all, a complex query shows one "Custom query"
-  chip and an "Edit as query" action. The filter menu has one section per filter (priority, due
-  bucket, label, assignee, has deadline, blocked) with checkboxes and edits the query text.
-  Zero rows: the R28 filtered-to-zero empty state.
-- **Table layout:** native table with a sticky header row; columns Title, Status, Priority, Due,
-  Project, Labels, Owner, Held by, Updated. Clicking a header sorts by it, Shift-click adds a sort
-  key, and a 16px index badge shows each key's order. The column menu sets visibility, order and
-  width. Group rows are sticky inset pills with roll-up counts; rows reuse the list row controls
-  (priority checkbox, due chip, label chip, avatar). Rows are not draggable, reorder is keyboard
-  only, and the wide table makes Focus unavailable.
-- **Board layout:** columns are grouping level 0; filters and sort apply to the cards, and
-  grouping levels beyond 0 are ignored with a hint in the Display menu.
+  to <group>". Label groups show no drop zone between them. In a nested List level a drop that
+  would change status is refused with "Use the board to change status".
+- Comfortable rows are 52px (`--task-row-h`) and compact rows 36px (`--task-row-h-compact`);
+  metadata stays on the second line.
+- Query bar: one 44px line under the header with an input-colour boundary, token highlighting,
+  suggestions for terms and names, the result count at the right, and on an invalid query an
+  inline message with the position while the list keeps its last valid result. Label and assignee
+  names match case-insensitively. Filter chips below are the friendly view of simple queries: ×
+  removes one, "Clear filters" removes all, a complex query shows one "Custom query" chip and an
+  "Edit as query" action. The filter menu has one section per filter (priority, due bucket,
+  label, assignee, has deadline, blocked) with checkboxes and edits the query text. Zero rows:
+  the R28 filtered-to-zero empty state. Popovers pad 16px.
+- **Table layout:** native table with a 40px sticky header row inset 24px from the card edge.
+  Columns Task, Priority, Owner, Due, Labels and Project show by default; State, Held by,
+  Deadline, Section, Created and Updated are optional. Clicking a header sorts by it, Shift-click
+  adds a sort key, and a 16px index badge shows each key's order. The Columns menu in the table
+  header sets visibility, order and width. Cells pad 12px (10px compact). Group rows are sticky
+  inset pills (36px pill in a 48px level-1 row, 38px for level 2) with roll-up counts; rows
+  reuse the list row controls (priority checkbox, due chip, label chip, avatar). Rows are not
+  draggable, reorder is keyboard only, and Focus is unavailable.
+- **Board layout:** columns are grouping level 0; filters and sort apply to the cards. A label
+  level cannot be a column (a task may carry several labels): the Board shows a caption naming
+  the column dimension it uses instead, and another caption says that levels beyond 0 apply to
+  List and Table only.
+- Rows and cards: hover is `raise` at 55% over the card; selection is the full `raise`.
 - **Saved views:** the sidebar Tasks tray gains a "Views" group listing each saved view with its
-  count and a dot when its working state differs from the saved state. A header strip on a
-  modified saved view offers Save view, Update view, Save as new and Reset. "Save as view" in the
-  Filter menu turns the current list into a new saved view. A manager dialog lists views with
-  their query for rename, duplicate, reorder, delete (confirm) and JSON export and import.
+  count and a dot when its working state differs from the saved state. A view's menu offers
+  Move up and Move down (no drag reorder), and `g v` opens the first view, or the manager when
+  none exist. A header strip on a modified saved view offers Save view, Update view, Save as new
+  and Reset. "Save as view" in the Filter menu turns the current list into a new saved view. A
+  manager dialog lists views with their query and the same actions menu (rename, duplicate,
+  edit query, move, delete with confirm), plus JSON export and import.
 
 ---
 

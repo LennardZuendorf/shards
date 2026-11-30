@@ -1020,9 +1020,9 @@ vault, 2026-10-16: 186 files with tag lists, 3 with inline tags, 0 scalar).
 
 Added 2026-10-16, approved by the owner 2026-10-16 (pulls app-polish AP10 forward). Amended
 2026-11-29 (task-table-views), owner-approved. Every task list view (Inbox, Today, Upcoming,
-Project list, Label, Waiting on me, saved views) SHALL offer a "Display" menu with **Layout**
-(List, Table, Board), **Group by**, **Sort by**, **Columns** (Table layout) and **Density**
-(comfortable, compact). Group by is a multi-level list of dimensions (none, due bucket, priority,
+Project list, Label, Waiting on me, saved views) SHALL offer a "Display" menu with **Group by**,
+**Sort by** and **Density** (comfortable, compact), and a header **Layout** toggle (List, Table,
+Board); the Table layout adds a **Columns** menu in its header. Group by is a multi-level list of dimensions (none, due bucket, priority,
 project, section in project views, status, assignee, label); level 0 is the outermost group, and
 the Board uses level 0 as its columns. Sort by is a multi-key list over due, priority, title,
 created and updated, each ascending or descending; the first key is primary, later keys break
@@ -1033,7 +1033,7 @@ grouping, sort, columns and density per device and start with today's behaviour 
 Dragging a task between groups MUST write that group's field (priority, project, section,
 assignee, due bucket's date, status); several grouping levels merge their writes, and any level
 that refuses the drop refuses it. Grouping by label MUST refuse drops between groups, because a
-task may carry several labels. Manual order is unchanged: manual means no sort keys. Any sort key
+task may carry several labels, and the Board refuses a label level as its columns and says so. A drop in a nested List level that would change status is refused with "Use the board to change status". Manual order is unchanged: manual means no sort keys. Any sort key
 MUST disable drag-reorder and the reorder shortcuts, and say so in the menu. In the Table layout,
 reorder is keyboard-only (`⌥↑`, `⌥↓` and the indent keys); rows are not draggable.
 

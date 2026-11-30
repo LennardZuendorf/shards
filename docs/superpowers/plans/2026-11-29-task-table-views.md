@@ -3,7 +3,7 @@
 **Spec:** [`docs/superpowers/specs/2026-11-29-task-table-views-design.md`](../specs/2026-11-29-task-table-views-design.md)
 
 Design: [`../specs/2026-11-29-task-table-views-design.md`](../specs/2026-11-29-task-table-views-design.md)
-(frozen: approved by the owner 2026-11-29 for autonomous execution). Status: FINAL. Unit IDs are `ttv/n`; cite them in tests and commits.
+(frozen: approved by the owner 2026-11-29 for autonomous execution). Status: IMPLEMENTED on branch claude/great-goodall-f3l2yg, pending owner review and wrap-up (promote) before merge. Unit IDs are `ttv/n`; cite them in tests and commits.
 
 Every unit that touches `apps/desktop` ends with `pnpm -C apps/desktop build` (`tsc -b`), `lint` and
 `test`, plus `pnpm -C apps/desktop a11y` where UI changes. Pure-logic units come first. Commit
@@ -168,3 +168,42 @@ Owner approved the plan-to-impl gate on 2026-11-29 and asked for an end-to-end, 
   2x; a11y and e2e run when the toolchain allows and are reported otherwise.
 - Close-out: opus review of the whole diff, fixes, spec validation (`vibe-spec validate` when it
   builds), push to `claude/great-goodall-f3l2yg`, PR to `main` with a test-evidence section.
+
+## Delivered vs planned
+
+Every unit is done on the branch. Commit subjects, in plan order:
+
+| Unit | Commit |
+|---|---|
+| ttv/0 | `99413e1` docs(spec): amend R43 and R44 for table views |
+| ttv/1 | `c957aeb` test(desktop): freeze view pipeline golden oracle |
+| ttv/2 | `b97747f` feat(desktop): add view state v2 and saved views schema |
+| ttv/3 | `c02509f` refactor(task): split group spec into def and decor |
+| ttv/4 | `ff423ae` refactor(desktop): add dimension registry and drop plans |
+| ttv/5 | `78701e5` feat(desktop): add pure task column model |
+| ttv/6 | `aacd8ac` feat(desktop): add pure filter query language |
+| ttv/7 | `c7c6d0c` feat(desktop): add pure task pipeline and collapse |
+| ttv/8 | `6ae467b` feat(task): add explicit selection order registry |
+| ttv/9 | `2b34bed` feat(task): add TanStack engine hook, pin table 8.21.3 |
+| ttv/10 | `e886895` refactor(task): drive list views from the engine |
+| ttv/11 | `6954dcd` feat(task): add multi-level grouping and multi-sort UI |
+| ttv/12 | `c4b1b6d` feat(task): add query bar, chips and save view popover |
+| ttv/13 | `067d20f` feat(desktop): add saved views store, sidebar and dialogs |
+| ttv/14 | `d2b3ae0` feat(task): run the board on the shared view state |
+| ttv/15 | `15583fa` feat(task): add table layout component |
+| ttv/16 | `f3532ed` feat(task): add layout toggle and wire table and board |
+| ttv/17 | `e71f4c3` style(task): refine task surface rhythm and tokens |
+| ttv/18 | Spec reconcile: the typed notes, `desktop-app` design, tech and product, the sequence, parity matrix and roadmap rows, README files |
+
+## Deviations
+
+- The engine is variant B: TanStack Table owns state, columns, headers and row identity, and the
+  pure pipeline owns row order. Variant A (custom row-model stages) was not used.
+- The Board refuses label columns and shows a caption naming the dimension it uses instead.
+- Drag-reorder in the sidebar Views group is deferred; Move up and Move down in the view menu
+  reorder.
+- The header crumb "Views /" on a saved view is deferred.
+- The `g v` row in the Settings shortcut list is deferred; the chord and its palette hint work.
+- Virtualisation stays out of scope.
+- The main bundle grew by about 60 kB (about 20 kB gzip), because the pipeline, query language
+  and saved views load in the main chunk.

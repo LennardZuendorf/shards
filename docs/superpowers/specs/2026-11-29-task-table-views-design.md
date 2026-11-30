@@ -1,6 +1,6 @@
 # Task table views — design
 
-Status: DRAFT for owner review (2026-11-29). Topic: `task-table-views`. Plan:
+Status: IMPLEMENTED on branch claude/great-goodall-f3l2yg, pending owner review and wrap-up (promote) before merge. Topic: `task-table-views`. Plan:
 [`../plans/2026-11-29-task-table-views.md`](../plans/2026-11-29-task-table-views.md).
 Frozen once the plan is approved; scope changes route back here.
 
