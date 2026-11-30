@@ -19,7 +19,9 @@ use crate::domain::memories::{self, ListMemoryOpts, NewMemory, RecallOpts, Updat
 use crate::domain::notes::{self, NewNote, UpdateNote};
 use crate::domain::recur::parse_filter_date;
 use crate::domain::scratch as scratch_domain;
-use crate::domain::tasks::{self, Availability, DueFilter, NewTask, Terminal, UpdateTask};
+use crate::domain::tasks::{
+    self, Availability, DueFilter, NewTask, Sel, TaskQuery, Terminal, UpdateTask,
+};
 use crate::domain::{activity, assets, context, lenses};
 use crate::domain::{AppendOpts, Filter, SortKey};
 use crate::error::{Result, ShardsError};
@@ -601,23 +603,27 @@ impl Server {
             },
             extra: Vec::new(),
         }
-        .with_extra("project", a.str("project")?.as_deref())
-        .with_extra("parent", a.str("parent")?.as_deref())
-        .with_extra("section", a.str("section")?.as_deref());
-        let due = DueFilter {
-            before: a
-                .str("due_before")?
-                .map(|v| parse_filter_date("due_before", &v))
-                .transpose()?,
-            after: a
-                .str("due_after")?
-                .map(|v| parse_filter_date("due_after", &v))
-                .transpose()?,
-            overdue: a.flag("overdue")?,
-            has_due: a.flag("has_due")?,
+        .with_extra("project", a.str("project")?.as_deref());
+        // `parent: "none"` / `section: "none"` select the absence of the relation — a
+        // predicate, not a match on the word — so they travel in the task query.
+        let query = TaskQuery {
+            due: DueFilter {
+                before: a
+                    .str("due_before")?
+                    .map(|v| parse_filter_date("due_before", &v))
+                    .transpose()?,
+                after: a
+                    .str("due_after")?
+                    .map(|v| parse_filter_date("due_after", &v))
+                    .transpose()?,
+                overdue: a.flag("overdue")?,
+                has_due: a.flag("has_due")?,
+            },
+            parent: Sel::parse(a.str("parent")?.as_deref()),
+            section: Sel::parse(a.str("section")?.as_deref()),
         };
 
-        let views = tasks::list_with(cfg, &filter, availability, &due)?;
+        let views = tasks::list_with(cfg, &filter, availability, &query)?;
         let views: Vec<View<Task>> = match &statuses {
             Some(wanted) => {
                 let mut kept: Vec<View<Task>> = views
@@ -772,6 +778,11 @@ impl Server {
             Terminal::Finish => a.str("expected_due")?,
             Terminal::Cancel => None,
         };
+        // `final` only exists on the finish tool; on a cancel the series end is the cancel.
+        let final_ = match kind {
+            Terminal::Finish => a.flag("final")?,
+            Terminal::Cancel => false,
+        };
         let actor = ctx.actor().map(str::to_string);
         let done = tasks::terminate_with(
             ctx.cfg()?,
@@ -780,6 +791,7 @@ impl Server {
             text.as_deref(),
             actor.as_deref(),
             expected_due.as_deref(),
+            final_,
         )?;
         let mut payload = entry(&done.task.meta, TASK_FIELDS.fields(), None, None);
         if let Some(map) = payload.as_object_mut() {

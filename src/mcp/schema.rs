@@ -314,14 +314,14 @@ pub const TOOLS: [ToolDef; 42] = [
             p("since", Kind::OptStr, "Recency floor on updated: duration shorthand ('7d', '12h', '2w') or an ISO-8601 date/datetime; keeps updated >= since."),
             p("stale", Kind::OptStr, "Recency ceiling on updated — the inverse of since: keeps updated < stale. Conjunctive with since when both are given."),
             p("available", Kind::Bool, "Takeable work only: status == 'open' and claimed_by is unset."),
-            p("ready", Kind::Bool, "Takeable work whose blockers are all satisfied and that is not resting: a recurring task due after today is left out until the day arrives (R14), and readiness is read once for the whole result set. Sorts by priority like available."),
-            p("blocked", Kind::Bool, "Open or claimed tasks with an unsatisfied blocker; a resting recurring task still appears here and in every other listing."),
+            p("ready", Kind::Bool, "Takeable work whose blockers are all satisfied; a recurring task due later rests (R14); readiness is one pass per list. Sorts by priority."),
+            p("blocked", Kind::Bool, "Open or claimed tasks with an unsatisfied blocker."),
             p("due_before", Kind::OptStr, "Only tasks due strictly before this date (YYYY-MM-DD)."),
             p("due_after", Kind::OptStr, "Only tasks due strictly after this date (YYYY-MM-DD)."),
             p("overdue", Kind::Bool, "Only tasks not done/cancelled whose due has passed (local time): a date before today, or a timed due earlier than now."),
             p("has_due", Kind::Bool, "Only tasks with a due date."),
-            p("parent", Kind::OptStr, "Only direct subtasks of this task id."),
-            p("section", Kind::OptStr, "Exact match on the task's section."),
+            p("parent", Kind::OptStr, "Only direct subtasks of this task id, or 'none' for tasks with no parent (a predicate on absence, not the literal word)."),
+            p("section", Kind::OptStr, "Exact match on the task's section, or 'none' for tasks with no section (a predicate on absence, not the literal word)."),
             p("sort", Kind::OptStr, "'updated'/'created' (newest first), 'title' (A-Z), 'priority' (urgent, high, normal, low, unset), 'due' (soonest first, undated last) or 'order' (manual rank). Omit to default to 'priority' under available=True and 'updated' otherwise."),
             p("limit", Kind::IntDefault(20), D_LIMIT),
         ],
@@ -521,12 +521,13 @@ pub const TOOLS: [ToolDef; 42] = [
     },
     ToolDef {
         name: "shards_task_finish",
-        description: "Finish a task: append an outcome, move it to tasks/done/ (a re-finish is a no-op). With recur it stays open: due advances on each call, completed set; returns next_due.",
+        description: "Finish a task: append an outcome, move it to tasks/done/ (a re-finish is a no-op). With recur it advances due and stays open, returning next_due; final=True ends the series.",
         ann: Ann::Write,
         params: &[
             p("task_id", Kind::Str, "Task id (t-...) to finish."),
             p("outcome", Kind::OptStr, "Optional outcome text appended under a new '## Outcome' section before the task moves to tasks/done/. Not recorded on a recurring finish."),
             p("expected_due", Kind::OptStr, "The due you saw (YYYY-MM-DD[THH:MM], '' for none). A recurring finish whose stored due differs writes nothing and warns, so a retry cannot skip an occurrence."),
+            p("final", Kind::Bool, "End a recurring series: finish for good (status done, completed set, file in tasks/done/) instead of advancing due; no next_due is returned. No effect on a one-off task."),
         ],
     },
     ToolDef {
@@ -772,7 +773,7 @@ pub const TOOLS: [ToolDef; 42] = [
     },
     ToolDef {
         name: "shards_task_next",
-        description: "Pick the highest-priority ready task, optionally claiming it. A resting recurring task (due after today) is skipped until its day arrives.",
+        description: "Pick the highest-priority ready task, optionally claiming it.",
         ann: Ann::Write,
         params: &[
             p("claim", Kind::Bool, "Claim the picked task, re-selecting up to three times on a lost race."),

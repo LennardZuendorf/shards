@@ -234,6 +234,64 @@ impl DueFilter {
     }
 }
 
+/// A relation selector for `task list`: any value, the *absence* of the relation, or one exact
+/// value.
+///
+/// `--parent none` / `--section none` select tasks where the relation is absent (product R12).
+/// That is a predicate on the frontmatter, never a string comparison against the word "none":
+/// before this the value went through [`Filter::extra`], so `none` matched only a task whose
+/// `parent` field literally said `none`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Sel {
+    /// No predicate.
+    #[default]
+    Any,
+    /// The key is absent, null, or blank.
+    None,
+    /// The key equals this value exactly.
+    Is(String),
+}
+
+impl Sel {
+    /// Read one `--parent` / `--section` value: exactly `none` selects the absence, anything
+    /// else is an exact match. Case is significant, like every other section match.
+    pub fn parse(value: Option<&str>) -> Sel {
+        match value {
+            None => Sel::Any,
+            Some("none") => Sel::None,
+            Some(v) => Sel::Is(v.to_string()),
+        }
+    }
+
+    fn matches(&self, meta: &Meta, key: &str) -> bool {
+        match self {
+            Sel::Any => true,
+            Sel::None => meta
+                .get(key)
+                .and_then(Value::as_scalar_text)
+                .is_none_or(|text| text.trim().is_empty()),
+            Sel::Is(want) => meta_str(meta, key) == Some(want.as_str()),
+        }
+    }
+}
+
+/// The task-only listing predicates, applied to the row set before `Availability` and the
+/// shared [`Filter`] so neither readiness nor the limit can defeat them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TaskQuery {
+    pub due: DueFilter,
+    pub parent: Sel,
+    pub section: Sel,
+}
+
+impl TaskQuery {
+    fn matches(&self, meta: &Meta, now: NaiveDateTime) -> bool {
+        self.due.matches(meta, now)
+            && self.parent.matches(meta, "parent")
+            && self.section.matches(meta, "section")
+    }
+}
+
 /// A date-only `due` is past from the next day on; a timed one once its minute is behind
 /// `now` (the rule the app's due chips use).
 fn is_past(due: Due, now: NaiveDateTime) -> bool {
@@ -1315,7 +1373,7 @@ pub fn terminate(
     Ok((report.task, report.unblocked))
 }
 
-/// `finish` / `cancel` with no precondition. See [`terminate_with`].
+/// `finish` / `cancel` with no precondition and no `--final`. See [`terminate_with`].
 pub fn terminate_report(
     cfg: &Config,
     id: &str,
@@ -1323,7 +1381,7 @@ pub fn terminate_report(
     text: Option<&str>,
     actor: Option<&str>,
 ) -> Result<Terminated> {
-    terminate_with(cfg, id, kind, text, actor, None)
+    terminate_with(cfg, id, kind, text, actor, None, false)
 }
 
 /// `finish` / `cancel`.
@@ -1331,15 +1389,19 @@ pub fn terminate_report(
 /// Finishing a task with a `recur` rule does not close it: `due` advances to the next
 /// occurrence (and `deadline` by the same number of days), `status` stays `open`, any claim is
 /// released, `completed` records now, the file stays in `open/` and nothing is appended to the
-/// body. When that advance clamps a day the rule does not name (day 31 into April, Feb 29 into
-/// a common year) the rule is stored with the day pinned, so the series never drifts. Every
-/// other finish sets `completed` and moves the file to `done/`. A stored `recur` that does
-/// not parse never blocks a finish: the task is closed and a warning says why.
+/// body. `final_` overrides that for one call: the series ends through the ordinary finish
+/// (status `done`, `completed`, the `## Outcome` section, the file in `done/`, the rule kept in
+/// the frontmatter as history) and no `next_due` is reported. When that advance clamps a day
+/// the rule does not name (day 31 into April, Feb 29 into a common year) the rule is stored
+/// with the day pinned, so the series never drifts. Every other finish sets `completed` and
+/// moves the file to `done/`. A stored `recur` that does not parse never blocks a finish: the
+/// task is closed and a warning says why.
 ///
 /// A recurring finish is not idempotent on its own: each call advances once more. A caller
 /// that may retry passes `expected_due`, the `due` it saw (`""` for none). When the stored
 /// `due` differs, the recurring finish writes nothing and reports the current `due` with a
-/// warning. The precondition does not apply to a one-off task, whose finish is idempotent.
+/// warning. The precondition does not apply to a one-off task, whose finish is idempotent, nor
+/// to a `final_` finish, which closes the series instead of advancing it.
 pub fn terminate_with(
     cfg: &Config,
     id: &str,
@@ -1347,6 +1409,7 @@ pub fn terminate_with(
     text: Option<&str>,
     actor: Option<&str>,
     expected_due: Option<&str>,
+    final_: bool,
 ) -> Result<Terminated> {
     let expected: Option<Option<Due>> = expected_due
         .map(|v| {
@@ -1368,7 +1431,9 @@ pub fn terminate_with(
         let mut doc =
             read_task_doc(cfg, &path).ok_or_else(|| ShardsError::TaskNotFound(id.to_string()))?;
         let status = meta_str(&doc.meta, "status").unwrap_or("open").to_string();
-        let recurring = kind == Terminal::Finish && !is_terminal(&status);
+        // `--final` is the one way to end a series: it takes the ordinary finish branch below
+        // (done, completed, `## Outcome`, file in done/) instead of advancing the rule.
+        let recurring = kind == Terminal::Finish && !final_ && !is_terminal(&status);
         let recurrence = match doc.meta.get("recur").and_then(Value::as_scalar_text) {
             Some(rule) if recurring && !rule.trim().is_empty() => match Rule::parse(&rule) {
                 Ok(parsed) => Some(parsed),
@@ -1490,17 +1555,17 @@ pub fn get(cfg: &Config, id: &str) -> Result<View<Task>> {
 }
 
 pub fn list(cfg: &Config, f: &Filter, av: Availability) -> Result<Vec<View<Task>>> {
-    list_with(cfg, f, av, &DueFilter::default())
+    list_with(cfg, f, av, &TaskQuery::default())
 }
 
-/// `list` plus the task-only date predicates, applied before the shared select.
+/// `list` plus the task-only predicates, applied before the shared select.
 pub fn list_with(
     cfg: &Config,
     f: &Filter,
     av: Availability,
-    due: &DueFilter,
+    q: &TaskQuery,
 ) -> Result<Vec<View<Task>>> {
-    list_with_counted(cfg, f, av, due).map(|(views, _)| views)
+    list_with_counted(cfg, f, av, q).map(|(views, _)| views)
 }
 
 /// `list_with` plus the true match count before `f.limit` truncated the result.
@@ -1511,19 +1576,28 @@ pub fn list_with_counted(
     cfg: &Config,
     f: &Filter,
     av: Availability,
-    due: &DueFilter,
+    q: &TaskQuery,
 ) -> Result<(Vec<View<Task>>, usize)> {
     // A blank relation filter is a usage error, and finding out beats reading the folder.
     validate_relation_filters(f)?;
+    // A blank `--parent` is the same lost relation: the selector is a predicate now, so the
+    // check follows it here. A blank section stays a literal "match nothing", as before.
+    if let Sel::Is(value) = &q.parent {
+        if value.trim().is_empty() {
+            return Err(ShardsError::Validation(format!(
+                "invalid parent: '{value}' (needs a task id)"
+            )));
+        }
+    }
     root(cfg)?;
     let now = now_local();
     // Readiness is judged against the whole graph: an undated blocker must still block a
-    // dated task, so the snapshot is taken before the date predicates narrow the rows.
+    // dated task, so the snapshot is taken before the predicates narrow the rows.
     let snapshot = graph_rows(cfg);
     let all: Vec<Row> = snapshot
         .iter()
         .filter(|r| {
-            due.matches(&r.meta, now)
+            q.matches(&r.meta, now)
                 && cfg
                     .spaces
                     .principal()
@@ -3044,6 +3118,122 @@ mod tests {
     }
 
     #[test]
+    fn final_ends_a_series_in_done_and_keeps_the_rule() {
+        let (_d, cfg) = vault();
+        let t = new_task(
+            &cfg,
+            "Standup",
+            NewTask {
+                due: Some(recur::date_text(recur::shift_days(today_local(), -2))),
+                recur: Some("FREQ=DAILY".into()),
+                body: "Template body.".into(),
+                ..NewTask::default()
+            },
+        );
+        let report = terminate_with(
+            &cfg,
+            &t.id,
+            Terminal::Finish,
+            Some("series ended"),
+            None,
+            None,
+            true,
+        )
+        .unwrap();
+        assert_eq!(report.task.status, "done");
+        assert!(report.task.completed.is_some());
+        assert!(report.next_due.is_none(), "{:?}", report.next_due);
+        // The rule stays in the file as history (product R6).
+        assert_eq!(
+            report
+                .task
+                .meta
+                .get("recur")
+                .and_then(|v| v.as_scalar_text()),
+            Some("FREQ=DAILY".to_string())
+        );
+        assert!(resolve(&cfg, &t.id)
+            .unwrap()
+            .to_string_lossy()
+            .contains("/tasks/done/"));
+
+        // Without `--final` the same task is advanced, not closed: the regression guard.
+        let plain = new_task(
+            &cfg,
+            "Plain",
+            NewTask {
+                due: Some(recur::date_text(recur::shift_days(today_local(), -2))),
+                recur: Some("FREQ=DAILY".into()),
+                body: "Template body.".into(),
+                ..NewTask::default()
+            },
+        );
+        let report = terminate_report(&cfg, &plain.id, Terminal::Finish, None, None).unwrap();
+        assert_eq!(report.task.status, "open");
+        assert!(report.next_due.is_some());
+        // The body is byte-identical: a recurring finish changes frontmatter only.
+        assert_eq!(get(&cfg, &plain.id).unwrap().body, "Template body.");
+    }
+
+    #[test]
+    fn none_selects_the_absence_of_a_relation() {
+        let (_d, cfg) = vault();
+        let parent = new_task(
+            &cfg,
+            "Parent",
+            NewTask {
+                section: Some("Backlog".into()),
+                ..NewTask::default()
+            },
+        );
+        let child = new_task(
+            &cfg,
+            "Child",
+            NewTask {
+                parent: Some(parent.id.clone()),
+                section: Some("Backlog".into()),
+                ..NewTask::default()
+            },
+        );
+        let loose = new_task(&cfg, "Loose", NewTask::default());
+        let f = Filter::unbounded();
+        let ids = |q: TaskQuery| view_ids(&list_with(&cfg, &f, Availability::Any, &q).unwrap());
+
+        let no_parent = TaskQuery {
+            parent: Sel::None,
+            ..TaskQuery::default()
+        };
+        assert!(ids(no_parent.clone()).contains(&loose.id));
+        assert!(!ids(no_parent.clone()).contains(&child.id));
+
+        let no_section = TaskQuery {
+            section: Sel::None,
+            ..TaskQuery::default()
+        };
+        assert_eq!(ids(no_section), [loose.id.as_str()]);
+
+        // The section predicate composes with the parent predicate (product R12 scenario).
+        let top_of_backlog = TaskQuery {
+            parent: Sel::None,
+            section: Sel::Is("Backlog".into()),
+            ..TaskQuery::default()
+        };
+        assert_eq!(ids(top_of_backlog), [parent.id.as_str()]);
+
+        // A task that gains the relation stops matching.
+        update(
+            &cfg,
+            &loose.id,
+            UpdateTask {
+                parent: Some(parent.id.clone()),
+                ..UpdateTask::default()
+            },
+        )
+        .unwrap();
+        assert!(!ids(no_parent).contains(&loose.id));
+    }
+
+    #[test]
     fn due_filters_never_hide_an_undated_blocker_from_readiness() {
         let (_d, cfg) = vault();
         let a = new_task(&cfg, "A", NewTask::default());
@@ -3056,9 +3246,12 @@ mod tests {
                 ..NewTask::default()
             },
         );
-        let overdue = DueFilter {
-            overdue: true,
-            ..DueFilter::default()
+        let overdue = TaskQuery {
+            due: DueFilter {
+                overdue: true,
+                ..DueFilter::default()
+            },
+            ..TaskQuery::default()
         };
         let f = Filter::unbounded();
         assert!(list_with(&cfg, &f, Availability::Ready, &overdue)
@@ -3095,7 +3288,13 @@ mod tests {
             sort: SortKey::Due,
             ..Filter::unbounded()
         };
-        let ids = |d: DueFilter| view_ids(&list_with(&cfg, &f, Availability::Any, &d).unwrap());
+        let ids = |d: DueFilter| {
+            let q = TaskQuery {
+                due: d,
+                ..TaskQuery::default()
+            };
+            view_ids(&list_with(&cfg, &f, Availability::Any, &q).unwrap())
+        };
         assert_eq!(
             ids(DueFilter {
                 overdue: true,

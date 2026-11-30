@@ -40,10 +40,10 @@ Four rules keep v1 compatibility:
 >   snapshot), and the CLI and MCP params. That includes `order` as `OptNumOrClear` and
 >   `Ann::Write` on `shards_task_finish`. Evidence: `tests/task_v2_cli.rs` (18 tests),
 >   `cargo test -p shards` passed on 2026-10-16.
-> - **Not in the code:** `--final` / `final`, members in the core, the parent/section `none`
->   selectors, the cross-field rules (`recur` without `due` and `recur_from`
->   without `recur` are accepted today) and `pin_monthly` at write time. The rest rule and
->   `deps::readiness_all` landed 2026-11-30.
+> - **Not in the code:** members in the core, the cross-field rules (`recur` without `due` and
+>   `recur_from` without `recur` are accepted today) and `pin_monthly` at write time. `--final`,
+>   the parent/section `none` selectors, the rest rule and `deps::readiness_all` landed
+>   2026-11-30.
 >
 > § Spec vs Implementation in [plan.md](plan.md) lists the deltas.
 
@@ -65,14 +65,14 @@ src/domain/taskline.rs   # NEW: the managed body line (parse/render/canonical/di
 src/domain/select.rs     # SortKey::{Due, Order}; SortValue::{Due, Order}; due_key, order_cmp [landed]
 src/domain/tasks.rs      # NewTask/UpdateTask v2 fields (raw text), v2_edits, apply_edits,
                          #   validate_parent, parse_order, reopen, Terminated, terminate_report,
-                         #   DueFilter, list_with, rests (R14), terminate_with (expected_due, warnings)   [landed; TaskQuery, final not built]
+                         #   DueFilter, TaskQuery, list_with (rests, R14), terminate_with (expected_due, warnings)   [landed]
                          #   persist(.., actor) stamps updated_by; create stamps created_by  [landed, R19]
 src/domain/owner.rs      # roster = [tasks].collections ∪ [[members]].id                    [todo]
 src/config.rs            # Member, MemberKind, Config.members, [[members]] parse             [todo]
-src/cli/mod.rs           # TaskSub::{New,Update,Finish,List} new args, --expected-due        [landed; --final not built]
+src/cli/mod.rs           # TaskSub::{New,Update,Finish,List} new args, --expected-due        [landed; --final, none]
 src/cli/task.rs          # TASK_SORT_KEYS (6), arg mapping, terminate_report, meta_lines     [landed; + final, TaskQuery]
 src/cli/admin.rs         # `config show` lists members                                       [todo]
-src/mcp/schema.rs        # new params, enums, expected_due, finish annotation → Write        [landed; final not built]
+src/mcp/schema.rs        # new params, enums, expected_due, finish annotation → Write        [landed; final, none]
 src/mcp/tools.rs         # task_new/task_update/task_list/terminate read new args            [landed; + final, TaskQuery]
 src/mcp/instructions.rs, plugins/shards/skills/shards/SKILL.md, README.md, docs/concepts.md  [SKILL.md + README landed 2026-10-16; instructions.rs, concepts.md todo]
 tests/task_v2_cli.rs     # NEW: binary-level scenarios for R1–R17 (CLI + MCP round trip)      [landed, 18 tests]
@@ -500,8 +500,8 @@ Order of operations in `list_with`:
 | `after(d)` | `due.date > d` |
 | `overdue` | not terminal, and a date-only `due` before today, or a timed `due` earlier than now (local) |
 | `has_due` | a valid `due` |
-| `parent` | exact match on `parent` (delivered); `Unset`/`none` not built |
-| `section` | exact match (delivered); `Unset`/`none` not built |
+| `parent` | exact match on `parent`; `none` selects tasks with no parent (`Sel`) |
+| `section` | exact match; `none` selects tasks with no section (`Sel`) |
 
 **Landed, the rest rule:** in the `Availability::Ready` branch, rows where `recur` parses and
 `due.date > today_local()` are dropped (`domain::tasks::rests`). `deps::candidates`
