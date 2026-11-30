@@ -9,10 +9,10 @@ mod common;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use common::{corpus_files, golden_dir, VaultFixture};
+use common::{corpus_dir, corpus_files, golden_dir, VaultFixture};
 use shards::fm::{dump_doc, parse_meta, read_doc, read_meta_only, Doc, Meta, Value};
 use shards::model::common::BASE_FIELDS;
-use shards::model::task::TASK_FIELDS;
+use shards::model::task::{TASK_FIELDS, TASK_V1_FIELD_COUNT};
 use shards::render::entry;
 
 /// The one file in the corpus whose frontmatter is deliberately unparseable.
@@ -381,4 +381,149 @@ fn wikilinks_resolve_against_the_corpus_title_index() {
         ["n-2CC3"]
     );
     assert_eq!(shards::domain::find_dangling(&cfg), ["Missing Title"]);
+}
+
+// ---------------------------------------------------------------------------------------
+// The v2 compatibility proof (task-model-v2/9): a Python-written v1 vault is still a vault.
+// ---------------------------------------------------------------------------------------
+
+/// Every file in the fixture vault, path -> bytes. `files()` includes the dot directories, so
+/// the stale lock is part of the snapshot too.
+fn snapshot(fixture: &VaultFixture) -> Vec<(String, Vec<u8>)> {
+    fixture
+        .files()
+        .into_iter()
+        .map(|rel| {
+            let bytes =
+                std::fs::read(fixture.vault.join(&rel)).unwrap_or_else(|_| panic!("read {rel}"));
+            (rel, bytes)
+        })
+        .collect()
+}
+
+fn run(fixture: &VaultFixture, args: &[&str]) -> (String, String, i32) {
+    let out = fixture.cmd().args(args).output().expect("run shards");
+    (
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+        out.status.code().unwrap_or(-1),
+    )
+}
+
+fn v1_keys() -> std::collections::BTreeSet<String> {
+    TASK_FIELDS.fields()[..TASK_V1_FIELD_COUNT]
+        .iter()
+        .map(|key| (*key).to_string())
+        .collect()
+}
+
+fn task_keys(path: &Path) -> std::collections::BTreeSet<String> {
+    read_meta_only(path)
+        .unwrap_or_else(|| panic!("{} parses", path.display()))
+        .keys()
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn read_only_v2_verbs_keep_the_corpus_byte_identical() {
+    let fixture = VaultFixture::from_corpus();
+    let before = snapshot(&fixture);
+    assert!(
+        before.len() >= 16,
+        "the corpus is copied whole: {}",
+        before.len()
+    );
+    for args in [
+        vec!["task", "list", "--overdue"],
+        vec!["task", "list", "--has-due", "--limit", "-1"],
+        vec!["task", "get", "t-TCY1"],
+        vec!["--json", "task", "get", "t-TCY1"],
+        vec!["task", "list", "--sort", "due"],
+        vec!["task", "list", "--ready"],
+    ] {
+        let (_, stderr, code) = run(&fixture, &args);
+        assert_eq!(code, 0, "{args:?} exited {code}: {stderr}");
+    }
+    assert_eq!(
+        snapshot(&fixture),
+        before,
+        "a read-only v2 verb rewrote the corpus"
+    );
+}
+
+#[test]
+fn a_v1_task_loads_lists_round_trips_and_finishes_without_gaining_v2_keys() {
+    // No identity resolves in this config, so no actor stamp is written: the file keeps exactly
+    // the key set Python gave it.
+    let fixture =
+        VaultFixture::with("[core]\nvault_path = \"{VAULT}\"\n\n[tasks]\ncollections = []\n");
+    let source = corpus_dir().join("tasks/open/t-TCY1.md");
+    let original = std::fs::read_to_string(&source).expect("the corpus task");
+    fixture.write("tasks/open/t-TCY1.md", &original);
+    let open = fixture.vault.join("tasks/open/t-TCY1.md");
+    let done = fixture.vault.join("tasks/done/t-TCY1.md");
+
+    // It loads with exactly the v1 key set, and stays byte-identical through reads.
+    assert_eq!(task_keys(&open), v1_keys());
+    assert_eq!(fixture.read("tasks/open/t-TCY1.md"), original);
+
+    let (listed, stderr, code) = run(&fixture, &["--json", "task", "list", "--limit", "-1"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(
+        listed.contains("\"t-TCY1\""),
+        "the task is listed: {listed}"
+    );
+    let (task, stderr, code) = run(&fixture, &["--json", "task", "get", "t-TCY1"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(
+        task.contains("\"ready\":true"),
+        "get returns the v2 view: {task}"
+    );
+    assert_eq!(fixture.read("tasks/open/t-TCY1.md"), original);
+
+    // A read-modify-write that changes nothing is byte-identical: same keys in, same keys out.
+    let before = snapshot(&fixture);
+    let (_, stderr, code) = run(
+        &fixture,
+        &["task", "update", "t-TCY1", "--title", "Ship it"],
+    );
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(
+        snapshot(&fixture),
+        before,
+        "a no-op update rewrote the corpus"
+    );
+    assert_eq!(task_keys(&open), v1_keys());
+
+    // It finishes: the file moves to done/, and the only keys it gains are the two a first
+    // Shards write adds by design — `completed` and the managed line's digest.
+    let (_, stderr, code) = run(&fixture, &["task", "finish", "t-TCY1"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(!open.exists(), "the open file moved");
+    let keys = task_keys(&done);
+    let v1 = v1_keys();
+    let gained: Vec<String> = keys.difference(&v1).cloned().collect();
+    assert_eq!(
+        gained,
+        ["completed", "line_digest"],
+        "finishing a v1 task adds no v2 field: {keys:?}"
+    );
+    let meta = read_meta_only(&done).expect("done file");
+    assert_eq!(meta.get("status").and_then(Value::as_str), Some("done"));
+    assert!(meta.get("completed").is_some(), "the completion stamp");
+    // No other v2 key leaked in, and no actor stamp appeared.
+    for absent in [
+        "due",
+        "deadline",
+        "recur",
+        "recur_from",
+        "parent",
+        "section",
+        "order",
+        "created_by",
+        "updated_by",
+    ] {
+        assert!(!meta.contains_key(absent), "{absent} appeared on a v1 file");
+    }
 }

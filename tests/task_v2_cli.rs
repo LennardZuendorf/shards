@@ -461,6 +461,93 @@ fn an_invalid_recur_on_update_is_rejected_and_the_file_is_untouched() {
 }
 
 #[test]
+fn cross_field_rejections_name_the_field_and_write_nothing() {
+    let f = VaultFixture::new();
+    // `recur_from` without a rule is refused on create, with the field and the rule named.
+    let (_, stderr, code) = run(&f, &["task", "new", "T", "--recur-from", "completion"]);
+    assert_eq!(code, 2, "{stderr}");
+    assert_eq!(stderr.trim_end(), "recur_from requires recur");
+    assert!(
+        f.files().is_empty(),
+        "a rejected create wrote {:?}",
+        f.files()
+    );
+
+    // Clearing `due` on a recurring task is refused, and the file is byte-identical.
+    let id = new_task(
+        &f,
+        &["Standup", "--due", "2026-12-01", "--recur", "FREQ=DAILY"],
+    );
+    let before = f.read(&task_file(&f, &id));
+    let (_, stderr, code) = run(&f, &["task", "update", &id, "--due", ""]);
+    assert_eq!(code, 2, "{stderr}");
+    assert_eq!(stderr.trim_end(), "recur requires due");
+    assert_eq!(
+        f.read(&task_file(&f, &id)),
+        before,
+        "the refused clear left the file changed"
+    );
+
+    // `recur_from` without a rule on update: same, byte-identical.
+    let plain = new_task(&f, &["Plain"]);
+    let plain_file = task_file(&f, &plain);
+    let plain_before = f.read(&plain_file);
+    let (_, stderr, code) = run(
+        &f,
+        &["task", "update", &plain, "--recur-from", "completion"],
+    );
+    assert_eq!(code, 2, "{stderr}");
+    assert_eq!(stderr.trim_end(), "recur_from requires recur");
+    assert_eq!(f.read(&plain_file), plain_before);
+}
+
+#[test]
+fn a_rule_without_due_starts_on_its_first_occurrence() {
+    let f = VaultFixture::new();
+    let id = new_task(&f, &["Review", "--recur", "FREQ=WEEKLY;BYDAY=MO"]);
+    let task = get(&f, &id);
+    let due = task["due"].as_str().unwrap_or_else(|| panic!("{task}"));
+    let date = NaiveDate::parse_from_str(due, "%Y-%m-%d").expect("a bare date");
+    assert_eq!(task["recur"], "FREQ=WEEKLY;BYDAY=MO");
+    assert_eq!(date.weekday(), Weekday::Mon);
+    assert!(date >= today(), "due {date} is before today");
+    assert!((date - today()).num_days() < 7);
+
+    // Clearing the rule takes `recur_from` with it and leaves the due date alone.
+    let rec = new_task(
+        &f,
+        &[
+            "Recurring",
+            "--due",
+            "2026-12-01",
+            "--recur",
+            "FREQ=DAILY",
+            "--recur-from",
+            "completion",
+        ],
+    );
+    ok(&f, &["task", "update", &rec, "--recur", ""]);
+    let after = get(&f, &rec);
+    assert!(after.get("recur").is_none(), "{after}");
+    assert!(after.get("recur_from").is_none(), "{after}");
+    assert_eq!(after["due"], "2026-12-01");
+}
+
+#[test]
+fn the_deadline_may_fall_before_the_due_date() {
+    // R3: the model does not order the two dates. This is the accepting control for the rules
+    // above — a combination that looks forbidden and is not.
+    let f = VaultFixture::new();
+    let id = new_task(
+        &f,
+        &["Late", "--due", "2026-12-10", "--deadline", "2026-12-01"],
+    );
+    let task = get(&f, &id);
+    assert_eq!(task["deadline"], "2026-12-01");
+    assert_eq!(task["due"], "2026-12-10");
+}
+
+#[test]
 fn parent_rejects_self_and_cycles() {
     let f = VaultFixture::new();
     let a = new_task(&f, &["A"]);
