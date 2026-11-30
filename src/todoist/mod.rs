@@ -13,8 +13,13 @@
 
 pub(crate) mod base;
 pub mod client;
+pub mod linkstate;
 pub(crate) mod merge;
 pub mod model;
+pub mod overview;
+pub mod schedule;
+pub mod secret;
+pub mod status;
 pub mod store;
 pub mod sync;
 
@@ -31,7 +36,12 @@ use client::Client;
 use model::{Project, Section, TaskIn};
 use store::Applied;
 
-pub use sync::{sync, SyncReport};
+/// The envelope `kind` of "no token is stored anywhere".
+pub const KIND_NO_TOKEN: &str = "todoist_no_token";
+/// The envelope `kind` of "the config has no `[todoist]` section".
+pub const KIND_NOT_CONFIGURED: &str = "todoist_not_configured";
+
+pub use sync::{sync, SyncOptions, SyncOutcome, SyncReport};
 
 /// How far back the completed-task fetch reaches. Todoist allows "up to 3 months" for
 /// `GET /api/v1/tasks/completed/by_completion_date` (`research.md`); 90 days stays inside that.
@@ -72,8 +82,9 @@ pub fn projects(cfg: &Config, config_path: &Path) -> Result<Vec<ProjectRow>> {
 /// The `[todoist]` section, or the one error every command gives when it is missing.
 pub(crate) fn todoist_cfg(cfg: &Config) -> Result<&TodoistConfig> {
     cfg.todoist.as_ref().ok_or_else(|| {
-        ShardsError::Validation(
-            "todoist: no [todoist] section in the config (add projects = [\"…\"])".to_string(),
+        ShardsError::kinded(
+            KIND_NOT_CONFIGURED,
+            "todoist: no [todoist] section in the config (add projects = [\"…\"])",
         )
     })
 }

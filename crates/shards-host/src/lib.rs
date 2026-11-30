@@ -90,7 +90,9 @@ impl Host {
             };
             tools::call(&src, tool, args)
         } else {
-            self.server.call(tool, args).map(|o| (o.value, o.list))
+            self.server
+                .call(tool, args)
+                .map(|o| (self.annotated(tool, o.value), o.list))
         };
         match result {
             Ok((value, list)) => Ok(json!({ "value": value, "list": list })),
@@ -123,6 +125,19 @@ impl Host {
         } else {
             Err(refuse("outside the vault"))
         }
+    }
+
+    /// The desktop's task reads carry two derived fields the agent tools do not: `source` and
+    /// `sync_state` (see `shards::todoist::linkstate`). They are added here, on the host side of
+    /// the dispatcher, so the agent MCP schema and replies stay unchanged. Only `shards_task_list`
+    /// and `shards_task_get` are annotated. A config that no longer loads leaves the reply as is.
+    fn annotated(&self, tool: &str, mut value: Value) -> Value {
+        if matches!(tool, "shards_task_list" | "shards_task_get") {
+            if let Ok(cfg) = load_config(self.config.as_deref(), self.vault.as_deref()) {
+                shards::todoist::linkstate::annotate(&cfg, &mut value);
+            }
+        }
+        value
     }
 
     /// The config file this host reads (`--config`, `$SHARDS_CONFIG_PATH`, then the default).

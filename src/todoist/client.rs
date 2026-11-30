@@ -10,6 +10,7 @@ use std::time::Duration;
 use serde::de::DeserializeOwned;
 use serde_json::Value as Json;
 
+use super::secret::SecretStore;
 use crate::config::TodoistConfig;
 use crate::error::{Result, ShardsError};
 
@@ -18,15 +19,8 @@ pub const MAX_RETRIES: u32 = 3;
 /// The longest server-supplied `Retry-After` the pull will honour.
 const MAX_RETRY_AFTER_SECS: u64 = 30;
 
-/// Read the token from the configured variable, then a `.env` beside the config, then the
-/// vault root. An empty value counts as unset, like every other Shards environment variable.
-pub fn resolve_token(cfg: &TodoistConfig, config_path: &Path, vault: &Path) -> Result<String> {
-    if let Ok(value) = std::env::var(&cfg.token_env) {
-        let value = value.trim().to_string();
-        if !value.is_empty() {
-            return Ok(value);
-        }
-    }
+/// The `.env` files that may hold the token: one beside the config, then one in the vault root.
+pub fn dotenv_candidates(config_path: &Path, vault: &Path) -> Vec<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Some(dir) = config_path.parent() {
         candidates.push(dir.join(".env"));
@@ -35,24 +29,38 @@ pub fn resolve_token(cfg: &TodoistConfig, config_path: &Path, vault: &Path) -> R
     if !candidates.iter().any(|p| p == &vault_env) {
         candidates.push(vault_env);
     }
-    for path in &candidates {
-        if let Some(value) = read_dotenv(path, &cfg.token_env) {
-            return Ok(value);
-        }
+    candidates
+}
+
+/// The token store for this config: the configured variable, the keychain, the owner-only file,
+/// then the legacy `.env` files.
+pub fn token_store(cfg: &TodoistConfig, config_path: &Path, vault: &Path) -> SecretStore {
+    SecretStore::standard(&cfg.token_env, dotenv_candidates(config_path, vault))
+}
+
+/// Read the token through the store. An empty value counts as unset, like every other Shards
+/// environment variable. The error names the places searched, never a value.
+pub fn resolve_token(cfg: &TodoistConfig, config_path: &Path, vault: &Path) -> Result<String> {
+    if let Some(value) = token_store(cfg, config_path, vault).get() {
+        return Ok(value);
     }
-    let places = candidates
+    let places = dotenv_candidates(config_path, vault)
         .iter()
         .map(|p| p.display().to_string())
         .collect::<Vec<_>>()
         .join(", ");
-    Err(ShardsError::Validation(format!(
-        "todoist: {} is not set (environment, {places})",
-        cfg.token_env
-    )))
+    Err(ShardsError::kinded(
+        super::KIND_NO_TOKEN,
+        format!(
+            "todoist: {} is not set (environment, keychain, ~/.shards/secrets/todoist, {places}); \
+         run `shards todoist token set`",
+            cfg.token_env
+        ),
+    ))
 }
 
 /// One `KEY=VALUE` line from a dotenv file, with optional `export` and matching quotes.
-fn read_dotenv(path: &Path, key: &str) -> Option<String> {
+pub(crate) fn read_dotenv(path: &Path, key: &str) -> Option<String> {
     let text = std::fs::read_to_string(path).ok()?;
     for line in text.lines() {
         let line = line.trim();

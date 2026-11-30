@@ -4,7 +4,7 @@ feature: todoist-sync
 status: slice-2
 sibling: tech.md
 parent: ../../concepts/product/README.md
-updated: 2026-11-29
+updated: 2026-11-30
 ---
 
 # Feature: Todoist Sync — Product (pull, projects, sync)
@@ -21,6 +21,7 @@ Todoist is in Shards; not everything from Shards goes to Todoist. Loop hosting i
 `shards-host` is not built.
 **Architecture:** [tech.md](tech.md)
 **API coverage:** [research.md](research.md)
+**Dogfood log:** [dogfood.md](dogfood.md)
 
 ---
 

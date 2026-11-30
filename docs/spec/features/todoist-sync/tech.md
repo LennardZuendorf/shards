@@ -4,7 +4,7 @@ feature: todoist-sync
 status: slice-2
 sibling: product.md
 parent: ../../tech/architecture/README.md
-updated: 2026-11-29
+updated: 2026-11-30
 ---
 
 # Feature: Todoist Sync — Architecture (pull, merge, write-back)
@@ -20,6 +20,7 @@ local version is kept. Removals go to the Trash. The core is a library: a comman
 `mod.rs`), `src/cli/todoist.rs`. `client.rs` holds the read calls and the write methods
 (`update_task`, `move_task`, `close_task`, `reopen_task`, `get_task`).
 **API coverage:** [research.md](research.md)
+**Offline proof:** `tests/todoist_offline_scenario.rs`; results in [dogfood.md](dogfood.md)
 
 ---
 
@@ -30,12 +31,18 @@ local version is kept. Removals go to the Trash. The core is a library: a comman
 token_env = "TODOIST_API_TOKEN"   # default
 projects = ["Work", "Home"]       # push allow-list; pull mirrors every project
 base_url = "https://api.todoist.com"
+interval_secs = 300               # background sync every N seconds; 0 = off
+background = true                 # false = never sync in the background
 ```
 
-The token is read from `token_env` in the process environment, then a `.env` beside the config
-file, then one in the vault root. It never enters frontmatter, a log line, an error message or a
-written file: every HTTP failure names the request path and status only, and a test feeds a 401
-whose body echoes the credential to prove the body is never printed.
+The token lookup order is: `token_env` in the process environment, the macOS keychain (service
+`shards-todoist`, through `/usr/bin/security`), the owner-only file `~/.shards/secrets/todoist`
+(mode 0600, written through an exclusive temp file and a rename), then a `.env` beside the config
+and one in the vault root. `shards todoist token set|clear|status` manages it: `set` reads stdin or
+a no-echo prompt and refuses an argv value; the keychain gets the token on stdin, never in argv;
+`status` prints `present` and `source` only. The token never enters frontmatter, a log line, an
+error or a written file: every HTTP failure names the request path and status only, and a test
+feeds a 401 whose body echoes the credential to prove the body is never printed.
 
 Every server project is pulled. `projects` only limits what is pushed back (product R1); an
 allow-listed name with no matching server project is reported as missing.
@@ -182,6 +189,102 @@ Before any push the file is read again under the entity lock; if its digest move
 nothing is sent and the next run retries. The write-back also compares under the lock; a mid-sync
 edit is reported and not overwritten. A file missing at the first scan but back at the removal
 pass (an `open/` to `done/` move) is not a local delete.
+
+## Status file and overlap lock
+
+Every non-dry `sync` holds `.shards/todoist/sync.lock` (`O_EXCL`, the pid inside, mtime refreshed
+per task). A lock of a dead pid, or older than the 300 s TTL, is reclaimed; a live one makes `sync`
+return `SyncOutcome::Busy` before any read, request or write (the CLI exits 4, `busy`). A dry run
+takes no lock. `SyncOptions { dry_run, source }` carries who syncs (`watch`, `cli`, `host`).
+
+The run writes `.shards/todoist/status.json` atomically (temp file plus rename): `state`
+(`idle|running|error|no_token|off`), `last_started`, `last_ok`, `last_error` (cut to 500
+characters), `consecutive_failures`, `next_due` (set by a scheduling caller), `last_report`
+(`pulled`, `pushed`, `conflicts`, `failed` counts) and `source`. It holds no token and no task
+content. A run-level failure (network, auth, config) happens before any write, sets `error` and
+`consecutive_failures + 1`, and leaves task files and bases untouched; success resets the counter.
+Per-task failures stay in the report and the run is `idle`. No token records `no_token` and keeps
+the counter. A `running` status with no live lock, or started more than the TTL ago, reads as
+`error` (the file is not rewritten). The status is advisory: a failed write never fails a sync.
+`status` is a reserved stem: `base::ids` skips `status.json` and no task id may be `status`.
+`shards todoist status [--json]` prints it read-only.
+
+## Background sync in `shards watch`
+
+`shards watch` is the interim background loop (the core server, #146, replaces it). With a
+`[todoist]` table it syncs at start and then every `interval_secs`, inline on the 200 ms event
+loop, with `SyncOptions { source: watch }`. The timing is the pure `todoist::schedule::Schedule`
+(time injected, no clock read, no thread): after a success the next sync is one interval away; after
+a run-level failure the delay is 30 s, doubling to a 900 s cap, and a success resets it; `Busy`
+(the CLI or the app holds the lock) reschedules one interval later and counts as no failure.
+`interval_secs = 0` or `background = false` is never due and records state `off` once at start.
+`config set todoist.interval_secs <n>` takes a non-negative integer; a negative, fractional or
+non-integer value in the file is a validation error naming the key.
+
+With no token the watcher skips the sync, records `no_token` (no failure), prints one notice and
+keeps reconciling and indexing; it re-checks each interval, so a token set later is picked up
+without a restart. After each attempt it writes `next_due` to the status file. A failure never
+leaves the loop: it becomes a status, one stderr notice per failure streak and a reschedule. Under
+`--json` each attempt emits `{"event":"todoist","outcome":"ok|busy|error|no_token|off"}`.
+`--no-todoist` and `--once` run no Todoist sync and write no status. Tests shorten the schedule with
+the hidden `SHARDS_WATCH_TODOIST_UNIT_MS` (the length of one schedule second, default 1000).
+
+Run it at login on macOS with a launchd agent (`~/Library/LaunchAgents/com.shards.watch.plist`,
+then `launchctl load` it; adjust the two paths):
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.shards.watch</string>
+  <key>ProgramArguments</key><array>
+    <string>/usr/local/bin/shards</string><string>watch</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardErrorPath</key><string>/tmp/shards-watch.err</string>
+</dict></plist>
+```
+
+A second watcher exits 4 (`already running`), so `KeepAlive` only restarts a dead one. The token
+comes from the keychain or the 0600 file, never from the plist.
+
+## Source and sync state on task rows
+
+The desktop reads tasks through `Host::call("shards_task_list" | "shards_task_get")`, and the
+host adds two derived, read-only keys to each row (`shards-host` `Host::annotated`, core
+`todoist::linkstate::annotate`). The agent MCP table, its schemas and the CLI do not carry them,
+and nothing is stored. `source` is `local` (no `todoist_id`), `todoist` (linked, `todoist_project`
+on the allow-list: two-way) or `todoist_readonly` (linked, not on the allow-list, or no
+`[todoist]` section: pull only). `sync_state` is `null` for `local` and otherwise one of:
+
+| `sync_state` | Rule (first match wins) |
+|---|---|
+| `conflict` | a file `<id>.<stamp>.md` exists in `<tasks>/.conflicts/`; stays until a person removes the copy |
+| `unknown` | the base is missing, corrupt or unsafe, or the task file is unreadable |
+| `synced` | the file's local snapshot equals the base snapshot |
+| `pending` | two-way, snapshot differs from the base: the next sync pushes it |
+| `diverged` | pull-only, snapshot differs from the base: a local edit that is never pushed |
+
+`.conflicts/` also holds editor-race copies, so `conflict` means "a kept copy exists", not only a
+sync conflict. A list pass lists `.conflicts/` once and only if a row is linked, then reads one base
+and one task file per linked, non-conflict row; a local task costs nothing (`linkstate::Stats`
+pins this). No error text from a base or file read reaches a row, and no token is read. Only
+`shards_task_list` and `shards_task_get` are annotated; a write verb's reply is not (the UI
+refetches).
+
+## Desktop surfaces
+
+Browser and Tauri windows read `host_todoist_status` every 10 s and on window focus (never gated on
+the change stream, because other processes write the status file) and run one-shot syncs through
+`host_todoist_sync`; the desktop starts no loop. A failed read is an error result, not a throw. The
+Todoist row is hidden until a `[todoist]` section exists and on a host without the tools.
+
+| Surface | Behaviour |
+|---|---|
+| Sidebar footer | State dot plus words (`Synced 2 min ago`, `Syncing…`, `Sync failed`, `No token`, `Sync off`). A press runs Sync now; with no token it opens Settings. The token fact beats a stale `no_token` in the file. |
+| Settings > Todoist | Write-only masked token field (cleared after every save, never echoed), Save and Remove (keychain and file only), Sync now (doubles as the connection test and shows the typed error inline), read-only interval, background flag and allow-list with `shards config set` hints. |
+| Task row and detail | `SyncBadge`: nothing for `local`; `Todoist`, `Todoist · read-only`, or the state word (`pending`, `edited here`, `conflict`, `unknown`) with the full sentence as tooltip and screen-reader text. A write refetches, so the badge follows. |
 
 ## Output shapes
 

@@ -65,18 +65,20 @@ pub fn current_snapshot(cfg: &Config, id: &str) -> Result<Option<Snapshot>> {
     let Ok(path) = tasks::resolve(cfg, id) else {
         return Ok(None);
     };
-    let Some(doc) = tasks::read_task_doc(cfg, &path) else {
-        return Ok(None);
-    };
-    let Some(task) = task_of(&doc.meta) else {
-        return Ok(None);
-    };
-    Ok(Some(local_snapshot(&VaultTask {
+    Ok(snapshot_at(cfg, &path))
+}
+
+/// The local snapshot of the task file at `path`, with no lock and no id lookup: a reader's view.
+/// `None` when the file is unreadable, hidden from the principal, or not a task.
+pub fn snapshot_at(cfg: &Config, path: &Path) -> Option<Snapshot> {
+    let doc = tasks::read_task_doc(cfg, path)?;
+    let task = task_of(&doc.meta)?;
+    Some(local_snapshot(&VaultTask {
         id: task.id.clone(),
-        path,
+        path: path.to_path_buf(),
         task,
         doc,
-    })))
+    }))
 }
 
 /// Whether the vault task still holds exactly the state the last pull wrote.

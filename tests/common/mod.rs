@@ -72,6 +72,9 @@ impl VaultFixture {
             .env_remove("SHARDS_INDEXED_BIN")
             .env_remove("SHARDS_TRASH")
             .env("XDG_DATA_HOME", self.dir.path().join("xdg"))
+            // No test reads or writes the developer's keychain or `~/.shards/secrets`.
+            .env("SHARDS_KEYCHAIN", "none")
+            .env("HOME", self.dir.path().join("home"))
             .env("PATH", self.path_env())
             .arg("--config")
             .arg(&self.config);

@@ -363,9 +363,9 @@ shards/
 ├── tests/               # one integration file per verb family, plus compat_corpus, race,
 │                        #   bundle, foundation_cli, review_regressions
 ├── crates/              # added by desktop-app
-│   ├── shards-host/     # lib.rs (Host::call, watcher, identity), tools.rs (16 host_* names),
+│   ├── shards-host/     # lib.rs (Host::call, watcher, identity), tools.rs (20 host_* names),
 │   │                    #   members.rs ([core].me, [[members]]), bin/shards-host.rs (axum
-│   │                    #   HTTP/SSE + Host/Origin/token guard), tests/{host_tools,identity,open}.rs
+│   │                    #   HTTP/SSE + Host/Origin/token guard), tests/{host_tools,host_todoist,host_task_link,identity,open}.rs
 │   └── shards-server/   # RESERVED: sync API + remote MCP + OAuth (features 18–19)
 └── apps/                # added by desktop-app
     └── desktop/         # pnpm package: React + Vite UI (src/: app/, views/, components/, lib/),

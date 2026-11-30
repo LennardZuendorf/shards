@@ -25,7 +25,7 @@ use shards::text::slugify;
 use crate::members::{guess_kind, read_host_config, HostConfig, Member};
 
 /// Every host tool name, for discovery and tests.
-pub const HOST_TOOLS: [&str; 16] = [
+pub const HOST_TOOLS: [&str; 20] = [
     "host_status",
     "host_notes_browse",
     "host_note_read",
@@ -42,6 +42,10 @@ pub const HOST_TOOLS: [&str; 16] = [
     "host_note_set_body",
     "host_memory_set_body",
     "host_memory_update_body",
+    "host_todoist_status",
+    "host_todoist_token_set",
+    "host_todoist_token_clear",
+    "host_todoist_sync",
 ];
 
 /// Where the host finds its vault and config.
@@ -72,6 +76,10 @@ pub(crate) fn call(src: &Sources, tool: &str, args: &Json) -> Result<(Json, bool
         "host_projects" => projects(src).map(list),
         "host_project_update" => project_update(src, args).map(obj),
         "host_dashboard" => dashboard(src).map(obj),
+        "host_todoist_status" => todoist_status(src).map(obj),
+        "host_todoist_token_set" => todoist_token_set(src, args).map(obj),
+        "host_todoist_token_clear" => todoist_token_clear(src).map(obj),
+        "host_todoist_sync" => todoist_sync(src).map(obj),
         "host_notes_browse" => {
             let cfg = src.cfg()?;
             Ok(list(
@@ -434,6 +442,64 @@ fn status(src: &Sources) -> Result<Json> {
         "duplicate_ids": shards::domain::lenses::duplicate_ids(&cfg),
         "obsidian_vault": obsidian_vault(cfg.vault()).map(|p| p.display().to_string()),
     }))
+}
+
+// ---------------------------------------------------------------------------------------
+// todoist
+// ---------------------------------------------------------------------------------------
+//
+// Adapters over `shards::todoist`. No reply, error or status field carries the token: the
+// token reaches the core's `SecretStore` and goes nowhere else.
+
+/// `{state, last_started, last_ok, last_error, consecutive_failures, next_due, last_report,
+/// source, token: {present, source}, config: {configured, interval_secs, background,
+/// allow_list}}`.
+fn todoist_status(src: &Sources) -> Result<Json> {
+    let cfg = src.cfg()?;
+    shards::todoist::overview::view(&cfg, &src.config_path())
+}
+
+/// `{token}` -> `{present, source}`. The reply never echoes the value.
+fn todoist_token_set(src: &Sources, args: &Json) -> Result<Json> {
+    let token = opt_str(args, "token")?.ok_or_else(|| errors::missing("token"))?;
+    let cfg = src.cfg()?;
+    let info = shards::todoist::overview::set_token(&cfg, &src.config_path(), &token)?;
+    Ok(info.to_json())
+}
+
+/// `{}` -> `{present, source}` of whatever outlives the clear (an environment token does).
+fn todoist_token_clear(src: &Sources) -> Result<Json> {
+    let cfg = src.cfg()?;
+    let info = shards::todoist::overview::clear_token(&cfg, &src.config_path())?;
+    Ok(info.to_json())
+}
+
+/// One blocking sync, recorded as `source = host`. `{busy: false, report: {pulled, pushed,
+/// conflicts, failed}}`, or `{busy: true, report: null}` when another sync holds the lock.
+/// No token and no `[todoist]` section are the `todoist_no_token` and `todoist_not_configured`
+/// error kinds.
+fn todoist_sync(src: &Sources) -> Result<Json> {
+    use shards::todoist::status::Source as SyncSource;
+    use shards::todoist::{SyncOptions, SyncOutcome};
+    let cfg = src.cfg()?;
+    let options = SyncOptions::new(SyncSource::Host, false);
+    Ok(
+        match shards::todoist::sync(&cfg, &src.config_path(), options)? {
+            SyncOutcome::Busy => json!({ "busy": true, "report": Json::Null }),
+            SyncOutcome::Done(report) => {
+                let counts = report.counts();
+                json!({
+                    "busy": false,
+                    "report": {
+                        "pulled": counts.pulled,
+                        "pushed": counts.pushed,
+                        "conflicts": counts.conflicts,
+                        "failed": counts.failed,
+                    },
+                })
+            }
+        },
+    )
 }
 
 // ---------------------------------------------------------------------------------------

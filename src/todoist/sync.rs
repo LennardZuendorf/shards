@@ -12,15 +12,17 @@ use chrono::{Local, NaiveDateTime, TimeZone, Utc};
 use serde_json::{json, Map, Value as Json};
 
 use super::base::{self, Base};
+use super::client;
 use super::merge::{self, Field, Merge};
 use super::model::{Desired, Project, Section, Snapshot, TaskIn};
+use super::status::{self, Counts, Source, SyncLock};
 use super::store::{self, Applied, VaultTask};
 use super::{
     apply_pull, desired_for, fetch, is_pushed, todoist_cfg, Action, Remote, Report, TaskReport,
 };
 use crate::config::{Config, TodoistConfig};
 use crate::domain::tasks::{self, Terminal};
-use crate::error::Result;
+use crate::error::{Result, ShardsError};
 use crate::model::task::is_terminal;
 use crate::storage::trash;
 use crate::timefmt::iso_seconds_z;
@@ -342,8 +344,91 @@ impl Run<'_> {
     }
 }
 
-/// Pull, merge and push. `dry_run` merges and reports; it posts and writes nothing.
-pub fn sync(cfg: &Config, config_path: &Path, dry_run: bool) -> Result<SyncReport> {
+/// How one `sync` call runs.
+#[derive(Clone, Copy, Debug)]
+pub struct SyncOptions {
+    /// Merge and report; post and write nothing, take no lock and write no status.
+    pub dry_run: bool,
+    /// Who is syncing, recorded in the status file.
+    pub source: Source,
+}
+
+impl SyncOptions {
+    pub fn new(source: Source, dry_run: bool) -> SyncOptions {
+        SyncOptions { dry_run, source }
+    }
+}
+
+/// What a `sync` call came to.
+#[derive(Clone, Debug)]
+pub enum SyncOutcome {
+    /// The sync ran.
+    Done(Box<SyncReport>),
+    /// Another sync (watch, CLI or the app) holds the lock. Nothing was read, sent or written.
+    Busy,
+}
+
+impl SyncReport {
+    /// The counts the status file keeps.
+    pub fn counts(&self) -> Counts {
+        let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        Counts {
+            pulled: count(self.pulled.changes()),
+            pushed: self.pushed,
+            conflicts: self.conflicts,
+            failed: count(self.failed.len()),
+        }
+    }
+}
+
+/// Pull, merge and push.
+///
+/// A dry run merges and reports; it posts and writes nothing, and takes no lock. A real run holds
+/// `.shards/todoist/sync.lock` (`Busy` when another sync holds it) and records `running`, then
+/// `idle` or `error`, in `.shards/todoist/status.json`. A run-level failure happens before any
+/// write, so it leaves every file and base as it was.
+pub fn sync(cfg: &Config, config_path: &Path, options: SyncOptions) -> Result<SyncOutcome> {
+    // A missing [todoist] section is a config error: no lock, no status.
+    let todoist = todoist_cfg(cfg)?;
+    if options.dry_run {
+        let report = run(cfg, config_path, true, None)?;
+        return Ok(SyncOutcome::Done(Box::new(report)));
+    }
+    let vault = cfg.vault();
+    let Some(lock) = SyncLock::acquire(vault)? else {
+        return Ok(SyncOutcome::Busy);
+    };
+    // The status is advisory: a sync never fails because it could not be written.
+    if client::token_store(todoist, config_path, vault)
+        .get()
+        .is_none()
+    {
+        let _ = status::record_no_token(vault, options.source);
+        // The same error every command gives, naming where the token was looked for.
+        return Err(client::resolve_token(todoist, config_path, vault)
+            .err()
+            .unwrap_or_else(|| ShardsError::Validation("todoist: no token".to_string())));
+    }
+    let _ = status::record_running(vault, options.source);
+    match run(cfg, config_path, false, Some(&lock)) {
+        Ok(report) => {
+            let _ = status::record_ok(vault, options.source, report.counts());
+            Ok(SyncOutcome::Done(Box::new(report)))
+        }
+        Err(error) => {
+            let _ = status::record_error(vault, options.source, &error.to_string());
+            Err(error)
+        }
+    }
+}
+
+/// One merge pass. `lock` is refreshed per task so a long run is never reclaimed as stale.
+fn run(
+    cfg: &Config,
+    config_path: &Path,
+    dry_run: bool,
+    lock: Option<&SyncLock>,
+) -> Result<SyncReport> {
     let remote = fetch(cfg, config_path)?;
     let todoist = todoist_cfg(cfg)?;
     let vault_dir = cfg.vault();
@@ -428,6 +513,9 @@ pub fn sync(cfg: &Config, config_path: &Path, dry_run: bool) -> Result<SyncRepor
     let mut rows: Vec<TaskReport> = Vec::new();
 
     for task in &remote.tasks {
+        if let Some(lock) = lock {
+            lock.refresh();
+        }
         let linked = store::find(&vault, &task.id);
         let [file] = linked.as_slice() else {
             continue;

@@ -46,6 +46,13 @@ pub struct State {
     /// Runs after a POST is recorded and before it is answered, with the request path. Lets a
     /// test change the vault in the middle of a sync.
     pub on_post: Option<PostHook>,
+    /// Behave like Todoist for the writes a sync sends: an update changes the task, a close
+    /// completes it (a recurring task moves to its next occurrence), and `updated_at` moves.
+    /// Off by default, so a test that scripts the remote by hand is not surprised.
+    pub simulate: bool,
+    /// Todoist ids closed while `simulate` is on, one entry per close, in order.
+    pub completions: Vec<String>,
+    clock: u32,
 }
 
 pub struct FakeTodoist {
@@ -196,6 +203,9 @@ fn serve(mut stream: TcpStream, state: &Arc<Mutex<State>>) {
             respond(&mut stream, 500, "{\"error\":\"boom\"}", "");
             return;
         }
+        if state.simulate {
+            simulate_write(&mut state, &route, &request_body);
+        }
         state.posts.push((route.clone(), request_body));
         let hook = state.on_post.clone();
         drop(state);
@@ -254,6 +264,64 @@ fn serve(mut stream: TcpStream, state: &Arc<Mutex<State>>) {
     };
     drop(state);
     respond(&mut stream, status, &body.to_string(), "");
+}
+
+/// Apply one accepted write to the fake's tasks, the way Todoist does (see `State::simulate`).
+fn simulate_write(state: &mut State, route: &str, body: &str) {
+    let Some(rest) = route.strip_prefix("/api/v1/tasks/") else {
+        return;
+    };
+    let (id, action) = rest.split_once('/').unwrap_or((rest, ""));
+    state.clock += 1;
+    let stamp = format!(
+        "2026-11-30T09:{:02}:{:02}Z",
+        state.clock / 60,
+        state.clock % 60
+    );
+    let Some(index) = state.tasks.iter().position(|task| task["id"] == id) else {
+        return;
+    };
+    match action {
+        "close" => {
+            state.completions.push(id.to_string());
+            let recurring = state.tasks[index]["due"]["is_recurring"] == json!(true);
+            if recurring {
+                let date = state.tasks[index]["due"]["date"]
+                    .as_str()
+                    .and_then(|raw| chrono::NaiveDate::parse_from_str(raw, "%Y-%m-%d").ok());
+                if let Some(next) = date.and_then(|day| day.succ_opt()) {
+                    state.tasks[index]["due"]["date"] = json!(next.to_string());
+                }
+                state.tasks[index]["updated_at"] = json!(stamp);
+            } else {
+                let mut done = state.tasks.remove(index);
+                done["checked"] = json!(true);
+                done["is_completed"] = json!(true);
+                done["completed_at"] = json!(chrono::Utc::now().to_rfc3339());
+                done["updated_at"] = json!(stamp);
+                state.completed.push(done);
+            }
+        }
+        "" => {
+            let fields: Json = serde_json::from_str(body).unwrap_or(Json::Null);
+            let task = &mut state.tasks[index];
+            for key in ["content", "description", "labels", "priority"] {
+                if let Some(value) = fields.get(key) {
+                    task[key] = value.clone();
+                }
+            }
+            if let Some(date) = fields.get("due_date") {
+                let mut due = task["due"].clone();
+                if !due.is_object() {
+                    due = json!({});
+                }
+                due["date"] = date.clone();
+                task["due"] = due;
+            }
+            task["updated_at"] = json!(stamp);
+        }
+        _ => {}
+    }
 }
 
 /// One decoded query parameter of a request path.

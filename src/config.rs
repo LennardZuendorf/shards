@@ -94,12 +94,18 @@ pub struct TodoistConfig {
     pub token_env: String,
     pub projects: Vec<String>,
     pub base_url: String,
+    /// Seconds between background syncs in `shards watch`; `0` switches them off.
+    pub interval_secs: u64,
+    /// Whether `shards watch` syncs in the background at all.
+    pub background: bool,
 }
 
 /// The default variable a Todoist token is read from.
 pub const DEFAULT_TODOIST_TOKEN_ENV: &str = "TODOIST_API_TOKEN";
 /// The default Todoist REST base URL.
 pub const DEFAULT_TODOIST_BASE_URL: &str = "https://api.todoist.com";
+/// The default seconds between background syncs.
+pub const DEFAULT_TODOIST_INTERVAL_SECS: u64 = 300;
 
 impl Default for TodoistConfig {
     fn default() -> Self {
@@ -107,6 +113,8 @@ impl Default for TodoistConfig {
             token_env: DEFAULT_TODOIST_TOKEN_ENV.to_string(),
             projects: Vec::new(),
             base_url: DEFAULT_TODOIST_BASE_URL.to_string(),
+            interval_secs: DEFAULT_TODOIST_INTERVAL_SECS,
+            background: true,
         }
     }
 }
@@ -173,6 +181,8 @@ pub enum ValueKind {
     Bool,
     /// A float. An integer literal is widened.
     Float,
+    /// A non-negative integer.
+    UInt,
     /// An array of strings. A bare CSV is split, matching every other `--tags`-shaped flag.
     Strings,
     /// A path string, or `false` to disable the space.
@@ -193,6 +203,8 @@ pub fn value_kind(key: &str) -> Option<ValueKind> {
         "search.threshold" => ValueKind::Float,
         "search.spaces" | "tasks.collections" | "todoist.projects" => ValueKind::Strings,
         "todoist.token_env" | "todoist.base_url" => ValueKind::Str,
+        "todoist.interval_secs" => ValueKind::UInt,
+        "todoist.background" => ValueKind::Bool,
         _ => return None,
     })
 }
@@ -210,6 +222,34 @@ fn table_strings(table: &toml::Table, key: &str) -> Option<Vec<String>> {
             .map(str::to_string)
             .collect(),
     )
+}
+
+/// `[todoist].interval_secs`: a non-negative integer, or an error. A string, a float or a
+/// negative number is refused rather than read as the default, so a typo never silently
+/// changes how often the watcher talks to Todoist.
+fn todoist_interval(raw: &toml::Table) -> Result<Option<u64>> {
+    let Some(value) = raw.get("interval_secs") else {
+        return Ok(None);
+    };
+    value
+        .as_integer()
+        .and_then(|n| u64::try_from(n).ok())
+        .map(Some)
+        .ok_or_else(|| {
+            ShardsError::Validation(
+                "[todoist].interval_secs must be a non-negative integer (0 = off)".to_string(),
+            )
+        })
+}
+
+/// `[todoist].background`: a boolean, or an error.
+fn todoist_background(raw: &toml::Table) -> Result<Option<bool>> {
+    let Some(value) = raw.get("background") else {
+        return Ok(None);
+    };
+    value.as_bool().map(Some).ok_or_else(|| {
+        ShardsError::Validation("[todoist].background must be true or false".to_string())
+    })
 }
 
 /// Read and resolve the config. Unknown tables and keys are ignored, never rejected.
@@ -296,9 +336,9 @@ pub fn from_table(table: &toml::Table, vault_flag: Option<&Path>) -> Result<Conf
             .unwrap_or(false),
     };
 
-    let todoist = todoist_raw.map(|raw| {
+    let todoist = todoist_raw.map(|raw| -> Result<TodoistConfig> {
         let defaults = TodoistConfig::default();
-        TodoistConfig {
+        Ok(TodoistConfig {
             token_env: table_str(raw, "token_env")
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
@@ -308,8 +348,11 @@ pub fn from_table(table: &toml::Table, vault_flag: Option<&Path>) -> Result<Conf
                 .map(|s| s.trim().trim_end_matches('/').to_string())
                 .filter(|s| !s.is_empty())
                 .unwrap_or(defaults.base_url),
-        }
+            interval_secs: todoist_interval(raw)?.unwrap_or(defaults.interval_secs),
+            background: todoist_background(raw)?.unwrap_or(defaults.background),
+        })
     });
+    let todoist = todoist.transpose()?;
 
     let mut settings: Vec<(Space, SpaceSetting)> = Vec::new();
     for space in Space::ALL {

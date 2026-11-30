@@ -22,9 +22,19 @@ use crate::error::{Result, ShardsError};
 use crate::model::common::meta_str;
 use crate::model::note::NOTE_TYPES;
 use crate::spaces::Space;
+use crate::todoist::schedule::Schedule;
+use crate::todoist::status::{self as todoist_status, Source as TodoistSource};
+use crate::todoist::{client as todoist_client, SyncOptions, SyncOutcome};
 
 /// The notice printed once when `indexed` cannot be reached.
 pub const INDEXED_NOTICE: &str = "watch: indexed unavailable — watching for reconcile only";
+/// The notice printed once while no Todoist token exists.
+pub const TODOIST_NO_TOKEN_NOTICE: &str =
+    "watch: todoist token not set — skipping background sync (run `shards todoist token set`)";
+/// Test seam: how many milliseconds one scheduler "second" lasts (default 1000), so a test can
+/// run a real loop with an interval of 10 ms. It scales every delay alike; production never
+/// sets it.
+const TODOIST_UNIT_ENV: &str = "SHARDS_WATCH_TODOIST_UNIT_MS";
 /// How long the event loop blocks before re-checking the stop flag and refreshing the lock.
 const TICK: Duration = Duration::from_millis(200);
 /// How often the watcher touches its own lock so the TTL sweeper cannot reclaim it.
@@ -264,7 +274,14 @@ pub fn run(ctx: &mut Ctx, args: WatchArgs) -> Result<()> {
     }
 
     let stop = AtomicBool::new(false);
-    let outcome = watch_loop(ctx, &cfg, &roots, &args, indexed, &lock_path, &stop);
+    let todoist = TodoistLoop::new(
+        &cfg,
+        &args,
+        crate::config::resolve_config_path(ctx.g.config.as_deref()),
+    );
+    let outcome = watch_loop(
+        ctx, &cfg, &roots, &args, indexed, &lock_path, &stop, todoist,
+    );
     drop(guard);
     outcome
 }
@@ -286,6 +303,7 @@ fn watch_loop(
     indexed: bool,
     lock_path: &Path,
     stop: &AtomicBool,
+    mut todoist: Option<TodoistLoop>,
 ) -> Result<()> {
     let (tx, rx) = std::sync::mpsc::channel();
     let mut debouncer =
@@ -312,9 +330,17 @@ fn watch_loop(
         ],
     );
 
+    if let Some(background) = &todoist {
+        background.announce_off(ctx, cfg);
+    }
+
     let mut refreshed = Instant::now();
     while !stop.load(Ordering::Relaxed) {
-        match rx.recv_timeout(TICK) {
+        // Block until an event, the next sync is due or one tick passes, whichever is first.
+        let wait = todoist
+            .as_ref()
+            .map_or(TICK, |t| t.schedule.wait(Instant::now(), TICK));
+        match rx.recv_timeout(wait) {
             Ok(Ok(events)) => {
                 let mut seen: BTreeSet<PathBuf> = BTreeSet::new();
                 for debounced in events {
@@ -331,8 +357,15 @@ fn watch_loop(
             Ok(Err(_)) | Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
         }
+        // A failure never escapes: `tick` turns every outcome into a status and a reschedule.
+        if todoist.as_mut().is_some_and(|t| t.tick(ctx, cfg)) {
+            // A long sync must not let the singleton lock's TTL run out.
+            crate::storage::touch(lock_path);
+            refreshed = Instant::now();
+        }
         if refreshed.elapsed() >= LOCK_REFRESH {
-            touch(lock_path);
+            // Keep the singleton lock's mtime fresh so its TTL never marks a live watcher stale.
+            crate::storage::touch(lock_path);
             refreshed = Instant::now();
         }
     }
@@ -340,11 +373,140 @@ fn watch_loop(
     Ok(())
 }
 
-/// Keep the singleton lock's mtime fresh so its TTL never marks a live watcher stale.
-fn touch(lock_path: &Path) {
-    if let Ok(file) = std::fs::OpenOptions::new().append(true).open(lock_path) {
-        let _ =
-            file.set_times(std::fs::FileTimes::new().set_modified(std::time::SystemTime::now()));
+/// The background Todoist sync, driven by the loop above. All timing is the pure [`Schedule`];
+/// this only runs `todoist::sync` when it says a sync is due and reports the result back.
+struct TodoistLoop {
+    schedule: Schedule,
+    config_path: PathBuf,
+    /// The no-token notice was printed and no sync has run since.
+    told_no_token: bool,
+    /// The current failure streak was printed.
+    told_error: bool,
+}
+
+impl TodoistLoop {
+    /// `None` when there is nothing to schedule: `--no-todoist`, or no `[todoist]` table.
+    fn new(cfg: &Config, args: &WatchArgs, config_path: PathBuf) -> Option<TodoistLoop> {
+        if args.no_todoist {
+            return None;
+        }
+        let todoist = cfg.todoist.as_ref()?;
+        let unit = std::env::var(TODOIST_UNIT_ENV)
+            .ok()
+            .and_then(|raw| raw.trim().parse::<u64>().ok())
+            .filter(|ms| *ms > 0)
+            .map_or(Duration::from_secs(1), Duration::from_millis);
+        Some(TodoistLoop {
+            schedule: Schedule::scaled(
+                todoist.interval_secs,
+                todoist.background,
+                Instant::now(),
+                unit,
+            ),
+            config_path,
+            told_no_token: false,
+            told_error: false,
+        })
+    }
+
+    /// Record `off` once at start when background sync is switched off.
+    fn announce_off(&self, ctx: &Ctx, cfg: &Config) {
+        if self.schedule.enabled() {
+            return;
+        }
+        let _ = todoist_status::record_off(cfg.vault(), TodoistSource::Watch);
+        event(ctx, "todoist", &[("outcome", Json::from("off"))]);
+    }
+
+    /// Run a sync when one is due. Returns whether it ran (or tried to).
+    fn tick(&mut self, ctx: &Ctx, cfg: &Config) -> bool {
+        if !self.schedule.due(Instant::now()) {
+            return false;
+        }
+        let Some(todoist) = cfg.todoist.as_ref() else {
+            return false;
+        };
+        let vault = cfg.vault();
+        if todoist_client::token_store(todoist, &self.config_path, vault)
+            .get()
+            .is_none()
+        {
+            // Not a failure and not worth a backoff: look again at the next interval, so a token
+            // set from the CLI or the app is picked up without restarting the watcher.
+            let _ = todoist_status::record_no_token(vault, TodoistSource::Watch);
+            if !self.told_no_token {
+                out::notice(ctx, TODOIST_NO_TOKEN_NOTICE);
+                self.told_no_token = true;
+            }
+            event(ctx, "todoist", &[("outcome", Json::from("no_token"))]);
+            self.schedule.record_ok(Instant::now());
+            self.publish_next_due(cfg);
+            return true;
+        }
+        self.told_no_token = false;
+        let result = crate::todoist::sync(
+            cfg,
+            &self.config_path,
+            SyncOptions::new(TodoistSource::Watch, false),
+        );
+        // The sync may have taken a while: schedule from when it ended.
+        let ended = Instant::now();
+        match result {
+            Ok(SyncOutcome::Done(report)) => {
+                self.told_error = false;
+                let counts = report.counts();
+                event(
+                    ctx,
+                    "todoist",
+                    &[
+                        ("outcome", Json::from("ok")),
+                        ("pulled", Json::from(counts.pulled)),
+                        ("pushed", Json::from(counts.pushed)),
+                        ("conflicts", Json::from(counts.conflicts)),
+                        ("failed", Json::from(counts.failed)),
+                    ],
+                );
+                self.schedule.record_ok(ended);
+            }
+            // Another process (the CLI or the app) is syncing: not a failure, try later.
+            Ok(SyncOutcome::Busy) => {
+                event(ctx, "todoist", &[("outcome", Json::from("busy"))]);
+                self.schedule.record_busy(ended);
+            }
+            Err(error) => {
+                self.schedule.record_err(ended);
+                let message = error.to_string();
+                if !self.told_error {
+                    out::notice(
+                        ctx,
+                        &format!("watch: todoist sync failed, will retry: {message}"),
+                    );
+                    self.told_error = true;
+                }
+                event(
+                    ctx,
+                    "todoist",
+                    &[
+                        ("outcome", Json::from("error")),
+                        ("error", Json::from(message)),
+                    ],
+                );
+            }
+        }
+        self.publish_next_due(cfg);
+        true
+    }
+
+    /// Write when the next sync is due to the shared status file, for `todoist status` and the
+    /// app. Advisory: a write failure changes nothing.
+    fn publish_next_due(&self, cfg: &Config) {
+        let due = self.schedule.next_due().and_then(|at| {
+            let left = at.saturating_duration_since(Instant::now());
+            chrono::Duration::from_std(left)
+                .ok()
+                .map(|left| crate::timefmt::now_utc() + left)
+        });
+        let _ = todoist_status::record_next_due(cfg.vault(), due);
     }
 }
 

@@ -499,6 +499,36 @@ pub fn effective_config(cfg: &Config, cfg_path: &Path) -> Json {
     tasks.insert("strict".to_string(), Json::Bool(cfg.tasks.strict));
     root.insert("tasks".to_string(), Json::Object(tasks));
 
+    // Only when the config has a `[todoist]` table, like the reader. Nothing here is a secret:
+    // `token_env` is a variable name, never the token.
+    if let Some(todoist) = &cfg.todoist {
+        let mut table = Map::new();
+        table.insert(
+            "token_env".to_string(),
+            Json::String(todoist.token_env.clone()),
+        );
+        table.insert(
+            "projects".to_string(),
+            Json::Array(
+                todoist
+                    .projects
+                    .iter()
+                    .map(|p| Json::String(p.clone()))
+                    .collect(),
+            ),
+        );
+        table.insert(
+            "base_url".to_string(),
+            Json::String(todoist.base_url.clone()),
+        );
+        table.insert(
+            "interval_secs".to_string(),
+            Json::from(todoist.interval_secs),
+        );
+        table.insert("background".to_string(), Json::Bool(todoist.background));
+        root.insert("todoist".to_string(), Json::Object(table));
+    }
+
     Json::Object(root)
 }
 
@@ -560,6 +590,13 @@ fn parse_set_value(key: &str, kind: config::ValueKind, raw: &str) -> Result<toml
             .filter(|f| f.is_finite())
             .map(toml_edit::Value::from)
             .ok_or_else(|| wrong_type(key, "a finite number", raw)),
+        ValueKind::UInt => raw
+            .trim()
+            .parse::<u64>()
+            .ok()
+            .and_then(|n| i64::try_from(n).ok())
+            .map(toml_edit::Value::from)
+            .ok_or_else(|| wrong_type(key, "a non-negative integer", raw)),
         ValueKind::Strings => {
             // A TOML array wins when it is one; otherwise the CSV every other flag speaks.
             if let Some(found) = toml_fragment(raw) {

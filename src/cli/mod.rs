@@ -1554,7 +1554,10 @@ pub struct DashboardArgs {
 /// `shards watch`.
 #[derive(Args, Debug)]
 pub struct WatchArgs {
-    #[arg(long, help = "Do one reconcile + index sweep and exit.")]
+    #[arg(
+        long,
+        help = "Do one reconcile + index sweep and exit (runs no Todoist sync)."
+    )]
     pub once: bool,
     #[arg(long = "no-index", help = "Reconcile only; never drive indexed.")]
     pub no_index: bool,
@@ -1572,6 +1575,11 @@ pub struct WatchArgs {
     pub debounce: u64,
     #[arg(long, value_name = "TEXT", help = WATCH_SPACE_HELP)]
     pub space: Option<String>,
+    #[arg(
+        long = "no-todoist",
+        help = "Never run the background Todoist sync (see [todoist].interval_secs)."
+    )]
+    pub no_todoist: bool,
     #[arg(long, help = "Emit an NDJSON event log on stdout.")]
     pub json: bool,
 }
@@ -1614,6 +1622,57 @@ pub enum TodoistSub {
             help = "Report the intended pulls and pushes; write and send nothing."
         )]
         dry_run: bool,
+        #[command(flatten)]
+        out: OutFlags,
+    },
+    #[command(
+        display_order = 4,
+        about = "Set, clear or inspect the Todoist token (keychain, then ~/.shards/secrets/todoist)."
+    )]
+    Token {
+        #[command(subcommand)]
+        sub: TodoistTokenSub,
+    },
+    #[command(
+        display_order = 5,
+        about = "Show the last sync: state, times, counts and the last error (reads the status file)."
+    )]
+    Status {
+        #[command(flatten)]
+        out: OutFlags,
+    },
+}
+
+/// `shards todoist token …`.
+#[derive(Subcommand, Debug)]
+pub enum TodoistTokenSub {
+    #[command(
+        display_order = 1,
+        about = "Store the token, read from stdin or a hidden prompt (never from an argument)."
+    )]
+    Set {
+        /// Refused: a token in argv is visible to `ps` and shell history.
+        #[arg(hide = true, num_args = 0..)]
+        value: Vec<String>,
+        /// Refused for the same reason as a positional value.
+        #[arg(long, hide = true)]
+        token: Option<String>,
+        #[command(flatten)]
+        out: OutFlags,
+    },
+    #[command(
+        display_order = 2,
+        about = "Remove the stored token from the keychain and the secrets file."
+    )]
+    Clear {
+        #[command(flatten)]
+        out: OutFlags,
+    },
+    #[command(
+        display_order = 3,
+        about = "Say whether a token is available and where from (never the value)."
+    )]
+    Status {
         #[command(flatten)]
         out: OutFlags,
     },

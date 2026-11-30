@@ -114,8 +114,11 @@ strict = false
 
 # Todoist sync. Commented out by default. A pull mirrors every project; this table
 # only names the projects that may be pushed back. The token itself is never stored
-# here — `token_env` names the variable to read (the environment first, then a
-# `.env` beside this file, then one in the vault root).
+# here. Lookup order: the variable named by `token_env`, the macOS keychain (service
+# `shards-todoist`), the owner-only file ~/.shards/secrets/todoist (mode 0600), then a
+# `.env` beside this file, then one in the vault root. Set it with
+# `shards todoist token set` (reads stdin or a hidden prompt, never an argument);
+# `shards todoist token status` shows where it lives, `token clear` removes it.
 # [todoist]
 # token_env = "TODOIST_API_TOKEN"
 # The push allow-list. Every project is pulled; only tasks of a project named
@@ -123,3 +126,9 @@ strict = false
 # projects = ["Work", "Home"]
 # REST base. Override only for a proxy or a local fixture.
 # base_url = "https://api.todoist.com"
+# Background sync. `shards watch` runs one sync at start and then one every
+# `interval_secs` seconds. 0 switches it off. A failed sync is retried after 30 s,
+# doubling to 900 s, and a success resets that. `--no-todoist` and `--once` skip it.
+# `watch` with no token skips the sync, records state `no_token` and keeps reconciling.
+# interval_secs = 300
+# background = true

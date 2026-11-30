@@ -19,7 +19,9 @@ pub struct Base {
 }
 
 fn check_id(todoist_id: &str) -> Result<()> {
-    let safe = !todoist_id.is_empty()
+    // `status.json` shares the directory; its stem is not a task id.
+    let safe = todoist_id != super::status::STATUS_STEM
+        && !todoist_id.is_empty()
         && todoist_id != "."
         && todoist_id != ".."
         && !todoist_id.contains("..")
@@ -264,6 +266,23 @@ mod tests {
             assert!(load(dir.path(), bad).is_err());
             assert!(remove(dir.path(), bad).is_err());
         }
+    }
+
+    #[test]
+    fn the_status_file_is_never_a_base_and_its_name_is_not_an_id() {
+        let dir = tempfile::tempdir().unwrap();
+        save(dir.path(), "123", &sample()).unwrap();
+        let status = dir.path().join(".shards/todoist/status.json");
+        std::fs::write(&status, "{}").unwrap();
+        assert_eq!(ids(dir.path()).unwrap(), ["123"]);
+        for result in [
+            save(dir.path(), "status", &sample()),
+            load(dir.path(), "status").map(|_| ()),
+            remove(dir.path(), "status"),
+        ] {
+            assert!(matches!(result, Err(ShardsError::Validation(_))));
+        }
+        assert_eq!(std::fs::read_to_string(&status).unwrap(), "{}");
     }
 
     #[test]
