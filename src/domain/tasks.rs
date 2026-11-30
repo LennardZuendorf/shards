@@ -2909,9 +2909,11 @@ mod tests {
             },
         );
         // `task next` reads the same Ready slice, so it inherits the rule.
-        assert!(deps::next(&cfg, &Filter::unbounded(), false, false, None)
-            .unwrap()
-            .is_none());
+        assert!(
+            deps::next(&cfg, &Filter::unbounded(), false, false, None, None)
+                .unwrap()
+                .is_none()
+        );
         let plain = new_task(
             &cfg,
             "plain tomorrow",
@@ -2921,7 +2923,7 @@ mod tests {
             },
         );
         assert_eq!(
-            deps::next(&cfg, &Filter::unbounded(), false, false, None)
+            deps::next(&cfg, &Filter::unbounded(), false, false, None, None)
                 .unwrap()
                 .map(|v| v.item.id),
             Some(plain.id)

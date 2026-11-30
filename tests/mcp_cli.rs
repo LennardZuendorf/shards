@@ -524,7 +524,7 @@ fn the_serialised_tool_list_fits_forty_kilobytes() {
     let text = serde_json::to_string(&out[0]).expect("serialise the frame");
     // Raised 32 -> 40 KiB by note-adoption/6 (three tools); see the schema-side test.
     assert!(
-        text.len() <= 40 * 1024,
+        text.len() <= 44 * 1024,
         "tools/list is {} bytes",
         text.len()
     );
@@ -2393,7 +2393,7 @@ fn schema_and_instruction_budgets_hold() {
         .unwrap_or_default();
     assert!(text.len() <= BUDGET_BYTES, "instructions {} B", text.len());
     let list = serde_json::to_string(&out[1]).expect("serialise");
-    assert!(list.len() <= 40 * 1024, "tools/list {} B", list.len());
+    assert!(list.len() <= 44 * 1024, "tools/list {} B", list.len());
     let all = out[1]["result"]["tools"]
         .as_array()
         .cloned()

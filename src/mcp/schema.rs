@@ -992,10 +992,11 @@ mod tests {
     #[test]
     fn the_serialised_tool_list_fits_the_budget() {
         let text = serde_json::to_string(&tools_list(ToolProfile::All)).unwrap();
-        // Raised 32 -> 40 KiB by note-adoption/6 (three tools) — the 32 KiB table had
+        // Raised 32 -> 40 KiB by note-adoption/6 (three tools), 40 -> 44 KiB by session claims +
+        // shards_guide after main's recur/rest/final text used the headroom; the 32 KiB table had
         // ~125 bytes of headroom left, so the growth could not be absorbed by wording.
         assert!(
-            text.len() <= 40 * 1024,
+            text.len() <= 44 * 1024,
             "tools/list is {} bytes",
             text.len()
         );
