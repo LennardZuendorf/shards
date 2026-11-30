@@ -314,7 +314,7 @@ pub const TOOLS: [ToolDef; 42] = [
             p("since", Kind::OptStr, "Recency floor on updated: duration shorthand ('7d', '12h', '2w') or an ISO-8601 date/datetime; keeps updated >= since."),
             p("stale", Kind::OptStr, "Recency ceiling on updated — the inverse of since: keeps updated < stale. Conjunctive with since when both are given."),
             p("available", Kind::Bool, "Takeable work only: status == 'open' and claimed_by is unset."),
-            p("ready", Kind::Bool, "Takeable work whose blockers are all satisfied; sorts by priority like available."),
+            p("ready", Kind::Bool, "Takeable work whose blockers are all satisfied; a recurring task due later rests (R14); readiness is one pass per list. Sorts by priority."),
             p("blocked", Kind::Bool, "Open or claimed tasks with an unsatisfied blocker."),
             p("due_before", Kind::OptStr, "Only tasks due strictly before this date (YYYY-MM-DD)."),
             p("due_after", Kind::OptStr, "Only tasks due strictly after this date (YYYY-MM-DD)."),
