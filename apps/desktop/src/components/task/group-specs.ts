@@ -14,26 +14,16 @@ import {
   todayBucket as datesTodayBucket,
 } from "@/lib/dates";
 import type { WeekStart } from "@/lib/locale";
+import { archivedProjectIds, inArchivedProject } from "@/lib/archive";
 import { isMine, splitMine, type TaskScope } from "@/lib/scope";
 import type { Task } from "@/lib/types";
 import { compareByDue, compareByToday, compareManual, groupByProject, groupBySection } from "./model";
 import type { TaskGroupSpec } from "./TaskList";
 
+/** The archive filter lives in `lib/archive`; re-exported so views keep their grouping import. */
+export { archivedProjectIds, inArchivedProject };
+
 const active = (t: Task) => t.status === "open" || t.status === "claimed";
-
-/** Ids of archived projects; tolerates "not loaded yet" (undefined -> empty set). */
-export function archivedProjectIds(
-  projects: ReadonlyArray<{ id: string; archived?: boolean }> | undefined,
-): ReadonlySet<string> {
-  const ids = new Set<string>();
-  for (const p of projects ?? []) if (p.archived) ids.add(p.id);
-  return ids;
-}
-
-/** True when the task belongs to an archived project. Tasks without a project are never dropped. */
-export function inArchivedProject(task: Task, archivedIds: ReadonlySet<string>): boolean {
-  return task.project != null && archivedIds.has(task.project);
-}
 
 /* ------------------------------------------------------------- Today */
 
