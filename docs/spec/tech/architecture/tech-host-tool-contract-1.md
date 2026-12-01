@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-11-29
+updated: 2026-12-01
 ---
 
 # tech: Host Tool Contract (1/2)
@@ -9,19 +9,19 @@ updated: 2026-11-29
 ## Host Tool Contract
 
 Delivered contract (code: `crates/shards-host/src/{lib,tools}.rs`, `bin/shards-host.rs`; tests:
-`crates/shards-host/tests/host_tools.rs`). Planned parts that are not built are listed at the end
+`crates/shards-host/tests/{host_tools,host_todoist,host_task_link}.rs`). Planned parts that are not built are listed at the end
 of this section and in [plan.md](../../flows/delivery/README.md) § Spec vs Implementation.
 
 `Host::call(tool, args) -> Result<Json, CallError>` (blocking; transports run it on a blocking
 thread). Success is `{value, list}` on both transports: `value` is the core's raw result (an
 object, or a bare array for list tools) and `list` says which. `shards_*` names go to
-`mcp::tools::Server::call` unchanged (43 tools; v2 adds parameters, not tools). `host_*` names go
+`mcp::tools::Server::call` unchanged (43 tools; v2 adds parameters, not tools), except that `shards_task_list` and `shards_task_get` replies gain `source` and `sync_state` ([features/todoist-sync/tech.md](../../features/todoist-sync/tech.md)). `host_*` names go
 to the UI-only table. Failure is `CallError`, serialised as `{kind: "domain", message}`, where
 `message` is the core's JSON error envelope as a string (`kind`, `message`, `next_action`,
 structured fields), or `{kind: "unknown", message}` for a host fault. Tauri: command
 `shards_call(tool, args)` (async + `spawn_blocking`). HTTP: `POST /api/call/{tool}`, body = args.
 
-`HOST_TOOLS` has 16 names: 15 tools plus one alias. Every tool is UI-only (pinned by
+`HOST_TOOLS` has 20 names: 19 tools plus one alias. Every tool is UI-only (pinned by
 `agent_mcp_never_dispatches_a_host_tool`).
 
 | Tool | Args → returns |
@@ -38,6 +38,10 @@ structured fields), or `{kind: "unknown", message}` for a host fault. Tauri: com
 | `host_restore` | `{path, content}` → `{path}`. Create only, never overwrite. `path` must resolve inside an enabled space root, without `..`, no dot component, `.md`, and in a shape a delete returns (task `open\|done/<t-id>.md` with matching frontmatter id; `m-` memory; `n-` note; `<agent>/<name>.md` scratch; never an asset) |
 | `host_task_set_body` | `{id, body, expect_sha256?}` → `{id, updated, body_sha256}`. Replaces the task description, keeps frontmatter, bumps `updated`. With `expect_sha256` (the `body_sha256` the caller last read) a stale description is refused with the `conflict` kind and the draft kept under `tasks/.conflicts/`; absent, it overwrites. The reply's `body_sha256` is the next checked write's baseline |
 | `host_note_set_body`, `host_memory_set_body` | `{id, body}` → `{id, updated}`. Replaces the body, keeps frontmatter, bumps `updated`. `host_memory_update_body` is an alias of `host_memory_set_body` (the DECISIONS spelling) |
+| `host_todoist_status` | `{}` → the sync status file (`state` idle\|running\|error\|no_token\|off, `last_started`, `last_ok`, `last_error`, `consecutive_failures`, `next_due`, `last_report {pulled, pushed, conflicts, failed}`, `source` watch\|cli\|host; absent fields `null`) plus `token {present, source}` (source env\|keychain\|file\|dotenv\|none) and `config {configured, interval_secs, background, allow_list}`. A `running` state with no live lock reads as `error`; a corrupt status file reads as `error` with the fault in `last_error`. Never the token. Writes nothing |
+| `host_todoist_token_set` | `{token}` → `{present, source}`. Stores through the core `SecretStore` (keychain, else the 0600 file), trims, refuses empty, control-character and over-long values with `validation`, echoes nothing. Works without a `[todoist]` section |
+| `host_todoist_token_clear` | `{}` → `{present, source}` of what is left (an env or `.env` token outlives a clear). Idempotent |
+| `host_todoist_sync` | `{}` → `{busy: false, report: {pulled, pushed, conflicts, failed}}` after one blocking non-dry sync (`source = host`, lock and status as the CLI), or `{busy: true, report: null}` when another sync holds the lock. No token → error kind `todoist_no_token`; no `[todoist]` section → `todoist_not_configured`; any other failure is `validation` text that never holds the token |
 
 `path` is vault-relative, or absolute when the space root sits outside the vault.
 

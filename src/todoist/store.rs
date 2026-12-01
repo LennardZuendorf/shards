@@ -57,6 +57,30 @@ pub fn local_snapshot(vault: &VaultTask) -> Snapshot {
     }
 }
 
+/// The local snapshot of one task as the file stands right now, read under its entity lock.
+/// `None` when the file is gone or unreadable. A sync calls this immediately before it sends a
+/// push: a copy that moved since the scan must not be sent.
+pub fn current_snapshot(cfg: &Config, id: &str) -> Result<Option<Snapshot>> {
+    let _guard = tasks::lock_entity(cfg, id)?;
+    let Ok(path) = tasks::resolve(cfg, id) else {
+        return Ok(None);
+    };
+    Ok(snapshot_at(cfg, &path))
+}
+
+/// The local snapshot of the task file at `path`, with no lock and no id lookup: a reader's view.
+/// `None` when the file is unreadable, hidden from the principal, or not a task.
+pub fn snapshot_at(cfg: &Config, path: &Path) -> Option<Snapshot> {
+    let doc = tasks::read_task_doc(cfg, path)?;
+    let task = task_of(&doc.meta)?;
+    Some(local_snapshot(&VaultTask {
+        id: task.id.clone(),
+        path: path.to_path_buf(),
+        task,
+        doc,
+    }))
+}
+
 /// Whether the vault task still holds exactly the state the last pull wrote.
 pub fn is_local_baseline(vault: &VaultTask) -> bool {
     vault
@@ -68,22 +92,58 @@ pub fn is_local_baseline(vault: &VaultTask) -> bool {
 
 /// Every readable task file, in walk order.
 pub fn index(cfg: &Config) -> Vec<VaultTask> {
+    scan(cfg).0
+}
+
+/// Every readable task file, plus the task-folder files that could not be read as a task
+/// (a truncated or malformed file, or one the principal may not see).
+pub fn scan(cfg: &Config) -> (Vec<VaultTask>, Vec<PathBuf>) {
     let mut out = Vec::new();
+    let mut unreadable = Vec::new();
     for path in tasks::task_files(cfg) {
-        let Some(doc) = tasks::read_task_doc(cfg, &path) else {
-            continue;
-        };
-        let Some(task) = task_of(&doc.meta) else {
-            continue;
-        };
-        out.push(VaultTask {
-            id: task.id.clone(),
-            path,
-            task,
-            doc,
+        let parsed = tasks::read_task_doc(cfg, &path).and_then(|doc| {
+            let task = task_of(&doc.meta)?;
+            Some((doc, task))
         });
+        match parsed {
+            Some((doc, task)) => out.push(VaultTask {
+                id: task.id.clone(),
+                path,
+                task,
+                doc,
+            }),
+            None => unreadable.push(path),
+        }
     }
-    out
+    (out, unreadable)
+}
+
+/// Whether an unreadable task file might be the one linked to `todoist_id`.
+///
+/// Errs toward yes: only a file that is readable text, has a closed frontmatter block and does
+/// not carry the id is ruled out. A truncated, binary or unreadable file may be the linked one,
+/// so it blocks any decision that treats the link's file as missing.
+pub fn may_hold_link(path: &Path, todoist_id: &str) -> bool {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return true;
+    };
+    let mut lines = text.lines();
+    if lines.next().map(str::trim_end) != Some("---") {
+        return true;
+    }
+    let mut closed = false;
+    for line in lines {
+        if line.trim_end() == "---" {
+            closed = true;
+            break;
+        }
+        if let Some(value) = line.strip_prefix("todoist_id:") {
+            if value.trim().trim_matches(['"', '\'']) == todoist_id {
+                return true;
+            }
+        }
+    }
+    !closed
 }
 
 fn task_of(meta: &Meta) -> Option<Task> {
@@ -98,6 +158,24 @@ pub enum Applied {
     Unchanged,
     /// The vault and the pull both moved: nothing was written.
     Diverged,
+}
+
+/// Resolve and read one task, under the caller's entity lock: its path, its document and the
+/// [`VaultTask`] view of it.
+fn load_current(cfg: &Config, id: &str) -> Result<(PathBuf, Doc, VaultTask)> {
+    let path = tasks::resolve(cfg, id)?;
+    let doc = tasks::read_task_doc(cfg, &path)
+        .ok_or_else(|| ShardsError::TaskNotFound(id.to_string()))?;
+    let Some(task) = task_of(&doc.meta) else {
+        return Err(ShardsError::Malformed { path });
+    };
+    let current = VaultTask {
+        id: task.id.clone(),
+        path: path.clone(),
+        task,
+        doc: doc.clone(),
+    };
+    Ok((path, doc, current))
 }
 
 /// Create one imported task and return its new `t-` id.
@@ -137,18 +215,7 @@ fn non_empty(raw: &str) -> Option<String> {
 /// and the write is a divergence, never an overwrite.
 pub fn apply(cfg: &Config, vault: &VaultTask, desired: &Desired) -> Result<Applied> {
     let _guard = entity_lock(tasks::root(cfg)?, &vault.id)?;
-    let path = tasks::resolve(cfg, &vault.id)?;
-    let mut doc = tasks::read_task_doc(cfg, &path)
-        .ok_or_else(|| ShardsError::TaskNotFound(vault.id.clone()))?;
-    let Some(task) = task_of(&doc.meta) else {
-        return Err(ShardsError::Malformed { path });
-    };
-    let current = VaultTask {
-        id: task.id.clone(),
-        path: path.clone(),
-        task,
-        doc: doc.clone(),
-    };
+    let (path, mut doc, current) = load_current(cfg, &vault.id)?;
     if current.task.todoist_id.as_deref() != Some(desired.todoist_id.as_str())
         || !is_local_baseline(&current)
     {
@@ -158,12 +225,58 @@ pub fn apply(cfg: &Config, vault: &VaultTask, desired: &Desired) -> Result<Appli
         return Ok(Applied::Unchanged);
     }
 
+    write_applied(cfg, &path, &mut doc, &current, desired)?;
+    Ok(Applied::Updated)
+}
+
+/// Write the merged result of a three-way sync onto its task, under the entity lock.
+///
+/// Unlike [`apply`], the vault may differ from the last pull: the caller merged it already.
+/// `expected` is the local snapshot the merge used; if the file moved since, nothing is written.
+/// On a conflict the file as it stands is copied to `.conflicts/` before it is replaced.
+pub fn apply_merged(
+    cfg: &Config,
+    vault: &VaultTask,
+    expected: &Snapshot,
+    desired: &Desired,
+    conflict: bool,
+) -> Result<Applied> {
+    let _guard = tasks::lock_entity(cfg, &vault.id)?;
+    let (path, mut doc, current) = load_current(cfg, &vault.id)?;
+    let local = local_snapshot(&current);
+    if current.task.todoist_id.as_deref() != Some(desired.todoist_id.as_str())
+        || local.digest() != expected.digest()
+    {
+        return Ok(Applied::Diverged);
+    }
+    if local == desired.snapshot
+        && current.task.todoist_digest.as_deref() == Some(desired.digest().as_str())
+    {
+        return Ok(Applied::Unchanged);
+    }
+    if conflict {
+        tasks::keep_conflict_copy(cfg, &path, &current.id)?;
+    }
+    write_applied(cfg, &path, &mut doc, &current, desired)?;
+    Ok(Applied::Updated)
+}
+
+fn write_applied(
+    cfg: &Config,
+    path: &Path,
+    doc: &mut Doc,
+    current: &VaultTask,
+    desired: &Desired,
+) -> Result<()> {
     let now = now_utc();
     apply_fields(&mut doc.meta, desired);
     doc.meta.insert("updated".into(), ts_value(&now));
     let done = is_done(desired);
     let was_done = is_terminal(&current.task.status);
-    if done {
+    let cancelled = desired.snapshot.state == "cancelled";
+    if cancelled {
+        // A local cancellation is not a Todoist state: keep the status the vault has.
+    } else if done {
         doc.meta.insert("status".into(), Value::str("done"));
         doc.meta.insert("claimed_by".into(), Value::Null);
         tasks::clear_claim_session(&mut doc.meta);
@@ -183,9 +296,14 @@ pub fn apply(cfg: &Config, vault: &VaultTask, desired: &Desired) -> Result<Appli
     let meta = TASK_FIELDS.reorder(&doc.meta);
     tasks::validated(&meta, &current.id)?;
     doc.meta = meta;
-    tasks::persist(cfg, &path, &doc, cfg.agent())?;
-    move_if_needed(cfg, &path, &current.id, done)?;
-    Ok(Applied::Updated)
+    tasks::persist(cfg, path, doc, cfg.agent())?;
+    move_if_needed(
+        cfg,
+        path,
+        &current.id,
+        if cancelled { was_done } else { done },
+    )?;
+    Ok(())
 }
 
 fn is_done(desired: &Desired) -> bool {

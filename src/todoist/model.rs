@@ -19,6 +19,8 @@ use crate::timefmt::local_minute;
 pub struct Project {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    pub parent_id: Option<String>,
 }
 
 /// `GET /api/v1/sections`.
@@ -86,7 +88,7 @@ pub struct TaskIn {
 /// both the desired state and the comparison baseline: the digest of what the last pull wrote
 /// lives on disk as `todoist_digest`, so a re-pull can tell "unchanged" from "Todoist moved"
 /// from "the vault moved".
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Snapshot {
     pub title: String,
     pub body: String,
@@ -127,12 +129,13 @@ impl Desired {
     }
 }
 
-/// Todoist priority 1..4 is P1..P4; the vault spells them urgent/high/normal/low.
+/// The Todoist API encodes priority inverted relative to the clients: 4 is "very urgent" (p1 in
+/// the apps) and 1 is natural (p4 in the apps). The vault spells them urgent/high/normal/low.
 pub fn priority_label(priority: u8) -> &'static str {
     match priority {
-        1 => "urgent",
-        2 => "high",
-        3 => "normal",
+        4 => "urgent",
+        3 => "high",
+        2 => "normal",
         _ => "low",
     }
 }
@@ -142,7 +145,12 @@ pub fn priority_label(priority: u8) -> &'static str {
 /// This is an allow-list of what [`desired`] actually writes. Anything else a task carries is
 /// named in the field report — including keys Todoist adds that the vault has no home for
 /// (`url`, `added_at`, `added_by_uid`, `assigned_by_uid`, `user_id`).
-const MAPPED_KEYS: [&str; 12] = [
+///
+/// `updated_at` is deliberately ignored, not mapped: every real task carries it, the vault has no
+/// field for it, and the sync already keeps it as the base's `remote_updated` stamp, so it is
+/// not a loss to report.
+const MAPPED_KEYS: [&str; 13] = [
+    "updated_at",
     "id",
     "content",
     "description",
@@ -198,9 +206,7 @@ fn due_value(due: &DueIn, unsupported: &mut Vec<String>) -> Option<String> {
 fn unsupported_fields(task: &TaskIn) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     if let Some(due) = &task.due {
-        if due.is_recurring {
-            out.push("recurrence".to_string());
-        }
+        // A recurring rule is not lost: the sync keeps Todoist's rule string in the base.
         if due
             .timezone
             .as_deref()
@@ -327,12 +333,21 @@ mod tests {
             "description": "the body",
             "project_id": "p1",
             "labels": ["b", "a"],
-            "priority": 1,
+            "priority": 4,
             "due": {"date": "2026-11-05"},
             "completed_at": null,
             "is_completed": false
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn priority_follows_the_api_where_4_is_urgent_and_1_is_natural() {
+        // Todoist API: 4 = very urgent (shown as p1 in clients), 1 = natural (p4 in clients).
+        assert_eq!(priority_label(4), "urgent");
+        assert_eq!(priority_label(3), "high");
+        assert_eq!(priority_label(2), "normal");
+        assert_eq!(priority_label(1), "low");
     }
 
     #[test]
@@ -351,12 +366,12 @@ mod tests {
     }
 
     #[test]
-    fn recurrence_timezone_and_duration_are_reported_not_guessed() {
+    fn timezone_and_duration_are_reported_and_recurrence_is_kept_in_the_base() {
         let raw = serde_json::json!({
             "id": "42",
             "content": "Repeat",
             "project_id": "p1",
-            "priority": 4,
+            "priority": 2,
             "due": {"date": "2026-11-05", "datetime": "2026-11-05T09:00:00Z",
                     "timezone": "Europe/Berlin", "is_recurring": true},
             "duration": {"amount": 30, "unit": "minute"}
@@ -367,7 +382,7 @@ mod tests {
             .unwrap()
             .with_timezone(&Utc);
         assert_eq!(d.snapshot.due, local_minute(utc));
-        assert!(d.unsupported.contains(&"recurrence".to_string()));
+        assert!(!d.unsupported.contains(&"recurrence".to_string()));
         assert!(d.unsupported.contains(&"due.timezone".to_string()));
         assert!(d.unsupported.contains(&"duration".to_string()));
     }

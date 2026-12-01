@@ -1,10 +1,11 @@
 /**
  * View-wide keyboard selection over every visible task row (lists, groups and board cards).
  *
- * Rows render `data-task-row={id}` and register their task; navigation walks the DOM order
- * inside `#main`, so collapsed groups and subtasks are skipped naturally and one selection spans
- * every list on the page. Also holds the short-lived "completing" set that drives the check
- * animation before a row leaves the list.
+ * The visible order has two sources. A view that knows its rows publishes them with
+ * `setVisibleOrder` / `registerTasks` (the explicit source). Otherwise navigation walks the
+ * `data-task-row` elements inside `#main`, so collapsed groups and subtasks are skipped naturally
+ * and views that render their own rows keep working. Also holds the short-lived "completing" set
+ * that drives the check animation before a row leaves the list.
  */
 import { sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import { useEffect, useSyncExternalStore } from "react";
@@ -37,7 +38,51 @@ export function useRegisterRow(task: Task) {
   }, [task]);
 }
 
-export const rowTask = (id: string | null) => (id ? (rows.get(id) ?? null) : null);
+/* ----------------------------------------------------- explicit sources */
+
+const orders = new Map<string, readonly string[]>();
+const sourceTasks = new Map<string, ReadonlyMap<string, Task>>();
+
+/**
+ * Publish the visible row order of one source (a list, a table). The most recently set source
+ * with at least one id wins; an empty order is kept but never wins, so a fully collapsed list
+ * hands over to the DOM walk. Setting a source again makes it the most recent.
+ */
+export function setVisibleOrder(source: string, ids: readonly string[]) {
+  orders.delete(source);
+  orders.set(source, ids);
+}
+
+export function clearVisibleOrder(source: string) {
+  orders.delete(source);
+}
+
+/** Publish the tasks a source can show, so `rowTask` resolves rows that are not mounted. */
+export function registerTasks(source: string, tasks: readonly Task[]) {
+  sourceTasks.set(source, new Map(tasks.map((t) => [t.id, t])));
+}
+
+export function unregisterTasks(source: string) {
+  sourceTasks.delete(source);
+}
+
+function explicitOrder(): readonly string[] | null {
+  let found: readonly string[] | null = null;
+  for (const ids of orders.values()) if (ids.length) found = ids;
+  return found;
+}
+
+export function rowTask(id: string | null): Task | null {
+  if (!id) return null;
+  const mounted = rows.get(id);
+  if (mounted) return mounted;
+  const sources = [...sourceTasks.values()];
+  for (let i = sources.length - 1; i >= 0; i--) {
+    const t = sources[i].get(id);
+    if (t) return t;
+  }
+  return null;
+}
 
 export function select(id: string | null, opts: { scroll?: boolean; focus?: boolean } = {}) {
   if (selected !== id) {
@@ -67,7 +112,7 @@ export const selectedId = () => selected;
 
 /** True while some row on the page is selected (rows use it for the roving tab stop). */
 export function useHasSelection(): boolean {
-  return useSyncExternalStore(subscribe, () => selected !== null && rows.has(selected));
+  return useSyncExternalStore(subscribe, () => selected !== null && rowTask(selected) !== null);
 }
 
 export function useIsSelected(id: string): boolean {
@@ -160,8 +205,10 @@ export function stepId(ids: readonly string[], selected: string | null, delta: n
   return ids[next];
 }
 
-/** Visible row ids in document order, one per task. */
+/** Visible row ids in display order, one per task: the explicit source, else the DOM walk. */
 export function visibleRowIds(): string[] {
+  const explicit = explicitOrder();
+  if (explicit) return dedupeRowIds(explicit);
   const root = document.getElementById("main") ?? document.body;
   return dedupeRowIds(
     [...root.querySelectorAll<HTMLElement>("[data-task-row]")]

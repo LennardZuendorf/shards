@@ -87,6 +87,9 @@ export const qk = {
   },
   search: (args: object) => ["search", args] as const,
   activity: (args: object = {}) => ["activity", args] as const,
+  todoist: {
+    status: ["todoist", "status"] as const,
+  },
   host: {
     all: ["host"] as const,
     status: ["host", "status"] as const,

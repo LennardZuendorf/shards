@@ -329,6 +329,14 @@ pub(crate) fn folder(cfg: &Config, sub: &str) -> Result<PathBuf> {
     Ok(root(cfg)?.join(sub))
 }
 
+/// Whether the tasks space resolves and at least one of its `open/` or `done/` folders exists.
+pub(crate) fn folders_present(cfg: &Config) -> bool {
+    let Ok(base) = root(cfg) else {
+        return false;
+    };
+    TASK_SUBDIRS.iter().any(|sub| base.join(sub).is_dir())
+}
+
 /// Every task file, `open/` then `done/`, non-recursively — the canonical scope.
 pub(crate) fn task_files(cfg: &Config) -> Vec<PathBuf> {
     let Ok(base) = root(cfg) else {
@@ -856,14 +864,26 @@ fn keep_editor_version(cfg: &Config, path: &Path, doc: &Doc) -> Result<()> {
     if current == baseline {
         return Ok(());
     }
+    // If the editor's bytes cannot be kept, this write must not discard them.
+    copy_to_conflicts(cfg, id, &current).map(|_| ())
+}
+
+/// Copy `content` to `<tasks-root>/.conflicts/<id>.<stamp>.md` and return the new path.
+fn copy_to_conflicts(cfg: &Config, id: &str, content: &str) -> Result<PathBuf> {
     let base = root(cfg)?;
     let dir = base.join(".conflicts");
     std::fs::create_dir_all(&dir)?;
     let stamp = iso_z(&now_utc()).replace(':', "-");
     let dest = free_archive_path(&dir, &format!("{id}.{stamp}"));
     let dest = safe_resolve(&cfg.spaces, &dest)?;
-    // If the editor's bytes cannot be kept, this write must not discard them.
-    crate::storage::atomic_write(&dest, &current)
+    crate::storage::atomic_write(&dest, content)?;
+    Ok(dest)
+}
+
+/// Keep the current bytes of one task file in `.conflicts/` before a sync replaces them.
+pub(crate) fn keep_conflict_copy(cfg: &Config, path: &Path, id: &str) -> Result<PathBuf> {
+    let current = std::fs::read_to_string(path)?;
+    copy_to_conflicts(cfg, id, &current)
 }
 
 /// The one task reader: the shared safe reader, with any editor's change applied in memory.
@@ -1614,8 +1634,9 @@ pub fn terminate_report(
 /// the frontmatter as history) and no `next_due` is reported. When that advance clamps a day
 /// the rule does not name (day 31 into April, Feb 29 into a common year) the rule is stored
 /// with the day pinned, so the series never drifts. Every other finish sets `completed` and
-/// moves the file to `done/`. A stored `recur` that does not parse never blocks a finish: the
-/// task is closed and a warning says why.
+/// moves the file to `done/`; a task linked to Todoist (`todoist_id`) always takes this path,
+/// because Todoist owns its recurrence. A stored `recur` that does not parse never blocks a
+/// finish: the task is closed and a warning says why.
 ///
 /// A recurring finish is not idempotent on its own: each call advances once more. A caller
 /// that may retry passes `expected_due`, the `due` it saw (`""` for none). When the stored
@@ -1651,9 +1672,13 @@ pub fn terminate_with(
         let mut doc =
             read_task_doc(cfg, &path).ok_or_else(|| ShardsError::TaskNotFound(id.to_string()))?;
         let status = meta_str(&doc.meta, "status").unwrap_or("open").to_string();
+        // A task mirrored from Todoist is a plain completion here: Todoist owns the next
+        // occurrence, so the finish closes the file, the sync pushes one close, and the next
+        // pull sets the new due. Advancing `due` locally would hide the completion.
+        let linked = doc.meta.get("todoist_id").is_some();
         // `--final` is the one way to end a series: it takes the ordinary finish branch below
         // (done, completed, `## Outcome`, file in done/) instead of advancing the rule.
-        let recurring = kind == Terminal::Finish && !final_ && !is_terminal(&status);
+        let recurring = kind == Terminal::Finish && !final_ && !is_terminal(&status) && !linked;
         let recurrence = match doc.meta.get("recur").and_then(Value::as_scalar_text) {
             Some(rule) if recurring && !rule.trim().is_empty() => match Rule::parse(&rule) {
                 Ok(parsed) => Some(parsed),

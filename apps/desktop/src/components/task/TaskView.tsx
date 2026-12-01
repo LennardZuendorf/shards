@@ -17,6 +17,7 @@ import { useHotkey } from "@/lib/hotkeys";
 import { explainError } from "@/lib/errors";
 import type { Priority } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import type { ViewLayout } from "@/lib/view-state";
 import { addDays, startOfDay } from "date-fns";
 import { toast } from "sonner";
 import { usePatchMany, useTaskActions } from "./actions";
@@ -50,21 +51,23 @@ export interface TaskViewProps {
   icon?: ReactNode;
   children: ReactNode;
   className?: string;
-  /** Wider canvas (board). */
+  /** Wider canvas (table, board). */
   wide?: boolean;
+  /** The layout on screen; Focus mode takes only List. Defaults to Board when `wide`, else List. */
+  layout?: ViewLayout;
   /** Under the header, above the list (active filter chips). */
   below?: ReactNode;
 }
 
-export function TaskView({ title, subtitle, toolbar, icon, children, className, wide, below }: TaskViewProps) {
+export function TaskView({ title, subtitle, toolbar, icon, children, className, wide, layout, below }: TaskViewProps) {
   useTaskKeyboard();
   const route = useRoute();
   const focus = focusModeStore.use();
-  const eligible = canFocus(route.name, !!wide);
+  const eligible = canFocus(route.name, layout ?? (wide ? "board" : "list"));
   useLayoutEffect(() => focusModeStore.registerView(route.path, eligible), [route.path, eligible]);
   useHotkey("mod+\\", focusModeStore.toggle, { enabled: eligible, allowInInput: false, description: "Toggle Focus mode", group: "General" });
   return (
-    <div className={cn("@container/view mx-auto w-full px-4 pt-7 pb-10 sm:px-8 sm:pt-9", wide ? "max-w-none" : focus ? "max-w-[700px] pt-10 sm:pt-16" : "max-w-[940px]", className)}>
+    <div className={cn("@container/view mx-auto w-full px-(--task-gutter) pt-7 pb-10 sm:pt-9", wide ? "max-w-none" : focus ? "max-w-[700px] pt-10 sm:pt-16" : "max-w-[940px]", className)}>
       <PageHeader title={title} subtitle={subtitle} actions={<><FocusToggle />{toolbar}</>} icon={icon} className={cn(below && "mb-2", focus && "[&_h1]:text-[44px]")} />
       {below}
       {children}
@@ -237,7 +240,7 @@ function useTaskKeyboard() {
     if (!place.manual) {
       toast.info(
         place.sorted
-          ? "Manual order is off while sorted. Choose Sort by: Manual in Display to reorder."
+          ? "Manual order is off while sorted. Clear the sort keys in Display to reorder."
           : "This list is sorted for you. Reorder and indent in a project or the Inbox.",
       );
       return null;

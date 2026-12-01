@@ -3,7 +3,7 @@ import path from "node:path";
 import { expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 
-const readTools = new Set(["shards_task_list", "shards_task_get", "shards_note_list", "shards_memory_list", "shards_memory_get", "shards_search", "shards_graph", "shards_recent_activity", "host_projects", "host_members", "host_notes_browse", "host_note_read", "host_status", "host_dashboard", "shards_scratch_list", "shards_scratch_get"]);
+const readTools = new Set(["shards_task_list", "shards_task_get", "shards_note_list", "shards_memory_list", "shards_memory_get", "shards_search", "shards_graph", "shards_recent_activity", "host_projects", "host_members", "host_notes_browse", "host_note_read", "host_status", "host_todoist_status", "host_dashboard", "shards_scratch_list", "shards_scratch_get"]);
 // The existing capability probe deliberately invokes this tool with no target or fields.
 const writes = calls => calls.filter(call => !readTools.has(call.tool) && !["events", "health"].includes(call.tool) && !(call.tool === "host_project_update" && Object.keys(call.args).length === 0));
 const waitForLayout = page => page.evaluate(async () => {
@@ -201,8 +201,14 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
       await routeTo(page, "#/project/n-project1");
       await expect(page.locator(".flint-focus")).toHaveCount(0);
       await page.getByRole("button", { name: /^Focus/ }).click();
-      await page.getByLabel("Board by section", { exact: true }).click();
+      // ttv/16: the layout switch is List | Table | Board; a project board opens on its sections
+      // (the Columns control then names it "Board by section"). Table refuses Focus as well.
+      await page.getByLabel("Board", { exact: true }).click();
+      await page.getByLabel("Board by section", { exact: true }).waitFor();
       await expect(page.locator(".flint-focus")).toHaveCount(0);
+      await expect(page.getByRole("button", { name: /^Focus/ })).toHaveCount(0);
+      await page.getByLabel("Table", { exact: true }).click();
+      await page.locator("[data-task-table]").waitFor();
       await expect(page.getByRole("button", { name: /^Focus/ })).toHaveCount(0);
       await page.getByLabel("List", { exact: true }).click();
       await page.getByRole("button", { name: /^Focus/ }).click();

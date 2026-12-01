@@ -13,17 +13,23 @@ import { FilterMenu } from "@/components/task/FilterMenu";
 import { archivedProjectIds, todayGroups, todaySets } from "@/components/task/group-specs";
 import { useViewOptions } from "@/components/task/hooks";
 import { TaskList, type TaskGroupSpec } from "@/components/task/TaskList";
+import { useTaskViewModel } from "@/components/task/useTaskTable";
+import { LayoutToggle } from "@/components/task/LayoutToggle";
+import { TaskTable } from "@/components/task/table/TaskTable";
+import { TaskBoard } from "@/components/task/TaskBoard";
 import { TaskListSkeleton, TaskQueryError, TaskView } from "@/components/task/TaskView";
 import { longDate, moveDueToDay, parseDue, toDateKey } from "@/lib/dates";
 import { useMe, useProjects, useTasks } from "@/lib/hooks";
 import { useLocaleChanges } from "@/lib/locale";
 import { useTaskScope } from "@/lib/scope";
-import { applyViewOptions, isStaticGrouping } from "@/lib/view-options";
 import { useOthersGroup } from "@/components/task/others-group";
 import { ScopeToggle } from "@/components/task/ScopeToggle";
 import { toastWithUndo } from "@/lib/query";
 import { taskUpdate } from "@/lib/api";
 import type { Task } from "@/lib/types";
+
+const NO_TASKS: Task[] = [];
+const NO_SECTIONS: string[] = [];
 
 /** Today: an Overdue group (with "Reschedule") and today's tasks. */
 export function TodayView() {
@@ -44,23 +50,35 @@ export function TodayView() {
   const total = overdue.length + today.length;
   const othersGroup = useOthersGroup(others);
 
-  const delivered: TaskGroupSpec[] = todayGroups(sets, now).map((g) =>
-    g.key === "overdue"
-      ? { ...g, actions: <RescheduleOverdue tasks={overdue} /> }
-      : { ...g, empty: overdue.length ? <p className="py-3 text-[13px] text-muted-foreground">Nothing else due today.</p> : undefined },
-  );
-  if (othersGroup) delivered.push(othersGroup);
-  const groups = applyViewOptions(delivered, vo.options, vo.ctx);
+  const othersTitle = othersGroup?.title;
+  const delivered: TaskGroupSpec[] = useMemo(() => {
+    const list: TaskGroupSpec[] = todayGroups(sets, new Date()).map((g) =>
+      g.key === "overdue"
+        ? { ...g, actions: <RescheduleOverdue tasks={sets.overdue} /> }
+        : { ...g, empty: sets.overdue.length ? <p className="py-3 text-[13px] text-muted-foreground">Nothing else due today.</p> : undefined },
+    );
+    if (othersGroup) list.push(othersGroup);
+    return list;
+    // othersGroup is rebuilt every render; its tasks and title are what it carries.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sets, others, othersTitle]);
+  const model = useTaskViewModel({ delivered, storageKey: "today", state: vo.state, setState: vo.setState, ctx: vo.ctx });
+  const layout = vo.state.layout;
+  const pool = useMemo(() => [...overdue, ...today, ...others], [overdue, today, others]);
+  const filters = { value: vo.options.filters, onChange: vo.setFilters };
 
   return (
     <TaskView
       title="Today"
+      wide={layout !== "list"}
+      layout={layout}
       below={<FilterChips filters={vo.options.filters} onChange={vo.setFilters} />}
       toolbar={
         <>
           <FilterMenu filters={vo.options.filters} onChange={vo.setFilters} />
-          <DisplayMenu options={vo.options} onChange={vo.set} defaultLabel="Overdue, Today" />
+          <DisplayMenu options={vo.options} onChange={vo.set} state={vo.state} setState={vo.setState} defaultLabel="Overdue, Today" />
           <ScopeToggle value={scope} onChange={setScope} />
+          <LayoutToggle value={layout} onChange={(l) => vo.setState({ layout: l })} />
         </>
       }
       subtitle={
@@ -91,15 +109,12 @@ export function TodayView() {
             description="Enjoy the rest of your day. Anything new you add here is due today."
           />
         </>
+      ) : layout === "table" ? (
+        <TaskTable groups={delivered} model={model} storageKey="today" filters={filters} />
+      ) : layout === "board" ? (
+        <TaskBoard project={null} storageKey="today" state={vo.state} ctx={vo.ctx} tasks={pool} completed={NO_TASKS} sections={NO_SECTIONS} />
       ) : (
-        <TaskList
-          groups={groups}
-          storageKey="today"
-          rowProps={{ showProject: true, density: vo.options.density }}
-          sorted={vo.options.sort !== "manual"}
-          static={isStaticGrouping(vo.options)}
-          filters={{ value: vo.options.filters, onChange: vo.setFilters }}
-        />
+        <TaskList groups={delivered} model={model} storageKey="today" rowProps={{ showProject: true, density: vo.options.density }} filters={filters} />
       )}
     </TaskView>
   );

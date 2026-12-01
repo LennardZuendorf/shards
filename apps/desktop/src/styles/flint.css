@@ -271,7 +271,29 @@
   --primary-soft: var(--sh-raise);
   --surface-header: var(--sh-frame);
   --row-hover: var(--sh-raise);
-  --task-row-height: 44px;
+  --task-row-height: var(--task-row-h);
+}
+
+/* Task surfaces (List, Board, Table, query bar, task popovers): rhythm from the approved v2 mock. */
+:root, .dark {
+  --task-gutter:          16px;   /* page gutter below the sm breakpoint     */
+  --task-row-inset:       24px;   /* table rows and headers from the card edge */
+  --task-row-h:           52px;   /* comfortable                             */
+  --task-row-h-compact:   36px;
+  --task-cell-px:         12px;   /* table cell and header padding           */
+  --task-cell-px-compact: 10px;
+  --task-head-h:          40px;   /* table header row                        */
+  --task-gh1-h:           48px;   /* level-1 group header (36px pill inside) */
+  --task-gh1-pill-h:      36px;
+  --task-gh2-h:           38px;
+  --task-query-h:         44px;
+  --task-popover-pad:     16px;
+  /* hover is raise at 55% over the card; selection is the full raise */
+  --task-row-hover:    color-mix(in oklch, var(--sh-raise) 55%, var(--sh-card));
+  --task-row-selected: var(--sh-raise);
+}
+@media (min-width: 40rem) {
+  :root, .dark { --task-gutter: 32px; }
 }
 
 /* Shared surfaces; screen composition stays in typed React components. */
@@ -279,7 +301,7 @@
 .flint-main { background: var(--sh-card); border-radius: var(--radius-card); box-shadow: var(--sh-shadow-card); }
 .flint-sheet { background: var(--sh-sheet); border-radius: var(--radius-sheet); box-shadow: var(--sh-shadow-lift); }
 .flint-needs-you { background: var(--sh-ember-bg); color: var(--sh-ember-fg); }
-.flint-focus { --task-row-height: 46px; }
+.flint-focus { --task-row-height: max(46px, var(--task-row-h)); }
 .flint-article h1, .flint-article h2, .flint-article h3 { font-family: var(--font-display); font-weight: 500; }
 .project-mark[data-shape="diamond"] { transform: rotate(45deg); }
 .project-mark[data-shape="square"] { border-radius: 2px; }
@@ -288,3 +310,5 @@
 
 .flint-focus [data-task-row] { min-height: 46px; }
 .flint-focus [data-task-title] { font-size: var(--text-focus-row); line-height: var(--lh-focus-row); }
+
+[data-task-table][data-density="compact"] { --task-cell-px: var(--task-cell-px-compact); }

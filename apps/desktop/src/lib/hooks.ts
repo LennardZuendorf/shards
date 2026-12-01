@@ -4,7 +4,7 @@
  */
 import { withProjectColors } from "./color";
 import { useQuery } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import {
   hostProjectUpdateSupported,
   hostNoteRead,
@@ -15,14 +15,17 @@ import {
   projectsSafe,
   taskGet,
   taskList,
+  todoistStatusSafe,
   type NoteListArgs,
   type TaskListArgs,
 } from "./api";
+import { archivedProjectIds } from "./archive";
 import { todayBucket } from "./dates";
 import { useNow } from "./now";
 import { qk } from "./query";
-import { projectCounts, useTaskScope } from "./scope";
+import { labelCounts, projectCounts, useTaskScope } from "./scope";
 import { sidebarCounts } from "./task-counts";
+import type { TodoistStatusResult } from "./api";
 import type { HostStatus, Member, Project, Task } from "./types";
 
 /** Open + claimed tasks: the working set most views filter client-side. */
@@ -61,6 +64,32 @@ export function useHostStatus() {
     queryFn: () => hostStatus().catch(() => null),
     staleTime: 60_000,
   });
+}
+
+/** How often the Todoist status is re-read. The status file is written by other processes. */
+export const TODOIST_POLL_MS = 10_000;
+
+/**
+ * `host_todoist_status`, polled every 10 s while the window is visible and read again whenever
+ * it gains focus. A failure is data (`{ok: false, ...}`), never a thrown error. The focus read
+ * is unconditional: unlike tasks, the status file does not ride the vault change stream, so a
+ * live stream is no reason to skip it.
+ */
+export function useTodoistStatus() {
+  const query = useQuery<TodoistStatusResult>({
+    queryKey: qk.todoist.status,
+    queryFn: todoistStatusSafe,
+    refetchInterval: TODOIST_POLL_MS,
+    refetchOnWindowFocus: "always",
+    staleTime: 0,
+  });
+  const { refetch } = query;
+  useEffect(() => {
+    const onFocus = () => void refetch({ cancelRefetch: false });
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [refetch]);
+  return query;
 }
 
 /** The acting human identity (`[core].me`), when known. */
@@ -111,16 +140,21 @@ export interface LabelInfo {
   count: number;
 }
 
-/** Labels = distinct tags across open tasks, most used first. */
+/**
+ * Labels = distinct tags across open tasks, most used first. The archived filter is R35's: an
+ * archived project's task is in no label view, so it must not badge one (or offer the label in a
+ * picker) — otherwise the sidebar reads "launch 3" over a view that says "No open tasks".
+ */
 export function useLabels(): LabelInfo[] {
   const { data } = useTasks();
+  const projects = useProjects();
+  const archived = useMemo(() => archivedProjectIds(projects.data), [projects.data]);
   return useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const t of data ?? []) for (const tag of t.tags) counts.set(tag, (counts.get(tag) ?? 0) + 1);
+    const counts = labelCounts(data ?? [], archived);
     return [...counts.entries()]
       .map(([name, count]) => ({ name, count }))
       .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, "en"));
-  }, [data]);
+  }, [data, archived]);
 }
 
 /** Today = due today, deadline today, or either already past (R3) — the view's own rule. */

@@ -1,5 +1,7 @@
 # Shards
 
+<img src="apps/desktop/public/favicon.svg" width="72" height="72" alt="Shards">
+
 **The multiplayer task manager for humans and agents, backed by Markdown you own.**
 
 > **Status:** v0.2.0 is the current public preview: CLI, stdio MCP and a macOS desktop app.
@@ -18,7 +20,7 @@ One Rust core with three surfaces:
 
 | Surface | For | Status |
 |---|---|---|
-| **Desktop app** (`apps/desktop`, Tauri 2 + React) | People. A monochrome UI (colour only for priority, due dates, agent state and errors). Sidebar: Search, Tasks (Inbox, Today, Upcoming, Projects, Labels), Agent team (Agents, Memories, Scratchpads) and Library (Notes), with collapsible sections. Lists and boards have Display (group, sort, density) and filter menus. Notes have Folders and nested Tags trees. Also ⌘K, quick add, a detail pane, and live refresh when an agent edits a file. Agents are visible as teammates: what each one is working on, plus its memories and scratchpads. | **Preview**: macOS DMGs include CLI + MCP; ad-hoc signed, not notarized |
+| **Desktop app** (`apps/desktop`, Tauri 2 + React) | People. A monochrome UI (colour only for priority, due dates, agent state and errors). Sidebar: Search, Tasks (Inbox, Today, Upcoming, Projects, Labels), Agent team (Agents, Memories, Scratchpads) and Library (Notes), with collapsible sections. Task lists offer List, Table and Board layouts with multi-level grouping, multi-key sorting, density, a filter query bar and saved views (a sidebar group). Notes have Folders and nested Tags trees. Also ⌘K, quick add, a detail pane, and live refresh when an agent edits a file. Agents are visible as teammates: what each one is working on, plus its memories and scratchpads. A **Waiting on me** queue collects every task blocked on you, longest wait first; an agent-owned task nobody has taken yet reads **Queued** rather than idle. Settings → Locale sets week start, clock (12/24h) and date order, defaulting to the system locale. | **Preview**: macOS DMGs include CLI + MCP; ad-hoc signed, not notarized |
 | **`shards` CLI** | Scripts, terminals and agents. Granular verbs over five spaces, `--json` everywhere, cold start under 10 ms, no daemon. | v0.2.0 preview |
 | **`shards-mcp`** (stdio MCP server) | Agents in Claude Code, Cowork and any MCP client. 43 `shards_*` tools over the same verbs, mountable as a `memory`-only profile. | v0.2.0 preview |
 
@@ -125,8 +127,8 @@ The plan lives in [`docs/spec/plan.md`](docs/spec/plan.md). In short:
 
 | Horizon | Features |
 |---|---|
-| **Now** | Rebrand to Shards (14); task model v2 with due dates, deadlines, recurrence, subtasks, sections and `urgent` priority (15); desktop app with a completed log, project management, bulk actions and reminders while the app is open (16) |
-| **Next** | App polish: tray reminders, global quick add, saved filters, view options, task links, calendar, importers, signed macOS build (17). Personal multi-device sync (18). Hosted remote MCP with OAuth (19). Phone capture and a review web app (19b) |
+| **Now** | Rebrand to Shards (14); task model v2 with due dates, deadlines, recurrence, subtasks, sections and `urgent` priority (15); desktop app with a completed log, project management, bulk actions, List, Table and Board layouts with grouping, sorting, filter queries and saved views, and reminders while the app is open (16) |
+| **Next** | App polish: tray reminders, global quick add, task links, calendar, importers, signed macOS build (17). Personal multi-device sync (18). Hosted remote MCP with OAuth (19). Phone capture and a review web app (19b) |
 | **Later** | Multiplayer workspaces (20); full web and native mobile apps (21, target Q4 2027); integrations (22); end-to-end encryption (23) |
 
 Pricing intent: **Local** stays free forever (MIT, no account). **Personal Sync** is planned at
@@ -766,6 +768,37 @@ shards watch --once          # one sweep and exit
 
 `shards watch` is an accelerator, never a gatekeeper: every command behaves identically whether or
 not a watcher is running. A second watcher on the same vault exits 4.
+
+### `shards todoist`
+
+Mirrors Todoist into the tasks space and, for projects you allow, pushes local changes back.
+
+```toml
+[todoist]
+token_env = "TODOIST_API_TOKEN"   # env var holding the API token; a .env beside the config or in the vault root also works
+projects = ["Work", "Home"]       # push allow-list; empty pushes nothing
+base_url = "https://api.todoist.com"
+```
+
+```
+shards todoist pull [--dry-run]      # mirror every project into tasks; read-only toward Todoist
+shards todoist projects              # list projects and whether each is pushed
+shards todoist sync [--dry-run]      # pull, merge per field, push allow-listed local changes
+```
+
+- `pull` creates and updates task files for every Todoist project. A pulled task whose file you
+  edited is reported `diverged` and left alone.
+- `sync` compares each linked task with the last agreed snapshot in `.shards/todoist/<id>.json`.
+  A change on one side wins for that field; a local change reaches Todoist only for a listed
+  project. If both sides changed one field, Todoist wins and your version is copied to
+  `tasks/.conflicts/<id>.<stamp>.md`.
+- Todoist owns the next occurrence of a recurring task: a tick or `task finish` sends one close.
+- A task deleted in Todoist moves to the platform Trash; a file you delete here closes the task
+  in Todoist (listed projects only) and leaves a marker in `.shards/todoist/deleted/` so the next
+  pull does not bring it back. To restore: move the file back out of the Trash, or reopen the
+  task in Todoist.
+- `--dry-run` writes and sends nothing. `--json` prints the report. The token never appears in
+  output.
 
 ### Lenses and admin
 

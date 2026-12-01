@@ -25,6 +25,7 @@ import { MemberAvatar } from "@/components/shared/Avatar";
 import { ProjectDot } from "@/components/shared/ProjectDot";
 import { DeadlineChip, DueChip } from "@/components/shared/DueChip";
 import { LabelChip } from "@/components/shared/LabelChip";
+import { SyncBadge } from "@/components/todoist/SyncBadge";
 import { PriorityCheckbox } from "@/components/shared/PriorityCheckbox";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
@@ -36,6 +37,7 @@ import { guessMemberKind } from "@/lib/api/host";
 import { useMemberMap } from "@/lib/hooks";
 import { navigate, paths } from "@/lib/router";
 import { sessionState } from "@/lib/status";
+import { syncBadge } from "@/lib/todoist";
 import type { Project, Task } from "@/lib/types";
 import type { Density } from "@/lib/ui-contract";
 import { cn } from "@/lib/utils";
@@ -286,6 +288,8 @@ function TaskRowImpl({
   if (agentWork && (state === "awaiting" || state === "error")) chips.push(<StatusBadge key="state" state={state} className="h-[18px] px-1.5 text-xs" />);
   else if (state === "queued") chips.push(<StatusBadge key="state" state="queued" className="h-[18px] px-1.5 text-xs" />);
   if (harnessBadge(task)) chips.push(<HarnessChip key="harness" task={task} />);
+  // Todoist source and sync state: quiet unless something needs attention. Before the labels.
+  if (syncBadge(task)) chips.push(<SyncBadge key="sync" task={task} />);
   for (const l of task.tags) chips.push(<LabelChip key={`l-${l}`} name={l} />);
 
   const hasMeta = chips.length > 0 || !!projectChip;
@@ -356,16 +360,13 @@ function TaskRowImpl({
       className={cn(
         "group/row relative outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
         card
-          ? "rounded-lg border bg-card px-3 py-2.5 shadow-xs transition-[box-shadow,border-color,background-color] hover:border-foreground/15 hover:shadow-sm"
-          : "rounded-xl px-3 transition-colors",
-        !card &&
-          (selected || open
-            ? "bg-accent"
-            : "hover:bg-row-hover"),
-        card && (selected || open) && "border-ring ring-1 ring-ring",
-        picked && (card ? "border-ring bg-accent" : "bg-accent"),
+          ? "rounded-xl bg-card px-4 py-3.5 shadow-[0_0_0_1px_var(--sh-line)] transition-[box-shadow,background-color] duration-(--dur-instant) hover:shadow-[0_0_0_1px_var(--sh-input)]"
+          : "rounded-xl pr-3 pl-3.5 transition-colors duration-(--dur-instant)",
+        !card && (selected || open || picked ? "bg-(--task-row-selected)" : "hover:bg-(--task-row-hover)"),
+        card && (selected || open || picked) && "ring-2 ring-ring",
+        card && picked && "bg-accent",
         drag?.isDragging && "opacity-40",
-        drag?.isOverlay && (card ? "rotate-[1.5deg] shadow-lg" : "rounded-lg border bg-background shadow-lg"),
+        drag?.isOverlay && (card ? "rotate-[1.5deg] shadow-lg" : "rounded-xl border bg-background shadow-lg"),
         (completing || done) && "text-muted-foreground",
         completing && !task.recur && "animate-out fade-out-0 fill-mode-forwards [animation-delay:250ms] [animation-duration:350ms]",
       )}
@@ -379,7 +380,7 @@ function TaskRowImpl({
         </span>
       )}
       {!drag?.isOverlay && <RowPickerPopover task={task} actions={actions} />}
-      <div className={cn("flex items-start gap-2.5", !card && "min-h-[var(--task-row-height,44px)] py-2 pr-1", compact && "min-h-9 py-1")}>
+      <div className={cn("flex items-start gap-3", !card && "min-h-(--task-row-height) py-3 pr-1", compact && "min-h-(--task-row-h-compact) py-1")}>
         {!card && subtaskCount > 0 && onToggleCollapse ? (
           <button
             type="button"
@@ -388,7 +389,7 @@ function TaskRowImpl({
               e.stopPropagation();
               onToggleCollapse();
             }}
-            className={cn("absolute -ml-6 inline-flex size-[18px] items-center justify-center rounded text-muted-foreground/70 hover:bg-foreground/[0.06] hover:text-foreground", compact ? "top-[7px]" : "top-[11px]")}
+            className={cn("absolute -ml-6 inline-flex size-[18px] items-center justify-center rounded text-muted-foreground/70 hover:bg-foreground/[0.06] hover:text-foreground", compact ? "top-[9px]" : "top-[17px]")}
             style={{ left: depth ? `${depth * 28}px` : 0 }}
           >
             <ChevronRightIcon className={cn("size-3.5 transition-transform duration-150", !collapsed && "rotate-90")} />
@@ -415,7 +416,7 @@ function TaskRowImpl({
               data-task-title=""
               className={cn(
                 "min-w-0 flex-1 text-[14.5px] leading-5 break-words",
-                card && "text-[13.5px]",
+                card && "text-sm",
                 checked && "line-through decoration-muted-foreground/60",
                 task.status === "cancelled" && "opacity-70",
               )}
@@ -436,9 +437,9 @@ function TaskRowImpl({
           </div>
           {preview && !card && <div className="mt-0.5 truncate text-[12.5px] leading-[18px] text-muted-foreground">{preview}</div>}
           {hasMeta && (
-            <div className={cn("mt-1 flex min-w-0 gap-x-3 gap-y-1", card ? "items-end" : "flex-wrap items-center justify-end sm:mt-0 sm:max-w-[55%]")}>
+            <div className={cn("flex min-w-0 gap-y-1", card ? "mt-3 items-end gap-x-3" : "mt-1 flex-wrap items-center justify-end gap-x-4 sm:mt-0 sm:max-w-[55%]")}>
               {/* Cards: chips wrap inside their column so avatars stay on the last chip line. */}
-              {card ? <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-1">{chips}</div> : chips}
+              {card ? <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5">{chips}</div> : chips}
               {(projectChip || people.length > 0) && (
                 <div className={cn("ml-auto flex min-w-0 max-w-full items-center gap-2.5", card ? "shrink-0" : "flex-wrap justify-end")}>
                   {projectChip}

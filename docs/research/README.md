@@ -15,6 +15,7 @@ Snapshot of the research and the PM decision brief behind the Shards pivot. The 
 | [memory-ux.md](memory-ux.md) | Memory and scratchpad management UX across products; screens and gaps |
 | [codebase.md](codebase.md) | Pre-pivot core map: embedding API, rename blast radius, task-model gaps |
 | [sync.md](sync.md) | Sync architecture options and the chosen record-sync design |
+| [todoist-dogfood.md](todoist-dogfood.md) | Todoist sync dogfood log: what ran, what it found, what is open |
 | [mcp-oauth.md](mcp-oauth.md) | Remote MCP over Streamable HTTP with OAuth 2.1: spec, clients, crates, identity |
 | [tauri.md](tauri.md) | Tauri 2.12 + React stack, IPC, plugins, browser mode, versions |
 

@@ -69,7 +69,18 @@ export interface Task {
   /** claim: blockers still open. */
   blocked_by_unsatisfied?: string[];
   warnings?: string[];
+  /**
+   * `shards_task_list` / `shards_task_get` only (host-derived, never stored): where the task
+   * lives. `todoist` is two-way, `todoist_readonly` pull-only. Absent on an older host and on
+   * every write reply, so refetch after a write.
+   */
+  source?: TaskSource;
+  /** `null` for a local task; see `docs/spec/features/todoist-sync/tech.md` for the rules. */
+  sync_state?: TaskSyncState | null;
 }
+
+export type TaskSource = "local" | "todoist" | "todoist_readonly";
+export type TaskSyncState = "synced" | "pending" | "diverged" | "conflict" | "unknown";
 
 /* ------------------------------------------------------------------ notes */
 
@@ -300,3 +311,34 @@ export interface ErrorEnvelope {
 export type AgentSessionState = "queued" | "working" | "awaiting" | "done" | "error" | "idle";
 
 export type JsonObject = Record<string, unknown>;
+
+/* ---------------------------------------------------------------- todoist */
+
+export type TodoistSyncState = "idle" | "running" | "error" | "no_token" | "off";
+export type TodoistTokenSource = "env" | "keychain" | "file" | "dotenv" | "none";
+
+/** What a sync did, as counts only. */
+export interface TodoistReport {
+  pulled: number;
+  pushed: number;
+  conflicts: number;
+  failed: number;
+}
+
+/** `host_todoist_status`: the shared status file plus the token fact and the `[todoist]` config. */
+export interface TodoistStatus {
+  state: TodoistSyncState;
+  last_started: string | null;
+  last_ok: string | null;
+  last_error: string | null;
+  next_due: string | null;
+  consecutive_failures: number;
+  last_report: TodoistReport | null;
+  source: "watch" | "cli" | "host" | null;
+  /** Never the value. */
+  token: { present: boolean; source: TodoistTokenSource };
+  config: { configured: boolean; interval_secs: number; background: boolean; allow_list: string[] };
+}
+
+/** `host_todoist_sync`: `busy` means another sync (watch, CLI) holds the lock. */
+export type TodoistSyncResult = { busy: false; report: TodoistReport } | { busy: true; report: null };

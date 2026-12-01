@@ -9,18 +9,20 @@
  * and an empty one lives in memory only (see `useSectionStore`). Collapsed state is per viewer.
  */
 import { ArrowDownIcon, ArrowUpIcon, CheckIcon, EllipsisIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import type { Task } from "@/lib/types";
-import type { TaskFilters, ViewOptions } from "@/lib/ui-contract";
+import type { TaskFilters, ViewId, ViewOptions } from "@/lib/ui-contract";
 import { cn } from "@/lib/utils";
-import { applyViewOptions, isStaticGrouping, type GroupContext } from "@/lib/view-options";
+import { withFiltersQuery, type GroupContext } from "@/lib/view-options";
+import { viewStateFromLegacyOptions, type ViewStateV2 } from "@/lib/view-state";
 import { sectionGroups } from "./group-specs";
 import { countTopLevel } from "./model";
 import { useSectionStore } from "./section-store";
 import { TaskList, type TaskGroupSpec } from "./TaskList";
+import { useTaskViewModel, type ViewStatePatch } from "./useTaskTable";
 
 export interface SectionedListProps {
   /** `null` = Inbox. */
@@ -28,14 +30,17 @@ export interface SectionedListProps {
   tasks: Task[];
   completed?: Task[] | null;
   storageKey: string;
-  /** Display options (R43); absent = the delivered sections and manual order. */
+  /** Display options (R43) as the menus read them; absent = the delivered sections and manual order. */
   options?: ViewOptions;
+  /** The engine state (`useViewOptions().state`); absent = derived from `options`. */
+  state?: ViewStateV2;
+  setState?: (patch: ViewStatePatch) => void;
   ctx?: GroupContext;
   /** Clears filters from the filtered-to-zero state (R44). */
   onFilters?: (f: TaskFilters) => void;
 }
 
-export function SectionedList({ project, tasks, completed, storageKey, options, ctx, onFilters }: SectionedListProps) {
+export function SectionedList({ project, tasks, completed, storageKey, options, state, setState, ctx, onFilters }: SectionedListProps) {
   const store = useSectionStore(project, tasks);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
@@ -81,37 +86,53 @@ export function SectionedList({ project, tasks, completed, storageKey, options, 
     store.setOrder([...order, n]);
   };
 
-  // The delivered specs (group-specs.ts) plus the section header controls.
-  const delivered: TaskGroupSpec[] = base.map((spec) => {
-    if (!spec.key.startsWith("s:")) return spec;
-    const section = spec.key.slice(2);
-    if (!section) return spec;
-    return {
-      ...spec,
-      title: renaming === section ? <InlineName initial={section} onDone={(v) => rename(section, v ?? section)} /> : section,
-      collapsible: renaming !== section,
-      actions: (
-        <SectionMenu
-          onRename={() => setRenaming(section)}
-          onRemove={() => remove(section)}
-          onMove={(d) => move(section, d)}
-          count={countTopLevel(spec.tasks)}
-        />
-      ),
-    };
+  // Header controls read the latest handlers, so the delivered specs change only with their data.
+  const act = useRef({ move, rename, remove });
+  useEffect(() => {
+    act.current = { move, rename, remove };
   });
-  const custom = !!options && options.group !== "default";
-  const specs = options ? applyViewOptions(delivered, options, { ...ctx, sections: store.sections }) : delivered;
+
+  // The delivered specs (group-specs.ts) plus the section header controls.
+  const delivered: TaskGroupSpec[] = useMemo(
+    () =>
+      base.map((spec) => {
+        if (!spec.key.startsWith("s:")) return spec;
+        const section = spec.key.slice(2);
+        if (!section) return spec;
+        return {
+          ...spec,
+          title: renaming === section ? <InlineName initial={section} onDone={(v) => act.current.rename(section, v ?? section)} /> : section,
+          collapsible: renaming !== section,
+          actions: (
+            <SectionMenu
+              onRename={() => setRenaming(section)}
+              onRemove={() => act.current.remove(section)}
+              onMove={(d) => act.current.move(section, d)}
+              count={countTopLevel(spec.tasks)}
+            />
+          ),
+        };
+      }),
+    [base, renaming],
+  );
+  const view: ViewId = project ? `project:${project}` : "inbox";
+  const engineState = useMemo(
+    () => state ?? (options ? withFiltersQuery(viewStateFromLegacyOptions(options, view)) : undefined),
+    [state, options, view],
+  );
+  const sections = store.sections;
+  const engineCtx = useMemo(() => ({ ...ctx, sections }), [ctx, sections]);
+  const model = useTaskViewModel({ delivered, storageKey, state: engineState, setState, ctx: engineCtx });
+  const custom = (engineState?.grouping[0] ?? "default") !== "default";
 
   return (
     <div>
       <TaskList
-        groups={specs}
+        groups={delivered}
+        model={model}
         storageKey={storageKey}
         rowProps={{ showProject: false, density: options?.density }}
         onBeforeDrop={store.ensurePersisted}
-        sorted={!!options && options.sort !== "manual"}
-        static={!!options && isStaticGrouping(options)}
         filters={options && onFilters ? { value: options.filters, onChange: onFilters } : undefined}
       />
       {!custom && (

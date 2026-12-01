@@ -8,6 +8,6 @@ pub mod trash;
 pub mod walk;
 
 pub use atomic::atomic_write;
-pub use lock::{acquire, create_lock, entity_lock, hold, is_stale, LockGuard};
+pub use lock::{acquire, create_lock, entity_lock, hold, is_stale, touch, LockGuard};
 pub use sandbox::{realpath, safe_resolve};
 pub use walk::iter_md;

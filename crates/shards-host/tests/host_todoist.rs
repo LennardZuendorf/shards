@@ -1,0 +1,558 @@
+//! The four UI-only `host_todoist_*` tools against a throwaway vault and a local fake Todoist.
+//!
+//! The process-wide state a token touches (the keychain stand-in directory and `$HOME`, which
+//! holds `~/.shards/secrets/todoist`) points inside a temp dir for the whole binary, and every
+//! test holds one lock while it runs, so no test can touch a real keychain or `~/.shards`.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, Once, OnceLock};
+use std::thread;
+use std::time::Duration;
+
+use serde_json::{json, Value};
+use shards_host::{CallError, Host, HOST_TOOLS};
+
+const TOKEN: &str = "sentinel-not-a-real-token-7f4a";
+
+// ---------------------------------------------------------------------------------------
+// process isolation
+// ---------------------------------------------------------------------------------------
+
+fn world() -> &'static (tempfile::TempDir, Mutex<()>) {
+    static WORLD: OnceLock<(tempfile::TempDir, Mutex<()>)> = OnceLock::new();
+    static INIT: Once = Once::new();
+    let world = WORLD.get_or_init(|| (tempfile::tempdir().unwrap(), Mutex::new(())));
+    INIT.call_once(|| {
+        let home = world.0.path().join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        std::env::set_var("HOME", &home);
+        std::env::set_var("SHARDS_KEYCHAIN_FAKE_DIR", world.0.path().join("keychain"));
+    });
+    world
+}
+
+// ---------------------------------------------------------------------------------------
+// a minimal fake Todoist API
+// ---------------------------------------------------------------------------------------
+
+struct Fake {
+    addr: SocketAddr,
+    stop: Arc<AtomicBool>,
+    requests: Arc<AtomicUsize>,
+    status: Arc<Mutex<Option<u16>>>,
+    handle: Option<thread::JoinHandle<()>>,
+}
+
+impl Fake {
+    fn new() -> Fake {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let requests = Arc::new(AtomicUsize::new(0));
+        let status = Arc::new(Mutex::new(None));
+        let (s, r, f) = (stop.clone(), requests.clone(), status.clone());
+        let handle = thread::spawn(move || {
+            while !s.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((stream, _)) => serve(stream, &r, &f),
+                    Err(_) => thread::sleep(Duration::from_millis(2)),
+                }
+            }
+        });
+        Fake {
+            addr,
+            stop,
+            requests,
+            status,
+            handle: Some(handle),
+        }
+    }
+
+    fn requests(&self) -> usize {
+        self.requests.load(Ordering::Relaxed)
+    }
+
+    /// Answer every request with this status; the body echoes the credential back.
+    fn force(&self, status: u16) {
+        *self.status.lock().unwrap() = Some(status);
+    }
+}
+
+impl Drop for Fake {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+    }
+}
+
+fn serve(mut stream: TcpStream, requests: &AtomicUsize, forced: &Mutex<Option<u16>>) {
+    stream.set_nonblocking(false).unwrap();
+    let mut reader = BufReader::new(stream.try_clone().unwrap());
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    let route = line
+        .split_whitespace()
+        .nth(1)
+        .unwrap_or("/")
+        .split('?')
+        .next()
+        .unwrap_or("/")
+        .to_string();
+    let (mut auth, mut length) = (String::new(), 0usize);
+    loop {
+        let mut header = String::new();
+        if reader.read_line(&mut header).unwrap_or(0) == 0 || header.trim().is_empty() {
+            break;
+        }
+        if let Some((name, value)) = header.split_once(':') {
+            match name.trim().to_ascii_lowercase().as_str() {
+                "authorization" => auth = value.trim().to_string(),
+                "content-length" => length = value.trim().parse().unwrap_or(0),
+                _ => {}
+            }
+        }
+    }
+    let mut body = vec![0u8; length];
+    let _ = reader.read_exact(&mut body);
+    requests.fetch_add(1, Ordering::Relaxed);
+    let (status, body) = if let Some(status) = *forced.lock().unwrap() {
+        (
+            status,
+            json!({"error": "unauthorized", "echo": auth}).to_string(),
+        )
+    } else {
+        match route.as_str() {
+            "/api/v1/projects" => (200, json!([{"id": "p1", "name": "Work"}]).to_string()),
+            "/api/v1/tasks" => (
+                200,
+                json!([{"id": "9001", "content": "Buy milk", "project_id": "p1"}]).to_string(),
+            ),
+            "/api/v1/sections" | "/api/v1/tasks/completed/by_completion_date" => {
+                (200, "[]".to_string())
+            }
+            _ => (404, "{}".to_string()),
+        }
+    };
+    let _ = write!(
+        stream,
+        "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
+         Connection: close\r\n\r\n{body}",
+        body.len()
+    );
+}
+
+// ---------------------------------------------------------------------------------------
+// the fixture
+// ---------------------------------------------------------------------------------------
+
+struct Fx {
+    _guard: MutexGuard<'static, ()>,
+    _dir: tempfile::TempDir,
+    root: PathBuf,
+    host: Host,
+}
+
+/// `todoist` is the body of a `[todoist]` table, or `None` for a config without one.
+fn fixture(todoist: Option<&str>) -> Fx {
+    let world = world();
+    let guard = world.1.lock().unwrap_or_else(|e| e.into_inner());
+    // Start every test with no stored token: the stand-in keychain and the secrets file.
+    let _ = std::fs::remove_dir_all(world.0.path().join("keychain"));
+    let _ = std::fs::remove_dir_all(world.0.path().join("home").join(".shards"));
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("vault");
+    std::fs::create_dir_all(&root).unwrap();
+    let root = std::fs::canonicalize(&root).unwrap();
+    let cfg = dir.path().join("config.toml");
+    let mut text = format!(
+        "[core]\nvault_path = \"{}\"\nagent = \"lennard\"\n",
+        root.display()
+    );
+    if let Some(body) = todoist {
+        text.push_str(&format!("\n[todoist]\n{body}\n"));
+    }
+    std::fs::write(&cfg, text).unwrap();
+    let host = Host::new(Some(cfg), Some(root.clone()));
+    Fx {
+        _guard: guard,
+        _dir: dir,
+        root,
+        host,
+    }
+}
+
+/// A `[todoist]` body that points at the fake and reads its env token from a name no one sets.
+fn body_for(fake: &Fake) -> String {
+    format!(
+        "projects = [\"Work\"]\nbase_url = \"http://{}\"\ntoken_env = \"SHARDS_HOST_TEST_NO_SUCH_TOKEN\"",
+        fake.addr
+    )
+}
+
+impl Fx {
+    fn value(&self, tool: &str, args: Value) -> Value {
+        match self.host.call(tool, &args) {
+            Ok(v) => {
+                assert_eq!(v["list"], json!(false), "{tool} is an object tool");
+                v["value"].clone()
+            }
+            Err(e) => panic!("{tool} failed: {e:?}"),
+        }
+    }
+
+    /// The parsed core error envelope, and the raw message text, of a failing call.
+    fn err(&self, tool: &str, args: Value) -> (Value, String) {
+        match self.host.call(tool, &args) {
+            Ok(v) => panic!("{tool} unexpectedly succeeded: {v}"),
+            Err(CallError::Domain { message }) => {
+                (serde_json::from_str(&message).unwrap(), message)
+            }
+            Err(other) => panic!("{tool}: unexpected error kind {other:?}"),
+        }
+    }
+
+    fn status(&self) -> Value {
+        self.value("host_todoist_status", json!({}))
+    }
+
+    fn set_token(&self, token: &str) -> Value {
+        self.value("host_todoist_token_set", json!({ "token": token }))
+    }
+
+    fn status_file(&self) -> PathBuf {
+        self.root.join(".shards/todoist/status.json")
+    }
+}
+
+fn read(path: &Path) -> String {
+    std::fs::read_to_string(path).unwrap()
+}
+
+// ---------------------------------------------------------------------------------------
+// discovery
+// ---------------------------------------------------------------------------------------
+
+#[test]
+fn the_four_todoist_tools_are_host_tools_and_never_agent_tools() {
+    assert_eq!(HOST_TOOLS.len(), 20);
+    for tool in [
+        "host_todoist_status",
+        "host_todoist_token_set",
+        "host_todoist_token_clear",
+        "host_todoist_sync",
+    ] {
+        assert!(HOST_TOOLS.contains(&tool), "{tool}");
+        assert!(shards::mcp::schema::find(tool).is_none(), "{tool}");
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// host_todoist_status
+// ---------------------------------------------------------------------------------------
+
+#[test]
+fn status_with_no_section_and_no_token_is_a_default_idle_view() {
+    let fx = fixture(None);
+    let status = fx.status();
+    assert_eq!(status["state"], "idle");
+    for key in [
+        "last_started",
+        "last_ok",
+        "last_error",
+        "next_due",
+        "last_report",
+        "source",
+    ] {
+        assert_eq!(status[key], Value::Null, "{key}");
+    }
+    assert_eq!(status["consecutive_failures"], 0);
+    assert_eq!(status["token"], json!({"present": false, "source": "none"}));
+    assert_eq!(
+        status["config"],
+        json!({"configured": false, "interval_secs": 300, "background": true, "allow_list": []})
+    );
+    assert!(!fx.status_file().exists(), "reading writes nothing");
+}
+
+#[test]
+fn status_reports_the_todoist_config() {
+    let fx = fixture(Some(
+        "projects = [\"Work\", \"Home\"]\ninterval_secs = 120\nbackground = false",
+    ));
+    assert_eq!(
+        fx.status()["config"],
+        json!({
+            "configured": true,
+            "interval_secs": 120,
+            "background": false,
+            "allow_list": ["Work", "Home"],
+        })
+    );
+}
+
+#[test]
+fn status_reads_the_status_file_counts_and_source() {
+    let fx = fixture(Some("projects = []"));
+    std::fs::create_dir_all(fx.status_file().parent().unwrap()).unwrap();
+    std::fs::write(
+        fx.status_file(),
+        json!({
+            "state": "error", "last_ok": "2026-11-29T10:00:00Z", "last_error": "boom",
+            "consecutive_failures": 2, "source": "watch",
+            "last_report": {"pulled": 3, "pushed": 1, "conflicts": 0, "failed": 2},
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let status = fx.status();
+    assert_eq!(status["state"], "error");
+    assert_eq!(status["last_ok"], "2026-11-29T10:00:00Z");
+    assert_eq!(status["last_error"], "boom");
+    assert_eq!(status["consecutive_failures"], 2);
+    assert_eq!(status["source"], "watch");
+    assert_eq!(
+        status["last_report"],
+        json!({"pulled": 3, "pushed": 1, "conflicts": 0, "failed": 2})
+    );
+}
+
+#[test]
+fn a_running_status_with_no_live_lock_reads_as_error() {
+    let fx = fixture(Some("projects = []"));
+    std::fs::create_dir_all(fx.status_file().parent().unwrap()).unwrap();
+    std::fs::write(
+        fx.status_file(),
+        json!({"state": "running", "last_started": "2999-01-01T00:00:00Z"}).to_string(),
+    )
+    .unwrap();
+    let status = fx.status();
+    assert_eq!(status["state"], "error");
+    assert!(status["last_error"]
+        .as_str()
+        .unwrap()
+        .contains("did not finish"));
+}
+
+#[test]
+fn a_corrupt_status_file_still_answers_so_the_token_can_be_fixed() {
+    let fx = fixture(Some("projects = []"));
+    fx.set_token(TOKEN);
+    std::fs::create_dir_all(fx.status_file().parent().unwrap()).unwrap();
+    std::fs::write(fx.status_file(), "{not json").unwrap();
+    let status = fx.status();
+    assert_eq!(status["state"], "error");
+    assert!(status["last_error"].as_str().unwrap().contains("corrupt"));
+    assert_eq!(status["token"]["present"], true);
+}
+
+#[test]
+fn status_never_contains_the_token_value() {
+    let fake = Fake::new();
+    let fx = fixture(Some(&body_for(&fake)));
+    fx.set_token(TOKEN);
+    let text = fx.status().to_string();
+    assert!(!text.contains(TOKEN), "{text}");
+    assert_eq!(
+        fx.status()["token"],
+        json!({"present": true, "source": "keychain"})
+    );
+    // A failed sync writes its error into the status file; the 401 body echoes the credential.
+    fake.force(401);
+    fx.err("host_todoist_sync", json!({}));
+    assert!(!fx.status().to_string().contains(TOKEN));
+    assert!(!read(&fx.status_file()).contains(TOKEN));
+}
+
+// ---------------------------------------------------------------------------------------
+// host_todoist_token_set / host_todoist_token_clear
+// ---------------------------------------------------------------------------------------
+
+#[test]
+fn token_set_stores_and_echoes_nothing() {
+    let fx = fixture(None);
+    let reply = fx
+        .host
+        .call("host_todoist_token_set", &json!({ "token": TOKEN }))
+        .unwrap();
+    assert_eq!(
+        reply,
+        json!({"value": {"present": true, "source": "keychain"}, "list": false})
+    );
+    assert!(!reply.to_string().contains(TOKEN));
+    assert_eq!(
+        fx.status()["token"],
+        json!({"present": true, "source": "keychain"})
+    );
+}
+
+#[test]
+fn token_set_trims_like_the_cli() {
+    let fx = fixture(None);
+    fx.set_token(&format!("  {TOKEN}\n"));
+    let keychain = world().0.path().join("keychain").join("shards-todoist");
+    assert_eq!(read(&keychain).trim(), TOKEN);
+}
+
+#[test]
+fn token_set_rejects_bad_input_and_stores_nothing() {
+    let fx = fixture(None);
+    // One field mutated per case: a valid call is `{ "token": "<text>" }`.
+    for (label, args) in [
+        ("missing", json!({})),
+        ("null", json!({ "token": null })),
+        ("not a string", json!({ "token": 12345 })),
+        ("empty", json!({ "token": "" })),
+        ("whitespace", json!({ "token": "   \t " })),
+        (
+            "control character",
+            json!({ "token": "abc\u{7}def-secret" }),
+        ),
+        ("embedded newline", json!({ "token": "abc\ndef-secret" })),
+        ("too long", json!({ "token": "x".repeat(600) })),
+    ] {
+        let (env, raw) = fx.err("host_todoist_token_set", args);
+        assert_eq!(env["kind"], "validation", "{label}: {env}");
+        for leak in ["def-secret", "abc"] {
+            assert!(!raw.contains(leak), "{label}: {raw}");
+        }
+    }
+    assert_eq!(
+        fx.status()["token"],
+        json!({"present": false, "source": "none"})
+    );
+}
+
+#[test]
+fn token_clear_removes_it_and_is_idempotent() {
+    let fx = fixture(None);
+    fx.set_token(TOKEN);
+    assert_eq!(
+        fx.value("host_todoist_token_clear", json!({})),
+        json!({"present": false, "source": "none"})
+    );
+    assert_eq!(
+        fx.status()["token"],
+        json!({"present": false, "source": "none"})
+    );
+    assert_eq!(
+        fx.value("host_todoist_token_clear", json!({})),
+        json!({"present": false, "source": "none"})
+    );
+}
+
+#[test]
+fn token_clear_reports_a_token_it_cannot_remove() {
+    // An environment token outlives a clear: the reply says so rather than claiming absence.
+    let fx = fixture(Some("token_env = \"SHARDS_HOST_TEST_ENV_TOKEN\""));
+    std::env::set_var("SHARDS_HOST_TEST_ENV_TOKEN", TOKEN);
+    fx.set_token("stored-in-the-keychain-1");
+    let reply = fx.value("host_todoist_token_clear", json!({}));
+    std::env::remove_var("SHARDS_HOST_TEST_ENV_TOKEN");
+    assert_eq!(reply, json!({"present": true, "source": "env"}));
+    assert!(!reply.to_string().contains(TOKEN));
+}
+
+// ---------------------------------------------------------------------------------------
+// host_todoist_sync
+// ---------------------------------------------------------------------------------------
+
+#[test]
+fn sync_runs_once_and_returns_the_counts() {
+    let fake = Fake::new();
+    let fx = fixture(Some(&body_for(&fake)));
+    fx.set_token(TOKEN);
+    let reply = fx.value("host_todoist_sync", json!({}));
+    assert_eq!(
+        reply,
+        json!({"busy": false, "report": {"pulled": 1, "pushed": 0, "conflicts": 0, "failed": 0}})
+    );
+    assert!(fake.requests() > 0);
+    let status = fx.status();
+    assert_eq!(status["state"], "idle");
+    assert_eq!(status["source"], "host");
+    assert!(status["last_ok"].is_string());
+    assert_eq!(status["last_report"]["pulled"], 1);
+    // The pulled task is a real vault file.
+    let tasks = std::fs::read_dir(fx.root.join("tasks/open"))
+        .unwrap()
+        .count();
+    assert_eq!(tasks, 1);
+}
+
+#[test]
+fn sync_while_another_sync_holds_the_lock_is_a_busy_result() {
+    let fake = Fake::new();
+    let fx = fixture(Some(&body_for(&fake)));
+    fx.set_token(TOKEN);
+    let lock = shards::todoist::status::SyncLock::acquire(&fx.root)
+        .unwrap()
+        .unwrap();
+    let reply = fx.value("host_todoist_sync", json!({}));
+    assert_eq!(reply, json!({"busy": true, "report": null}));
+    assert_eq!(fake.requests(), 0, "nothing was read or sent");
+    drop(lock);
+    assert_eq!(fx.value("host_todoist_sync", json!({}))["busy"], false);
+}
+
+#[test]
+fn sync_with_no_token_is_the_no_token_error() {
+    let fake = Fake::new();
+    let fx = fixture(Some(&body_for(&fake)));
+    let (env, raw) = fx.err("host_todoist_sync", json!({}));
+    assert_eq!(env["kind"], "todoist_no_token", "{env}");
+    assert_eq!(fake.requests(), 0);
+    assert_eq!(fx.status()["state"], "no_token");
+    assert!(!raw.contains(TOKEN));
+}
+
+#[test]
+fn sync_with_no_todoist_section_is_the_not_configured_error() {
+    let fx = fixture(None);
+    fx.set_token(TOKEN);
+    let (env, _) = fx.err("host_todoist_sync", json!({}));
+    assert_eq!(env["kind"], "todoist_not_configured", "{env}");
+    assert!(!fx.status_file().exists());
+}
+
+#[test]
+fn a_failed_sync_never_echoes_the_credential_the_server_returns() {
+    let fake = Fake::new();
+    let fx = fixture(Some(&body_for(&fake)));
+    fx.set_token(TOKEN);
+    fake.force(401);
+    let (env, raw) = fx.err("host_todoist_sync", json!({}));
+    assert!(raw.contains("401"), "{raw}");
+    assert!(!raw.contains(TOKEN) && !raw.contains("Bearer"), "{raw}");
+    assert_ne!(env["kind"], "todoist_no_token");
+    let status = fx.status();
+    assert_eq!(status["state"], "error");
+    assert_eq!(status["consecutive_failures"], 1);
+}
+
+#[test]
+fn every_todoist_tool_fails_cleanly_without_a_config() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = Host::new(Some(dir.path().join("nope.toml")), None);
+    for tool in [
+        "host_todoist_status",
+        "host_todoist_token_set",
+        "host_todoist_token_clear",
+        "host_todoist_sync",
+    ] {
+        match host.call(tool, &json!({ "token": TOKEN })) {
+            Err(CallError::Domain { message }) => {
+                let env: Value = serde_json::from_str(&message).unwrap();
+                assert!(env["kind"].as_str().is_some(), "{tool}: {env}");
+                assert!(!message.contains(TOKEN), "{tool}: {message}");
+            }
+            other => panic!("{tool}: expected a domain error, got {other:?}"),
+        }
+    }
+}
