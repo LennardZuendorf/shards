@@ -172,7 +172,22 @@ const routes = [
   { name: "notes", hash: "#/notes", ready: (page) => page.getByRole("textbox", { name: "Filter notes", exact: true }) },
   { name: "agents", hash: "#/agents", ready: (page) => page.getByRole("heading", { name: "Crew", exact: true }) },
   { name: "search", hash: "#/search?q=accessibility", ready: (page) => page.getByText("Review accessibility evidence").first() },
+  // ttv/16: the Table layout, seeded as each list's v2 view state (`shards.view.<ViewId>`).
+  {
+    name: "tasks-table",
+    hash: "#/label/a11y",
+    seed: { "shards.view.label:a11y": JSON.stringify({ v: 2, layout: "table" }) },
+    ready: (page) => page.locator('[data-task-table] [data-task-row="t-a11y1"]'),
+  },
+  {
+    name: "tasks-view-table",
+    hash: "#/view/a11y-table",
+    seed: { "shards.views": JSON.stringify({ v: 1, order: ["a11y-table"], views: [{ id: "a11y-table", name: "Accessibility table", state: { v: 2, layout: "table" } }] }) },
+    ready: (page) => page.locator('[data-task-table] [data-task-row="t-a11y1"]'),
+  },
 ];
+const writeSeed = (seed) => { for (const [key, value] of Object.entries(seed)) localStorage.setItem(key, value); };
+const clearSeed = (keys) => { for (const key of keys) localStorage.removeItem(key); };
 const overlays = [
   {
     name: "command-palette",
@@ -215,6 +230,7 @@ try {
       const context = await browser.newContext({ colorScheme: theme, viewport: { width: 1440, height: 1000 } });
       const page = await context.newPage();
       await page.addInitScript((mode) => { localStorage.setItem("shards-theme", mode); localStorage.setItem("shards.project.n-project1.layout", '"board-section"'); }, theme);
+      if (route.seed) await page.addInitScript(writeSeed, route.seed);
       await installFixtures(page);
       await page.goto(`${baseUrl}/${route.hash}`);
       const ready = typeof route.ready === "string" ? page.getByText(route.ready, { exact: false }).first() : route.ready(page);
@@ -230,12 +246,19 @@ try {
       }
 
       const zoomStartedAt = performance.now();
+      // The zoom page is shared by every route: a seed is written on the app's origin, then removed.
+      if (route.seed) {
+        if (!zoomPage.url().startsWith(baseUrl)) await zoomPage.goto(`${baseUrl}/#/today`);
+        await zoomPage.evaluate(writeSeed, route.seed);
+        await zoomPage.goto(`${baseUrl}/#/notes`);
+      }
       await zoomPage.goto(`${baseUrl}/${route.hash}`);
       const zoomReady = typeof route.ready === "string" ? zoomPage.getByText(route.ready, { exact: false }).first() : route.ready(zoomPage);
       await zoomReady.waitFor({ state: "visible", timeout: 15_000 });
       await zoomPage.getByRole("navigation", { name: "Breadcrumb" }).waitFor({ state: "visible" });
       await settleForZoom(zoomPage);
       for (const finding of await inspectZoom(zoomPage, baselineRows)) zoomCollected.push({ view: route.name, theme, ...finding });
+      if (route.seed) await zoomPage.evaluate(clearSeed, Object.keys(route.seed));
       zoomPassDurationMs += performance.now() - zoomStartedAt;
 
       await context.close();

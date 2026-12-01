@@ -1,11 +1,16 @@
 /** Small view-level hooks for the task UI. */
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { guessMemberKind } from "@/lib/api/host";
 import { useMe, useMemberMap, useProjects, useTasks } from "@/lib/hooks";
 import { useTodayKey } from "@/lib/now";
 import type { Project, Task } from "@/lib/types";
-import { DEFAULT_VIEW_OPTIONS, viewOptionsKey, type TaskFilters, type ViewId, type ViewOptions } from "@/lib/ui-contract";
-import { parseViewOptions, type GroupContext } from "@/lib/view-options";
+import { viewOptionsKey, type SortDir, type TaskFilters, type ViewId, type ViewOptions } from "@/lib/ui-contract";
+import type { PipelineContext } from "@/lib/task-pipeline";
+import { memberDirectory } from "@/lib/task-query";
+import { applyLegacyPatch, filtersOfQuery, legacyOptionsOf, storedViewState, withFiltersQuery } from "@/lib/view-options";
+import { parseViewState, type ViewStateV2 } from "@/lib/view-state";
+import { viewStorage } from "@/lib/view-storage";
+import type { ViewStatePatch } from "./useTaskTable";
 
 /** Ids of every open/claimed task (for "blocked" = a blocker still in this set). */
 export function useOpenIds(): ReadonlySet<string> {
@@ -24,48 +29,7 @@ export function useProjectMap(): ReadonlyMap<string, Project> {
   return useMemo(() => new Map((data ?? []).map((p) => [p.id, p])), [data]);
 }
 
-function read<T>(key: string, fallback: T): T {
-  try {
-    const raw = window.localStorage.getItem(key);
-    return raw === null ? fallback : (JSON.parse(raw) as T);
-  } catch {
-    return fallback;
-  }
-}
-
-/** Per-viewer UI preference in localStorage (never vault data). Survives blocked storage. */
-export function usePersistentState<T>(key: string, fallback: T): [T, (v: T | ((prev: T) => T)) => void] {
-  const [state, setState] = useState<{ key: string; value: T }>(() => ({ key, value: read(key, fallback) }));
-  // Key changed (e.g. another project): re-read synchronously.
-  const current = state.key === key ? state.value : read(key, fallback);
-  if (state.key !== key) setState({ key, value: current });
-  const set = useCallback(
-    (v: T | ((prev: T) => T)) => {
-      setState((s) => {
-        const prev = s.key === key ? s.value : read(key, fallback);
-        const next = typeof v === "function" ? (v as (p: T) => T)(prev) : v;
-        try {
-          window.localStorage.setItem(key, JSON.stringify(next));
-        } catch {
-          /* storage unavailable: keep in memory */
-        }
-        return { key, value: next };
-      });
-    },
-    // fallback is a literal at call sites; key drives identity.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [key],
-  );
-  return [current, set];
-}
-
-/** A Set-valued persistent toggle (collapsed groups / parents). */
-export function usePersistentSet(key: string): [ReadonlySet<string>, (id: string) => void] {
-  const [list, setList] = usePersistentState<string[]>(key, []);
-  const set = useMemo(() => new Set(list), [list]);
-  const toggle = useCallback((id: string) => setList((l) => (l.includes(id) ? l.filter((x) => x !== id) : [...l, id])), [setList]);
-  return [set, toggle];
-}
+export { readStored, usePersistentSet, usePersistentState } from "./persistent";
 
 /**
  * The acting human: `host_status.me`, or (older hosts) the human who owns the most open tasks.
@@ -85,37 +49,116 @@ export function useActingMe(): string | null {
   }, [me, data]);
 }
 
+/* -------------------------------------------------- shared list state */
+
+const listeners = new Set<() => void>();
+
+const readRaw = (key: string | null): string | null => (key === null ? null : viewStorage.read(key));
+
+function writeRaw(key: string, value: string) {
+  viewStorage.write(key, value);
+  for (const l of [...listeners]) l();
+}
+
+function subscribeRaw(cb: () => void): () => void {
+  listeners.add(cb);
+  window.addEventListener("storage", cb);
+  return () => {
+    listeners.delete(cb);
+    window.removeEventListener("storage", cb);
+  };
+}
+
+const parseJson = (raw: string | null): unknown => {
+  if (raw === null) return undefined;
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch {
+    return undefined;
+  }
+};
+
 /**
- * One view's options (R43, R44), per device: `usePersistentState(viewOptionsKey(view))`, read
- * through `parseViewOptions` so a bad stored value falls back to the defaults field by field.
- * `ctx` carries what grouping needs (sidebar project order and titles, member names, now).
+ * One list's working state at `viewOptionsKey(view)`, shared by every hook instance (the view,
+ * its query bar and its Filter menu read and write the same value). The stored value is read
+ * through `parseViewState`: v1 upgrades field by field and v1 filters migrate into `query`. It is
+ * written as `ViewStateV2` with the v1 mirror. A write of `query` folds the v1 filters into it,
+ * so the state has one filter source from then on. Re-read synchronously when `view` changes, so
+ * nothing leaks from one project to the next. `null` is no list: nothing is read or written.
+ * `stored` is the raw parsed value, `undefined` when none: callers that must tell a v2 state from
+ * a v1 one read it here, through the same adapter, never from `localStorage` directly.
  */
-export function useViewOptions(view: ViewId) {
-  const [raw, setRaw] = usePersistentState<unknown>(viewOptionsKey(view), DEFAULT_VIEW_OPTIONS);
-  const options = useMemo(() => parseViewOptions(raw, view), [raw, view]);
+export function useStoredViewState(view: ViewId | null) {
+  const key = view === null ? null : viewOptionsKey(view);
+  const raw = useSyncExternalStore(
+    subscribeRaw,
+    () => readRaw(key),
+    () => null,
+  );
+  const rawValue = useMemo(() => parseJson(raw), [raw]);
+  const state = useMemo(() => withFiltersQuery(parseViewState(rawValue, view ?? "today")), [rawValue, view]);
+  const options = useMemo(() => {
+    const o = legacyOptionsOf(state, rawValue);
+    // No v1 filters left: the query stands in for them, so views that test `filtersActive` see it.
+    return !state.filters && state.query.trim() ? { ...o, filters: filtersOfQuery(state.query) } : o;
+  }, [state, rawValue]);
+  const write = useCallback(
+    (change: (s: ViewStateV2, o: ViewOptions) => { state: ViewStateV2; dir?: SortDir }) => {
+      if (key === null || view === null) return;
+      const prev = parseJson(readRaw(key));
+      const cur = withFiltersQuery(parseViewState(prev, view));
+      const old = legacyOptionsOf(cur, prev);
+      const next = change(cur, old);
+      writeRaw(key, JSON.stringify(storedViewState(next.state, next.dir ?? old.dir)));
+    },
+    [key, view],
+  );
+  const setState = useCallback(
+    (patch: ViewStatePatch | ((s: ViewStateV2) => ViewStatePatch)) => write((s) => ({ state: { ...s, ...(typeof patch === "function" ? patch(s) : patch) } })),
+    [write],
+  );
   const set = useCallback(
-    (patch: Partial<ViewOptions> | ((o: ViewOptions) => Partial<ViewOptions>)) =>
-      setRaw((prev: unknown) => {
-        const cur = parseViewOptions(prev, view);
-        return { ...cur, ...(typeof patch === "function" ? patch(cur) : patch) };
-      }),
-    [setRaw, view],
+    (patch: Partial<ViewOptions> | ((o: ViewOptions) => Partial<ViewOptions>)) => write((s, o) => applyLegacyPatch(s, o, typeof patch === "function" ? patch(o) : patch)),
+    [write],
   );
   const setFilters = useCallback((filters: TaskFilters) => set({ filters }), [set]);
+  /** Replaces the filter: the v1 filters fold into `query` and go. */
+  const setQuery = useCallback(
+    (query: string) =>
+      write((s) => {
+        const { filters: _folded, ...rest } = s;
+        return { state: { ...rest, query } };
+      }),
+    [write],
+  );
+  return { state, options, stored: rawValue, set, setState, setFilters, setQuery };
+}
+
+/**
+ * One view's options (R43, R44), per device, at `viewOptionsKey(view)`: `useStoredViewState` plus
+ * `ctx`, what grouping and the query need (sidebar project order and titles, member names, the
+ * acting human, now). `options` is the v1 shape the Display menu reads; `state` and `setState`
+ * drive the engine.
+ */
+export function useViewOptions(view: ViewId) {
+  const stored = useStoredViewState(view);
   const { data: projects } = useProjects();
   const members = useMemberMap();
   const openIds = useOpenIds();
+  const me = useActingMe();
   const todayKey = useTodayKey();
-  const ctx: GroupContext = useMemo(
-    () => ({
+  const ctx: PipelineContext = useMemo(() => {
+    const directory = memberDirectory(members.values());
+    return {
       now: new Date(),
       projects: (projects ?? []).map((p) => ({ id: p.id, title: p.title })),
-      memberName: (id: string) => members.get(id)?.name ?? id,
+      memberName: directory.memberName,
       openIds,
-    }),
+      me,
+      resolveMember: directory.resolveMember,
+    };
     // todayKey: a new day re-buckets due groups.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [projects, members, openIds, todayKey],
-  );
-  return { options, set, setFilters, ctx };
+  }, [projects, members, openIds, me, todayKey]);
+  return { ...stored, ctx };
 }

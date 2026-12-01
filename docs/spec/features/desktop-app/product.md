@@ -3,7 +3,7 @@ type: feature-product
 feature: desktop-app
 sibling: tech.md
 parent: ../../concepts/product/README.md
-updated: 2026-11-28
+updated: 2026-11-30
 ---
 
 # Feature: Desktop App — Product
@@ -32,7 +32,7 @@ behavior across the existing desktop surfaces. It adds no host tool or core task
 | | |
 |---|---|
 | **Owns** | The desktop app and its local host; UI-only operator actions (delete to the OS Trash with undo, body edits, restore); the human operator identity setting; the edit-conflict error; project management (create, rename, colour, order, archive, delete) and sections; the completed log; multi-select and bulk actions; the "Waiting on me" queue; reminders while the app window is open; accessibility and locale settings; the change feed; the agent signalling contract (how an agent asks for input or reports an error); the read-only notes browser with its folder and tag trees and "Open in" an external Markdown editor; per-view group, sort, density and filter options for task lists (pulled forward from app-polish AP10 and a first slice of AP3 on 2026-10-16, approved by the owner 2026-10-16); a seeded demo vault; CI coverage for the app and host |
-| **Does not own** | Task model v2 fields, recurrence roll-forward, list filters and the `[[members]]` config table (task-model-v2); the 40-tool agent MCP surface, which this feature leaves unchanged; tray, reminders while the window is closed, global quick-add window, saved filters, filter language, task links, calendar, full onboarding, importers and signed builds (app-polish); sync and the remote server (sync, remote-mcp); design tokens (root design.md); the rename (shards-rebrand) |
+| **Does not own** | Task model v2 fields, recurrence roll-forward, list filters and the `[[members]]` config table (task-model-v2); the 40-tool agent MCP surface, which this feature leaves unchanged; tray, reminders while the window is closed, global quick-add window, task links, calendar, full onboarding, importers and signed builds (app-polish); sync and the remote server (sync, remote-mcp); design tokens (root design.md); the rename (shards-rebrand) |
 
 ---
 
@@ -186,7 +186,8 @@ or between sections. Completed tasks are hidden behind a "Show completed" toggle
 ### Requirement: Project board view (R6)
 
 Each project SHALL offer a board layout, toggled from the list layout and remembered per project.
-The board groups by section by default and MAY group by status instead.
+The board shares the view state of R43 and R44 (filters, grouping, sort): its columns are grouping
+level 0, by section by default, and MAY be status instead. Filters and sort apply to the cards.
 Dragging a card between section columns moves it to that section; dragging between status columns
 changes its status: to In progress claims it as the operator, back to To do releases it, to Done
 completes it, from Done back to To do reopens it. Status columns are To do, In progress (named
@@ -1017,15 +1018,24 @@ vault, 2026-10-16: 186 files with tag lists, 3 with inline tags, 0 scalar).
 
 ### Requirement: View options for task lists (R43)
 
-Added 2026-10-16, approved by the owner 2026-10-16 (pulls app-polish AP10 forward). Every task list
-view (Inbox, Today, Upcoming, Project list, Label, Waiting on me) SHALL offer a "Display" menu
-with **Group by** (none, due bucket, priority, project, section in project views, assignee,
-label), **Sort by** (manual, due, priority, title, created, updated; ascending or descending)
-and **Density** (comfortable, compact). Each view MUST remember its own choice per device and
-start with today's behaviour as its default. Dragging a task between groups MUST write that
-group's field (priority, project, section, assignee, due bucket's date); grouping by label MUST
-refuse drops between groups, because a task may carry several labels. Any sort other than manual
-MUST disable drag-reorder and the reorder shortcuts, and say so in the menu.
+Added 2026-10-16, approved by the owner 2026-10-16 (pulls app-polish AP10 forward). Amended
+2026-11-29 (task-table-views), owner-approved. Every task list view (Inbox, Today, Upcoming,
+Project list, Label, Waiting on me, saved views) SHALL offer a "Display" menu with **Group by**,
+**Sort by** and **Density** (comfortable, compact), and a header **Layout** toggle (List, Table,
+Board); the Table layout adds a **Columns** menu in its header. Group by is a multi-level list of dimensions (none, due bucket, priority,
+project, section in project views, status, assignee, label); level 0 is the outermost group, and
+the Board uses level 0 as its columns. Sort by is a multi-key list over due, priority, title,
+created and updated, each ascending or descending; the first key is primary, later keys break
+ties, and a final tie falls back to manual order then id. Column controls (Table layout) set which
+columns show, their order and their width. Inbox, Today, Project, Label and saved views offer all
+three layouts; Upcoming and Waiting on me stay List only. Each view MUST remember its own layout,
+grouping, sort, columns and density per device and start with today's behaviour as its default.
+Dragging a task between groups MUST write that group's field (priority, project, section,
+assignee, due bucket's date, status); several grouping levels merge their writes, and any level
+that refuses the drop refuses it. Grouping by label MUST refuse drops between groups, because a
+task may carry several labels, and the Board refuses a label level as its columns and says so. A drop in a nested List level that would change status is refused with "Use the board to change status". Manual order is unchanged: manual means no sort keys. Any sort key
+MUST disable drag-reorder and the reorder shortcuts, and say so in the menu. In the Table layout,
+reorder is keyboard-only (`⌥↑`, `⌥↓` and the indent keys); rows are not draggable.
 
 #### Scenario: Group by priority
 
@@ -1039,20 +1049,83 @@ MUST disable drag-reorder and the reorder shortcuts, and say so in the menu.
 - **When** the operator presses `⌥↓` on a row
 - **Then** nothing moves, and the Display menu reads "Manual order is off while sorted"
 
+#### Scenario: Two-level grouping
+
+- **Given** a project grouped by section, then by priority
+- **When** the operator drags a normal task from "Next" into the High group of "Waiting"
+- **Then** the task's section becomes "Waiting" and its priority becomes high in one write, and one undo restores both
+
+#### Scenario: Two-key sort badges
+
+- **Given** the Table layout sorted by priority, then by due date
+- **When** the operator opens the view
+- **Then** the Priority header shows the index badge 1, the Due header shows the badge 2, rows with equal priority are ordered by due date, and Shift-clicking Title adds a badge 3
+
+#### Scenario: Board follows shared state
+
+- **Given** a project in the Board layout, grouped by section, with a filter `p1` and sorted by due date
+- **When** the operator switches to the List layout and back
+- **Then** both layouts show only `p1` tasks, ordered by due date, and the Board columns are the sections
+
+#### Scenario: Table keyboard reorder
+
+- **Given** the Table layout in manual order with a row focused
+- **When** the operator presses `⌥↓`
+- **Then** the task moves one place down and the row keeps focus, while dragging a row does nothing
+
 ### Requirement: Filters for task lists (R44)
 
-Added 2026-10-16, approved by the owner 2026-10-16 (first slice of app-polish AP3, with no query
-language and no saved filters). Every task list view SHALL offer a filter menu over priority,
-due bucket (overdue, today, this week, later, none), label, assignee, has deadline and blocked;
-several values within one filter combine with OR, filters with each other with AND. Active
-filters MUST show as removable chips under the view header and persist per view per device.
-A view filtered to zero rows MUST show the R28 "filtered to zero" state with "Clear filters".
+Added 2026-10-16, approved by the owner 2026-10-16 (first slice of app-polish AP3). Amended
+2026-11-29 (task-table-views), owner-approved: a filter query language and saved views now
+belong to this requirement. Every task list view SHALL offer a filter menu over priority, due
+bucket (overdue, today, this week, later, none), label, assignee, has deadline and blocked;
+several values within one filter combine with OR, filters with each other with AND. Every view
+SHALL also offer a Todoist-style filter **query** with the operators `&`, `|`, `!` and
+parentheses (`|` binds weaker than `&`) and these terms: `p1` to `p4`, `today`, `overdue`,
+`tomorrow`, `no date`, `has deadline`, `due before: <date>`, `due after: <date>`, `#Project`,
+`@label`, `assigned to: me|<member>|none`, `held by: <member>|any|none`,
+`status: open|claimed|blocked|ready` and `search: <text>`. Names match case-insensitively and `me`
+is the configured acting human. An invalid query MUST NOT throw: the view keeps its last valid
+result and shows the message and position inline. Filter chips are the friendly view of simple
+queries (a conjunction of single-field OR groups); any other query shows one "Custom query"
+chip, and chip edits rewrite the query text. Active filters MUST show under the view header and
+persist per view per device. A view filtered to zero rows MUST show the R28 "filtered to zero"
+state with "Clear filters".
+
+A **saved view** is a named sidebar destination holding a query plus layout, grouping, sort,
+columns and density. Saved views are local to the device, never written to the vault, and
+export and import as JSON. The operator can create, rename, duplicate, reorder, delete, update
+from the current state, save as new and reset to the saved state; a view whose working state
+differs from its saved state shows a modified marker. "Save as view" from any list bakes that
+list's scope into the query (a project list adds `#<project id>`, so a rename or a second project of
+the same title never changes it; a label list adds `@label`). Chips and the manager's preview show
+the project's title. A member or project reference is written as an id whenever its name is
+ambiguous.
+Regular lists remember their working state but are not saved views.
 
 #### Scenario: Filter chips
 
 - **Given** Today with 7 tasks, 2 of them labelled `@admin`
 - **When** the operator filters by label `@admin`
 - **Then** 2 rows remain, a chip "Label: admin ×" shows, and removing the chip restores all 7
+
+#### Scenario: Query with an error
+
+- **Given** a list with the valid query `p1 & today`
+- **When** the operator types `p1 & (today` and no closing parenthesis
+- **Then** the list keeps showing the `p1 & today` result and the query bar shows the message and the position of the missing parenthesis
+
+#### Scenario: Chip round trip
+
+- **Given** the query `(today | overdue) & p1`
+- **When** the operator removes the `p1` chip
+- **Then** the query text becomes `today | overdue`, and typing `!@admin` into the query bar turns the chips into one "Custom query" chip
+
+#### Scenario: Saved view update and reset
+
+- **Given** a saved view "Mine, urgent" with the query `assigned to: me & p1`
+- **When** the operator changes its sort, sees the modified marker, chooses Update view, then changes the sort again and chooses Reset
+- **Then** the saved view holds the first changed sort, and Reset restores it and clears the marker
 
 ---
 
@@ -1095,8 +1168,8 @@ sidebar and redundant chrome, keep the current filtered/sorted task set, and ret
 navigation, quick add, search, task detail and appearance. Command-backslash SHALL toggle it
 outside text inputs. Returning to Quiet SHALL restore the prior sidebar state, selection,
 list position and open detail without losing an editor draft. Focus SHALL be session-scoped.
-Changing destination SHALL exit Focus. Board layouts SHALL reject every Focus entry point,
-including the keyboard shortcut, palette and toolbar. Notes keeps its existing tree shortcut.
+Changing destination SHALL exit Focus. Board and Table layouts SHALL reject every Focus entry
+point, including the keyboard shortcut, palette and toolbar. Notes keeps its existing tree shortcut.
 
 #### Scenario: Focus preserves work
 
@@ -1110,11 +1183,11 @@ including the keyboard shortcut, palette and toolbar. Notes keeps its existing t
 - **When** the operator navigates to another destination
 - **Then** that destination opens in Quiet mode with the prior sidebar preference restored
 
-#### Scenario: Board rejects Focus
+#### Scenario: Board and Table reject Focus
 
-- **Given** a project opened in either saved board layout
+- **Given** a project opened in the Board or the Table layout
 - **When** the operator uses the Focus shortcut or command palette
-- **Then** the board stays in Quiet mode and no sidebar preference changes
+- **Then** the view stays in Quiet mode and no sidebar preference changes
 
 ### Requirement: Flint identities and agent overview (R47)
 
@@ -1223,9 +1296,8 @@ A morning with the app:
   In-window reminders are R40.
 - A separate floating quick-add window; this feature's system-wide shortcut only brings the main
   window forward with quick add open (app-polish).
-- Saved filters, a filter query language, a table layout, task links and a URL scheme, calendar
-  layout, time blocking, durations (app-polish). Per-view group, sort, density and simple filters
-  are R43 and R44.
+- Task links and a URL scheme, calendar layout, time blocking, durations (app-polish). Layouts,
+  multi-level group, multi-key sort, filter queries and saved views are R43 and R44.
 - Inline `#tags` and scalar `tags:` values in the notes tag tree; the tree reads the frontmatter
   tag list only (R42).
 - Quick add in languages other than English: the quick-add grammar (keywords, weekday and month
