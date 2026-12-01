@@ -30,8 +30,8 @@ Demo data: `bash scripts/demo-vault.sh --force [DIR]` builds a full vault;
 
 ## Accessibility CI
 
-`pnpm -C apps/desktop a11y` builds the app and scans Tasks list, Tasks board, Memories and the
-⌘K command palette in light and dark themes. Notes tree, Agents, Search and Quick Add remain
+`pnpm -C apps/desktop a11y` builds the app and scans Tasks list, Tasks board, Tasks table, saved-view Table (routes `tasks-table` and
+`tasks-view-table`), Memories and the ⌘K command palette in light and dark themes. Notes tree, Agents, Search and Quick Add remain
 follow-up scan targets. Playwright intercepts host API requests with checked-in fixtures, so the
 same browser path runs locally and in CI without starting a Rust host. Axe checks WCAG 2.0 A/AA
 and WCAG 2.1 A/AA. The checked-in baseline is keyed by view, theme, rule and target; only new

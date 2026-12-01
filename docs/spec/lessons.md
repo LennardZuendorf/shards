@@ -1079,3 +1079,33 @@ after credential repair. Never print the secret while diagnosing repository perm
 **Rule:** inspect the producing API before constructing fixtures, derive fixture paths from verified storage contracts, poll only live handles returned by the current call, and read formatted anchors immediately before patching. Verify SSH signatures with an explicit trusted-key allowlist when the host has none configured. Setup failures do not count as behavioral RED.
 **Tags:** fixtures, tooling, patches, tests, verification
 **Date:** 2026-11-02
+
+### Time-dependent test fixtures expire with the clock
+**Pattern:** a task-view test hard-coded a due date of `2026-11-29` and failed once the clock rolled over to the next day, because the date moved from today to overdue.
+**Rule:** derive fixture dates from the clock, or pin the clock with fake timers. A literal calendar date in a test that depends on today, overdue or upcoming is a latent failure.
+**Tags:** tests, time, fixtures
+**Date:** 2026-11-30
+
+### Capability gates must reach every renderer
+**Pattern:** the Board re-derived `reorder = !sorted` for itself and wrote `order` across other projects, although the view-level policy already said when manual order applies.
+**Rule:** pass view-level policy flags such as `reorderable` as inputs to every renderer instead of re-deriving them, and assert that no `order` write happens in non-manual contexts.
+**Tags:** ui, drag, writes, review
+**Date:** 2026-11-30
+
+### Persist identifiers, not display names
+**Pattern:** member names and project titles baked into queries collided: two members called Claude and two projects named Personal matched each other's tasks, and the suggester, chips, menu and evaluator each resolved names their own way.
+**Rule:** write ids (or quoted ids) whenever a name is ambiguous, bake ids into saved scopes, and make the suggester, chips, menu and evaluator share one resolver. Show titles only in read-only displays.
+**Tags:** query, identity, saved-views
+**Date:** 2026-11-30
+
+### Review the fixes, not only the feature
+**Pattern:** a fix commit for review findings was tested but not reviewed; a second independent review found three medium defects in it: a lost legacy seed, a read around the shared storage adapter and an inconsistent resolver.
+**Rule:** independently review every fix commit before wrap-up. Passing tests is not review.
+**Tags:** review, verification
+**Date:** 2026-11-30
+
+### A depth-limited fetch of your own branch rewrites the shallow boundary
+**Pattern:** `git fetch --depth=1 origin <own-branch>` rewrote `.git/shallow`, so `git log main..HEAD` showed one commit and a subagent's claim about where a unit landed looked plausible.
+**Rule:** after any depth-limited fetch, verify `git rev-list --count main..HEAD` and `git merge-base`, restore the shallow boundary, and check agent claims about commits against git.
+**Tags:** git, shallow, verification
+**Date:** 2026-11-30

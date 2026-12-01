@@ -3,14 +3,18 @@
  * drop and parse helpers over the loaded active set. No React, no I/O. Every sort is stable and
  * total: ties fall back to manual order, then id, so a list never jitters between refetches.
  */
-import { addDays, startOfDay } from "date-fns";
 import type { TaskGroupSpec } from "@/components/task/TaskList";
-import { compareManual, groupByProject, groupBySection, openBlockers } from "@/components/task/model";
-import type { TaskUpdateArgs } from "./api";
-import { BUCKET_LABEL, BUCKET_ORDER, dueBucket, dueSortKey, moveDueToDay, weekStartsOn, type DueBucket } from "./dates";
-import { PRIORITY_META, asPriority, priorityRank } from "./priority";
+import { compareManual } from "@/components/task/model";
+import { BUCKET_LABEL, BUCKET_ORDER, type DueBucket } from "./dates";
+import { PRIORITY_META, asPriority } from "./priority";
+import { mergeQueries } from "./saved-views";
+import { sortTasksMulti } from "./task-columns";
+import { dropPatch, dueBucketMemo, groupTasks, type GroupContext } from "./task-dimensions";
+import { filtersQueryText, queryPredicate } from "./task-pipeline";
+import { filtersToQuery, parseQuery, printQuery, queryToChips, type AssigneeWho, type QueryChip, type QueryNode, type QueryTerm } from "./task-query";
 import { PRIORITIES, type Priority, type Task } from "./types";
 import { DEFAULT_VIEW_OPTIONS, type GroupBy, type SortBy, type SortDir, type TaskFilters, type ViewId, type ViewOptions } from "./ui-contract";
+import { serializeViewState, toLegacyOptions, type SerializedViewState, type ViewStateV2 } from "./view-state";
 
 /* ------------------------------------------------------------- parse */
 
@@ -56,46 +60,12 @@ export function parseViewOptions(raw: unknown, view: ViewId): ViewOptions {
 
 /* -------------------------------------------------------------- sort */
 
-const collator = new Intl.Collator("en", { sensitivity: "base", numeric: true });
-
-/** Primary sort key; `null` sorts last in both directions. */
-function keyOf(t: Task, sort: Exclude<SortBy, "manual">): number | string | null {
-  switch (sort) {
-    case "due": {
-      const k = dueSortKey(t.due);
-      return Number.isFinite(k) ? k : null;
-    }
-    case "priority":
-      return priorityRank(t.priority);
-    case "title":
-      return t.title;
-    case "created":
-      return t.created || null;
-    case "updated":
-      return t.updated || null;
-  }
-}
-
 /**
  * Stable sort by `sort` (`desc` reverses the primary key only). Ties keep manual order, then id.
- * Keys are computed once per task, not once per comparison.
+ * The column model's `sortTasksMulti` with one key; `null` sorts last in both directions.
  */
 export function sortTasks(tasks: readonly Task[], sort: SortBy, dir: SortDir): Task[] {
-  const manual = [...tasks].sort(compareManual);
-  if (sort === "manual") return manual;
-  const sign = dir === "desc" ? -1 : 1;
-  const text = sort === "title";
-  const rows = manual.map((t, i) => ({ t, i, k: keyOf(t, sort) }));
-  rows.sort((a, b) => {
-    if (a.k !== b.k) {
-      if (a.k === null) return 1;
-      if (b.k === null) return -1;
-      const c = text ? collator.compare(a.k as string, b.k as string) : a.k < b.k ? -1 : a.k > b.k ? 1 : 0;
-      if (c) return sign * c;
-    }
-    return a.i - b.i;
-  });
-  return rows.map((r) => r.t);
+  return sortTasksMulti(tasks, sort === "manual" ? [] : [{ by: sort, dir }]);
 }
 
 /** A comparator that reproduces `sortTasks(pool, …)` for any task in `pool` (roots of a tree). */
@@ -109,33 +79,41 @@ function rankCompare(pool: readonly Task[], sort: SortBy, dir: SortDir): (a: Tas
 
 const hasValues = (v: readonly unknown[] | undefined): v is readonly unknown[] => !!v && v.length > 0;
 
+/**
+ * A query in the v1 `filters` slot. Views that only ask `filtersActive` (the R28 check in
+ * `TaskList`) then see a list narrowed by a query, whatever shape that query has.
+ */
+const STAND_IN = "__query";
+type QueryStandIn = TaskFilters & { [STAND_IN]?: string };
+
+/** The `filters` value that stands for `query`: empty for no query. */
+export function filtersOfQuery(query: string): TaskFilters {
+  return query.trim() ? ({ [STAND_IN]: query } as QueryStandIn) : {};
+}
+
+/** The query a stand-in carries, or `null` for real v1 filters. */
+export function standInQuery(f: TaskFilters): string | null {
+  const q = (f as QueryStandIn)[STAND_IN];
+  return typeof q === "string" && q.trim() ? q : null;
+}
+
 /** Whether any filter narrows the list (an empty value list does not). */
 export function filtersActive(f: TaskFilters): boolean {
-  return hasValues(f.priority) || hasValues(f.due) || hasValues(f.labels) || hasValues(f.assignees) || f.hasDeadline !== undefined || f.blocked !== undefined;
+  return (
+    hasValues(f.priority) || hasValues(f.due) || hasValues(f.labels) || hasValues(f.assignees) || f.hasDeadline !== undefined || f.blocked !== undefined || standInQuery(f) !== null
+  );
 }
 
 /**
  * Tasks matching every active filter (AND); several values inside one filter match any (OR).
  * `blocked` is the readiness a row shows: an open blocker, not a bare `blocked_by` entry. A label
- * nobody carries any more still filters (to nothing), so a stored chip stays honest.
+ * nobody carries any more still filters (to nothing), so a stored chip stays honest. Runs the
+ * filters' migrated query (`filtersToQuery`), parsed once per distinct filter set.
  */
 export function filterTasks(tasks: readonly Task[], f: TaskFilters, ctx: Pick<GroupContext, "now" | "openIds"> = {}): Task[] {
   if (!filtersActive(f)) return tasks as Task[];
-  const bucketOf = f.due?.length ? dueBucketMemo(ctx.now ?? new Date()) : null;
-  const openIds = ctx.openIds ?? new Set<string>();
-  const priority = f.priority?.length ? new Set<string>(f.priority) : null;
-  const due = f.due?.length ? new Set<string>(f.due) : null;
-  const labels = f.labels?.length ? new Set(f.labels) : null;
-  const assignees = f.assignees?.length ? new Set(f.assignees) : null;
-  return tasks.filter(
-    (t) =>
-      (!priority || priority.has(asPriority(t.priority))) &&
-      (!due || (bucketOf !== null && due.has(bucketOf(t.due)))) &&
-      (!labels || t.tags.some((l) => labels.has(l))) &&
-      (!assignees || assignees.has(t.owner ?? "")) &&
-      (f.hasDeadline === undefined || !!t.deadline === f.hasDeadline) &&
-      (f.blocked === undefined || openBlockers(t, openIds).length > 0 === f.blocked),
-  );
+  const { predicate } = queryPredicate(filtersQueryText(f), { now: ctx.now, openIds: ctx.openIds });
+  return predicate ? tasks.filter(predicate) : [...tasks];
 }
 
 export interface FilterChip {
@@ -167,145 +145,147 @@ export function filterChips(f: TaskFilters, memberName: (id: string) => string =
   return chips;
 }
 
-/* ------------------------------------------------------------- group */
+/* ------------------------------------------------- query chips and menu */
 
-export interface GroupContext {
-  now?: Date;
-  /** Projects in sidebar order. */
-  projects?: readonly { id: string; title: string }[];
-  /** Known section names (project views), in order. */
-  sections?: readonly string[];
+const LEVEL_PRIORITY: readonly Priority[] = ["urgent", "high", "normal", "low"];
+
+function termsOf(node: QueryNode): QueryTerm[] {
+  if (node.kind === "not") return termsOf(node.arg);
+  if (node.kind === "term") return [node.term];
+  if (node.kind === "or") return node.args.flatMap(termsOf);
+  return [];
+}
+
+const whoLabel = (who: AssigneeWho, memberName: (name: string) => string) => ("name" in who ? memberName(who.name) : who.kind === "me" ? "Me" : "Unassigned");
+
+/** The chip text people already know ("Priority: Urgent", "Blocked"), for a query chip. */
+export function chipLabel(chip: QueryChip, memberName: (name: string) => string = (n) => n, projectName: (name: string) => string = (n) => n): string {
+  const terms = termsOf(chip.node);
+  const prefix = chip.negated ? "Not " : "";
+  switch (chip.field) {
+    case "priority":
+      return `${prefix}Priority: ${terms.map((t) => (t.type === "priority" ? PRIORITY_META[LEVEL_PRIORITY[t.level - 1]].label : "")).join(", ")}`;
+    case "due":
+      return `${prefix}Due: ${terms.map((t) => (t.type === "due" ? BUCKET_LABEL[t.bucket] : "")).join(", ")}`;
+    case "label":
+      return `${prefix}Label: ${terms.map((t) => (t.type === "label" ? t.name : "")).join(", ")}`;
+    case "assignee":
+      return `${prefix}Assignee: ${terms.map((t) => (t.type === "assignee" ? whoLabel(t.who, memberName) : "")).join(", ")}`;
+    case "heldBy":
+      return `${prefix}Held by: ${terms.map((t) => (t.type === "heldBy" ? ("name" in t.who ? memberName(t.who.name) : t.who.kind === "any" ? "Anyone" : "Nobody") : "")).join(", ")}`;
+    case "project":
+      return `${prefix}Project: ${terms.map((t) => (t.type === "project" ? projectName(t.name) : "")).join(", ")}`;
+    case "deadline":
+      if (!chip.negated && terms[0]?.type === "deadline") return terms[0].has ? "Has deadline" : "No deadline";
+      return chip.label;
+    case "status":
+      if (terms[0]?.type === "status" && terms[0].status === "blocked") return chip.negated ? "Not blocked" : "Blocked";
+      return chip.label;
+    default:
+      return chip.label;
+  }
+}
+
+/** Chip texts for a stand-in query or real v1 filters (the R28 state names them). */
+export function activeFilterLabels(f: TaskFilters, memberName: (id: string) => string = (id) => id): string[] {
+  const text = standInQuery(f);
+  if (text === null) return filterChips(f, memberName).map((c) => c.label);
+  const parsed = parseQuery(text);
+  const chips = parsed.ok ? queryToChips(parsed.ast) : null;
+  return chips ? chips.map((c) => chipLabel(c, memberName)) : ["Custom query"];
+}
+
+export interface MenuQueryContext {
+  /** The acting human's member id: `assigned to: me` is that checkbox. */
+  me?: string | null;
+  /** Display name to member id; `null` for a name nobody has (it is then taken as an id). */
+  resolveMember?: (name: string) => string | null;
   /** Display name for a member id. */
   memberName?: (id: string) => string;
-  /** Ids of every open task, for the derived "blocked" state the rows show. */
-  openIds?: ReadonlySet<string>;
+  /** What a member prints as in the query text (the id when the name is ambiguous). */
+  memberRef?: (id: string) => string;
 }
 
-export interface TaskGroup {
-  key: string;
-  title: string;
-  tasks: Task[];
-}
-
-/** `dueBucket` memoised per due string for one pass (date-fns day maths is the hot path). */
-export function dueBucketMemo(now: Date): (due: string | null | undefined) => DueBucket {
-  const memo = new Map<string, DueBucket>();
-  return (due) => {
-    if (!due) return "none";
-    let b = memo.get(due);
-    if (b === undefined) {
-      b = dueBucket(due, now);
-      memo.set(due, b);
-    }
-    return b;
-  };
-}
-
-const byTitle = (a: TaskGroup, b: TaskGroup) => collator.compare(a.title, b.title) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
-
-/** Bucket a list by one key per task, keeping input order inside each bucket. */
-function bucket(tasks: readonly Task[], keyOfTask: (t: Task) => string): Map<string, Task[]> {
-  const map = new Map<string, Task[]>();
-  for (const t of tasks) {
-    const k = keyOfTask(t);
-    const list = map.get(k);
-    if (list) list.push(t);
-    else map.set(k, [t]);
+/**
+ * The part of a query the Filter menu owns, as `TaskFilters`, and the conjuncts it does not
+ * (`#Project`, `search:`, `due before:`, anything negated or custom), kept as text. A field that
+ * appears twice is owned once; the second conjunct stays in `rest`.
+ */
+export function splitMenuFilters(query: string, ctx: MenuQueryContext = {}): { filters: TaskFilters; rest: string[] } {
+  const parsed = parseQuery(query);
+  if (!parsed.ok) return { filters: {}, rest: query.trim() ? [query.trim()] : [] };
+  const ast = parsed.ast;
+  const conjuncts = ast.kind === "all" ? [] : ast.kind === "and" ? ast.args : [ast];
+  const filters: TaskFilters = {};
+  const rest: string[] = [];
+  const memberId = (name: string) => (ctx.resolveMember?.(name) ?? name).toLowerCase();
+  for (const c of conjuncts) {
+    if (!takeMenuConjunct(c, filters, ctx, memberId)) rest.push(printQuery(c));
   }
-  return map;
+  return { filters, rest };
 }
 
-/**
- * Groups for a grouping other than `default`. Priority lists every priority and due lists every
- * bucket a drop can date (empty ones are drop targets only); the other groupings list what is
- * there. A task carrying several labels is in each of its label groups.
- */
-export function groupTasks(tasks: readonly Task[], group: Exclude<GroupBy, "default">, ctx: GroupContext): TaskGroup[] {
-  switch (group) {
-    case "none":
-      return [{ key: "all", title: "", tasks: [...tasks] }];
-    case "due": {
-      const bucketOf = dueBucketMemo(ctx.now ?? new Date());
-      const map = bucket(tasks, (t) => bucketOf(t.due));
-      return BUCKET_ORDER.filter((b) => map.has(b) || DUE_TARGETS.includes(b)).map((b) => ({ key: b, title: BUCKET_LABEL[b], tasks: map.get(b) ?? [] }));
+function takeMenuConjunct(c: QueryNode, filters: TaskFilters, ctx: MenuQueryContext, memberId: (name: string) => string): boolean {
+  if (c.kind === "not") {
+    const t = c.arg.kind === "term" ? c.arg.term : null;
+    if (t?.type === "status" && t.status === "blocked" && filters.blocked === undefined) {
+      filters.blocked = false;
+      return true;
     }
-    case "priority": {
-      const map = bucket(tasks, (t) => asPriority(t.priority));
-      return PRIORITIES.map((p) => ({ key: p, title: PRIORITY_META[p].label, tasks: map.get(p) ?? [] }));
-    }
-    case "project": {
-      const list = ctx.projects ?? [];
-      const title = (id: string | null) => (id ? (list.find((p) => p.id === id)?.title ?? id) : "Inbox");
-      return groupByProject(
-        tasks,
-        list.map((p) => p.id),
-      ).map((g) => ({ key: g.project ?? "", title: title(g.project), tasks: g.tasks }));
-    }
-    case "section":
-      return groupBySection([...tasks], [...(ctx.sections ?? [])]).map((g) => ({ key: g.section, title: g.section || "No section", tasks: g.tasks }));
-    case "assignee": {
-      const name = ctx.memberName ?? ((id: string) => id);
-      const map = bucket(tasks, (t) => t.owner ?? "");
-      const named = [...map.keys()].filter(Boolean).map((k) => ({ key: k, title: name(k), tasks: map.get(k) ?? [] }));
-      named.sort(byTitle);
-      return map.has("") ? [...named, { key: "", title: "Unassigned", tasks: map.get("") ?? [] }] : named;
-    }
-    case "label": {
-      const map = new Map<string, Task[]>();
-      for (const t of tasks) {
-        const tags = t.tags.length ? [...new Set(t.tags)] : [""];
-        for (const k of tags) {
-          const list = map.get(k);
-          if (list) list.push(t);
-          else map.set(k, [t]);
-        }
-      }
-      const named = [...map.keys()].filter(Boolean).map((k) => ({ key: k, title: `@${k}`, tasks: map.get(k) ?? [] }));
-      named.sort(byTitle);
-      return map.has("") ? [...named, { key: "", title: "No label", tasks: map.get("") ?? [] }] : named;
-    }
+    return false;
   }
-}
-
-/* -------------------------------------------------------------- drop */
-
-/** Buckets a drop can give a date to (overdue and later are refused). */
-const DUE_TARGETS: readonly DueBucket[] = ["today", "tomorrow", "week", "none"];
-
-/**
- * "Next 7 days": the first day of the next week unless that falls outside the bucket (on the
- * week's last day it is tomorrow, on its first a week away); then the day after tomorrow.
- */
-function weekTarget(today: Date): Date {
-  const toNextWeek = (7 - today.getDay() + weekStartsOn()) % 7 || 7;
-  return addDays(today, toNextWeek >= 2 && toNextWeek <= 6 ? toNextWeek : 2);
-}
-
-/**
- * The update a drop into group `key` of grouping `group` writes, or `null` to refuse it.
- * Label groups refuse: a task may carry several labels. Assignee "" refuses: the core cannot
- * clear an owner. A due drop keeps the task's time of day.
- */
-export function dropPatch(group: GroupBy, key: string, opts: { task?: Task; now?: Date } = {}): TaskUpdateArgs | null {
-  switch (group) {
+  const terms = c.kind === "term" ? [c.term] : c.kind === "or" && c.args.every((a) => a.kind === "term") ? c.args.flatMap((a) => (a.kind === "term" ? [a.term] : [])) : null;
+  if (!terms || terms.length === 0) return false;
+  const field = terms[0].type;
+  if (terms.some((t) => t.type !== field)) return false;
+  switch (field) {
     case "priority":
-      return (PRIORITIES as readonly string[]).includes(key) ? { priority: key as Priority } : null;
-    case "project":
-      return { project: key, section: null };
-    case "section":
-      return { section: key || null };
-    case "assignee":
-      return key ? { owner: key } : null;
-    case "due": {
-      const today = startOfDay(opts.now ?? new Date());
-      const day = key === "today" ? today : key === "tomorrow" ? addDays(today, 1) : key === "week" ? weekTarget(today) : null;
-      if (key === "none") return { due: null };
-      return day ? { due: moveDueToDay(opts.task?.due, day) } : null;
+      if (filters.priority) return false;
+      filters.priority = terms.flatMap((t) => (t.type === "priority" ? [LEVEL_PRIORITY[t.level - 1]] : []));
+      return true;
+    case "due":
+      if (filters.due) return false;
+      filters.due = terms.flatMap((t) => (t.type === "due" ? [t.bucket] : []));
+      return true;
+    case "label":
+      if (filters.labels) return false;
+      filters.labels = terms.flatMap((t) => (t.type === "label" ? [t.name] : []));
+      return true;
+    case "assignee": {
+      if (filters.assignees) return false;
+      const ids: string[] = [];
+      for (const t of terms) {
+        if (t.type !== "assignee") return false;
+        if ("name" in t.who) ids.push(memberId(t.who.name));
+        else if (t.who.kind === "none") ids.push("");
+        else if (ctx.me) ids.push(ctx.me);
+        else return false;
+      }
+      filters.assignees = ids;
+      return true;
     }
+    case "deadline":
+      if (terms.length !== 1 || filters.hasDeadline !== undefined || terms[0].type !== "deadline") return false;
+      filters.hasDeadline = terms[0].has;
+      return true;
+    case "status":
+      if (terms.length !== 1 || filters.blocked !== undefined || terms[0].type !== "status" || terms[0].status !== "blocked") return false;
+      filters.blocked = true;
+      return true;
     default:
-      return null;
+      return false;
   }
 }
+
+/** The query for menu `filters` plus the `rest` conjuncts the menu leaves alone. */
+export function composeMenuQuery(filters: TaskFilters, rest: readonly string[], ctx: MenuQueryContext = {}): string {
+  return mergeQueries(filtersToQuery(filters, { me: ctx.me, memberName: ctx.memberName, memberRef: ctx.memberRef }), ...rest);
+}
+
+/* ------------------------------------------------------------- group */
+
+export { dropPatch, dueBucketMemo, groupTasks };
+export type { GroupContext, TaskGroup } from "./task-dimensions";
 
 /* ------------------------------------------------------------- apply */
 
@@ -352,4 +332,45 @@ export function applyViewOptions(delivered: TaskGroupSpec[], o: ViewOptions, ctx
     dropZoneOnly: g.tasks.length === 0,
   }));
   return [...specs, ...fixed];
+}
+
+/* ------------------------------------------------------ v2 state (ttv/10) */
+
+/** Active v1 filters become the query when the state has none, so the engine filters what `filterTasks` did. */
+export function withFiltersQuery(state: ViewStateV2): ViewStateV2 {
+  if (state.query.trim() || !state.filters || !filtersActive(state.filters)) return state;
+  return { ...state, query: filtersQueryText(state.filters) };
+}
+
+/** The state with `f` as its filters and their query; no active filter clears both. */
+export function withFilters(state: ViewStateV2, f: TaskFilters): ViewStateV2 {
+  const { filters: _old, ...rest } = state;
+  return filtersActive(f) ? { ...rest, filters: { ...f }, query: filtersQueryText(f) } : { ...rest, query: "" };
+}
+
+/**
+ * The v1 options the Display and Filter menus read, equal to `parseViewOptions(raw)` for v1 data.
+ * A manual sort keeps the direction it had through the stored `dir` mirror.
+ */
+export function legacyOptionsOf(state: ViewStateV2, raw: unknown): ViewOptions {
+  const o = toLegacyOptions(state);
+  if (!state.sorting.length && isObj(raw) && (raw.dir === "asc" || raw.dir === "desc")) o.dir = raw.dir;
+  return o;
+}
+
+/** A v1 menu patch applied to a v2 state; only the fields it names change. */
+export function applyLegacyPatch(state: ViewStateV2, cur: ViewOptions, patch: Partial<ViewOptions>): { state: ViewStateV2; dir: SortDir } {
+  const next = { ...cur, ...patch };
+  let s: ViewStateV2 = { ...state };
+  if (patch.group !== undefined) s.grouping = [next.group];
+  if (patch.sort !== undefined || patch.dir !== undefined) s.sorting = next.sort === "manual" ? [] : [{ by: next.sort, dir: next.dir }];
+  if (patch.density !== undefined) s.density = next.density;
+  if (patch.filters !== undefined) s = withFilters(s, next.filters);
+  return { state: s, dir: next.dir };
+}
+
+/** The storage form: `serializeViewState` with `dir` kept for a manual sort. */
+export function storedViewState(state: ViewStateV2, dir: SortDir): SerializedViewState {
+  const out = serializeViewState(state);
+  return state.sorting.length ? out : { ...out, dir };
 }

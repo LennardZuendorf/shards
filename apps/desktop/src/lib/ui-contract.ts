@@ -68,11 +68,16 @@ export const DEFAULT_VIEW_OPTIONS: ViewOptions = {
   filters: {},
 };
 
-export type ViewId = "inbox" | "today" | "upcoming" | "waiting" | `project:${string}` | `label:${string}`;
+export type ViewId = "inbox" | "today" | "upcoming" | "waiting" | `project:${string}` | `label:${string}` | `view:${string}`;
 
 /** localStorage key for one view's options. */
 export function viewOptionsKey(view: ViewId): string {
   return `shards.view.${view}`;
+}
+
+/** localStorage key for one view's working state (v1 and v2 share it; `view:<id>` is a saved view's working copy). */
+export function viewStateKey(view: ViewId): string {
+  return viewOptionsKey(view);
 }
 
 /* ---------------------------------------------------------------- notes trees (R42) */

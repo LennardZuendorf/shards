@@ -68,6 +68,8 @@ vi.mock("@/components/task/TaskView", () => ({
   TaskQueryError: () => null,
 }));
 
+vi.mock("@/components/task/table/TaskTable", () => ({ TaskTable: () => null }));
+vi.mock("@/components/task/TaskBoard", () => ({ TaskBoard: () => null }));
 vi.mock("@/components/task/TaskComposer", () => ({ TaskComposer: () => null }));
 vi.mock("@/components/task/DisplayMenu", () => ({ DisplayMenu: () => null }));
 vi.mock("@/components/task/FilterMenu", () => ({ FilterMenu: () => null }));

@@ -1,8 +1,10 @@
 import { useSyncExternalStore } from "react";
 import type { RouteName } from "@/lib/router";
+import type { ViewLayout } from "@/lib/view-state";
 
-export function canFocus(route: RouteName, board: boolean): boolean {
-  return !board && ["inbox", "today", "upcoming", "project", "label"].includes(route);
+/** Focus narrows the canvas to one reading column, so only a List layout on a task route takes it. */
+export function canFocus(route: RouteName, layout: ViewLayout): boolean {
+  return layout === "list" && ["inbox", "today", "upcoming", "project", "label"].includes(route);
 }
 
 /** View registration, not sidebar preference, owns temporary Focus eligibility. */

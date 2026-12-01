@@ -1,6 +1,6 @@
 ---
 type: hub
-updated: 2026-11-02
+updated: 2026-11-30
 ---
 
 # Shards — Tech
@@ -10,6 +10,15 @@ Current tech contracts, decisions and navigation.
 - [architecture](tech/architecture/README.md).
 - [core](tech/core/README.md).
 - [surfaces](tech/surfaces/README.md).
+
+Task views (desktop app):
+
+- [Task views engine](decisions/task-views-engine.md): TanStack Table over a pure pipeline.
+- [Task views scope](decisions/task-views-scope.md): Board, Table reorder, saved views, no host change.
+- [View state v2](concepts/view-state-v2.md), [Filter query](concepts/filter-query.md), [Saved view](concepts/saved-view.md).
+- [Task layout](concepts/task-layout.md), [Dimension and drop plan](concepts/dimension-and-drop-plan.md).
+- [Pure modules](areas/task-view-pure-modules.md), [Engine and layouts](areas/task-view-engine.md), [Saved views UI](areas/saved-views-ui.md).
+- [Task view rules](tech/task-view-rules.md).
 
 - [Product](concepts/product/README.md).
 - [Technical architecture](tech/architecture/README.md).

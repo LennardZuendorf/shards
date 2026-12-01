@@ -1,5 +1,5 @@
 /**
- * Grouped task list: collapsible group headers, subtasks nested under parents (collapsible),
+ * Grouped task list, drawn from the engine's model (`useTaskViewModel`, ttv/10): collapsible group headers, subtasks nested under parents (collapsible),
  * an inline "Add task" row per group, and drag & drop (dnd-kit) that reorders within a group
  * (writing `order` midpoints) and moves between groups (each group says what a drop means,
  * e.g. `{section}` in a project or `{due}` in Upcoming).
@@ -22,8 +22,7 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { ChevronRightIcon } from "lucide-react";
-import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { taskUpdate, type TaskUpdateArgs } from "@/lib/api";
 import { toWire, undoFor } from "@/lib/patch";
@@ -34,49 +33,45 @@ import { cn } from "@/lib/utils";
 import type { TaskFilters } from "@/lib/ui-contract";
 import { filtersActive } from "@/lib/view-options";
 import { usePatchMany } from "./actions";
+import { isGroupCollapsed, type GroupDef } from "./group-def";
 import { FilteredToZero } from "./FilterChips";
-import { useOpenIds, useOpenTaskMap, usePersistentSet, useProjectMap } from "./hooks";
-import { buildTree, compareManual, countTopLevel, descendantCount, ORDER_STEP, openBlockers, planReorder, type TaskNode } from "./model";
-import { KEYBOARD_DRAG, registerPlaces, setKeyboardDrag, type RowPlace } from "./selection";
-import { TaskComposer, type ComposerDefaults } from "./TaskComposer";
+import { GroupHeader } from "./GroupHeader";
+import { frameClass, headerTier, type GroupHeaderTier } from "./group-tier";
+import type { DropPlan } from "@/lib/task-dimensions";
+import type { GroupNode } from "@/lib/task-pipeline";
+import { useOpenIds, useOpenTaskMap, useProjectMap } from "./hooks";
+import { countTopLevel, descendantCount, ORDER_STEP, openBlockers, planReorder, statusDrop, type TaskNode } from "./model";
+import {
+  clearVisibleOrder,
+  KEYBOARD_DRAG,
+  registerPlaces,
+  registerTasks,
+  setKeyboardDrag,
+  setVisibleOrder,
+  unregisterTasks,
+  type RowPlace,
+} from "./selection";
+import { TaskComposer } from "./TaskComposer";
 import { TaskRow, type TaskRowProps } from "./TaskRow";
+import { useTaskViewModel, type TaskViewModel } from "./useTaskTable";
 
-export interface TaskGroupSpec {
-  key: string;
-  /** Header; omit for a headerless group (e.g. the unsectioned head of a project). */
+/** Renderer-only half of a group: nodes the pure `GroupDef` cannot carry. */
+export interface GroupDecor {
+  /** Header; a string for data-driven groups, JSX where a view adds chrome. */
   title?: ReactNode;
   /** Right side of the header (menus, "Reschedule"). */
   actions?: ReactNode;
-  tasks: Task[];
-  /** Root ordering (default manual). */
-  compare?: (a: Task, b: Task) => number;
-  /** Inline composer defaults; `null`/absent hides the composer. */
-  addDefaults?: ComposerDefaults | null;
-  addLabel?: string;
-  /** Dragging within the group writes `order`. */
-  reorder?: boolean;
-  /** What dropping a task from another group into this one writes (null = refuse). */
-  dropArgs?: (t: Task) => TaskUpdateArgs | null;
-  /** Collapsible header (default true when there is a title). */
-  collapsible?: boolean;
-  /** Start collapsed; the viewer's toggle is still remembered. */
-  defaultCollapsed?: boolean;
   /** Shown under the header when the group has no tasks. */
   empty?: ReactNode;
-  /** Muted header tone (e.g. empty day). */
-  dim?: boolean;
-  /** Header accent (e.g. overdue red). */
-  tone?: "default" | "danger";
-  /** Plain-text name for screen readers when `title` is not a string. */
-  label?: string;
-  /** View options leave this group as delivered, at the end (delegated, completed). */
-  fixed?: boolean;
-  /** Shown only while dragging, as a "Move to <group>" drop zone (empty custom groups). */
-  dropZoneOnly?: boolean;
 }
 
+export type TaskGroupSpec = Omit<GroupDef, "title"> & GroupDecor;
+
 export interface TaskListProps {
+  /** The view's delivered groups; without `model` the list runs them through the engine at its defaults. */
   groups: TaskGroupSpec[];
+  /** The engine's model of this list (`useTaskViewModel`); the list renders it as given. */
+  model?: TaskViewModel<TaskGroupSpec>;
   /** localStorage key prefix for collapsed groups/parents. */
   storageKey: string;
   rowProps?: Pick<TaskRowProps, "showProject" | "showSection" | "showDue" | "showCompleted" | "renderTitle" | "density">;
@@ -84,7 +79,7 @@ export interface TaskListProps {
   static?: boolean;
   /** Runs right before a drop writes its patch (sectioned lists pin their section order). */
   onBeforeDrop?: () => void;
-  /** A Display sort is on: reorder shortcuts explain that manual order is off. */
+  /** A Display sort is on: reorder shortcuts explain that manual order is off. Defaults to the model's. */
   sorted?: boolean;
   /** Active filters and how to clear them: when they leave no row, the R28 filtered-to-zero state shows. */
   filters?: { value: TaskFilters; onChange: (f: TaskFilters) => void };
@@ -93,23 +88,76 @@ export interface TaskListProps {
 
 const GROUP_PREFIX = "group:";
 
+/** Shown when a drop would change a task's status: the board owns those actions (claim, release, take back). */
+export const STATUS_DROP_MESSAGE = "Use the board to change status";
+
 interface Built {
   spec: TaskGroupSpec;
   roots: TaskNode[];
+  node: GroupNode<TaskGroupSpec>;
 }
 
-export function TaskList({ groups, storageKey, rowProps, static: isStatic, className, onBeforeDrop, sorted, filters }: TaskListProps) {
-  const [collapsedGroups, toggleGroup] = usePersistentSet(`shards.collapsed.${storageKey}`);
-  const [collapsedParents, toggleParent] = usePersistentSet("shards.collapsed.parents");
+const PATH_SEPARATOR = " › ";
+
+/** What a leaf's merged drop writes: a patch, or a status level that needs no status change; `null` refuses. */
+function dropWrites(plan: DropPlan, task: Task): TaskUpdateArgs | null {
+  if (plan?.kind === "patch") return plan.args;
+  if (plan?.kind === "status" && statusDrop(task, plan.to) === null) return plan.args ?? {};
+  return null;
+}
+
+/** A leaf group of the engine as the spec the list draws (the delivered spec where there is one). */
+function shownSpec(n: GroupNode<TaskGroupSpec>): TaskGroupSpec {
+  if (n.def) return n.def.tasks === n.tasks && !!n.def.reorder === n.reorder ? n.def : { ...n.def, tasks: n.tasks, reorder: n.reorder };
+  const drop = n.drop;
+  return {
+    key: n.key,
+    title: n.title,
+    label: n.label,
+    tasks: n.tasks,
+    reorder: n.reorder,
+    dropZoneOnly: n.dropZoneOnly,
+    dropArgs: drop ? (t: Task) => dropWrites(drop(t), t) : undefined,
+  };
+}
+
+export function TaskList(props: TaskListProps) {
+  return props.model ? <TaskListBody {...props} model={props.model} /> : <DerivedTaskList {...props} />;
+}
+
+/** No model given: the delivered groups through the same engine with the default state. */
+function DerivedTaskList(props: TaskListProps) {
+  const model = useTaskViewModel<TaskGroupSpec>({ delivered: props.groups, storageKey: props.storageKey });
+  return <TaskListBody {...props} model={model} />;
+}
+
+function TaskListBody({ model, rowProps, static: staticProp, className, onBeforeDrop, sorted: sortedProp, filters }: TaskListProps & { model: TaskViewModel<TaskGroupSpec> }) {
+  const { pipeline, collapsed, toggleGroup, toggleParent } = model;
+  const collapsedGroups = collapsed.groups;
+  const collapsedParents = collapsed.parents;
+  const isStatic = !!staticProp || pipeline.copies;
   const openIds = useOpenIds();
   const openMap = useOpenTaskMap();
   const projects = useProjectMap();
   const patchMany = usePatchMany();
 
-  const built: Built[] = useMemo(
-    () => groups.map((spec) => ({ spec, roots: buildTree(spec.tasks, spec.compare ?? compareManual) })),
-    [groups],
-  );
+  const built: Built[] = useMemo(() => pipeline.leaves.map((n) => ({ spec: shownSpec(n), roots: n.roots, node: n })), [pipeline.leaves]);
+  const nested = useMemo(() => pipeline.leaves.some((n) => n.depth > 0), [pipeline.leaves]);
+  // Every titled group's name, the whole path for a nested one ("Shards launch › Overdue").
+  const names = useMemo(() => {
+    const out = new Map<string, { name: string; titled: boolean; plain: boolean }>();
+    const walk = (ns: readonly GroupNode<TaskGroupSpec>[], trail: readonly string[]) => {
+      for (const n of ns) {
+        const title = n.def ? n.def.title : n.title;
+        const own = typeof title === "string" ? title : title ? (n.def?.label ?? n.label ?? "section") : "";
+        const path = own ? [...trail, own] : trail;
+        out.set(n.key, { name: path.join(PATH_SEPARATOR), titled: !!title, plain: typeof title === "string" });
+        walk(n.children, path);
+      }
+    };
+    walk(pipeline.groups, []);
+    return out;
+  }, [pipeline.groups]);
   const nodeById = useMemo(() => {
     const m = new Map<string, TaskNode>();
     const walk = (ns: TaskNode[]) =>
@@ -120,7 +168,12 @@ export function TaskList({ groups, storageKey, rowProps, static: isStatic, class
     built.forEach((b) => walk(b.roots));
     return m;
   }, [built]);
-  const base = useMemo(() => Object.fromEntries(built.map((b) => [b.spec.key, b.roots.map((n) => n.task.id)])), [built]);
+  // A label level repeats a task across groups: each group draws its own node.
+  const rootsByGroup = useMemo(() => new Map(built.map((b) => [b.spec.key, new Map(b.roots.map((n) => [n.task.id, n]))])), [built]);
+  const base = useMemo(
+    () => (pipeline.copies ? Object.fromEntries(built.map((b) => [b.spec.key, b.roots.map((n) => n.task.id)])) : pipeline.containers),
+    [pipeline.copies, pipeline.containers, built],
+  );
 
   const [drag, setDrag] = useState<{ active: string; from: string; containers: Record<string, string[]> } | null>(null);
   const containers = drag?.containers ?? base;
@@ -129,21 +182,25 @@ export function TaskList({ groups, storageKey, rowProps, static: isStatic, class
 
   // Every shown row's place, for the keyboard structure edits in TaskView (⌘⇧↑/↓, Tab, ⇧Tab).
   useEffect(() => {
-    const entries: [string, RowPlace][] = [];
-    for (const { spec, roots } of built) {
-      const manual = !!spec.reorder && !isStatic;
-      const walk = (nodes: TaskNode[], parent: Task | null) => {
-        const siblings = nodes.map((n) => n.task);
-        for (const n of nodes) {
-          entries.push([n.task.id, { siblings, manual, sorted, parent, children: n.children.map((c) => c.task), beforeWrite: onBeforeDrop }]);
-          walk(n.children, n.task);
-        }
-      };
-      walk(roots, null);
-    }
+    const entries: [string, RowPlace][] = pipeline.places.map(([id, p]) => [
+      id,
+      { siblings: p.siblings, manual: p.manual && !isStatic, sorted: sortedProp ?? p.sorted, parent: p.parent, children: p.children, beforeWrite: onBeforeDrop },
+    ]);
     return registerPlaces(entries);
-  }, [built, isStatic, onBeforeDrop, sorted]);
+  }, [pipeline.places, isStatic, onBeforeDrop, sortedProp]);
 
+  // The selection store's explicit source: shown rows in render order and every task this list holds.
+  const source = useId();
+  useEffect(() => {
+    registerTasks(source, [...nodeById.values()].map((n) => n.task));
+    return () => unregisterTasks(source);
+  }, [source, nodeById]);
+  useEffect(() => {
+    const ids: string[] = [];
+    for (const r of pipeline.rows) if (r.kind === "task") ids.push(r.taskId);
+    setVisibleOrder(source, ids);
+    return () => clearVisibleOrder(source);
+  }, [source, pipeline.rows]);
   const findContainer = useCallback(
     (id: string, within: Record<string, string[]>) => {
       if (id.startsWith(GROUP_PREFIX)) return id.slice(GROUP_PREFIX.length);
@@ -209,6 +266,14 @@ export function TaskList({ groups, storageKey, rowProps, static: isStatic, class
     const activeId = String(active.id);
     const task = nodeById.get(activeId)?.task;
     if (!task) return;
+    const overContainer = findContainer(String(over.id), base);
+    if (overContainer && overContainer !== state.from) {
+      const plan = built.find((b) => b.spec.key === overContainer)?.node.drop?.(task);
+      if (plan?.kind === "status" && statusDrop(task, plan.to) !== null) {
+        toast.info(STATUS_DROP_MESSAGE);
+        return;
+      }
+    }
     const dst = findContainer(activeId, state.containers);
     if (!dst) return;
     const ids = [...state.containers[dst]];
@@ -242,7 +307,7 @@ export function TaskList({ groups, storageKey, rowProps, static: isStatic, class
     if (items.length) {
       onBeforeDrop?.();
       // A move between groups writes that group's field: one Undo restores it.
-      const name = spec.label ?? (typeof spec.title === "string" ? spec.title : null);
+      const name = built.find((b) => b.spec.key === dst)?.node.depth ? (names.get(dst)?.name ?? null) : (spec.label ?? (typeof spec.title === "string" ? spec.title : null));
       const undo = moved && Object.keys(dropArgs).length ? undoFor(task, dropArgs) : null;
       patchMany.mutate(items, {
         onSuccess: () => {
@@ -257,79 +322,102 @@ export function TaskList({ groups, storageKey, rowProps, static: isStatic, class
   };
 
   const activeNode = drag ? nodeById.get(drag.active) : null;
-  if (filters && filtersActive(filters.value) && !groups.some((g) => g.tasks.length > 0)) {
+  if (filters && filtersActive(filters.value) && !built.some((b) => b.spec.tasks.length > 0)) {
     return <FilteredToZero filters={filters.value} onChange={filters.onChange} />;
   }
 
-  const content = (
-    <div className={cn("pb-10", className)}>
-      {built.map(({ spec }) => {
-        const ids = containers[spec.key] ?? [];
-        // Empty custom groups exist only as drop targets while a row is being dragged.
-        if (spec.dropZoneOnly && ids.length === 0 && !drag) return null;
-        const collapsible = spec.collapsible ?? !!spec.title;
-        // The stored set records a toggle away from the group's default.
-        const isCollapsed = collapsible && collapsedGroups.has(spec.key) !== !!spec.defaultCollapsed;
-        const lastOrder = (() => {
-          let max: number | null = null;
-          for (const t of spec.tasks) if (typeof t.order === "number" && (max === null || t.order > max)) max = t.order;
-          return max;
-        })();
-        const addDefaults = spec.addDefaults
-          ? { ...spec.addDefaults, order: spec.reorder ? (lastOrder ?? 0) + ORDER_STEP : spec.addDefaults.order }
-          : null;
-        return (
-          <Group
-            key={spec.key}
-            spec={spec}
-            count={countTopLevel(spec.tasks)}
-            collapsible={collapsible}
-            collapsed={isCollapsed}
-            onToggle={() => toggleGroup(spec.key)}
-            droppable={!isStatic}
-            highlight={!!drag && drag.from !== spec.key && ids.includes(drag.active)}
-          >
-            {!isCollapsed && (
-              <>
-                {ids.length > 0 && (
-                  <div role="list">
-                    <SortableContext id={spec.key} items={ids} strategy={verticalListSortingStrategy} disabled={isStatic}>
-                      {ids.map((id) => {
-                        const node = nodeById.get(id);
-                        if (!node) return null;
-                        return (
-                          <SortableNode
-                            key={id}
-                            node={node}
-                            disabled={!!isStatic}
-                            collapsedParents={collapsedParents}
-                            toggleParent={toggleParent}
-                            openIds={openIds}
-                            parentTitle={(n) => (n.orphanOf ? (openMap.get(n.orphanOf)?.title ?? null) : null)}
-                            projectOf={(t) => (t.project ? (projects.get(t.project) ?? null) : null)}
-                            rowProps={rowProps}
-                          />
-                        );
-                      })}
-                    </SortableContext>
-                  </div>
-                )}
-                {ids.length === 0 &&
-                  (drag && spec.dropZoneOnly ? (
-                    <div className="my-1.5 flex h-10 items-center justify-center rounded-lg border border-dashed border-foreground/25 text-xs text-muted-foreground">
-                      Move to {spec.label ?? (typeof spec.title === "string" ? spec.title : "this group")}
-                    </div>
-                  ) : (
-                    spec.empty
-                  ))}
-                {addDefaults && <TaskComposer defaults={addDefaults} label={spec.addLabel} />}
-              </>
+  const renderNode = (n: GroupNode<TaskGroupSpec>): ReactNode => {
+    const label = names.get(n.key);
+    const tier = headerTier(n.depth, nested);
+    const def = n.def;
+    const common = {
+      groupKey: n.key,
+      tier,
+      name: label?.name || "section",
+      ariaLabel: label?.plain ? label.name : undefined,
+      title: def ? def.title : n.title,
+      titled: !!label?.titled,
+      collapsible: n.collapsible,
+      collapsed: isGroupCollapsed(n, collapsedGroups),
+      onToggle: () => toggleGroup(n.key),
+      dim: def?.dim,
+      tone: def?.tone ?? (n.dimension === "due" && n.value === "overdue" ? ("danger" as const) : undefined),
+      actions: def?.actions,
+    };
+    if (!n.leaf) {
+      // A group of groups: its header, then the levels under it.
+      if (n.dropZoneOnly && n.tasks.length === 0 && !drag) return null;
+      return (
+        <Group key={n.key} {...common} count={n.count} droppable={false} highlight={false}>
+          {!common.collapsed && (
+            <>
+              {n.children.map(renderNode)}
+              {def?.addDefaults && <TaskComposer defaults={def.addDefaults} label={def.addLabel} />}
+            </>
+          )}
+        </Group>
+      );
+    }
+    const spec = shownSpec(n);
+    const ids = containers[spec.key] ?? [];
+    // Empty custom groups exist only as drop targets while a row is being dragged.
+    if (spec.dropZoneOnly && ids.length === 0 && !drag) return null;
+    const lastOrder = (() => {
+      let max: number | null = null;
+      for (const t of spec.tasks) if (typeof t.order === "number" && (max === null || t.order > max)) max = t.order;
+      return max;
+    })();
+    const addDefaults = spec.addDefaults ? { ...spec.addDefaults, order: spec.reorder ? (lastOrder ?? 0) + ORDER_STEP : spec.addDefaults.order } : null;
+    return (
+      <Group
+        key={spec.key}
+        {...common}
+        title={spec.title}
+        count={countTopLevel(spec.tasks)}
+        droppable={!isStatic}
+        highlight={!!drag && drag.from !== spec.key && ids.includes(drag.active)}
+      >
+        {!common.collapsed && (
+          <>
+            {ids.length > 0 && (
+              <div role="list">
+                <SortableContext id={spec.key} items={ids} strategy={verticalListSortingStrategy} disabled={isStatic}>
+                  {ids.map((id) => {
+                    const node = rootsByGroup.get(spec.key)?.get(id) ?? nodeById.get(id);
+                    if (!node) return null;
+                    return (
+                      <SortableNode
+                        key={id}
+                        node={node}
+                        disabled={!!isStatic}
+                        collapsedParents={collapsedParents}
+                        toggleParent={toggleParent}
+                        openIds={openIds}
+                        parentTitle={(n) => (n.orphanOf ? (openMap.get(n.orphanOf)?.title ?? null) : null)}
+                        projectOf={(t) => (t.project ? (projects.get(t.project) ?? null) : null)}
+                        rowProps={rowProps}
+                      />
+                    );
+                  })}
+                </SortableContext>
+              </div>
             )}
-          </Group>
-        );
-      })}
-    </div>
-  );
+            {ids.length === 0 &&
+              (drag && spec.dropZoneOnly ? (
+                <div className="my-1.5 flex h-10 items-center justify-center rounded-lg border border-dashed border-foreground/25 text-xs text-muted-foreground">
+                  Move to {n.depth > 0 ? (label?.name ?? "this group") : (spec.label ?? (typeof spec.title === "string" ? spec.title : "this group"))}
+                </div>
+              ) : (
+                spec.empty
+              ))}
+            {addDefaults && <TaskComposer defaults={addDefaults} label={spec.addLabel} />}
+          </>
+        )}
+      </Group>
+    );
+  };
+
+  const content = <div className={cn("pb-10", className)}>{pipeline.groups.map(renderNode)}</div>;
 
   if (isStatic) return content;
   return (
@@ -370,59 +458,50 @@ export function TaskList({ groups, storageKey, rowProps, static: isStatic, class
 /* ---------------------------------------------------------------- group */
 
 function Group({
-  spec,
+  groupKey,
+  tier,
+  name,
+  ariaLabel,
+  title,
+  titled,
   count,
   collapsible,
   collapsed,
   onToggle,
+  dim,
+  tone,
+  actions,
   droppable,
   highlight,
   children,
 }: {
-  spec: TaskGroupSpec;
+  groupKey: string;
+  tier: GroupHeaderTier;
+  name: string;
+  ariaLabel?: string;
+  title: ReactNode;
+  titled: boolean;
   count: number;
   collapsible: boolean;
   collapsed: boolean;
   onToggle: () => void;
+  dim?: boolean;
+  tone?: "default" | "danger";
+  actions?: ReactNode;
   droppable: boolean;
   highlight: boolean;
   children: ReactNode;
 }) {
-  const { setNodeRef, isOver } = useDroppable({ id: `${GROUP_PREFIX}${spec.key}`, disabled: !droppable });
+  const { setNodeRef, isOver } = useDroppable({ id: `${GROUP_PREFIX}${groupKey}`, disabled: !droppable });
   return (
     <section
       ref={setNodeRef}
       role="group"
-      aria-label={typeof spec.title === "string" ? spec.title : undefined}
-      className={cn("relative rounded-lg transition-colors", spec.title ? "mt-6 first:mt-0" : "", (highlight || isOver) && droppable && "bg-accent")}
+      aria-label={ariaLabel}
+      className={cn("relative rounded-lg transition-colors", frameClass(tier, titled), (highlight || isOver) && droppable && "bg-accent")}
     >
-      {spec.title && (
-        <header className="group/gh flex h-9 items-center gap-1.5 border-b border-border/80">
-          {collapsible ? (
-            <button
-              type="button"
-              onClick={onToggle}
-              aria-expanded={!collapsed}
-              aria-label={`${collapsed ? "Expand" : "Collapse"} ${typeof spec.title === "string" ? spec.title : (spec.label ?? "section")}`}
-              className="-ml-6 inline-flex size-5 items-center justify-center rounded text-muted-foreground/70 opacity-35 transition-opacity group-hover/gh:opacity-100 hover:bg-foreground/[0.06] hover:text-foreground focus-visible:opacity-100"
-            >
-              <ChevronRightIcon className={cn("size-3.5 transition-transform duration-150", !collapsed && "rotate-90")} />
-            </button>
-          ) : null}
-          <h2
-            onClick={collapsible ? onToggle : undefined}
-            className={cn(
-              "min-w-0 truncate text-[14px] font-semibold tracking-tight",
-              collapsible && "cursor-pointer select-none",
-              spec.dim && "text-muted-foreground font-medium",
-              spec.tone === "danger" && "text-due-overdue",
-            )}
-          >
-            {spec.title}
-          </h2>
-          {count > 0 && <span className="text-xs text-muted-foreground tabular-nums">{count}</span>}
-          <div className="ml-auto flex items-center gap-1">{spec.actions}</div>
-        </header>
+      {titled && (
+        <GroupHeader tier={tier} title={title} name={name} count={count} collapsible={collapsible} collapsed={collapsed} onToggle={onToggle} dim={dim} tone={tone} actions={actions} />
       )}
       {children}
     </section>

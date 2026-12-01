@@ -3,6 +3,7 @@
  * `src/views/<area>/<View>.tsx`, take no props, and read params via `useRouteParams()`.
  */
 import {
+  BookmarkIcon,
   BotIcon,
   BrainIcon,
   CalendarDaysIcon,
@@ -74,6 +75,11 @@ export const ROUTES: Record<RouteName, RouteDef> = {
     title: "Label",
     icon: TagIcon,
     view: named(() => import("@/views/tasks/LabelView"), "LabelView"),
+  },
+  view: {
+    title: "View",
+    icon: BookmarkIcon,
+    view: named(() => import("@/views/tasks/SavedViewPage"), "SavedViewPage"),
   },
   search: {
     title: "Search",

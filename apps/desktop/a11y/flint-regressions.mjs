@@ -201,8 +201,14 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
       await routeTo(page, "#/project/n-project1");
       await expect(page.locator(".flint-focus")).toHaveCount(0);
       await page.getByRole("button", { name: /^Focus/ }).click();
-      await page.getByLabel("Board by section", { exact: true }).click();
+      // ttv/16: the layout switch is List | Table | Board; a project board opens on its sections
+      // (the Columns control then names it "Board by section"). Table refuses Focus as well.
+      await page.getByLabel("Board", { exact: true }).click();
+      await page.getByLabel("Board by section", { exact: true }).waitFor();
       await expect(page.locator(".flint-focus")).toHaveCount(0);
+      await expect(page.getByRole("button", { name: /^Focus/ })).toHaveCount(0);
+      await page.getByLabel("Table", { exact: true }).click();
+      await page.locator("[data-task-table]").waitFor();
       await expect(page.getByRole("button", { name: /^Focus/ })).toHaveCount(0);
       await page.getByLabel("List", { exact: true }).click();
       await page.getByRole("button", { name: /^Focus/ }).click();

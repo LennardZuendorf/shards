@@ -1,4 +1,5 @@
 import {
+  BookmarkIcon,
   CircleIcon,
   FolderPlusIcon,
   HandIcon,
@@ -9,6 +10,7 @@ import {
   PanelLeftIcon,
   PlusIcon,
   SearchIcon,
+  SlidersHorizontalIcon,
   SunIcon,
   TagIcon,
 } from "lucide-react";
@@ -23,9 +25,11 @@ import { Kbd } from "@/components/shared/Kbd";
 import { PriorityFlag } from "@/components/shared/PriorityFlag";
 import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator } from "@/components/ui/command";
 import { useSidebar } from "@/components/ui/sidebar";
+import { openManageViews, openNewView } from "@/components/views/dialog-store";
 import { handoffContext } from "@/lib/handoff-context";
 import { useLabels, useMemberMap, useProjectCounts, useProjects, useTask, useTasks } from "@/lib/hooks";
 import { navigate, paths } from "@/lib/router";
+import { useSavedViews } from "@/lib/saved-views";
 import { openTask, useDetail } from "./detail";
 import { focusModeStore } from "./focus-mode";
 import { PALETTE_ROUTES } from "./nav-lists";
@@ -47,6 +51,7 @@ export function CommandPalette() {
   const projects = useProjects();
   const counts = useProjectCounts();
   const labels = useLabels();
+  const savedViews = useSavedViews();
   const theme = useThemeCycle();
   const sidebar = useSidebar();
   const { target } = useDetail();
@@ -135,6 +140,14 @@ export function CommandPalette() {
               Add task
               <Kbd keys="q" className="ml-auto" />
             </CommandItem>
+            <CommandItem value="save current view as saved view" keywords={["save", "view", "filter", "query"]} onSelect={run(() => openNewView({ fromCurrent: true }))} className={ITEM}>
+              <BookmarkIcon />
+              Save current view
+            </CommandItem>
+            <CommandItem value="manage views saved views" keywords={["manage", "views", "import", "export"]} onSelect={run(openManageViews)} className={ITEM}>
+              <SlidersHorizontalIcon />
+              Manage views
+            </CommandItem>
             <CommandItem value="add project create new" keywords={["new", "project", "create", "add"]} onSelect={run(() => openAddProject())} className={ITEM}>
               <FolderPlusIcon />
               Add project
@@ -174,6 +187,18 @@ export function CommandPalette() {
               );
             })}
           </CommandGroup>
+
+          {savedViews.views.length > 0 && (
+            <CommandGroup heading="Views">
+              {savedViews.views.map((v, i) => (
+                <CommandItem key={v.id} value={`go view ${v.name} ${v.id}`} keywords={["view", "saved", v.name]} onSelect={run(() => navigate(paths.view(v.id)))} className={ITEM}>
+                  <BookmarkIcon className="text-muted-foreground" />
+                  Go to view: {v.name}
+                  {i === 0 && <Kbd keys="g v" className="ml-auto" />}
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          )}
 
           {(projects.data?.length ?? 0) > 0 && (
             <CommandGroup heading="Projects">

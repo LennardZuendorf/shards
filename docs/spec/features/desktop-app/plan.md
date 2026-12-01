@@ -3,7 +3,7 @@ type: feature-plan
 feature: desktop-app
 sibling: tech.md
 parent: ../../flows/delivery/README.md
-updated: 2026-11-28
+updated: 2026-11-29
 ---
 
 # Feature: Desktop App — Implementation Plan
@@ -1691,7 +1691,7 @@ existing TanStack Virtual, dnd-kit, cmdk, motion and sonner. Tauri 2.12 remains 
 - Frontend changes only; no new host tool, task field, MCP tool, agent process or durable review state.
 - The existing theme key remains `shards-theme`; add only `shards-stone` for appearance.
 - Existing modes stay `system | light | dark`; stones are `flint | jade | moonstone | sandstone`.
-- Comfortable/compact/Focus task rows are 44px/36px/46px minimum; metadata can grow a row.
+- Comfortable/compact/Focus task rows are 52px/36px/max(46px, comfortable) minimum (task-table-views); metadata can grow a row.
 - Sidebar is 224px; detail prefers 372px; breakpoints remain 1100px and 768px.
 - AA text minimum is 4.5:1; essential non-text/focus minimum is 3:1, across all eight palettes.
 - All font/art resources are local. Preserve vendored component and asset licenses.
@@ -1798,7 +1798,7 @@ Focus does not change sidebar storage.
   destination changes exit Focus; query-only filters and opening detail do not.
 - [x] Implement Focus with attributes/CSS on the mounted shell and task content. Bind `mod+\`,
   add exit and help controls, and keep palette, quick add, selected task and detail usable.
-- [x] Apply 44px comfortable, 36px compact and 46px Focus minimum rows, matching the reference's
+- [x] Apply 52px comfortable, 36px compact and 46px Focus minimum rows, matching the reference's
   group rhythm and subdued metadata while keeping all current task fields and board actions.
 - [x] In browser mode, keep a dirty task draft open, scroll/select a task, toggle Focus twice,
   deliver an external fixture edit and verify draft/selection/filter/position remain. Also
