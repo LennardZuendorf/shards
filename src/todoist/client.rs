@@ -10,6 +10,7 @@ use std::time::Duration;
 use serde::de::DeserializeOwned;
 use serde_json::Value as Json;
 
+use super::secret::SecretStore;
 use crate::config::TodoistConfig;
 use crate::error::{Result, ShardsError};
 
@@ -18,15 +19,8 @@ pub const MAX_RETRIES: u32 = 3;
 /// The longest server-supplied `Retry-After` the pull will honour.
 const MAX_RETRY_AFTER_SECS: u64 = 30;
 
-/// Read the token from the configured variable, then a `.env` beside the config, then the
-/// vault root. An empty value counts as unset, like every other Shards environment variable.
-pub fn resolve_token(cfg: &TodoistConfig, config_path: &Path, vault: &Path) -> Result<String> {
-    if let Ok(value) = std::env::var(&cfg.token_env) {
-        let value = value.trim().to_string();
-        if !value.is_empty() {
-            return Ok(value);
-        }
-    }
+/// The `.env` files that may hold the token: one beside the config, then one in the vault root.
+pub fn dotenv_candidates(config_path: &Path, vault: &Path) -> Vec<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Some(dir) = config_path.parent() {
         candidates.push(dir.join(".env"));
@@ -35,24 +29,38 @@ pub fn resolve_token(cfg: &TodoistConfig, config_path: &Path, vault: &Path) -> R
     if !candidates.iter().any(|p| p == &vault_env) {
         candidates.push(vault_env);
     }
-    for path in &candidates {
-        if let Some(value) = read_dotenv(path, &cfg.token_env) {
-            return Ok(value);
-        }
+    candidates
+}
+
+/// The token store for this config: the configured variable, the keychain, the owner-only file,
+/// then the legacy `.env` files.
+pub fn token_store(cfg: &TodoistConfig, config_path: &Path, vault: &Path) -> SecretStore {
+    SecretStore::standard(&cfg.token_env, dotenv_candidates(config_path, vault))
+}
+
+/// Read the token through the store. An empty value counts as unset, like every other Shards
+/// environment variable. The error names the places searched, never a value.
+pub fn resolve_token(cfg: &TodoistConfig, config_path: &Path, vault: &Path) -> Result<String> {
+    if let Some(value) = token_store(cfg, config_path, vault).get() {
+        return Ok(value);
     }
-    let places = candidates
+    let places = dotenv_candidates(config_path, vault)
         .iter()
         .map(|p| p.display().to_string())
         .collect::<Vec<_>>()
         .join(", ");
-    Err(ShardsError::Validation(format!(
-        "todoist: {} is not set (environment, {places})",
-        cfg.token_env
-    )))
+    Err(ShardsError::kinded(
+        super::KIND_NO_TOKEN,
+        format!(
+            "todoist: {} is not set (environment, keychain, ~/.shards/secrets/todoist, {places}); \
+         run `shards todoist token set`",
+            cfg.token_env
+        ),
+    ))
 }
 
 /// One `KEY=VALUE` line from a dotenv file, with optional `export` and matching quotes.
-fn read_dotenv(path: &Path, key: &str) -> Option<String> {
+pub(crate) fn read_dotenv(path: &Path, key: &str) -> Option<String> {
     let text = std::fs::read_to_string(path).ok()?;
     for line in text.lines() {
         let line = line.trim();
@@ -95,6 +103,12 @@ pub fn encode_component(raw: &str) -> String {
     out
 }
 
+/// `/api/v1/tasks/<id><suffix>` with the id percent-encoded, so an id can never add a path
+/// segment or a query.
+fn task_path(id: &str, suffix: &str) -> String {
+    format!("/api/v1/tasks/{}{suffix}", encode_component(id))
+}
+
 /// A blocking Todoist client scoped to one pull.
 pub struct Client {
     agent: ureq::Agent,
@@ -134,12 +148,13 @@ impl Client {
                 }
                 None => path.to_string(),
             };
-            let page = self.get_json(&request)?;
+            let page = self.send("GET", &request, None, false)?;
             let (items, next) = split_page(page, path)?;
             for item in items {
                 out.push(
-                    serde_json::from_value(item)
-                        .map_err(|_| invalid_shape(path, "an item had an unexpected shape"))?,
+                    serde_json::from_value(item).map_err(|_| {
+                        invalid_shape("GET", path, "an item had an unexpected shape")
+                    })?,
                 );
             }
             match next {
@@ -150,29 +165,101 @@ impl Client {
         Ok(out)
     }
 
-    /// A JSON GET with a bounded, reported retry on 429.
-    fn get_json(&self, path: &str) -> Result<Json> {
+    /// One task by id: `None` only on HTTP 404, which is how Todoist reports a deleted task.
+    /// Any other failure is an error, so an outage or a 5xx is never read as "deleted".
+    pub fn get_task(&self, id: &str) -> Result<Option<super::model::TaskIn>> {
+        let path = task_path(id, "");
+        match self.send("GET", &path, None, true)? {
+            Json::Null => Ok(None),
+            body => serde_json::from_value(body)
+                .map(Some)
+                .map_err(|_| invalid_shape("GET", &path, "the task had an unexpected shape")),
+        }
+    }
+
+    /// Update the given fields of one task.
+    pub fn update_task(&self, id: &str, fields: &Json) -> Result<()> {
+        self.post(&task_path(id, ""), fields)
+    }
+
+    /// Move a task to another project, section or parent. Todoist takes the destination in the
+    /// body; the caller sends one destination field per call.
+    pub fn move_task(&self, id: &str, destination: &Json) -> Result<()> {
+        self.post(&task_path(id, "/move"), destination)
+    }
+
+    /// Complete a task (a recurring task moves to its next occurrence).
+    pub fn close_task(&self, id: &str) -> Result<()> {
+        self.post_empty(&task_path(id, "/close"))
+    }
+
+    /// Reopen a completed task.
+    pub fn reopen_task(&self, id: &str) -> Result<()> {
+        self.post_empty(&task_path(id, "/reopen"))
+    }
+
+    /// A POST whose success body is not used.
+    fn post(&self, path: &str, body: &Json) -> Result<()> {
+        self.send("POST", path, Some(body), false).map(|_| ())
+    }
+
+    /// A POST with an empty JSON object, for endpoints that take no fields.
+    fn post_empty(&self, path: &str) -> Result<()> {
+        self.post(path, &Json::Object(Default::default()))
+    }
+
+    /// Create a task and return its new Todoist id.
+    pub fn create_task(&self, fields: &Json) -> Result<String> {
+        let created = self.send("POST", "/api/v1/tasks", Some(fields), false)?;
+        created
+            .get("id")
+            .and_then(|id| id.as_str().map(str::to_string))
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| invalid_shape("POST", "/api/v1/tasks", "the response had no task id"))
+    }
+
+    /// The only transport: bounded, reported retry on 429, redacted errors. `not_found_ok`
+    /// turns an HTTP 404 into `Json::Null` instead of an error; an empty success body to a POST
+    /// (close, reopen) also comes back as `null`.
+    fn send(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&Json>,
+        not_found_ok: bool,
+    ) -> Result<Json> {
         let url = format!("{}{}", self.base, path);
+        let payload = body.map(Json::to_string);
+        let auth = format!("Bearer {}", self.token);
         let mut attempt: u32 = 0;
         loop {
-            let response = self
-                .agent
-                .get(&url)
-                .header("Authorization", format!("Bearer {}", self.token))
-                .header("Accept", "application/json")
-                .call();
+            let response = match &payload {
+                Some(text) => self
+                    .agent
+                    .post(&url)
+                    .header("Authorization", &auth)
+                    .header("Accept", "application/json")
+                    .header("Content-Type", "application/json")
+                    .send(text.as_str()),
+                None => self
+                    .agent
+                    .get(&url)
+                    .header("Authorization", &auth)
+                    .header("Accept", "application/json")
+                    .call(),
+            };
             let mut response = match response {
                 Ok(response) => response,
                 Err(error) => {
                     return Err(ShardsError::Validation(format!(
-                        "todoist: GET {path} failed: {error}"
+                        "todoist: {method} {path} failed: {error}"
                     )))
                 }
             };
             let status = response.status().as_u16();
             if status == 429 {
                 if attempt >= MAX_RETRIES {
-                    return Err(http_error(path, status));
+                    return Err(http_error(method, path, status));
                 }
                 let wait = retry_after(response.headers(), attempt);
                 self.retries.set(self.retries.get() + 1);
@@ -182,15 +269,21 @@ impl Client {
                 }
                 continue;
             }
+            if not_found_ok && status == 404 {
+                return Ok(Json::Null);
+            }
             if !(200..300).contains(&status) {
-                return Err(http_error(path, status));
+                return Err(http_error(method, path, status));
             }
             let text = response
                 .body_mut()
                 .read_to_string()
-                .map_err(|_| invalid_shape(path, "the body was not readable"))?;
+                .map_err(|_| invalid_shape(method, path, "the body was not readable"))?;
+            if payload.is_some() && text.trim().is_empty() {
+                return Ok(Json::Null);
+            }
             return serde_json::from_str(&text)
-                .map_err(|_| invalid_shape(path, "the body was not JSON"));
+                .map_err(|_| invalid_shape(method, path, "the body was not JSON"));
         }
     }
 }
@@ -215,23 +308,25 @@ fn split_page(page: Json, path: &str) -> Result<(Vec<Json>, Option<String>)> {
                 .remove("results")
                 .or_else(|| map.remove("items"))
                 .and_then(|value| value.as_array().cloned())
-                .ok_or_else(|| invalid_shape(path, "no results array"))?;
+                .ok_or_else(|| invalid_shape("GET", path, "no results array"))?;
             let next = map
                 .remove("next_cursor")
                 .and_then(|value| value.as_str().map(str::to_string))
                 .filter(|cursor| !cursor.is_empty());
             Ok((items, next))
         }
-        _ => Err(invalid_shape(path, "expected an array or an object")),
+        _ => Err(invalid_shape("GET", path, "expected an array or an object")),
     }
 }
 
-fn http_error(path: &str, status: u16) -> ShardsError {
-    ShardsError::Validation(format!("todoist: GET {path} returned HTTP {status}"))
+fn http_error(method: &str, path: &str, status: u16) -> ShardsError {
+    ShardsError::Validation(format!("todoist: {method} {path} returned HTTP {status}"))
 }
 
-fn invalid_shape(path: &str, detail: &str) -> ShardsError {
-    ShardsError::Validation(format!("todoist: GET {path} returned bad data: {detail}"))
+fn invalid_shape(method: &str, path: &str, detail: &str) -> ShardsError {
+    ShardsError::Validation(format!(
+        "todoist: {method} {path} returned bad data: {detail}"
+    ))
 }
 
 #[cfg(test)]

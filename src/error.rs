@@ -81,6 +81,10 @@ pub enum ShardsError {
     /// A contended or unacquirable lock. Exit 4.
     #[error("{0}")]
     Lock(String),
+    /// A refusal with its own envelope `kind`, so a consumer keys on the kind and never on the
+    /// message (the Todoist `no_token` and `not_configured` cases). Exit 2: the user fixes it.
+    #[error("{message}")]
+    Kinded { kind: &'static str, message: String },
     /// A write refused because the entity changed on disk since the caller read it. Exit 4.
     ///
     /// The precondition the caller passed (see `tasks::body_sha256`) no longer matches, so
@@ -142,6 +146,14 @@ impl ShardsError {
         ShardsError::ConfigMissing { path: path.into() }
     }
 
+    /// Build an error that carries its own envelope `kind`.
+    pub fn kinded(kind: &'static str, message: impl Into<String>) -> Self {
+        ShardsError::Kinded {
+            kind,
+            message: message.into(),
+        }
+    }
+
     /// Build a validation error from anything stringy.
     pub fn validation(msg: impl Into<String>) -> Self {
         ShardsError::Validation(msg.into())
@@ -197,6 +209,7 @@ impl ShardsError {
             ShardsError::Io(_) | ShardsError::Aborted => 1,
             ShardsError::IdentityMismatch
             | ShardsError::Validation(_)
+            | ShardsError::Kinded { .. }
             | ShardsError::AmbiguousSlug { .. }
             | ShardsError::ConfigMissing { .. } => 2,
             ShardsError::NoteNotFound(_)
@@ -239,6 +252,7 @@ impl ShardsError {
             | ShardsError::ProjectNotFound(_)
             | ShardsError::Empty(_) => "not_found",
             ShardsError::Validation(_) => "validation",
+            ShardsError::Kinded { kind, .. } => kind,
             ShardsError::Blocked { .. } => "blocked",
             ShardsError::Io(_) => "io_error",
             ShardsError::Aborted => "error",
@@ -268,6 +282,8 @@ impl ShardsError {
                  deleted or moved"
             }
             "blocked" => "finish or cancel the blocking tasks, then retry",
+            "todoist_no_token" => "save a token with `shards todoist token set`, then retry",
+            "todoist_not_configured" => "add a [todoist] section to the config, then retry",
             _ => "fix the input and retry",
         }
     }
@@ -385,6 +401,19 @@ mod tests {
             .to_string(),
             "task t-x is blocked by t-a, t-b"
         );
+    }
+
+    #[test]
+    fn a_kinded_error_carries_its_own_kind_and_exits_2() {
+        let err = ShardsError::kinded("todoist_no_token", "todoist: no token");
+        assert_eq!(err.to_string(), "todoist: no token");
+        assert_eq!(err.kind(), "todoist_no_token");
+        assert_eq!(err.code(), 2);
+        assert!(err.next_action().contains("shards todoist token set"));
+        let other = ShardsError::kinded("todoist_not_configured", "x");
+        assert!(other.next_action().contains("[todoist]"));
+        // The partial wrapper reads through to the kind, like every other variant.
+        assert_eq!(err.partial("detail").kind(), "todoist_no_token");
     }
 
     #[test]

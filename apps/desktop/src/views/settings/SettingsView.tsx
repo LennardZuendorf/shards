@@ -3,7 +3,6 @@ import {
   BotIcon,
   BrainIcon,
   CheckIcon,
-  CopyIcon,
   FileTextIcon,
   FolderIcon,
   InfoIcon,
@@ -15,15 +14,14 @@ import {
   NotebookPenIcon,
   PaletteIcon,
   PaperclipIcon,
+  RefreshCwIcon,
   ServerIcon,
   SunIcon,
   UserIcon,
   UsersIcon,
   type LucideIcon,
 } from "lucide-react";
-import { useMemo, type ReactNode } from "react";
-import { toast } from "sonner";
-import { copied } from "@/lib/copy";
+import { useMemo } from "react";
 import { STONES } from "@/lib/appearance";
 import { useTheme, type ThemeMode } from "@/app/theme";
 import { collectMembers } from "@/components/agent/agent-utils";
@@ -34,7 +32,8 @@ import { Kbd } from "@/components/shared/Kbd";
 import { ShardsLogo } from "@/components/shared/ShardsLogo";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useHotkeyList } from "@/lib/hotkeys";
-import { useHostStatus, useMe, useMembers, useNoteFiles, useNotes, useTasks } from "@/lib/hooks";
+import { useHostStatus, useMe, useMembers, useNoteFiles, useNotes, useTasks, useTodoistStatus } from "@/lib/hooks";
+import { todoistDisplay } from "@/lib/todoist";
 import { useLocalePrefs, type DateOrder, type HourCycle, type WeekStart } from "@/lib/locale";
 import { timestampLabel, weekdayMonthDay } from "@/lib/dates";
 import { useNow } from "@/lib/now";
@@ -45,11 +44,14 @@ import { cn } from "@/lib/utils";
 import { availableTargets, pickDefault, setOpenPreference, useOpenPreference, type DefaultOpenTarget } from "@/lib/open";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { PAGE_WIDTH } from "@/components/shared/page-width";
+import { Row, Section } from "./parts";
+import { TodoistSettings } from "./TodoistSettings";
 
 const SECTIONS: [string, string, LucideIcon][] = [
   ["vault", "Vault", FolderIcon],
   ["identity", "Identity", UserIcon],
   ["members", "Members", UsersIcon],
+  ["todoist", "Todoist", RefreshCwIcon],
   ["appearance", "Appearance", PaletteIcon],
   ["locale", "Locale", LanguagesIcon],
   ["keyboard", "Keyboard", KeyboardIcon],
@@ -173,10 +175,6 @@ function OpenInChoice({ obsidianVault }: { obsidianVault: string | null }) {
   );
 }
 
-function copy(text: string) {
-  void navigator.clipboard?.writeText(text).then(() => toast.success(copied()));
-}
-
 /** A locale override: "System (…)" then the explicit values; picking System clears the override. */
 function Choice<T extends string | number>({
   name,
@@ -212,39 +210,6 @@ function Choice<T extends string | number>({
   );
 }
 
-function Section({ id, title, icon: Icon, description, children }: { id: string; title: string; icon: LucideIcon; description?: string; children: ReactNode }) {
-  return (
-    <section id={`settings-${id}`} className="scroll-mt-6">
-      <div className="mb-3 flex items-center gap-2">
-        <Icon className="size-4 text-muted-foreground" />
-        <h2 className="text-[15px] font-semibold tracking-tight">{title}</h2>
-      </div>
-      {description && <p className="-mt-2 mb-3 text-[13px] text-muted-foreground">{description}</p>}
-      <div className="@container overflow-hidden rounded-xl border bg-card">{children}</div>
-    </section>
-  );
-}
-
-function Row({ label, children, mono, copyValue }: { label: string; children: ReactNode; mono?: boolean; copyValue?: string | null }) {
-  return (
-    <div className="flex min-h-11 items-center gap-3 border-b px-4 py-2 last:border-b-0 @lg:gap-4">
-      <div className="w-24 shrink-0 text-[13px] text-muted-foreground @lg:w-36">{label}</div>
-      {/* Paths truncate (full value in the tooltip and the copy button); prose wraps. */}
-      <div
-        className={cn("min-w-0 flex-1 text-[13px]", mono ? "truncate font-mono text-[12.5px]" : "break-words")}
-        title={typeof children === "string" ? children : (copyValue ?? undefined)}
-      >
-        {children}
-      </div>
-      {copyValue && (
-        <button type="button" aria-label={`Copy ${label}`} onClick={() => copy(copyValue)} className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground">
-          <CopyIcon className="size-3.5" />
-        </button>
-      )}
-    </div>
-  );
-}
-
 export function SettingsView() {
   const locale = useLocalePrefs();
   const now = useNow();
@@ -260,6 +225,8 @@ export function SettingsView() {
   const scratch = useScratchList();
   const { theme, setTheme, stone, setStone } = useTheme();
   const registered = useHotkeyList();
+  // An older host has no Todoist tools: no panel, so no nav entry either.
+  const hasTodoist = todoistDisplay(useTodoistStatus().data, false) !== "unsupported";
   const s = status.data;
 
   const allMembers = useMemo(
@@ -285,7 +252,7 @@ export function SettingsView() {
     <PageHeader title="Settings" subtitle={<span>Vault, identity, members, appearance and shortcuts</span>} />
     <div className="flex w-full gap-10">
       <nav aria-label="Settings sections" className="sticky top-8 hidden h-fit w-40 shrink-0 space-y-0.5 min-[1200px]:block">
-        {SECTIONS.map(([id, label, Icon]) => (
+        {SECTIONS.filter(([id]) => id !== "todoist" || hasTodoist).map(([id, label, Icon]) => (
           <button
             key={id}
             type="button"
@@ -405,6 +372,8 @@ export function SettingsView() {
             </ul>
           )}
         </Section>
+
+        <TodoistSettings />
 
         <Section id="appearance" title="Appearance" icon={PaletteIcon}>
           <div className="flex flex-wrap gap-2 px-4 pt-4" role="group" aria-label="Stone theme">

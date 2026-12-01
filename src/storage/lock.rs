@@ -180,6 +180,14 @@ pub fn acquire(lock_path: &Path) -> Result<LockGuard> {
     )))
 }
 
+/// Move a lock file's mtime to now, so a live holder that runs longer than [`LOCK_TTL`] is never
+/// reclaimed. A missing lock is ignored.
+pub fn touch(lock_path: &Path) {
+    if let Ok(file) = OpenOptions::new().append(true).open(lock_path) {
+        let _ = file.set_times(std::fs::FileTimes::new().set_modified(SystemTime::now()));
+    }
+}
+
 /// Bounded wait-and-retry around [`acquire`]: 15 s budget, 10 ms poll.
 pub fn hold(lock_path: &Path) -> Result<LockGuard> {
     let start = Instant::now();

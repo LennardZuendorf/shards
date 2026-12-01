@@ -4,7 +4,7 @@ feature: sync
 status: planned
 sibling: product.md
 parent: ../../tech/architecture/README.md
-updated: 2026-11-02
+updated: 2026-11-29
 ---
 
 # Feature: Sync — Architecture
@@ -61,15 +61,17 @@ crates/shards-server/                 # axum server (see § Server)
 tests/sync_*.rs                       # bijection goldens, merge table, apply races, simulator
 ```
 
-Root `Cargo.toml` adds, behind the **non-default** feature `sync`: `rusqlite` (bundled), `ureq` 3
-(rustls), `diffy` 0.5, and `keyring` 4.2 (the root tech.md pin) with `default-features = false`
+Root `Cargo.toml` keeps `ureq` 3 (rustls) as a **default** dependency of the core engine: the
+Todoist sync engine (`features/todoist-sync`) needs blocking HTTP in a plain build, and this
+feature's `src/sync/transport.rs` reuses it. It adds, behind the **non-default** feature `sync`:
+`rusqlite` (bundled), `diffy` 0.5, and `keyring` 4.2 (the root tech.md pin) with `default-features = false`
 and only `apple-native-keyring-store`, `windows-native-keyring-store` and
 `zbus-secret-service-keyring-store` (pure-Rust D-Bus, no `libdbus-sys`); headless Linux uses the
 0600 file fallback (§ Security). A plain `cargo build` / `cargo install --path .` compiles none of
-them. Release builds, `scripts/install.sh`, `crates/shards-host` and `crates/shards-server` enable
+them (`ureq` is already present as a default). Release builds, `scripts/install.sh`, `crates/shards-host` and `crates/shards-server` enable
 `sync` explicitly. Without the feature, `shards sync …` exits 2 "this build has no sync support".
 CI gates: `cargo build --no-default-features`, and `cargo tree -p shards --no-default-features`
-must list none of the four crates. The startup pin is measured on both builds.
+must list none of `rusqlite`, `diffy` and `keyring`. The startup pin is measured on both builds.
 
 ---
 
@@ -175,6 +177,9 @@ Errors use the existing envelope (`kind`, `message`, `next_action`, `retry_after
 
 `shards sync` with flags and subcommands uses clap `args_conflicts_with_subcommands`. All
 subcommands are proposed surface growth pending owner sign-off (product Open Questions).
+This does not cover `shards todoist projects` and `shards todoist sync` (a separate feature, a
+Todoist bridge, not this record sync): the owner signed those off on 2026-11-29
+(`docs/research/DECISIONS.md`).
 
 ---
 

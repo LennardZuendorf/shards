@@ -766,6 +766,37 @@ shards watch --once          # one sweep and exit
 `shards watch` is an accelerator, never a gatekeeper: every command behaves identically whether or
 not a watcher is running. A second watcher on the same vault exits 4.
 
+### `shards todoist`
+
+Mirrors Todoist into the tasks space and, for projects you allow, pushes local changes back.
+
+```toml
+[todoist]
+token_env = "TODOIST_API_TOKEN"   # env var holding the API token; a .env beside the config or in the vault root also works
+projects = ["Work", "Home"]       # push allow-list; empty pushes nothing
+base_url = "https://api.todoist.com"
+```
+
+```
+shards todoist pull [--dry-run]      # mirror every project into tasks; read-only toward Todoist
+shards todoist projects              # list projects and whether each is pushed
+shards todoist sync [--dry-run]      # pull, merge per field, push allow-listed local changes
+```
+
+- `pull` creates and updates task files for every Todoist project. A pulled task whose file you
+  edited is reported `diverged` and left alone.
+- `sync` compares each linked task with the last agreed snapshot in `.shards/todoist/<id>.json`.
+  A change on one side wins for that field; a local change reaches Todoist only for a listed
+  project. If both sides changed one field, Todoist wins and your version is copied to
+  `tasks/.conflicts/<id>.<stamp>.md`.
+- Todoist owns the next occurrence of a recurring task: a tick or `task finish` sends one close.
+- A task deleted in Todoist moves to the platform Trash; a file you delete here closes the task
+  in Todoist (listed projects only) and leaves a marker in `.shards/todoist/deleted/` so the next
+  pull does not bring it back. To restore: move the file back out of the Trash, or reopen the
+  task in Todoist.
+- `--dry-run` writes and sends nothing. `--json` prints the report. The token never appears in
+  output.
+
 ### Lenses and admin
 
 Read-only lenses, all accepting `--space CSV`: `recent-activity` (`--since`, `--owner`, `--mine`,

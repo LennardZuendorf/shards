@@ -42,6 +42,8 @@ vi.mock("@/lib/hooks", () => ({
   useMembers: () => ({ data: members, isFetched: true }),
   useMemberMap: () => new Map(members.map((m) => [m.id, m])),
   useMe: () => "lennard",
+  // The footer's Todoist row hides itself until a status arrives, so these tests never see it.
+  useTodoistStatus: () => ({ data: undefined }),
 }));
 vi.mock("@/lib/query", () => ({ useConnection: () => "live" }));
 vi.mock("@/components/ui/tooltip", () => ({

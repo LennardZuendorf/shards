@@ -23,6 +23,7 @@ import { MemberAvatar } from "@/components/shared/Avatar";
 import { ProjectDot } from "@/components/shared/ProjectDot";
 import { DeadlineChip, DueChip } from "@/components/shared/DueChip";
 import { LabelChip } from "@/components/shared/LabelChip";
+import { SyncBadge } from "@/components/todoist/SyncBadge";
 import { PriorityCheckbox } from "@/components/shared/PriorityCheckbox";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
@@ -34,6 +35,7 @@ import { guessMemberKind } from "@/lib/api/host";
 import { useMemberMap } from "@/lib/hooks";
 import { navigate, paths } from "@/lib/router";
 import { sessionState } from "@/lib/status";
+import { syncBadge } from "@/lib/todoist";
 import type { Project, Task } from "@/lib/types";
 import type { Density } from "@/lib/ui-contract";
 import { cn } from "@/lib/utils";
@@ -283,6 +285,8 @@ function TaskRowImpl({
     );
   if (agentWork && (state === "awaiting" || state === "error")) chips.push(<StatusBadge key="state" state={state} className="h-[18px] px-1.5 text-xs" />);
   else if (state === "queued") chips.push(<StatusBadge key="state" state="queued" className="h-[18px] px-1.5 text-xs" />);
+  // Todoist source and sync state: quiet unless something needs attention. Before the labels.
+  if (syncBadge(task)) chips.push(<SyncBadge key="sync" task={task} />);
   for (const l of task.tags) chips.push(<LabelChip key={`l-${l}`} name={l} />);
 
   const hasMeta = chips.length > 0 || !!projectChip;

@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-11-19
+updated: 2026-11-30
 ---
 
 # tech-core: Contracts (1/2)
@@ -34,6 +34,7 @@ the planned map (desktop-app gap).
 |---|---|---|---|
 | `validation` (incl. unknown tool: `mcp/errors.rs::unknown_tool`) | 2 | 422 | core |
 | `ambiguous_slug` | 2 | 422 | core |
+| `todoist_no_token`, `todoist_not_configured` (a Todoist sync with no stored token, or no `[todoist]` section) | 2 | 422 | core (todoist-sync) |
 | `config_missing` | 2 | 503 | core |
 | `not_found` (incl. corrupt frontmatter on read, foreign seed, empty `task next`) | 3 | 404 | core |
 | `claim_conflict` | 4 | 409 | core |
