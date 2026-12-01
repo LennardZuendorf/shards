@@ -1,15 +1,17 @@
 import { ProjectDot } from "@/components/shared/ProjectDot";
-import { CheckCircle2Icon, Columns3Icon, EllipsisIcon, FolderOpenIcon, KanbanIcon, ListIcon } from "lucide-react";
-import { useMemo, useState } from "react";
+import { CheckCircle2Icon, EllipsisIcon, FolderOpenIcon } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { Button } from "@/components/ui/button";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { DisplayMenu } from "@/components/task/DisplayMenu";
 import { FilterChips } from "@/components/task/FilterChips";
 import { FilterMenu } from "@/components/task/FilterMenu";
 import { usePersistentState, useViewOptions } from "@/components/task/hooks";
+import { boardAxis, layoutSwitchPatch, layoutSwitchValue, legacyProjectLayout, projectLayoutState, type LegacyProjectLayout } from "@/components/task/board-model";
+import { BoardColumnsToggle, LayoutToggle } from "@/components/task/LayoutToggle";
 import { SectionedList } from "@/components/task/SectionedList";
+import { TaskTable } from "@/components/task/table/TaskTable";
 import { useSectionStore } from "@/components/task/section-store";
 import { ProjectDialogs, ProjectMenuItems } from "@/components/task/ProjectMenu";
 import { useArchiveProject, type ProjectDialog } from "@/components/task/project-actions";
@@ -21,23 +23,45 @@ import { TaskListSkeleton, TaskQueryError, TaskView } from "@/components/task/Ta
 import { useHeaderTitle } from "@/app/header";
 import { useProjects, useTasks } from "@/lib/hooks";
 import { useRouteParams } from "@/lib/router";
+import type { ViewId } from "@/lib/ui-contract";
 import { cn } from "@/lib/utils";
-
-type Layout = "list" | "board-section" | "board-status";
+import type { ViewLayout } from "@/lib/view-state";
+import { useSectionedModel } from "./layout";
 
 export function ProjectView() {
   const { id = "" } = useRouteParams<{ id: string }>();
   const projects = useProjects();
   const project = projects.data?.find((p) => p.id === id) ?? null;
   const q = useTasks();
-  const [layout, setLayout] = usePersistentState<Layout>(`shards.project.${id}.layout`, "list");
+  const view: ViewId = `project:${id}`;
+  const vo = useViewOptions(view);
+  // Layout and grouping live in the view state; the legacy key seeds them and is dual-written for one release.
+  const [legacy, setLegacy] = usePersistentState<LegacyProjectLayout>(`shards.project.${id}.layout`, "list");
+  const placed = projectLayoutState(vo.stored, legacy, vo.state);
+  const { seeded } = placed;
+  const layout = placed.layout;
+  const groupingKey = placed.grouping.join(",");
+  const state = useMemo(
+    () => ({ ...vo.state, layout, grouping: groupingKey.split(",") as typeof vo.state.grouping }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [vo.state, layout, groupingKey],
+  );
+  const setState = vo.setState;
+  useEffect(() => {
+    if (seeded) setState({ layout, grouping: state.grouping });
+  }, [seeded, setState, layout, state.grouping]);
+  const mirror = legacyProjectLayout(layout, state.grouping);
+  useEffect(() => {
+    if (!seeded && mirror !== null && mirror !== legacy) setLegacy(mirror);
+  }, [seeded, mirror, legacy, setLegacy]);
   const [showDone, setShowDone] = usePersistentState<boolean>(`shards.project.${id}.done`, false);
   const [dialog, setDialog] = useState<ProjectDialog>(null);
   const archive = useArchiveProject();
   const doneArgs = useMemo(() => ({ status: "done,cancelled", project: id, since: "30d" }), [id]);
-  const done = useTasks(doneArgs, { enabled: showDone || layout === "board-status" });
+  const board = layout === "board";
+  const statusBoard = board && boardAxis(state.grouping, true).dimension === "status";
+  const done = useTasks(doneArgs, { enabled: showDone || statusBoard });
   useHeaderTitle(project?.title ?? null);
-  const vo = useViewOptions(`project:${id}`);
 
   const tasks = useMemo(
     () => (q.data ?? []).filter((t) => t.project === id && (t.status === "open" || t.status === "claimed")),
@@ -47,16 +71,33 @@ export function ProjectView() {
   const store = useSectionStore(id, tasks);
   const sections = store.sections;
   const title = project?.title ?? (projects.isLoading ? "" : id);
-  const board = layout !== "list";
+  const table = useSectionedModel({
+    project: id,
+    tasks,
+    completed: showDone ? completed : null,
+    sections,
+    storageKey: `project.${id}`,
+    state,
+    setState,
+    ctx: vo.ctx,
+    enabled: layout === "table",
+  });
+  const switchLayout = (next: ViewLayout) => {
+    setState({ layout: next });
+    const mirrored = legacyProjectLayout(next, state.grouping);
+    if (mirrored) setLegacy(mirrored);
+  };
+  const switchColumns = (columns: "section" | "status") => {
+    const value: LegacyProjectLayout = columns === "status" ? "board-status" : "board-section";
+    setState(layoutSwitchPatch(value, state.grouping));
+    setLegacy(value);
+  };
+  const pressedColumns = layoutSwitchValue(layout, state.grouping);
 
   const toolbar = (
     <>
-      {!board && (
-        <>
-          <FilterMenu filters={vo.options.filters} onChange={vo.setFilters} />
-          <DisplayMenu options={vo.options} onChange={vo.set} defaultLabel="Sections" sections />
-        </>
-      )}
+      <FilterMenu filters={vo.options.filters} onChange={vo.setFilters} />
+      <DisplayMenu options={vo.options} onChange={vo.set} state={state} setState={setState} defaultLabel="Sections" sections />
       <Tooltip>
         <TooltipTrigger asChild>
           <Button
@@ -72,24 +113,8 @@ export function ProjectView() {
         </TooltipTrigger>
         <TooltipContent side="bottom">{showDone ? "Hide" : "Show"} completed tasks (30 days)</TooltipContent>
       </Tooltip>
-      <ToggleGroup
-        type="single"
-        size="sm"
-        variant="outline"
-        value={layout}
-        onValueChange={(v) => v && setLayout(v as Layout)}
-        aria-label="Layout"
-      >
-        <ToggleGroupItem value="list" aria-label="List" title="List" className="gap-1.5 px-2.5 text-xs">
-          <ListIcon /> <span className="hidden @2xl/view:inline">List</span>
-        </ToggleGroupItem>
-        <ToggleGroupItem value="board-section" aria-label="Board by section" title="Board by section" className="gap-1.5 px-2.5 text-xs">
-          <Columns3Icon /> <span className="hidden @2xl/view:inline">Board</span>
-        </ToggleGroupItem>
-        <ToggleGroupItem value="board-status" aria-label="Board by status" title="Board by status" className="gap-1.5 px-2.5 text-xs">
-          <KanbanIcon /> <span className="hidden @2xl/view:inline">Status</span>
-        </ToggleGroupItem>
-      </ToggleGroup>
+      <LayoutToggle value={layout} onChange={switchLayout} />
+      {board && <BoardColumnsToggle value={pressedColumns === "board-status" ? "status" : pressedColumns === "board-section" ? "section" : ""} onChange={switchColumns} />}
       {project && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -111,7 +136,8 @@ export function ProjectView() {
 
   return (
     <TaskView
-      wide={board}
+      wide={layout !== "list"}
+      layout={layout}
       title={title}
       icon={<ProjectDot id={id} className="size-4" />}
       subtitle={
@@ -132,7 +158,7 @@ export function ProjectView() {
         ) : null
       }
       toolbar={toolbar}
-      below={board ? undefined : <FilterChips filters={vo.options.filters} onChange={vo.setFilters} />}
+      below={<FilterChips filters={vo.options.filters} onChange={vo.setFilters} />}
     >
       {q.isLoading ? (
         <TaskListSkeleton groups={2} rows={3} />
@@ -150,19 +176,23 @@ export function ProjectView() {
           }
           action={<TaskComposer defaults={{ project: id }} className="w-80" />}
         />
+      ) : layout === "table" ? (
+        <TaskTable groups={table.delivered} model={table.model} storageKey={`project.${id}`} onBeforeDrop={store.ensurePersisted} filters={{ value: vo.options.filters, onChange: vo.setFilters }} />
       ) : board ? (
         <TaskBoard
           project={id}
-          mode={layout === "board-status" ? "status" : "section"}
+          reorderable
+          state={state}
+          ctx={vo.ctx}
           tasks={tasks}
-          completed={showDone || layout === "board-status" ? completed : []}
+          completed={showDone || statusBoard ? completed : []}
           sections={sections}
           onAddSection={(name) => !sections.includes(name) && store.setOrder([...sections, name])}
           onBeforeDrop={store.ensurePersisted}
         />
       ) : tasks.length === 0 && !showDone ? (
         <>
-          <SectionedList project={id} tasks={tasks} storageKey={`project.${id}`} options={vo.options} ctx={vo.ctx} onFilters={vo.setFilters} />
+          <SectionedList project={id} tasks={tasks} storageKey={`project.${id}`} options={vo.options} state={state} setState={vo.setState} ctx={vo.ctx} onFilters={vo.setFilters} />
           <EmptyState
             compact
             icon={CheckCircle2Icon}
@@ -179,6 +209,8 @@ export function ProjectView() {
           completed={showDone ? completed : null}
           storageKey={`project.${id}`}
           options={vo.options}
+          state={state}
+          setState={vo.setState}
           ctx={vo.ctx}
           onFilters={vo.setFilters}
         />

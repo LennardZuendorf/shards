@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: "apps/desktop/src/**"
-updated: 2026-11-02
+updated: 2026-11-29
 ---
 
 # Design tokens
@@ -28,7 +28,8 @@ typography:
   reader: {fontFamily: "Hanken Grotesk, system-ui, sans-serif", fontSize: 15px, lineHeight: 1.65}
   mono: {fontFamily: "JetBrains Mono, ui-monospace, monospace", fontSize: 12px, lineHeight: 1.4}
 rounded: {kbd: 5px, chip: 6px, nav: 9px, control: 10px, row: 12px, tray: 14px, sheet: 16px, card: 18px, human: 9999px, agent: "28%"}
-spacing: {xs: 4px, sm: 8px, md: 12px, lg: 16px, xl: 24px, row: 44px, row-compact: 36px, row-focus: 46px, sidebar: 224px, detail: 372px, focus: 620px, palette: 620px}
+spacing: {xs: 4px, sm: 8px, md: 12px, lg: 16px, xl: 24px, row: 52px, row-compact: 36px, row-focus: "max(46px, row)", sidebar: 224px, detail: 372px, focus: 620px, palette: 620px}
+task-surface: {gutter: "16px, 32px from sm", row-inset: 24px, cell-px: "12px, 10px in the compact table", head-h: 40px, group-1-h: 48px, group-1-pill-h: 36px, group-2-h: 38px, query-h: 44px, popover-pad: 16px, bulk-bar-pad: "8px 12px", sidebar-tray-pad: 8px, board-column: 312px, board-column-rounded: 16px, board-column-fill: "raise at 42%", board-column-gap: 16px, card-pad: "14px 16px", card-edge: line ring, row-hover: "raise at 55% over card", row-selected: raise, text-min: 12px}
 components:
   task-row: {height: "{spacing.row}", rounded: "{rounded.row}", background: transparent, selected: raise}
   sidebar-tray: {rounded: "{rounded.tray}", background: tray}
@@ -42,5 +43,10 @@ motion:
   easing: {enter: "cubic-bezier(0.2, 0, 0, 1)", leave: "cubic-bezier(0.4, 0, 1, 1)", move: "cubic-bezier(0.3, 0, 0, 1)"}
   reduced: "No layout, slide, blur or pulse animation; transitions at most 120ms"
 ```
+
+Task-surface values are CSS tokens in `apps/desktop/src/styles/flint.css`: `--task-row-h` (comfortable),
+`--task-row-h-compact`, `--task-gutter`, `--task-row-inset`, `--task-cell-px`, `--task-head-h`,
+`--task-gh1-h`, `--task-gh2-h`, `--task-query-h` and `--task-popover-pad`. List, Table, the
+query bar and task popovers read them. Bulk bar, sidebar tray, board and card values are set in their components.
 
 Parent: [Design system](README.md).

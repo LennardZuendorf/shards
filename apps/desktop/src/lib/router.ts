@@ -2,7 +2,7 @@
  * Tiny hash router. Routes live in `app/routes.tsx`; views read params with
  * `useRouteParams()` (never props), so a view module has no import back into the route table.
  *
- *   #/today   #/project/n-abc123   #/label/backend   #/search?q=foo   #/notes/n-1
+ *   #/today   #/project/n-abc123   #/label/backend   #/view/v-abc12345   #/search?q=foo   #/notes/n-1
  */
 import { useSyncExternalStore } from "react";
 
@@ -14,6 +14,7 @@ export type RouteName =
   | "completed"
   | "project"
   | "label"
+  | "view"
   | "search"
   | "agents"
   | "memories"
@@ -30,6 +31,7 @@ export const ROUTE_PATTERNS: readonly [RouteName, string][] = [
   ["completed", "/completed"],
   ["project", "/project/:id"],
   ["label", "/label/:name"],
+  ["view", "/view/:id"],
   ["search", "/search"],
   ["agents", "/agents/:id?"],
   ["memories", "/memories/:id?"],
@@ -109,6 +111,7 @@ export const paths = {
   completed: () => "/completed",
   project: (id: string) => `/project/${encodeURIComponent(id)}`,
   label: (name: string) => `/label/${encodeURIComponent(name)}`,
+  view: (id: string) => `/view/${encodeURIComponent(id)}`,
   search: (q?: string) => (q ? `/search?q=${encodeURIComponent(q)}` : "/search"),
   agents: (id?: string) => (id ? `/agents/${encodeURIComponent(id)}` : "/agents"),
   memories: (id?: string) => (id ? `/memories/${encodeURIComponent(id)}` : "/memories"),

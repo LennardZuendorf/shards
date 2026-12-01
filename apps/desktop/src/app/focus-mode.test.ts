@@ -7,9 +7,9 @@ describe("Focus mode eligibility", () => {
     s.set(true); expect(s.getSnapshot()).toBe(false);
     s.registerView("/project/a", false);
     s.toggle(); expect(s.getSnapshot()).toBe(false);
-    expect(canFocus("project", true)).toBe(false);
-    expect(canFocus("notes", false)).toBe(false);
-    expect(canFocus("today", false)).toBe(true);
+    expect(canFocus("project", "board")).toBe(false);
+    expect(canFocus("notes", "list")).toBe(false);
+    expect(canFocus("today", "list")).toBe(true);
   });
   it("exits for destination changes and boards without changing other preferences", () => {
     const s = createFocusModeStore();
@@ -27,5 +27,15 @@ describe("Focus mode eligibility", () => {
     old(); s.toggle(); expect(s.getSnapshot()).toBe(true);
     current(); expect(s.getSnapshot()).toBe(false);
     s.toggle(); expect(s.getSnapshot()).toBe(false);
+  });
+});
+
+describe("ttv/16 Focus eligibility per layout", () => {
+  it("refuses the table and board layouts on every task route", () => {
+    for (const route of ["inbox", "today", "upcoming", "project", "label"] as const) {
+      expect(canFocus(route, "list")).toBe(true);
+      expect(canFocus(route, "table")).toBe(false);
+      expect(canFocus(route, "board")).toBe(false);
+    }
   });
 });
