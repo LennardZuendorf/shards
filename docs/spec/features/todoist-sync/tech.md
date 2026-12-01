@@ -20,7 +20,7 @@ local version is kept. Removals go to the Trash. The core is a library: a comman
 `mod.rs`), `src/cli/todoist.rs`. `client.rs` holds the read calls and the write methods
 (`update_task`, `move_task`, `close_task`, `reopen_task`, `get_task`).
 **API coverage:** [research.md](research.md)
-**Offline proof:** `tests/todoist_offline_scenario.rs`; results in [dogfood.md](dogfood.md)
+**Offline proof:** `tests/todoist_offline_scenario.rs`; results in [dogfood log](../../../research/todoist-dogfood.md)
 
 ---
 

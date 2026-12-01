@@ -1,14 +1,7 @@
----
-type: feature-research
-feature: todoist-sync
-parent: product.md
-updated: 2026-11-30
----
-
 # Todoist sync: dogfood log
 
 The owner replaces Todoist with Shards day to day (#101, #99). This log records what ran, what it
-found and what is still open. Newest entry first. Design and rules: [tech.md](tech.md).
+found and what is still open. Newest entry first. Design and rules: [tech.md](../spec/features/todoist-sync/tech.md).
 
 ## 2026-11-30: offline proof and live dry run
 

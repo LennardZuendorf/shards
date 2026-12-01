@@ -21,7 +21,7 @@ Todoist is in Shards; not everything from Shards goes to Todoist. Loop hosting i
 `shards-host` is not built.
 **Architecture:** [tech.md](tech.md)
 **API coverage:** [research.md](research.md)
-**Dogfood log:** [dogfood.md](dogfood.md)
+**Dogfood log:** [dogfood log](../../../research/todoist-dogfood.md)
 
 ---
 
