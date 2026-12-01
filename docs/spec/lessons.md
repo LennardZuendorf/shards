@@ -1080,6 +1080,90 @@ after credential repair. Never print the secret while diagnosing repository perm
 **Tags:** fixtures, tooling, patches, tests, verification
 **Date:** 2026-11-02
 
+### A missing linked file must not become a create or a remote delete
+**Pattern:** a pull that creates a task for every Todoist id without a vault file would re-create a task whose file was deleted or truncated, and a sync that reads "no file" as "deleted" would close the remote task.
+**Rule:** treat a base with no readable file as unresolved: skip creation for it, scan task folders for unreadable files that might hold the link (default to yes when frontmatter is not closed), and only a clean absence ends the link. Tell deleted from completed-long-ago with `GET /tasks/<id>` (404 is a delete); any other error changes nothing.
+**Tags:** todoist, sync, removals, safety
+**Date:** 2026-11-29
+
+### Verify a new API client against the live docs before writing "unverified"
+**Pattern:** a review of the Todoist client held that reminders had no REST endpoint, that moving a task needed the Sync API and that the completed window was fixed at 30 days. The live docs showed REST reminder endpoints, `POST /tasks/{id}/move`, and a 3-month range.
+**Rule:** check each endpoint, limit and field against the provider's current reference (context7 or the OpenAPI document) before recording a claim as unverified or unavailable. Mark what stays unconfirmed as unverified in the note.
+**Tags:** todoist, api, research, verification
+**Date:** 2026-11-29
+
+### Priority encodings can be inverted between a provider and a mapper
+**Pattern:** the slice-1 mapper read Todoist API priority 1 as urgent; the API uses 4 for very urgent (shown as p1) and 1 for natural.
+**Rule:** take the encoding from the provider's object docs, then test the round trip in both directions (pull and push) with one value per level.
+**Tags:** todoist, priority, mapping, tests
+**Date:** 2026-11-29
+
+### A sync that closes a remote copy needs a tombstone
+**Pattern:** a local delete closed the Todoist task, but the next pull saw it in the completed window (or still active in a pull-only project) and created the file again.
+**Rule:** record each processed delete as a tombstone before dropping the base. A pull skips a tombstoned task until the remote reports a change or a reopen.
+**Tags:** todoist, sync, tombstone, removals
+**Date:** 2026-11-29
+
+### Secret input must reach a child process on stdin, and the baseline run must not stop early
+**Pattern:** the macOS `security add-generic-password -w` prompts for a password and a retype, reads both from a pipe, and exits 0 on a mismatched retype while storing a bad value. A first full `cargo test` stopped at the failing `bundle` binary, so later suites never ran. New lib tests failed clippy until the test module carried the repo's `unwrap_used`/`expect_used` allow.
+**Rule:** send a secret to a child on stdin (twice for a retype prompt) and read it back to verify. Run `cargo test --no-fail-fast` for the baseline and the final gate. Give a new `#[cfg(test)]` module the `#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]` line before the first clippy run. Point test commands at a fixture `HOME` and a fake or disabled keychain.
+**Tags:** todoist, secrets, keychain, tests, clippy
+**Date:** 2026-11-29
+
+### A new file in a scanned directory is read as data by every existing scanner
+**Pattern:** the status file `.shards/todoist/status.json` sits beside the per-task bases that `base::ids` lists by globbing `*.json`. Without a reserved stem, the stem `status` would read as a linked task id with no file, and the removal pass would tombstone it as a local delete. A mutation test (drop the guard, watch `the_status_file_is_not_taken_for_a_task_link` fail) proved the guard is load-bearing. A full-suite run also sat for minutes on `admin_cli` (a `shards reindex` child at 0% CPU talking to the real `indexed`) before it passed, so a full run can stall on an environment-bound test.
+**Rule:** before adding a file to a directory that a scanner globs, grep the scanners and reserve the name in the one id check. Baseline the targeted suites first; start the full run in the background and report a slow environment-bound test by name.
+**Tags:** todoist, status, scanners, reserved-names, baseline
+**Date:** 2026-11-30
+
+### A scheduler test needs a scaled clock, and a mutation run needs a portable edit
+**Pattern:** a watch loop with a 300 s interval and a 30 s backoff cannot be tested in real time. A negative `config set` value (`-5`) never reached the validator because clap read it as a flag. A first mutation run used BSD `sed -i` without a backup suffix, the edit never applied and every test stayed green, which looked like a gap in the tests.
+**Rule:** keep the scheduler pure (injected `Instant`) and give the loop one hidden scale seam (`SHARDS_WATCH_TODOIST_UNIT_MS`) so ratios survive and a test runs in milliseconds; block the loop on `min(tick, time to next due)`. Pass negative values to clap tests after `--`. Apply mutations with a script that asserts the anchor exists, then diff the restore. Busy-versus-error scheduling is one line in `watch` that only the pure `Schedule` tests pin; a status-file assertion cannot see it.
+**Tags:** todoist, watch, scheduler, tests, mutation
+**Date:** 2026-11-30
+
+### A typed condition needs its own error kind, and host tests share one process
+**Pattern:** the UI must tell "no token" from any other sync failure, but both were `validation` with different text, and consumers must key on `kind`, never the message. Splicing four rows into a spec table left a blank line inside the table until a re-read caught it (`vibe-spec validate` did not). A bare `timeout` is missing on macOS, so the first baseline run printed nothing. Host tests run in one process: `$HOME` and the keychain stand-in are process-wide, so token tests race unless one lock serializes them.
+**Rule:** give each condition a UI must recognise its own envelope kind (`ShardsError::Kinded`), add its row to the Error kind registry in the same change, and pin it in a test through the real surface. Re-read a spliced table around both seams. In a host test binary, set `$HOME` and `SHARDS_KEYCHAIN_FAKE_DIR` once to a temp dir and hold one lock per test; use a unique `token_env` name for env-source cases. Do not rely on `timeout` in the shell.
+**Tags:** todoist, host, error-kinds, tests, isolation, spec-tables
+**Date:** 2026-11-30
+
+### A UI read path is the MCP tool, not the CLI list, and a skipped row changes every count
+**Pattern:** the first annotation tests took task rows from `shards --json task list`, which wraps rows in `{tasks, total}` and carries no `path`, so all 17 tests panicked on the shape. The desktop reads `shards_task_list` through `Host::call`, whose reply is a bare array with `path`. A cost test then expected 12 base reads for 12 linked tasks, but one task had a conflict copy and rightly cost no read.
+**Rule:** before writing a test for a UI-facing field, read the exact reply of the tool the UI calls (`Server::call("shards_task_list")`) and build fixtures from that, not from the CLI rendering. Put a derived field on the host side of the dispatcher when the agent MCP schema must not change. A cost test asserts counts per code path (conflict rows skip reads), not one count per row.
+**Tags:** todoist, host, ui, task-json, tests, cost
+**Date:** 2026-11-30
+
+### React Query tracks what a render reads, and a vitest mock tracks the promise it returns
+**Pattern:** a hook test stored the `useQuery` result in an outer variable and read `.data` after the render. The query cache held the data, but the component never re-rendered, so the test saw `undefined` after a failed call and sat through three false debugging theories. `useQuery` returns a tracked object: only fields read during render subscribe. Separately, `vi.fn().mockRejectedValue(...)` made vitest report an unhandled rejection even though the code under test caught it. `vitest` run from `src/` also failed to resolve the `@/` alias. The first Todoist panel test caught a real defect: `Sync now` stayed enabled while another process held the sync (`state: running` in the status file).
+**Rule:** in a hook probe, read every field the test asserts (`data`, `isError`) inside the render and hand the snapshot out through a callback. Use a plain recording function, not `vi.fn`, for a wire that rejects on purpose. Run vitest from `apps/desktop`. Disable a control on the displayed state (status file plus own call), not only on this window's own in-flight call. Under fake timers advance a few milliseconds inside `act` after each call, because React Query notifies through `setTimeout(0)`.
+**Tags:** desktop, vitest, react-query, hooks, fake-timers, todoist
+**Date:** 2026-11-30
+
+### A late route needs a retrying scroll, and the status poll must not depend on the vault stream
+**Pattern:** the sidebar's "No token" press navigated to Settings and scrolled to the Todoist panel after 50 ms. The Settings route loads lazily, so the panel did not exist yet and the page stayed at the top; only the browser run showed it. The task-row badge was also at risk: write replies carry no `source` or `sync_state`, so a cache patched from a reply would lose the badge until a refetch.
+**Rule:** after navigating to a lazily rendered target, look for it every 50 ms for a second before giving up. Poll a status file that other processes write (10 s plus window focus) and do not gate it on the live change stream. Keep optimistic patches as spreads of the cached row and let the existing settle step refetch; verify in the browser that a priority edit turns a synced read-only row into "edited here".
+**Tags:** desktop, routing, polling, task-cache, browser-verification, todoist
+**Date:** 2026-11-30
+
+### A host double answers unknown tools with no value, and the UI must not trust the shape
+**Pattern:** the a11y harness fulfils every unknown `host_*` call with `{value: undefined}`, which reaches the app as an empty success. `todoistStatusSafe` returned `{ok: true, status: undefined}` and `todoistDisplay` would have thrown on `status.config` on every page. The advisor review found it, not a test. The same review caught that a failed status read (offline host) drew a "Status unavailable" row for vaults that never used Todoist.
+**Rule:** validate the shape of a polled reply at the API boundary and turn a wrong shape into an error result. Hide an optional sidebar row on every non-actionable failure (unreachable, old host, not configured); the footer's own Live/Offline line already reports the host. Test the harness's own empty answer, not only a typed error.
+**Tags:** desktop, a11y-harness, api-boundary, todoist, sidebar
+**Date:** 2026-11-30
+
+### A new polled read tool must join the a11y harness's read-only list
+**Pattern:** `a11y/flint-regressions.mjs` asserts that handoff and Focus navigation write nothing by filtering recorded calls through a `readTools` allow-list. The new `host_todoist_status` poll fired on every page, was not on the list, and failed two regression checks (`Focus and navigation must not mutate vault data`) although it writes nothing. The baseline file was untouched and correct; the harness list was the stale part.
+**Rule:** when a UI adds a polled `host_*` read, add it to `readTools` in the same change and rerun the full `pnpm a11y` (it takes about 5 minutes), because the failing checks only show in the Flint section after the build.
+**Tags:** desktop, a11y-harness, read-tools, polling, todoist
+**Date:** 2026-11-30
+
+### An offline scenario needs a fake that applies writes, and its own harness has traps
+**Pattern:** the scripted offline proof passed against the engine at once, so the first risk was a test that cannot fail. Mutating `may_hold_link` to treat an unreadable file as safe stayed green: the truncated file in the same run "may hold" every link, so it masked the `chmod 000` case. A failing assert whose message called `fake.state()` while the left side held the same guard hung the run for minutes (the fake's mutex is not reentrant). A fake that only records POSTs cannot show idempotence: a second sync would see the old remote value as a Todoist change. `task finish` also pushes the appended Outcome body, which a count of "close only" missed. A `watch` stopped with SIGKILL left a `.status.json.*.tmp`.
+**Rule:** mutate the guard under test and watch the scenario fail before trusting it; test each damaged-file kind in its own sync. Copy shared fake state to a local before formatting a message, and never lock twice in one statement. Give the fake an opt-in `simulate` mode that applies updates and closes (recurring tasks advance one day) when a test syncs more than once. Count every POST a local verb causes, not only the one under test. Exclude only the status file, lock and `.status.json.*.tmp` from a byte comparison.
+**Tags:** todoist, tests, offline, mutation, fake-server, harness
+**Date:** 2026-11-30
+
 ### Time-dependent test fixtures expire with the clock
 **Pattern:** a task-view test hard-coded a due date of `2026-11-29` and failed once the clock rolled over to the next day, because the date moved from today to overdue.
 **Rule:** derive fixture dates from the clock, or pin the clock with fake timers. A literal calendar date in a test that depends on today, overdue or upcoming is a latent failure.
@@ -1109,3 +1193,9 @@ after credential repair. Never print the secret while diagnosing repository perm
 **Rule:** after any depth-limited fetch, verify `git rev-list --count main..HEAD` and `git merge-base`, restore the shallow boundary, and check agent claims about commits against git.
 **Tags:** git, shallow, verification
 **Date:** 2026-11-30
+
+### A clean text merge can still break a test that mocks a module
+**Pattern:** merging main left no conflict in `sidebar-views.test.tsx`, but its `vi.mock("@/lib/hooks")` lacked `useTodoistStatus`, which the branch's sidebar footer now calls. Nine tests failed.
+**Rule:** after a merge, run the full frontend suite, not only the conflicted files. When a branch adds a hook to a component, grep every test that mocks that hook module.
+**Tags:** merge, tests, mocks, desktop
+**Date:** 2026-12-01

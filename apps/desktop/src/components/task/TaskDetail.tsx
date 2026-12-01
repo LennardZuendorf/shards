@@ -39,6 +39,8 @@ import { LabelChip } from "@/components/shared/LabelChip";
 import { PriorityCheckbox } from "@/components/shared/PriorityCheckbox";
 import { PriorityFlag } from "@/components/shared/PriorityFlag";
 import { StatusBadge } from "@/components/shared/StatusBadge";
+import { SyncBadge } from "@/components/todoist/SyncBadge";
+import { syncBadge } from "@/lib/todoist";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -207,6 +209,12 @@ function Loaded({ task, onClose }: { task: Task; onClose: () => void }) {
           <TitleEditor task={task} actions={actions} />
         </div>
         <StatusLine task={task} actions={actions} />
+        {/* Todoist source and sync state; nothing for a local task. */}
+        {syncBadge(task) && (
+          <div className="mt-2 ml-[30px]">
+            <SyncBadge task={task} variant="detail" />
+          </div>
+        )}
         <Description task={task} />
       </div>
       <Fields task={task} actions={actions} />

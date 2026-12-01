@@ -1,195 +1,13 @@
 //! Todoist pull (sync slice 1) through the real binary against a local fake API.
 //!
-//! No network: `FakeTodoist` is a one-thread HTTP/1.1 server on 127.0.0.1 that serves the four
-//! endpoints the pull reads and can inject a 429 or an authentication failure. The token is a
-//! sentinel, and one test asserts it never reaches stdout, stderr, or a vault file.
+//! No network: `common::todoist::FakeTodoist` serves the endpoints the pull reads and can inject a
+//! 429 or an authentication failure. The token is a sentinel, and one test asserts it never reaches stdout, stderr, or a vault file.
 
 mod common;
 
-use std::io::{BufRead, BufReader, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
-use std::thread;
-use std::time::Duration;
-
+use common::todoist::{project, section, task, FakeTodoist, TOKEN};
 use common::VaultFixture;
 use serde_json::{json, Value as Json};
-
-const TOKEN: &str = "sentinel-not-a-real-token-7f4a";
-
-// ---------------------------------------------------------------------------------------
-// a fake Todoist API
-// ---------------------------------------------------------------------------------------
-
-#[derive(Default)]
-struct State {
-    projects: Vec<Json>,
-    sections: Vec<Json>,
-    tasks: Vec<Json>,
-    completed: Vec<Json>,
-    /// Respond 429 to this many requests before serving normally.
-    rate_limit: usize,
-    /// Force this status on every route (the token-leak test uses 401).
-    status: Option<u16>,
-    requests: Vec<String>,
-    auth: Vec<String>,
-}
-
-struct FakeTodoist {
-    addr: SocketAddr,
-    state: Arc<Mutex<State>>,
-    stop: Arc<AtomicBool>,
-    handle: Option<thread::JoinHandle<()>>,
-}
-
-impl FakeTodoist {
-    fn new() -> FakeTodoist {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("bind fake todoist");
-        let addr = listener.local_addr().expect("addr");
-        listener.set_nonblocking(true).expect("nonblocking");
-        let state = Arc::new(Mutex::new(State::default()));
-        let stop = Arc::new(AtomicBool::new(false));
-        let thread_state = Arc::clone(&state);
-        let thread_stop = Arc::clone(&stop);
-        let handle = thread::spawn(move || {
-            while !thread_stop.load(Ordering::Relaxed) {
-                match listener.accept() {
-                    Ok((stream, _)) => serve(stream, &thread_state),
-                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                        thread::sleep(Duration::from_millis(2));
-                    }
-                    Err(_) => break,
-                }
-            }
-        });
-        FakeTodoist {
-            addr,
-            state,
-            stop,
-            handle: Some(handle),
-        }
-    }
-
-    fn state(&self) -> MutexGuard<'_, State> {
-        self.state.lock().expect("fake state")
-    }
-
-    fn base_url(&self) -> String {
-        format!("http://{}", self.addr)
-    }
-
-    fn fixture(&self) -> VaultFixture {
-        self.fixture_with_projects(r#"["Work"]"#)
-    }
-
-    fn fixture_with_projects(&self, projects: &str) -> VaultFixture {
-        VaultFixture::with(&format!(
-            "[core]\nvault_path = \"{{VAULT}}\"\nagent = \"test-agent\"\n\n\
-             [todoist]\nprojects = {projects}\nbase_url = \"{}\"\n",
-            self.base_url()
-        ))
-    }
-}
-
-impl Drop for FakeTodoist {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        if let Some(handle) = self.handle.take() {
-            let _ = handle.join();
-        }
-    }
-}
-
-fn serve(mut stream: TcpStream, state: &Arc<Mutex<State>>) {
-    // `accept()` inherits the listener's O_NONBLOCK flag on BSD/macOS (it does not on Linux), so an
-    // accepted stream there would return `WouldBlock` from the first `read_line` whenever the request
-    // has not landed yet — the handler would bail out and the client would see "Peer disconnected".
-    // The fake server is deliberately blocking, one request per connection.
-    if stream.set_nonblocking(false).is_err() {
-        return;
-    }
-    let mut reader = BufReader::new(match stream.try_clone() {
-        Ok(clone) => clone,
-        Err(_) => return,
-    });
-    let mut request_line = String::new();
-    if reader.read_line(&mut request_line).is_err() {
-        return;
-    }
-    let mut auth = String::new();
-    loop {
-        let mut line = String::new();
-        match reader.read_line(&mut line) {
-            Ok(0) => break,
-            Ok(_) => {}
-            Err(_) => break,
-        }
-        if line == "\r\n" || line == "\n" {
-            break;
-        }
-        if let Some((name, value)) = line.split_once(':') {
-            if name.trim().eq_ignore_ascii_case("authorization") {
-                auth = value.trim().to_string();
-            }
-        }
-    }
-    let path = request_line
-        .split_whitespace()
-        .nth(1)
-        .unwrap_or("/")
-        .to_string();
-    let route = path.split('?').next().unwrap_or("/").to_string();
-
-    let mut state = state.lock().expect("fake state");
-    state.requests.push(path.clone());
-    state.auth.push(auth.clone());
-    if state.rate_limit > 0 {
-        state.rate_limit -= 1;
-        drop(state);
-        respond(
-            &mut stream,
-            429,
-            "{\"error\":\"rate limited\"}",
-            "Retry-After: 0\r\n",
-        );
-        return;
-    }
-    if let Some(status) = state.status {
-        // Deliberately echo the credential back: a client that prints a response body fails
-        // the leak test.
-        let body = format!("{{\"error\":\"unauthorized\",\"echo\":\"{auth}\"}}");
-        drop(state);
-        respond(&mut stream, status, &body, "");
-        return;
-    }
-    let (status, body) = match route.as_str() {
-        "/api/v1/projects" => (200, Json::Array(state.projects.clone())),
-        "/api/v1/sections" => (200, Json::Array(state.sections.clone())),
-        "/api/v1/tasks" => (200, Json::Array(state.tasks.clone())),
-        "/api/v1/tasks/completed/by_completion_date" => (200, Json::Array(state.completed.clone())),
-        _ => (404, json!({"error": "not found"})),
-    };
-    drop(state);
-    respond(&mut stream, status, &body.to_string(), "");
-}
-
-fn respond(stream: &mut TcpStream, status: u16, body: &str, extra: &str) {
-    let reason = match status {
-        200 => "OK",
-        401 => "Unauthorized",
-        404 => "Not Found",
-        429 => "Too Many Requests",
-        _ => "Error",
-    };
-    let _ = write!(
-        stream,
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\n\
-         Content-Length: {}\r\nConnection: close\r\n{extra}\r\n{body}",
-        body.len()
-    );
-    let _ = stream.flush();
-}
 
 // ---------------------------------------------------------------------------------------
 // helpers
@@ -237,18 +55,6 @@ fn get(f: &VaultFixture, id: &str) -> Json {
     serde_json::from_slice(&output.stdout).expect("json")
 }
 
-fn project(id: &str, name: &str) -> Json {
-    json!({"id": id, "name": name})
-}
-
-fn section(id: &str, name: &str, project_id: &str) -> Json {
-    json!({"id": id, "name": name, "project_id": project_id})
-}
-
-fn task(id: &str, content: &str, project_id: &str) -> Json {
-    json!({"id": id, "content": content, "project_id": project_id})
-}
-
 fn seed_work(fake: &FakeTodoist) {
     let mut state = fake.state();
     state.projects = vec![project("p1", "Work")];
@@ -260,7 +66,7 @@ fn seed_work(fake: &FakeTodoist) {
         "project_id": "p1",
         "section_id": "s1",
         "labels": ["x", "y"],
-        "priority": 2,
+        "priority": 3,
         "due": {"date": "2026-11-05"},
         "deadline": {"date": "2026-11-06"}
     })];
@@ -460,27 +266,37 @@ fn a_locally_edited_task_survives_and_is_marked_divergent() {
 // ---------------------------------------------------------------------------------------
 
 #[test]
-fn an_unmapped_project_is_reported_as_skipped_and_never_pulled() {
+fn pull_mirrors_unlisted_projects_but_marks_them_not_pushed() {
     let fake = FakeTodoist::new();
     {
         let mut state = fake.state();
         state.projects = vec![project("p1", "Work"), project("p2", "Someday")];
-        state.tasks = vec![task("1", "Mirrored", "p1"), task("2", "Not mirrored", "p2")];
+        state.tasks = vec![
+            task("1", "Mirrored", "p1"),
+            task("2", "Also mirrored", "p2"),
+        ];
     }
     let f = fake.fixture();
     let report = pull_json(&f);
-    assert_eq!(report["projects"]["mirrored"], json!(["Work"]));
-    assert_eq!(report["projects"]["skipped"], json!(["Someday"]));
-    assert_eq!(report["counts"]["created"], 1);
+    assert_eq!(report["projects"]["mirrored"], json!(["Work", "Someday"]));
+    assert_eq!(report["counts"]["created"], 2);
+    assert_eq!(report["counts"]["skipped"], 0);
 
     let (stdout, _, _) = pull(&f, &[]);
-    assert!(stdout.contains("skipped projects: Someday"), "{stdout}");
+    assert!(!stdout.contains("skipped projects"), "{stdout}");
     let files = f.files();
     assert_eq!(
         files.iter().filter(|p| p.ends_with(".md")).count(),
-        1,
+        2,
         "{files:?}"
     );
+    let rows = report["tasks"].as_array().expect("tasks");
+    let someday = rows
+        .iter()
+        .find(|row| row["title"] == "Also mirrored")
+        .and_then(|row| row["vault_id"].as_str())
+        .expect("someday id");
+    assert_eq!(get(&f, someday)["todoist_project"], "Someday");
 }
 
 #[test]
@@ -512,13 +328,15 @@ fn unrepresentable_fields_are_reported_per_task() {
         .iter()
         .filter_map(Json::as_str)
         .collect::<Vec<_>>();
-    for field in ["recurrence", "due.timezone", "duration", "assignee_id"] {
+    for field in ["due.timezone", "duration", "assignee_id"] {
         assert!(unsupported.contains(&field), "{unsupported:?}");
     }
+    // The rule is kept in the sync base, so it is no longer a loss.
+    assert!(!unsupported.contains(&"recurrence"), "{unsupported:?}");
 
     let (stdout, _, _) = pull(&f, &[]);
     assert!(stdout.contains("field report:"), "{stdout}");
-    for field in ["recurrence", "due.timezone", "duration", "assignee_id"] {
+    for field in ["due.timezone", "duration", "assignee_id"] {
         assert!(stdout.contains(field), "{stdout}");
     }
 }
@@ -585,7 +403,7 @@ fn no_field_report_says_none_instead_of_disappearing() {
 // ---------------------------------------------------------------------------------------
 
 #[test]
-fn an_unambiguous_subtask_gets_the_parent_and_an_unmirrored_one_is_skipped() {
+fn an_unambiguous_subtask_gets_the_parent_and_an_unresolved_one_is_skipped() {
     let fake = FakeTodoist::new();
     {
         let mut state = fake.state();
@@ -593,8 +411,7 @@ fn an_unambiguous_subtask_gets_the_parent_and_an_unmirrored_one_is_skipped() {
         state.tasks = vec![
             task("1", "Parent", "p1"),
             json!({"id": "2", "content": "Child", "project_id": "p1", "parent_id": "1"}),
-            json!({"id": "3", "content": "Elsewhere", "project_id": "p2"}),
-            json!({"id": "4", "content": "Orphan", "project_id": "p1", "parent_id": "3"}),
+            json!({"id": "4", "content": "Orphan", "project_id": "p1", "parent_id": "999"}),
         ];
     }
     let f = fake.fixture();
@@ -621,7 +438,7 @@ fn an_unambiguous_subtask_gets_the_parent_and_an_unmirrored_one_is_skipped() {
         .expect("orphan row");
     assert_eq!(orphan["action"], "skipped");
     assert!(
-        orphan["note"].as_str().unwrap_or("").contains("parent 3"),
+        orphan["note"].as_str().unwrap_or("").contains("parent 999"),
         "{orphan}"
     );
 }
@@ -716,12 +533,166 @@ fn the_token_is_read_from_a_dotenv_beside_the_config() {
 // ---------------------------------------------------------------------------------------
 
 #[test]
-fn a_pull_without_an_allow_list_is_refused_before_any_request() {
+fn a_pull_with_an_empty_allow_list_still_mirrors_everything() {
     let fake = FakeTodoist::new();
     seed_work(&fake);
     let f = fake.fixture_with_projects("[]");
-    let (_, stderr, code) = pull(&f, &[]);
-    assert_eq!(code, 2);
-    assert!(stderr.contains("[todoist].projects is empty"), "{stderr}");
-    assert!(fake.state().requests.is_empty(), "no request was sent");
+    let report = pull_json(&f);
+    assert_eq!(report["projects"]["mirrored"], json!(["Work"]));
+    assert_eq!(report["projects"]["allow_list"], json!([]));
+    assert!(report["counts"]["created"].as_u64().unwrap_or(0) >= 1);
+}
+
+// ---------------------------------------------------------------------------------------
+// `shards todoist projects`
+// ---------------------------------------------------------------------------------------
+
+#[test]
+fn projects_lists_every_project_and_marks_the_allow_list() {
+    let fake = FakeTodoist::new();
+    {
+        let mut state = fake.state();
+        state.projects = vec![
+            project("p1", "Work"),
+            project("p2", "Someday"),
+            json!({"id": "p3", "name": "Sub", "parent_id": "p1"}),
+        ];
+    }
+    let f = fake.fixture();
+
+    let run = |args: &[&str]| {
+        let output = f
+            .cmd()
+            .env("TODOIST_API_TOKEN", TOKEN)
+            .args(["todoist", "projects"])
+            .args(args)
+            .output()
+            .expect("run shards todoist projects");
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+
+    let human = run(&[]);
+    assert!(human.contains("Work pushed=true"), "{human}");
+    assert!(human.contains("Someday pushed=false"), "{human}");
+    assert!(human.contains("Sub pushed=false"), "{human}");
+
+    let value: Json = serde_json::from_str(run(&["--json"]).trim()).expect("json");
+    let rows = value["projects"].as_array().expect("projects array");
+    assert_eq!(rows.len(), 3, "{value}");
+    let work = rows.iter().find(|r| r["name"] == "Work").expect("Work");
+    assert_eq!(work["pushed"], true);
+    assert_eq!(work["id"], "p1");
+    assert!(work["parent_id"].is_null(), "{work}");
+    let sub = rows.iter().find(|r| r["name"] == "Sub").expect("Sub");
+    assert_eq!(sub["parent_id"], "p1");
+    let someday = rows
+        .iter()
+        .find(|r| r["name"] == "Someday")
+        .expect("Someday");
+    assert_eq!(someday["pushed"], false);
+}
+
+#[test]
+fn projects_json_has_exactly_this_shape() {
+    let fake = FakeTodoist::new();
+    fake.state().projects = vec![
+        project("p1", "Work"),
+        json!({"id": "p3", "name": "Sub", "parent_id": "p1"}),
+    ];
+    let f = fake.fixture();
+    let output = f
+        .cmd()
+        .env("TODOIST_API_TOKEN", TOKEN)
+        .args(["todoist", "projects", "--json"])
+        .output()
+        .expect("run shards todoist projects --json");
+    assert!(output.status.success(), "{output:?}");
+    let value: Json = serde_json::from_slice(&output.stdout).expect("json");
+    assert_eq!(
+        value,
+        json!({"projects": [
+            {"id": "p1", "name": "Work", "pushed": true, "parent_id": null},
+            {"id": "p3", "name": "Sub", "pushed": false, "parent_id": "p1"},
+        ]})
+    );
+}
+
+// ---------------------------------------------------------------------------------------
+// client write methods
+// ---------------------------------------------------------------------------------------
+
+#[test]
+fn update_task_posts_json_body_with_bearer() {
+    let fake = FakeTodoist::new();
+    let client = shards::todoist::client::Client::new(&fake.base_url(), TOKEN.to_string());
+    client
+        .update_task("101", &json!({"content": "New", "priority": 4}))
+        .expect("update");
+    client.close_task("101").expect("close");
+    client.reopen_task("101").expect("reopen");
+    let id = client
+        .create_task(&json!({"content": "Fresh"}))
+        .expect("create");
+    assert_eq!(id, "new1");
+
+    let state = fake.state();
+    let paths: Vec<&str> = state.posts.iter().map(|(p, _)| p.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            "/api/v1/tasks/101",
+            "/api/v1/tasks/101/close",
+            "/api/v1/tasks/101/reopen",
+            "/api/v1/tasks"
+        ]
+    );
+    let body: Json = serde_json::from_str(&state.posts[0].1).expect("json body");
+    assert_eq!(body, json!({"content": "New", "priority": 4}));
+    assert!(state.auth.iter().all(|a| a == &format!("Bearer {TOKEN}")));
+}
+
+#[test]
+fn a_401_on_post_never_echoes_the_token() {
+    let fake = FakeTodoist::new();
+    fake.state().status = Some(401);
+    let client = shards::todoist::client::Client::new(&fake.base_url(), TOKEN.to_string());
+    let error = client
+        .update_task("101", &json!({"content": "x"}))
+        .expect_err("401");
+    let text = error.to_string();
+    assert!(text.contains("POST /api/v1/tasks/101"), "{text}");
+    assert!(text.contains("HTTP 401"), "{text}");
+    assert!(!text.contains(TOKEN), "token in error: {text}");
+    assert!(!text.contains("unauthorized"), "body in error: {text}");
+}
+
+#[test]
+fn post_retries_a_429_once_and_reports_it() {
+    let fake = FakeTodoist::new();
+    fake.state().rate_limit = 1;
+    let client = shards::todoist::client::Client::new(&fake.base_url(), TOKEN.to_string());
+    client.close_task("101").expect("close after retry");
+    assert_eq!(client.retries(), 1);
+    assert_eq!(fake.state().posts.len(), 1);
+}
+
+#[test]
+fn write_methods_percent_encode_the_task_id() {
+    let fake = FakeTodoist::new();
+    let client = shards::todoist::client::Client::new(&fake.base_url(), TOKEN.to_string());
+    client
+        .update_task("a/b?c", &json!({"content": "x"}))
+        .expect("update");
+    client.close_task("a/b?c").expect("close");
+    client.reopen_task("a/b?c").expect("reopen");
+    let paths: Vec<String> = fake.state().posts.iter().map(|(p, _)| p.clone()).collect();
+    assert_eq!(
+        paths,
+        [
+            "/api/v1/tasks/a%2Fb%3Fc",
+            "/api/v1/tasks/a%2Fb%3Fc/close",
+            "/api/v1/tasks/a%2Fb%3Fc/reopen"
+        ]
+    );
 }

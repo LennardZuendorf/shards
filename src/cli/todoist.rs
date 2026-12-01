@@ -1,11 +1,16 @@
-//! `shards todoist pull` — the read-only Todoist pull (sync slice 1).
+//! `shards todoist pull | projects | sync | token | status`.
 
 use crate::cli::out;
-use crate::cli::TodoistSub;
-use crate::config;
+use crate::cli::{TodoistSub, TodoistTokenSub};
+use std::path::PathBuf;
+
+use crate::config::{self, Config};
 use crate::ctx::Ctx;
-use crate::error::Result;
-use crate::todoist::{self, planned_verb, Action, Report};
+use crate::error::{Result, ShardsError};
+use crate::todoist::overview;
+use crate::todoist::secret::{SecretStore, Source};
+use crate::todoist::status::{self, Source as SyncSource, State, Status};
+use crate::todoist::{self, planned_verb, Action, Report, SyncOptions, SyncOutcome};
 
 /// `shards todoist …`.
 pub fn run(ctx: &mut Ctx, sub: TodoistSub) -> Result<()> {
@@ -14,37 +19,291 @@ pub fn run(ctx: &mut Ctx, sub: TodoistSub) -> Result<()> {
             dry_run,
             out: flags,
         } => pull(ctx, dry_run, flags),
+        TodoistSub::Projects { out: flags } => projects(ctx, flags),
+        TodoistSub::Sync {
+            dry_run,
+            out: flags,
+        } => sync(ctx, dry_run, flags),
+        TodoistSub::Token { sub } => token(ctx, sub),
+        TodoistSub::Status { out: flags } => sync_status(ctx, flags),
     }
 }
 
-fn pull(ctx: &mut Ctx, dry_run: bool, flags: crate::cli::OutFlags) -> Result<()> {
+/// `shards todoist status`: the shared status file, read-only.
+fn sync_status(ctx: &mut Ctx, flags: crate::cli::OutFlags) -> Result<()> {
+    let (_, cfg) = setup(ctx, &flags)?;
+    let current = status::read(cfg.vault())?;
+    if ctx.g.json {
+        let value = serde_json::to_value(&current).map_err(|e| {
+            ShardsError::Validation(format!("todoist status: cannot encode the status: {e}"))
+        })?;
+        out::line(&out::json_line(&value));
+        return Ok(());
+    }
+    for line in status_lines(&current) {
+        out::line(&line);
+    }
+    Ok(())
+}
+
+/// The text form of a status, one fact per line.
+fn status_lines(s: &Status) -> Vec<String> {
+    let mut lines = Vec::new();
+    let head = match s.state {
+        State::Idle if s.last_ok.is_none() => "todoist sync: idle (never synced)".to_string(),
+        State::NoToken => "todoist sync: no_token (run `shards todoist token set`)".to_string(),
+        other => format!("todoist sync: {}", other.as_str()),
+    };
+    lines.push(head);
+    let mut fact = |label: &str, value: Option<&str>| {
+        if let Some(value) = value {
+            lines.push(format!("{label}: {value}"));
+        }
+    };
+    fact("last ok", s.last_ok.as_deref());
+    fact("last started", s.last_started.as_deref());
+    fact("last error", s.last_error.as_deref());
+    fact("next due", s.next_due.as_deref());
+    fact("source", s.source.map(SyncSource::as_str));
+    if s.consecutive_failures > 0 {
+        lines.push(format!("failures: {}", s.consecutive_failures));
+    }
+    if let Some(counts) = &s.last_report {
+        lines.push(format!(
+            "last report: pulled={} pushed={} conflicts={} failed={}",
+            counts.pulled, counts.pushed, counts.conflicts, counts.failed
+        ));
+    }
+    lines
+}
+
+/// `shards todoist token set | clear | status`.
+fn token(ctx: &mut Ctx, sub: TodoistTokenSub) -> Result<()> {
+    match sub {
+        TodoistTokenSub::Set {
+            value,
+            token,
+            out: flags,
+        } => {
+            // Refuse before anything else, and never print what was passed.
+            if !value.is_empty() || token.is_some() {
+                return Err(ShardsError::Validation(
+                    "todoist token set: refusing a token on the command line (it would show in \
+                     `ps` and shell history); pipe it on stdin or run it in a terminal for a \
+                     hidden prompt"
+                        .to_string(),
+                ));
+            }
+            let (store, _) = token_store(ctx, &flags)?;
+            let secret = read_token_input()?;
+            let source = store.set(&secret)?;
+            report_token(ctx, true, source);
+            Ok(())
+        }
+        TodoistTokenSub::Clear { out: flags } => {
+            let (store, _) = token_store(ctx, &flags)?;
+            store.clear()?;
+            if ctx.g.json {
+                out::line(&out::json_line(&serde_json::json!({ "cleared": true })));
+            } else {
+                out::line("todoist token cleared (keychain and secrets file)");
+            }
+            Ok(())
+        }
+        TodoistTokenSub::Status { out: flags } => {
+            let (store, _) = token_store(ctx, &flags)?;
+            let source = store.source();
+            report_token(ctx, source != Source::None, source);
+            Ok(())
+        }
+    }
+}
+
+/// The token store for the loaded config (the `[todoist]` section is optional here).
+fn token_store(ctx: &mut Ctx, flags: &crate::cli::OutFlags) -> Result<(SecretStore, PathBuf)> {
+    let (config_path, cfg) = setup(ctx, flags)?;
+    let store = overview::token_store(&cfg, &config_path);
+    Ok((store, config_path))
+}
+
+/// Print `present` and `source` only, as text or JSON.
+fn report_token(ctx: &Ctx, present: bool, source: Source) {
+    if ctx.g.json {
+        out::line(&out::json_line(
+            &serde_json::json!({ "present": present, "source": source.as_str() }),
+        ));
+    } else if present {
+        out::line(&format!(
+            "todoist token: present (source: {})",
+            source.as_str()
+        ));
+    } else {
+        out::line("todoist token: absent (source: none)");
+    }
+}
+
+/// The token from stdin when piped, or a no-echo prompt on a terminal.
+fn read_token_input() -> Result<String> {
+    use std::io::{IsTerminal, Read};
+    let stdin = std::io::stdin();
+    let raw = if stdin.is_terminal() {
+        prompt_hidden("Todoist API token (input hidden): ")?
+    } else {
+        let mut buf = String::new();
+        stdin
+            .lock()
+            .take(4096)
+            .read_to_string(&mut buf)
+            .map_err(|_| ShardsError::Validation("todoist token set: stdin is not text".into()))?;
+        buf
+    };
+    let first = raw.lines().next().unwrap_or("").trim().to_string();
+    if first.is_empty() {
+        return Err(ShardsError::Validation(
+            "todoist token set: the token is empty (pipe it on stdin)".to_string(),
+        ));
+    }
+    Ok(first)
+}
+
+/// Read one line from the terminal without echoing it.
+fn prompt_hidden(prompt: &str) -> Result<String> {
+    use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+    use std::io::Write;
+    let fail = || ShardsError::Validation("todoist token set: could not read the terminal".into());
+    eprint!("{prompt}");
+    let _ = std::io::stderr().flush();
+    crossterm::terminal::enable_raw_mode().map_err(|_| fail())?;
+    let mut line = String::new();
+    let result = loop {
+        match event::read() {
+            Ok(Event::Key(key)) if key.kind != KeyEventKind::Release => match key.code {
+                KeyCode::Enter => break Ok(()),
+                KeyCode::Backspace => {
+                    line.pop();
+                }
+                KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    break Err(ShardsError::Validation(
+                        "todoist token set: cancelled".to_string(),
+                    ));
+                }
+                KeyCode::Char(c) => line.push(c),
+                _ => {}
+            },
+            Ok(Event::Paste(text)) => line.push_str(&text),
+            Ok(_) => {}
+            Err(_) => break Err(fail()),
+        }
+    };
+    let _ = crossterm::terminal::disable_raw_mode();
+    eprintln!();
+    result.map(|()| line)
+}
+
+/// Apply the output flags, then locate the config file and load the config.
+fn setup(ctx: &mut Ctx, flags: &crate::cli::OutFlags) -> Result<(PathBuf, Config)> {
     ctx.coalesce(flags.json, flags.quiet, None);
     let config_path = config::resolve_config_path(ctx.g.config.as_deref());
-    let cfg = ctx.cfg()?.clone();
+    Ok((config_path, ctx.cfg()?.clone()))
+}
+
+fn projects(ctx: &mut Ctx, flags: crate::cli::OutFlags) -> Result<()> {
+    let (config_path, cfg) = setup(ctx, &flags)?;
+    let rows = todoist::projects(&cfg, &config_path)?;
+    if ctx.g.json {
+        let projects: Vec<_> = rows
+            .iter()
+            .map(|row| {
+                serde_json::json!({
+                    "id": row.id,
+                    "name": row.name,
+                    "pushed": row.pushed,
+                    "parent_id": row.parent_id,
+                })
+            })
+            .collect();
+        out::line(&out::json_line(
+            &serde_json::json!({ "projects": projects }),
+        ));
+        return Ok(());
+    }
+    for row in &rows {
+        out::line(&format!(
+            "{} pushed={} (id {})",
+            row.name, row.pushed, row.id
+        ));
+    }
+    Ok(())
+}
+
+fn pull(ctx: &mut Ctx, dry_run: bool, flags: crate::cli::OutFlags) -> Result<()> {
+    let (config_path, cfg) = setup(ctx, &flags)?;
     let report = todoist::pull(&cfg, &config_path, dry_run)?;
     if ctx.g.json {
         out::line(&out::json_line(&report.to_json()));
         return Ok(());
     }
-    render(&report, ctx.g.quiet);
+    render(&report, ctx.g.quiet, "");
     Ok(())
 }
 
-fn render(report: &Report, quiet: bool) {
+fn sync(ctx: &mut Ctx, dry_run: bool, flags: crate::cli::OutFlags) -> Result<()> {
+    let (config_path, cfg) = setup(ctx, &flags)?;
+    let options = SyncOptions::new(SyncSource::Cli, dry_run);
+    let report = match todoist::sync(&cfg, &config_path, options)? {
+        SyncOutcome::Done(report) => report,
+        SyncOutcome::Busy => {
+            return Err(ShardsError::Lock(
+                "todoist sync: busy, another sync is running; nothing was changed \
+                 (see `shards todoist status`)"
+                    .to_string(),
+            ))
+        }
+    };
+    if ctx.g.json {
+        out::line(&out::json_line(&report.to_json()));
+        return Ok(());
+    }
+    let tail = format!(
+        " pushed={} conflicts={} failed={}",
+        report.pushed,
+        report.conflicts,
+        report.failed.len()
+    );
+    render(&report.pulled, ctx.g.quiet, &tail);
+    for note in &report.notes {
+        out::line(&format!("note: {note}"));
+    }
+    for removal in &report.removed {
+        let place = removal
+            .path
+            .as_deref()
+            .map(|path| format!(" -> {path}"))
+            .unwrap_or_default();
+        out::line(&format!(
+            "removed todoist {}: {}{place}",
+            removal.todoist_id, removal.action
+        ));
+    }
+    for path in &report.unreadable {
+        out::line(&format!("unreadable task file: {path}"));
+    }
+    for (id, reason) in &report.failed {
+        out::line(&format!("failed todoist {id}: {reason}"));
+    }
+    Ok(())
+}
+
+/// `tail` carries the extra `key=value` pairs a sync appends to the one summary line.
+fn render(report: &Report, quiet: bool, tail: &str) {
     if report.dry_run {
         out::line("todoist: dry run — nothing was written");
     }
     out::line(&format!(
-        "todoist: mirrored {} of {} allow-listed projects",
+        "todoist: mirrored {} projects ({} allow-listed for push)",
         report.mirrored_projects.len(),
         report.allow_list.len()
     ));
-    if !report.skipped_projects.is_empty() {
-        out::line(&format!(
-            "skipped projects: {}",
-            report.skipped_projects.join(", ")
-        ));
-    }
     if !report.missing_projects.is_empty() {
         out::line(&format!(
             "missing projects: {}",
@@ -54,22 +313,18 @@ fn render(report: &Report, quiet: bool) {
 
     if !quiet {
         for task in &report.tasks {
-            let label = match (&task.vault_id, task.action) {
-                (_, Action::Unchanged) => continue,
-                (Some(id), action) => format!(
-                    "{} {id} \"{}\"",
-                    planned_verb(action, report.dry_run),
-                    task.title
-                ),
-                (None, Action::Skipped) => {
-                    format!("skipped todoist {} \"{}\"", task.todoist_id, task.title)
+            if task.action == Action::Unchanged {
+                continue;
+            }
+            let verb = planned_verb(task.action, report.dry_run);
+            let who = match &task.vault_id {
+                Some(id) => format!("{verb} {id}"),
+                None if task.action == Action::Skipped => {
+                    format!("{verb} todoist {}", task.todoist_id)
                 }
-                (None, action) => format!(
-                    "{} \"{}\"",
-                    planned_verb(action, report.dry_run),
-                    task.title
-                ),
+                None => verb.to_string(),
             };
+            let label = format!("{who} \"{}\"", task.title);
             match (&task.note, task.action) {
                 (Some(note), _) => out::line(&format!("{label}: {note}")),
                 (None, Action::Diverged) => {
@@ -81,7 +336,7 @@ fn render(report: &Report, quiet: bool) {
     }
 
     out::line(&format!(
-        "summary: created={} updated={} unchanged={} diverged={} skipped={} changes={} retries={}",
+        "summary: created={} updated={} unchanged={} diverged={} skipped={} changes={} retries={}{tail}",
         report.created(),
         report.updated(),
         report.unchanged(),
