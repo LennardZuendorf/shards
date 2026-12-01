@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { countTopLevel, isMine, projectCounts, splitMine } from "./scope";
+import { countTopLevel, isMine, labelCounts, projectCounts, splitMine } from "./scope";
 import type { Task } from "./types";
 
 const task = (id: string, extra: Partial<Task> = {}): Task =>
@@ -39,5 +39,20 @@ describe("counts", () => {
       task("e"),
     ]);
     expect([...m]).toEqual([["n-p", 2]]);
+  });
+
+  it("counts a label the way its view does — an archived project's task carries nothing (R35)", () => {
+    // @launch: one live, one in the archived project, one in the Inbox. @q3 exists only on
+    // archived and done tasks, so the sidebar must not list it at all (R7, R35).
+    const m = labelCounts(
+      [
+        task("a", { project: "p-live", tags: ["launch"] }),
+        task("b", { project: "p-old", tags: ["launch", "q3"] }),
+        task("c", { project: "p-old", tags: ["q3"], status: "done" }),
+        task("d", { tags: ["launch"] }),
+      ],
+      new Set(["p-old"]),
+    );
+    expect([...m]).toEqual([["launch", 2]]);
   });
 });

@@ -19,10 +19,11 @@ import {
   type NoteListArgs,
   type TaskListArgs,
 } from "./api";
+import { archivedProjectIds } from "./archive";
 import { todayBucket } from "./dates";
 import { useNow } from "./now";
 import { qk } from "./query";
-import { projectCounts, useTaskScope } from "./scope";
+import { labelCounts, projectCounts, useTaskScope } from "./scope";
 import { sidebarCounts } from "./task-counts";
 import type { TodoistStatusResult } from "./api";
 import type { HostStatus, Member, Project, Task } from "./types";
@@ -139,16 +140,21 @@ export interface LabelInfo {
   count: number;
 }
 
-/** Labels = distinct tags across open tasks, most used first. */
+/**
+ * Labels = distinct tags across open tasks, most used first. The archived filter is R35's: an
+ * archived project's task is in no label view, so it must not badge one (or offer the label in a
+ * picker) — otherwise the sidebar reads "launch 3" over a view that says "No open tasks".
+ */
 export function useLabels(): LabelInfo[] {
   const { data } = useTasks();
+  const projects = useProjects();
+  const archived = useMemo(() => archivedProjectIds(projects.data), [projects.data]);
   return useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const t of data ?? []) for (const tag of t.tags) counts.set(tag, (counts.get(tag) ?? 0) + 1);
+    const counts = labelCounts(data ?? [], archived);
     return [...counts.entries()]
       .map(([name, count]) => ({ name, count }))
       .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, "en"));
-  }, [data]);
+  }, [data, archived]);
 }
 
 /** Today = due today, deadline today, or either already past (R3) — the view's own rule. */
