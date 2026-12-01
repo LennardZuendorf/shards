@@ -1,5 +1,7 @@
 # Shards
 
+<img src="apps/desktop/public/favicon.svg" width="72" height="72" alt="Shards">
+
 **The multiplayer task manager for humans and agents, backed by Markdown you own.**
 
 > **Status:** v0.2.0 is the current public preview: CLI, stdio MCP and a macOS desktop app.
@@ -18,7 +20,7 @@ One Rust core with three surfaces:
 
 | Surface | For | Status |
 |---|---|---|
-| **Desktop app** (`apps/desktop`, Tauri 2 + React) | People. A monochrome UI (colour only for priority, due dates, agent state and errors). Sidebar: Search, Tasks (Inbox, Today, Upcoming, Projects, Labels), Agent team (Agents, Memories, Scratchpads) and Library (Notes), with collapsible sections. Task lists offer List, Table and Board layouts with multi-level grouping, multi-key sorting, density, a filter query bar and saved views (a sidebar group). Notes have Folders and nested Tags trees. Also ⌘K, quick add, a detail pane, and live refresh when an agent edits a file. Agents are visible as teammates: what each one is working on, plus its memories and scratchpads. | **Preview**: macOS DMGs include CLI + MCP; ad-hoc signed, not notarized |
+| **Desktop app** (`apps/desktop`, Tauri 2 + React) | People. A monochrome UI (colour only for priority, due dates, agent state and errors). Sidebar: Search, Tasks (Inbox, Today, Upcoming, Projects, Labels), Agent team (Agents, Memories, Scratchpads) and Library (Notes), with collapsible sections. Task lists offer List, Table and Board layouts with multi-level grouping, multi-key sorting, density, a filter query bar and saved views (a sidebar group). Notes have Folders and nested Tags trees. Also ⌘K, quick add, a detail pane, and live refresh when an agent edits a file. Agents are visible as teammates: what each one is working on, plus its memories and scratchpads. A **Waiting on me** queue collects every task blocked on you, longest wait first; an agent-owned task nobody has taken yet reads **Queued** rather than idle. Settings → Locale sets week start, clock (12/24h) and date order, defaulting to the system locale. | **Preview**: macOS DMGs include CLI + MCP; ad-hoc signed, not notarized |
 | **`shards` CLI** | Scripts, terminals and agents. Granular verbs over five spaces, `--json` everywhere, cold start under 10 ms, no daemon. | v0.2.0 preview |
 | **`shards-mcp`** (stdio MCP server) | Agents in Claude Code, Cowork and any MCP client. 42 `shards_*` tools over the same verbs, mountable as a `memory`-only profile. | v0.2.0 preview |
 
