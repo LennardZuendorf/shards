@@ -177,6 +177,33 @@ Cycles are detected on the post-edit graph and only when they run through an edg
 elsewhere never blocks an unrelated write. A cycle or a self-edge is exit 2; a strict claim on a
 blocked task is exit 5 and writes nothing.
 
+One pass is `deps::readiness_all` over a single snapshot. Ready work also excludes a *resting*
+recurring task — `recur` set with `due` after today (`domain::tasks::rests`) — which `task next`
+inherits and every other listing still shows.
+
+## What fields does a task carry?
+
+`src/model/task.rs::TASK_FIELDS` fixes the on-disk and `--json` order. Each v2 field is optional
+and read tolerantly: a wrong-shaped value reads as absent and round-trips untouched.
+
+| Field | Form | Note |
+|---|---|---|
+| `due` | `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM` | floating local time, no zone |
+| `deadline` | `YYYY-MM-DD` | hard limit, separate from `due`; it may fall before it |
+| `recur` | RRULE subset | finish advances `due`; `--final` ends the series |
+| `recur_from` | `due` / `completion` | default `due`; requires `recur` |
+| `parent` | task id | an existing task, no self and no cycle |
+| `section` | free text | groups tasks inside a project |
+| `order` | number | manual rank, lower first |
+| `completed` | timestamp | set on finish, cleared on reopen |
+| `created_by` | identity | written once, on create |
+| `updated_by` | identity | every write that changes the file |
+
+A `recur` rule always needs a `due`: a rule written without one starts on the first occurrence on
+or after today, and clearing `due` while the rule stays is refused with `recur requires due`.
+`recur_from` without a rule is `recur_from requires recur`, and clearing `recur` also clears
+`recur_from`.
+
 ## How do you inject a different schema?
 
 Two tiers, by design — unchanged in substance from the Python era, with new mechanism names:

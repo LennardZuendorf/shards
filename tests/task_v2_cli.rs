@@ -461,6 +461,93 @@ fn an_invalid_recur_on_update_is_rejected_and_the_file_is_untouched() {
 }
 
 #[test]
+fn cross_field_rejections_name_the_field_and_write_nothing() {
+    let f = VaultFixture::new();
+    // `recur_from` without a rule is refused on create, with the field and the rule named.
+    let (_, stderr, code) = run(&f, &["task", "new", "T", "--recur-from", "completion"]);
+    assert_eq!(code, 2, "{stderr}");
+    assert_eq!(stderr.trim_end(), "recur_from requires recur");
+    assert!(
+        f.files().is_empty(),
+        "a rejected create wrote {:?}",
+        f.files()
+    );
+
+    // Clearing `due` on a recurring task is refused, and the file is byte-identical.
+    let id = new_task(
+        &f,
+        &["Standup", "--due", "2026-12-01", "--recur", "FREQ=DAILY"],
+    );
+    let before = f.read(&task_file(&f, &id));
+    let (_, stderr, code) = run(&f, &["task", "update", &id, "--due", ""]);
+    assert_eq!(code, 2, "{stderr}");
+    assert_eq!(stderr.trim_end(), "recur requires due");
+    assert_eq!(
+        f.read(&task_file(&f, &id)),
+        before,
+        "the refused clear left the file changed"
+    );
+
+    // `recur_from` without a rule on update: same, byte-identical.
+    let plain = new_task(&f, &["Plain"]);
+    let plain_file = task_file(&f, &plain);
+    let plain_before = f.read(&plain_file);
+    let (_, stderr, code) = run(
+        &f,
+        &["task", "update", &plain, "--recur-from", "completion"],
+    );
+    assert_eq!(code, 2, "{stderr}");
+    assert_eq!(stderr.trim_end(), "recur_from requires recur");
+    assert_eq!(f.read(&plain_file), plain_before);
+}
+
+#[test]
+fn a_rule_without_due_starts_on_its_first_occurrence() {
+    let f = VaultFixture::new();
+    let id = new_task(&f, &["Review", "--recur", "FREQ=WEEKLY;BYDAY=MO"]);
+    let task = get(&f, &id);
+    let due = task["due"].as_str().unwrap_or_else(|| panic!("{task}"));
+    let date = NaiveDate::parse_from_str(due, "%Y-%m-%d").expect("a bare date");
+    assert_eq!(task["recur"], "FREQ=WEEKLY;BYDAY=MO");
+    assert_eq!(date.weekday(), Weekday::Mon);
+    assert!(date >= today(), "due {date} is before today");
+    assert!((date - today()).num_days() < 7);
+
+    // Clearing the rule takes `recur_from` with it and leaves the due date alone.
+    let rec = new_task(
+        &f,
+        &[
+            "Recurring",
+            "--due",
+            "2026-12-01",
+            "--recur",
+            "FREQ=DAILY",
+            "--recur-from",
+            "completion",
+        ],
+    );
+    ok(&f, &["task", "update", &rec, "--recur", ""]);
+    let after = get(&f, &rec);
+    assert!(after.get("recur").is_none(), "{after}");
+    assert!(after.get("recur_from").is_none(), "{after}");
+    assert_eq!(after["due"], "2026-12-01");
+}
+
+#[test]
+fn the_deadline_may_fall_before_the_due_date() {
+    // R3: the model does not order the two dates. This is the accepting control for the rules
+    // above — a combination that looks forbidden and is not.
+    let f = VaultFixture::new();
+    let id = new_task(
+        &f,
+        &["Late", "--due", "2026-12-10", "--deadline", "2026-12-01"],
+    );
+    let task = get(&f, &id);
+    assert_eq!(task["deadline"], "2026-12-01");
+    assert_eq!(task["due"], "2026-12-10");
+}
+
+#[test]
 fn parent_rejects_self_and_cycles() {
     let f = VaultFixture::new();
     let a = new_task(&f, &["A"]);
@@ -568,6 +655,44 @@ fn list_filters_by_due_window_overdue_parent_and_section() {
 }
 
 #[test]
+fn none_selects_the_absence_of_a_parent_or_section() {
+    let f = VaultFixture::new();
+    let parent = new_task(&f, &["Parent", "--section", "Backlog"]);
+    let child = new_task(&f, &["Child", "--parent", &parent, "--section", "Backlog"]);
+    let loose = new_task(&f, &["Loose"]);
+    let sectioned = new_task(&f, &["Sectioned", "--section", "Next"]);
+
+    let sorted = |mut ids: Vec<String>| {
+        ids.sort();
+        ids
+    };
+
+    // `none` is the absence of the relation, not a task whose parent reads "none".
+    assert_eq!(
+        sorted(list_ids(&f, &["--parent", "none"])),
+        sorted(vec![parent.clone(), loose.clone(), sectioned.clone()])
+    );
+    assert_eq!(
+        sorted(list_ids(&f, &["--section", "none"])),
+        sorted(vec![loose.clone()])
+    );
+    // The R12 scenario: top-level tasks of one section.
+    assert_eq!(
+        list_ids(&f, &["--section", "Backlog", "--parent", "none"]),
+        [parent.as_str()]
+    );
+    // A task that gains the relation stops matching, and its old sibling still does not.
+    ok(
+        &f,
+        &["--quiet", "task", "update", &loose, "--parent", &parent],
+    );
+    let after = sorted(list_ids(&f, &["--parent", "none"]));
+    assert!(!after.contains(&loose), "{after:?}");
+    assert!(!after.contains(&child), "{after:?}");
+    assert_eq!(after, sorted(vec![parent, sectioned]));
+}
+
+#[test]
 fn sort_by_due_puts_undated_last_and_sort_by_order_ranks_manually() {
     let f = VaultFixture::new();
     let undated = new_task(&f, &["Undated", "--order", "1"]);
@@ -662,6 +787,69 @@ fn finishing_a_recurring_task_advances_due_and_deadline_and_keeps_it_open() {
     // Same file, still in open/, body untouched.
     assert_eq!(task_file(&f, &id), format!("tasks/open/{id}.md"));
     assert_eq!(task["body"], json!("Template body."));
+}
+
+#[test]
+fn finish_final_ends_a_recurring_series_and_plain_finish_still_advances() {
+    let f = VaultFixture::new();
+    let id = new_task(
+        &f,
+        &[
+            "Standup notes",
+            "--due",
+            &ymd(day(-2)),
+            "--recur",
+            "FREQ=DAILY",
+            "--body",
+            "Template body.",
+        ],
+    );
+    let (stdout, stderr, code) = run(&f, &["--json", "task", "finish", &id, "--final"]);
+    assert_eq!(code, 0, "{stderr}");
+    let report: Json = serde_json::from_str(stdout.trim()).expect("finish --json");
+    assert_eq!(report["status"], json!("done"));
+    assert!(report.get("next_due").is_none(), "{report}");
+    assert!(!stderr.contains("next due"), "{stderr}");
+
+    let task = get(&f, &id);
+    assert_eq!(task["status"], json!("done"));
+    // The rule stays in the file as history (product R6).
+    assert_eq!(task["recur"], json!("FREQ=DAILY"));
+    assert!(task["completed"]
+        .as_str()
+        .expect("completed")
+        .ends_with('Z'));
+    assert_eq!(task_file(&f, &id), format!("tasks/done/{id}.md"));
+    assert!(
+        task["body"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("## Outcome"),
+        "{task}"
+    );
+
+    // The regression guard: the same task finished WITHOUT --final advances instead of closing.
+    let plain = new_task(
+        &f,
+        &[
+            "Plain repeat",
+            "--due",
+            &ymd(day(-2)),
+            "--recur",
+            "FREQ=DAILY",
+            "--body",
+            "Template body.",
+        ],
+    );
+    let (stdout, stderr, code) = run(&f, &["--json", "task", "finish", &plain]);
+    assert_eq!(code, 0, "{stderr}");
+    let report: Json = serde_json::from_str(stdout.trim()).expect("finish --json");
+    assert_eq!(report["status"], json!("open"));
+    assert!(report["next_due"].is_string(), "{report}");
+    assert_eq!(task_file(&f, &plain), format!("tasks/open/{plain}.md"));
+    // The description is byte-identical (product R5 "body is untouched"); only the managed
+    // line's due — which mirrors the frontmatter — and the frontmatter itself move.
+    assert_eq!(get(&f, &plain)["body"], json!("Template body."));
 }
 
 #[test]
@@ -970,6 +1158,25 @@ fn the_mcp_schemas_carry_the_v2_parameters() {
         .as_str()
         .unwrap_or_default()
         .contains("'due'"));
+    // The `none` selectors are named on both list relations (product R12).
+    for key in ["parent", "section"] {
+        assert!(
+            list[key]["description"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("'none'"),
+            "shards_task_list.{key}"
+        );
+    }
+    // `--final` / MCP `final` ends a series through the same finish.
+    let finish = props("shards_task_finish");
+    assert!(
+        !finish["final"]["description"]
+            .as_str()
+            .unwrap_or_default()
+            .is_empty(),
+        "shards_task_finish.final"
+    );
     // A recurring finish is not idempotent, so the hint says so.
     assert_eq!(
         find("shards_task_finish")["annotations"]["idempotentHint"],
@@ -1032,4 +1239,89 @@ fn mcp_round_trips_v2_fields_filters_and_a_recurring_finish() {
         .as_str()
         .unwrap_or_default()
         .starts_with("invalid recur: "));
+}
+
+#[test]
+fn mcp_and_cli_agree_on_none_selectors_and_a_final_finish() {
+    // Assert on the ids both surfaces return, never on rendered text.
+    let f = VaultFixture::new();
+    let parent = new_task(&f, &["Parent", "--section", "Backlog"]);
+    let child = new_task(&f, &["Child", "--parent", &parent, "--section", "Backlog"]);
+    let loose = new_task(&f, &["Loose"]);
+
+    let mut cli = list_ids(&f, &["--parent", "none"]);
+    cli.sort();
+    let rows = mcp_ok(
+        &f,
+        "shards_task_list",
+        json!({"parent": "none", "limit": -1}),
+    );
+    let mut via_mcp: Vec<String> = rows["result"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .map(|r| r["id"].as_str().expect("id").to_string())
+        .collect();
+    via_mcp.sort();
+    assert_eq!(cli, via_mcp);
+    assert!(!cli.contains(&child));
+    assert_eq!(cli, {
+        let mut want = vec![parent.clone(), loose.clone()];
+        want.sort();
+        want
+    });
+
+    // Same query, section side.
+    let mut cli = list_ids(&f, &["--section", "none"]);
+    cli.sort();
+    let rows = mcp_ok(
+        &f,
+        "shards_task_list",
+        json!({"section": "none", "limit": -1}),
+    );
+    let mut via_mcp: Vec<String> = rows["result"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .map(|r| r["id"].as_str().expect("id").to_string())
+        .collect();
+    via_mcp.sort();
+    assert_eq!(cli, via_mcp);
+    assert_eq!(cli, vec![loose.clone()]);
+
+    // A final finish through MCP ends a series exactly like `task finish --final`.
+    let via_cli = new_task(
+        &f,
+        &[
+            "CLI series",
+            "--due",
+            &ymd(day(-1)),
+            "--recur",
+            "FREQ=DAILY",
+        ],
+    );
+    let via_tool = new_task(
+        &f,
+        &[
+            "MCP series",
+            "--due",
+            &ymd(day(-1)),
+            "--recur",
+            "FREQ=DAILY",
+        ],
+    );
+    ok(&f, &["--quiet", "task", "finish", &via_cli, "--final"]);
+    let finished = mcp_ok(
+        &f,
+        "shards_task_finish",
+        json!({"task_id": via_tool, "final": true}),
+    );
+    assert_eq!(finished["status"], json!("done"));
+    assert!(finished.get("next_due").is_none(), "{finished}");
+    for id in [&via_cli, &via_tool] {
+        let task = get(&f, id);
+        assert_eq!(task["status"], json!("done"));
+        assert_eq!(task["recur"], json!("FREQ=DAILY"));
+        assert_eq!(task_file(&f, id), format!("tasks/done/{id}.md"));
+    }
 }

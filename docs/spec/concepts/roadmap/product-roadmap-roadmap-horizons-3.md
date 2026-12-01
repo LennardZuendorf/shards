@@ -1,6 +1,6 @@
 ---
 type: concept
-updated: 2026-11-02
+updated: 2026-11-29
 ---
 
 # product-roadmap: Roadmap horizons (3/3)
@@ -9,11 +9,11 @@ updated: 2026-11-02
    adds the tray, close-to-tray and delivery while the window is closed: a reminder still fires
    within 60 s of a timed task's due time.
 2. **AP2 Global quick add** opens from a system shortcut in under 200 ms.
-3. **AP3 Saved filters** (a first slice without grammar or saving, simple per-view filter chips,
-   was pulled into desktop-app as R44 on 2026-10-16) use a documented grammar, a subset of Todoist's: `today`, `overdue`,
-   `no date`, `due before: <date>`, `p1`–`p4`, `#project`, `/section`, `@label`,
-   `assigned to: <member>`, combined with `&`, `|`, `!` and parentheses. An unknown term is an
-   error, never an empty list.
+3. **AP3 Saved filters** are built in desktop-app R44 (filter chips on 2026-10-16, the grammar
+   and saved views on 2026-11-29). The grammar is a subset of Todoist's: `today`, `overdue`,
+   `no date`, `due before: <date>`, `p1`–`p4`, `#project`, `@label`, `assigned to: <member>`,
+   combined with `&`, `|`, `!` and parentheses. An invalid query shows its message and position
+   inline and never empties the list.
 4. **AP4 Calendar view** of due tasks by week and month.
 5. **AP5 Todoist importer** (CSV and API) maps 100 % of projects, sections, labels, priorities,
    due dates, deadlines and supported recurrences. It lists every unmapped item in an import

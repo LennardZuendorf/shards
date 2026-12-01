@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, Utc};
 
 use crate::config::Config;
 use crate::domain::recur::{self, Due, Rule};
@@ -231,6 +231,64 @@ impl DueFilter {
             return false;
         }
         true
+    }
+}
+
+/// A relation selector for `task list`: any value, the *absence* of the relation, or one exact
+/// value.
+///
+/// `--parent none` / `--section none` select tasks where the relation is absent (product R12).
+/// That is a predicate on the frontmatter, never a string comparison against the word "none":
+/// before this the value went through [`Filter::extra`], so `none` matched only a task whose
+/// `parent` field literally said `none`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Sel {
+    /// No predicate.
+    #[default]
+    Any,
+    /// The key is absent, null, or blank.
+    None,
+    /// The key equals this value exactly.
+    Is(String),
+}
+
+impl Sel {
+    /// Read one `--parent` / `--section` value: exactly `none` selects the absence, anything
+    /// else is an exact match. Case is significant, like every other section match.
+    pub fn parse(value: Option<&str>) -> Sel {
+        match value {
+            None => Sel::Any,
+            Some("none") => Sel::None,
+            Some(v) => Sel::Is(v.to_string()),
+        }
+    }
+
+    fn matches(&self, meta: &Meta, key: &str) -> bool {
+        match self {
+            Sel::Any => true,
+            Sel::None => meta
+                .get(key)
+                .and_then(Value::as_scalar_text)
+                .is_none_or(|text| text.trim().is_empty()),
+            Sel::Is(want) => meta_str(meta, key) == Some(want.as_str()),
+        }
+    }
+}
+
+/// The task-only listing predicates, applied to the row set before `Availability` and the
+/// shared [`Filter`] so neither readiness nor the limit can defeat them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TaskQuery {
+    pub due: DueFilter,
+    pub parent: Sel,
+    pub section: Sel,
+}
+
+impl TaskQuery {
+    fn matches(&self, meta: &Meta, now: NaiveDateTime) -> bool {
+        self.due.matches(meta, now)
+            && self.parent.matches(meta, "parent")
+            && self.section.matches(meta, "section")
     }
 }
 
@@ -501,6 +559,65 @@ fn v2_edits(
         edits.push(("order", value.map(order_value).transpose()?));
     }
     Ok(edits)
+}
+
+/// The model's cross-field rules (task-model-v2/3), applied to the map a write would persist.
+///
+/// `due_cleared` is true when this write explicitly emptied `due`: a recurrence rule that
+/// stays set then refuses the write instead of silently picking a new date. `recur_written` is
+/// true when this write set a freshly validated rule, the only case where a missing `due` is
+/// filled from the schedule — an unrelated update never invents a date on a hand-edited file.
+///
+/// A stored key is read leniently here: `recur` counts by presence (a hand-edited rule still
+/// makes the task recurring), while the default needs a rule this write parsed.
+fn recur_rules(
+    meta: &mut Meta,
+    due_cleared: bool,
+    recur_written: bool,
+    today: NaiveDate,
+) -> Result<()> {
+    let recurring = meta_str(meta, "recur").is_some_and(|rule| !rule.trim().is_empty());
+    if !recurring {
+        // R11 removes `recur_from` alongside `recur`; a survivor means no rule is left to
+        // anchor it.
+        if meta_str(meta, "recur_from").is_some_and(|from| !from.trim().is_empty()) {
+            return Err(ShardsError::Validation("recur_from requires recur".into()));
+        }
+        return Ok(());
+    }
+    let has_due = meta.get("due").is_some_and(|value| !value.is_null());
+    if has_due {
+        return Ok(());
+    }
+    if due_cleared {
+        return Err(ShardsError::Validation("recur requires due".into()));
+    }
+    if recur_written {
+        let raw = meta_str(meta, "recur").unwrap_or_default();
+        let rule = Rule::parse(raw)?;
+        let next = rule.first_on_or_after(today).ok_or_else(|| {
+            ShardsError::Validation(format!(
+                "recur '{rule}' has no occurrence on or after {today}"
+            ))
+        })?;
+        // A defaulted first occurrence can itself clamp (yearly `BYMONTH=2` from the 31st):
+        // pin the day the series was meant to fall on, or the next finish would anchor on the
+        // clamped date and drift. An unclamped default keeps the rule exactly as written.
+        if next.day() != today.day() {
+            if let Some(pinned) = rule.pinned_to(today) {
+                meta.insert("recur".into(), Value::str(pinned.to_string()));
+            }
+        }
+        meta.insert(
+            "due".into(),
+            Due {
+                date: next,
+                time: None,
+            }
+            .to_value(),
+        );
+    }
+    Ok(())
 }
 
 /// A finite rank as a frontmatter number: an integral value stays an integer on disk.
@@ -852,7 +969,7 @@ pub(crate) fn create_imported(
     let parent = required("parent", "needs a task id", &o.parent)?;
     let project = required("project", "needs a note id", &o.project)?;
     // Every other v2 value has an empty default on a fresh task, so "" is a true no-op there.
-    let v2 = v2_edits(
+    let mut v2 = v2_edits(
         set(&o.due),
         set(&o.deadline),
         set(&o.recur),
@@ -860,6 +977,17 @@ pub(crate) fn create_imported(
         set(&o.section),
         o.order.map(Some),
     )?;
+    // Cross-field rules on the map this create would write, before any lock: a rule with no
+    // due date starts on its first occurrence on or after today (task-model-v2/3). Only the
+    // due default can add a key here, so re-emitting it from the plan keeps `v2` complete.
+    let mut planned = Meta::new();
+    apply_edits(&mut planned, v2.clone());
+    recur_rules(&mut planned, false, set(&o.recur).is_some(), today_local())?;
+    if let Some(due) = planned.get("due") {
+        if !v2.iter().any(|(key, _)| *key == "due") {
+            v2.push(("due", Some(due.clone())));
+        }
+    }
 
     // The graph is the full dependency authority, independent of a principal's visible paths.
     let existing = graph_rows(cfg);
@@ -962,6 +1090,15 @@ pub fn update(cfg: &Config, id: &str, o: UpdateTask) -> Result<Task> {
         o.section.as_deref(),
         o.order,
     )?;
+    let due_cleared = matches!(text_edit(o.due.as_deref()), Some(None));
+    let recur_written = matches!(text_edit(o.recur.as_deref()), Some(Some(_)));
+    // R11: clearing `recur` also clears `recur_from`, unless this write sets a new
+    // `recur_from` too — the cross-field rule then refuses that pair instead.
+    if matches!(text_edit(o.recur.as_deref()), Some(None))
+        && !edits.iter().any(|(key, _)| *key == "recur_from")
+    {
+        edits.push(("recur_from", None));
+    }
 
     let before = graph_rows(cfg);
     if let Some(parent) = text_edit(o.parent.as_deref()) {
@@ -982,6 +1119,17 @@ pub fn update(cfg: &Config, id: &str, o: UpdateTask) -> Result<Task> {
             &with_lists(&before, id, &new_blocks, &new_blocked_by),
             &proposed_edges(id, &new_blocks, &new_blocked_by),
         )?;
+    }
+    // The cross-field rules run on the map this write would leave on disk, from the same graph
+    // scan the parent check uses, so a violation fails before the entity lock. The write
+    // re-checks the map it actually reads: a plain editor can change the file in between.
+    if let Some(row) = before
+        .iter()
+        .find(|row| meta_str(&row.meta, "id") == Some(id))
+    {
+        let mut planned = row.meta.clone();
+        apply_edits(&mut planned, edits.clone());
+        recur_rules(&mut planned, due_cleared, recur_written, today_local())?;
     }
 
     let task = {
@@ -1033,6 +1181,9 @@ pub fn update(cfg: &Config, id: &str, o: UpdateTask) -> Result<Task> {
         if o.status.is_some() {
             reopen(&mut doc.meta, id)?;
         }
+        // The same rules on the map actually read under the lock, so a file that moved between
+        // the pre-lock scan and here is still refused before it is written.
+        recur_rules(&mut doc.meta, due_cleared, recur_written, today_local())?;
         // No-op detection, before `updated` and before `persist`: an update that changes nothing
         // writes nothing, so the file stays byte-identical and both `updated` and `updated_by`
         // keep the values the last real write gave them.
@@ -1335,7 +1486,7 @@ pub fn terminate(
     Ok((report.task, report.unblocked))
 }
 
-/// `finish` / `cancel` with no precondition. See [`terminate_with`].
+/// `finish` / `cancel` with no precondition and no `--final`. See [`terminate_with`].
 pub fn terminate_report(
     cfg: &Config,
     id: &str,
@@ -1343,7 +1494,7 @@ pub fn terminate_report(
     text: Option<&str>,
     actor: Option<&str>,
 ) -> Result<Terminated> {
-    terminate_with(cfg, id, kind, text, actor, None)
+    terminate_with(cfg, id, kind, text, actor, None, false)
 }
 
 /// `finish` / `cancel`.
@@ -1351,16 +1502,20 @@ pub fn terminate_report(
 /// Finishing a task with a `recur` rule does not close it: `due` advances to the next
 /// occurrence (and `deadline` by the same number of days), `status` stays `open`, any claim is
 /// released, `completed` records now, the file stays in `open/` and nothing is appended to the
-/// body. When that advance clamps a day the rule does not name (day 31 into April, Feb 29 into
-/// a common year) the rule is stored with the day pinned, so the series never drifts. Every
-/// other finish sets `completed` and moves the file to `done/`; a task linked to Todoist
-/// (`todoist_id`) always takes this path, because Todoist owns its recurrence. A stored `recur` that does
-/// not parse never blocks a finish: the task is closed and a warning says why.
+/// body. `final_` overrides that for one call: the series ends through the ordinary finish
+/// (status `done`, `completed`, the `## Outcome` section, the file in `done/`, the rule kept in
+/// the frontmatter as history) and no `next_due` is reported. When that advance clamps a day
+/// the rule does not name (day 31 into April, Feb 29 into a common year) the rule is stored
+/// with the day pinned, so the series never drifts. Every other finish sets `completed` and
+/// moves the file to `done/`; a task linked to Todoist (`todoist_id`) always takes this path,
+/// because Todoist owns its recurrence. A stored `recur` that does not parse never blocks a
+/// finish: the task is closed and a warning says why.
 ///
 /// A recurring finish is not idempotent on its own: each call advances once more. A caller
 /// that may retry passes `expected_due`, the `due` it saw (`""` for none). When the stored
 /// `due` differs, the recurring finish writes nothing and reports the current `due` with a
-/// warning. The precondition does not apply to a one-off task, whose finish is idempotent.
+/// warning. The precondition does not apply to a one-off task, whose finish is idempotent, nor
+/// to a `final_` finish, which closes the series instead of advancing it.
 pub fn terminate_with(
     cfg: &Config,
     id: &str,
@@ -1368,6 +1523,7 @@ pub fn terminate_with(
     text: Option<&str>,
     actor: Option<&str>,
     expected_due: Option<&str>,
+    final_: bool,
 ) -> Result<Terminated> {
     let expected: Option<Option<Due>> = expected_due
         .map(|v| {
@@ -1393,7 +1549,9 @@ pub fn terminate_with(
         // occurrence, so the finish closes the file, the sync pushes one close, and the next
         // pull sets the new due. Advancing `due` locally would hide the completion.
         let linked = doc.meta.get("todoist_id").is_some();
-        let recurring = kind == Terminal::Finish && !is_terminal(&status) && !linked;
+        // `--final` is the one way to end a series: it takes the ordinary finish branch below
+        // (done, completed, `## Outcome`, file in done/) instead of advancing the rule.
+        let recurring = kind == Terminal::Finish && !final_ && !is_terminal(&status) && !linked;
         let recurrence = match doc.meta.get("recur").and_then(Value::as_scalar_text) {
             Some(rule) if recurring && !rule.trim().is_empty() => match Rule::parse(&rule) {
                 Ok(parsed) => Some(parsed),
@@ -1515,17 +1673,17 @@ pub fn get(cfg: &Config, id: &str) -> Result<View<Task>> {
 }
 
 pub fn list(cfg: &Config, f: &Filter, av: Availability) -> Result<Vec<View<Task>>> {
-    list_with(cfg, f, av, &DueFilter::default())
+    list_with(cfg, f, av, &TaskQuery::default())
 }
 
-/// `list` plus the task-only date predicates, applied before the shared select.
+/// `list` plus the task-only predicates, applied before the shared select.
 pub fn list_with(
     cfg: &Config,
     f: &Filter,
     av: Availability,
-    due: &DueFilter,
+    q: &TaskQuery,
 ) -> Result<Vec<View<Task>>> {
-    list_with_counted(cfg, f, av, due).map(|(views, _)| views)
+    list_with_counted(cfg, f, av, q).map(|(views, _)| views)
 }
 
 /// `list_with` plus the true match count before `f.limit` truncated the result.
@@ -1536,19 +1694,28 @@ pub fn list_with_counted(
     cfg: &Config,
     f: &Filter,
     av: Availability,
-    due: &DueFilter,
+    q: &TaskQuery,
 ) -> Result<(Vec<View<Task>>, usize)> {
     // A blank relation filter is a usage error, and finding out beats reading the folder.
     validate_relation_filters(f)?;
+    // A blank `--parent` is the same lost relation: the selector is a predicate now, so the
+    // check follows it here. A blank section stays a literal "match nothing", as before.
+    if let Sel::Is(value) = &q.parent {
+        if value.trim().is_empty() {
+            return Err(ShardsError::Validation(format!(
+                "invalid parent: '{value}' (needs a task id)"
+            )));
+        }
+    }
     root(cfg)?;
     let now = now_local();
     // Readiness is judged against the whole graph: an undated blocker must still block a
-    // dated task, so the snapshot is taken before the date predicates narrow the rows.
+    // dated task, so the snapshot is taken before the predicates narrow the rows.
     let snapshot = graph_rows(cfg);
     let all: Vec<Row> = snapshot
         .iter()
         .filter(|r| {
-            due.matches(&r.meta, now)
+            q.matches(&r.meta, now)
                 && cfg
                     .spaces
                     .principal()
@@ -1560,24 +1727,45 @@ pub fn list_with_counted(
     let admitted: Vec<Row> = match av {
         Availability::Any => all,
         Availability::Available => all.into_iter().filter(|r| is_available(&r.meta)).collect(),
-        Availability::Ready => all
-            .into_iter()
-            .filter(|r| {
-                is_available(&r.meta)
-                    && meta_str(&r.meta, "id")
-                        .is_some_and(|id| deps::readiness(&snapshot, id).ready)
-            })
-            .collect(),
-        Availability::Blocked => all
-            .into_iter()
-            .filter(|r| {
-                !is_terminal(meta_str(&r.meta, "status").unwrap_or("open"))
-                    && meta_str(&r.meta, "id")
-                        .is_some_and(|id| !deps::readiness(&snapshot, id).unsatisfied.is_empty())
-            })
-            .collect(),
+        Availability::Ready => {
+            // One graph build for the whole slice: readiness is a property of the scan, not of
+            // the row, so asking `deps::readiness` per row rebuilt the index O(n) times.
+            let readiness = deps::readiness_all(&snapshot);
+            let today = today_local();
+            all.into_iter()
+                .filter(|r| {
+                    is_available(&r.meta)
+                        && !rests(&r.meta, today)
+                        && meta_str(&r.meta, "id").is_some_and(|id| readiness.readiness(id).ready)
+                })
+                .collect()
+        }
+        Availability::Blocked => {
+            let readiness = deps::readiness_all(&snapshot);
+            all.into_iter()
+                .filter(|r| {
+                    !is_terminal(meta_str(&r.meta, "status").unwrap_or("open"))
+                        && meta_str(&r.meta, "id")
+                            .is_some_and(|id| !readiness.readiness(id).unsatisfied.is_empty())
+                })
+                .collect()
+        }
     };
     Ok(crate::domain::select_counted(admitted, f))
+}
+
+/// R14: a recurring task whose due date is after today is resting — it is not ready work until
+/// the day arrives. A non-recurring task with a future due stays ready, and a task with no due
+/// date (a deadline alone, or neither) can never rest.
+fn rests(meta: &Meta, today: NaiveDate) -> bool {
+    let Some(recur) = meta_str(meta, "recur") else {
+        return false;
+    };
+    Rule::parse(recur).is_ok()
+        && meta
+            .get("due")
+            .and_then(Due::from_value)
+            .is_some_and(|due| due.date > today)
 }
 
 /// `status == open && claimed_by == null` — excludes a hand-edited open task that still
@@ -1799,6 +1987,7 @@ mod tests {
     use crate::config::test_support::config_for;
     use crate::domain::SortKey;
     use crate::fm::{read_doc, read_meta_only};
+    use chrono::Datelike;
 
     fn vault() -> (tempfile::TempDir, Config) {
         let dir = tempfile::tempdir().unwrap();
@@ -2438,6 +2627,105 @@ mod tests {
     }
 
     #[test]
+    fn resting_recurring_tasks_leave_ready_but_stay_in_every_other_list() {
+        let (_d, cfg) = vault();
+        let today = today_local();
+        let tomorrow = recur::date_text(recur::shift_days(today, 1));
+        let daily = |due: String| NewTask {
+            due: Some(due),
+            recur: Some("FREQ=DAILY".into()),
+            ..NewTask::default()
+        };
+
+        // R14: recurring and due after today = resting, so it is not ready work.
+        let resting = new_task(&cfg, "daily tomorrow", daily(tomorrow.clone())).id;
+        // The same future due without `recur` is work now — the rule keys on `recur`, not on a
+        // future date.
+        let plain_future = new_task(
+            &cfg,
+            "plain tomorrow",
+            NewTask {
+                due: Some(tomorrow.clone()),
+                ..NewTask::default()
+            },
+        )
+        .id;
+        // Edge: due today with no time is today, not after it, so a recurring task is ready.
+        let due_today = new_task(&cfg, "daily today", daily(recur::date_text(today))).id;
+        // Edge: a past due is overdue, not resting.
+        let due_past = new_task(
+            &cfg,
+            "daily yesterday",
+            daily(recur::date_text(recur::shift_days(today, -1))),
+        )
+        .id;
+        // Edge: a deadline with no due can never rest — the rule reads `due` only.
+        let deadline_only = new_task(
+            &cfg,
+            "deadline only",
+            NewTask {
+                deadline: Some(tomorrow.clone()),
+                ..NewTask::default()
+            },
+        )
+        .id;
+        // Edge: a task with neither date has nothing to compare against today.
+        let undated = new_task(&cfg, "undated", NewTask::default()).id;
+
+        let f = Filter::unbounded();
+        let ready = view_ids(&list(&cfg, &f, Availability::Ready).unwrap());
+        assert!(
+            !ready.contains(&resting),
+            "a recurring task due tomorrow is resting: {ready:?}"
+        );
+        for id in [
+            &plain_future,
+            &due_today,
+            &due_past,
+            &deadline_only,
+            &undated,
+        ] {
+            assert!(ready.contains(id), "{id} is not rest: {ready:?}");
+        }
+        // R14 removes it from ready work only; every other listing still shows it.
+        assert!(view_ids(&list(&cfg, &f, Availability::Any).unwrap()).contains(&resting));
+        assert!(view_ids(&list(&cfg, &f, Availability::Blocked).unwrap()).is_empty());
+    }
+
+    #[test]
+    fn next_skips_a_resting_recurring_task_and_takes_the_same_task_without_recur() {
+        let (_d, cfg) = vault();
+        let tomorrow = recur::date_text(recur::shift_days(today_local(), 1));
+        new_task(
+            &cfg,
+            "daily tomorrow",
+            NewTask {
+                due: Some(tomorrow.clone()),
+                recur: Some("FREQ=DAILY".into()),
+                ..NewTask::default()
+            },
+        );
+        // `task next` reads the same Ready slice, so it inherits the rule.
+        assert!(deps::next(&cfg, &Filter::unbounded(), false, false, None)
+            .unwrap()
+            .is_none());
+        let plain = new_task(
+            &cfg,
+            "plain tomorrow",
+            NewTask {
+                due: Some(tomorrow),
+                ..NewTask::default()
+            },
+        );
+        assert_eq!(
+            deps::next(&cfg, &Filter::unbounded(), false, false, None)
+                .unwrap()
+                .map(|v| v.item.id),
+            Some(plain.id)
+        );
+    }
+
+    #[test]
     fn a_legacy_priority_sorts_last_and_is_never_dropped() {
         let (_d, cfg) = vault();
         let dir = open_dir(&cfg);
@@ -2597,6 +2885,159 @@ mod tests {
             assert!(err.to_string().starts_with(prefix), "{err}");
         }
         assert!(rows(&cfg).is_empty(), "nothing was created");
+    }
+
+    #[test]
+    fn a_rule_without_due_starts_on_the_first_occurrence_on_or_after_today() {
+        let (_d, cfg) = vault();
+        let today = today_local();
+        let t = new_task(
+            &cfg,
+            "Review",
+            NewTask {
+                recur: Some("FREQ=WEEKLY;BYDAY=MO".into()),
+                ..NewTask::default()
+            },
+        );
+        let due = t.due.expect("a rule without a due date fills one");
+        assert!(due.date >= today, "due {due} is not before today {today}");
+        assert_eq!(due.date.weekday(), chrono::Weekday::Mon);
+        assert!(
+            (due.date - today).num_days() < 7,
+            "the first Monday is within a week of {today}"
+        );
+        let text = std::fs::read_to_string(resolve(&cfg, &t.id).unwrap()).unwrap();
+        assert!(text.contains(&format!("\ndue: {due}\n")), "{text}");
+
+        // The same default applies to an update that sets a rule on a task with no due date.
+        let plain = new_task(&cfg, "Plain", NewTask::default());
+        let updated = update(
+            &cfg,
+            &plain.id,
+            UpdateTask {
+                recur: Some("FREQ=MONTHLY".into()),
+                ..UpdateTask::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(updated.due.map(|due| due.date), Some(today));
+    }
+
+    #[test]
+    fn a_defaulted_rule_pins_the_day_its_first_occurrence_clamped() {
+        let today = NaiveDate::from_ymd_opt(2027, 1, 31).unwrap();
+        let mut meta = Meta::new();
+        meta.insert("recur".into(), Value::str("FREQ=YEARLY;BYMONTH=2,3"));
+        recur_rules(&mut meta, false, true, today).unwrap();
+        // February has no 31st, so the first occurrence is the 28th — and the rule keeps the
+        // day the series was meant to fall on, or the next finish would anchor on the 28th.
+        let due = meta
+            .get("due")
+            .and_then(Due::from_value)
+            .expect("a due date");
+        assert_eq!(due.to_string(), "2027-02-28");
+        assert_eq!(
+            meta_str(&meta, "recur"),
+            Some("FREQ=YEARLY;BYMONTH=2,3;BYMONTHDAY=31")
+        );
+
+        // An unclamped default stores the rule exactly as written.
+        let mut monthly = Meta::new();
+        monthly.insert("recur".into(), Value::str("FREQ=MONTHLY"));
+        recur_rules(&mut monthly, false, true, today).unwrap();
+        let due = monthly
+            .get("due")
+            .and_then(Due::from_value)
+            .expect("a due date");
+        assert_eq!(due.to_string(), "2027-01-31");
+        assert_eq!(meta_str(&monthly, "recur"), Some("FREQ=MONTHLY"));
+    }
+
+    #[test]
+    fn recur_from_without_recur_is_refused_on_create_and_on_update() {
+        let (_d, cfg) = vault();
+        let err = create(
+            &cfg,
+            "T",
+            NewTask {
+                recur_from: Some("completion".into()),
+                ..NewTask::default()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.code(), 2);
+        assert_eq!(err.to_string(), "recur_from requires recur");
+        assert!(rows(&cfg).is_empty(), "a rejected create writes nothing");
+
+        let t = new_task(&cfg, "T", NewTask::default());
+        let path = resolve(&cfg, &t.id).unwrap();
+        let before = std::fs::read_to_string(&path).unwrap();
+        let err = update(
+            &cfg,
+            &t.id,
+            UpdateTask {
+                recur_from: Some("completion".into()),
+                ..UpdateTask::default()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.code(), 2);
+        assert_eq!(err.to_string(), "recur_from requires recur");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            before,
+            "a rejected update leaves the file byte-identical"
+        );
+    }
+
+    #[test]
+    fn clearing_due_on_a_recurring_task_is_refused_but_clearing_recur_is_not() {
+        let (_d, cfg) = vault();
+        let t = new_task(
+            &cfg,
+            "Standup",
+            NewTask {
+                due: Some("2026-12-01".into()),
+                recur: Some("FREQ=DAILY".into()),
+                recur_from: Some("completion".into()),
+                ..NewTask::default()
+            },
+        );
+        let path = resolve(&cfg, &t.id).unwrap();
+        let before = std::fs::read_to_string(&path).unwrap();
+        let err = update(
+            &cfg,
+            &t.id,
+            UpdateTask {
+                due: Some(String::new()),
+                ..UpdateTask::default()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.code(), 2);
+        assert_eq!(err.to_string(), "recur requires due");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            before,
+            "the refused clear leaves the file byte-identical"
+        );
+
+        // Clearing the rule instead is allowed, and takes `recur_from` with it.
+        let cleared = update(
+            &cfg,
+            &t.id,
+            UpdateTask {
+                recur: Some(String::new()),
+                ..UpdateTask::default()
+            },
+        )
+        .unwrap();
+        assert!(cleared.recur.is_none());
+        assert!(
+            cleared.recur_from.is_none(),
+            "clearing recur also removes recur_from"
+        );
+        assert!(cleared.due.is_some(), "the planned date itself stays");
     }
 
     #[test]
@@ -2949,6 +3390,122 @@ mod tests {
     }
 
     #[test]
+    fn final_ends_a_series_in_done_and_keeps_the_rule() {
+        let (_d, cfg) = vault();
+        let t = new_task(
+            &cfg,
+            "Standup",
+            NewTask {
+                due: Some(recur::date_text(recur::shift_days(today_local(), -2))),
+                recur: Some("FREQ=DAILY".into()),
+                body: "Template body.".into(),
+                ..NewTask::default()
+            },
+        );
+        let report = terminate_with(
+            &cfg,
+            &t.id,
+            Terminal::Finish,
+            Some("series ended"),
+            None,
+            None,
+            true,
+        )
+        .unwrap();
+        assert_eq!(report.task.status, "done");
+        assert!(report.task.completed.is_some());
+        assert!(report.next_due.is_none(), "{:?}", report.next_due);
+        // The rule stays in the file as history (product R6).
+        assert_eq!(
+            report
+                .task
+                .meta
+                .get("recur")
+                .and_then(|v| v.as_scalar_text()),
+            Some("FREQ=DAILY".to_string())
+        );
+        assert!(resolve(&cfg, &t.id)
+            .unwrap()
+            .to_string_lossy()
+            .contains("/tasks/done/"));
+
+        // Without `--final` the same task is advanced, not closed: the regression guard.
+        let plain = new_task(
+            &cfg,
+            "Plain",
+            NewTask {
+                due: Some(recur::date_text(recur::shift_days(today_local(), -2))),
+                recur: Some("FREQ=DAILY".into()),
+                body: "Template body.".into(),
+                ..NewTask::default()
+            },
+        );
+        let report = terminate_report(&cfg, &plain.id, Terminal::Finish, None, None).unwrap();
+        assert_eq!(report.task.status, "open");
+        assert!(report.next_due.is_some());
+        // The body is byte-identical: a recurring finish changes frontmatter only.
+        assert_eq!(get(&cfg, &plain.id).unwrap().body, "Template body.");
+    }
+
+    #[test]
+    fn none_selects_the_absence_of_a_relation() {
+        let (_d, cfg) = vault();
+        let parent = new_task(
+            &cfg,
+            "Parent",
+            NewTask {
+                section: Some("Backlog".into()),
+                ..NewTask::default()
+            },
+        );
+        let child = new_task(
+            &cfg,
+            "Child",
+            NewTask {
+                parent: Some(parent.id.clone()),
+                section: Some("Backlog".into()),
+                ..NewTask::default()
+            },
+        );
+        let loose = new_task(&cfg, "Loose", NewTask::default());
+        let f = Filter::unbounded();
+        let ids = |q: TaskQuery| view_ids(&list_with(&cfg, &f, Availability::Any, &q).unwrap());
+
+        let no_parent = TaskQuery {
+            parent: Sel::None,
+            ..TaskQuery::default()
+        };
+        assert!(ids(no_parent.clone()).contains(&loose.id));
+        assert!(!ids(no_parent.clone()).contains(&child.id));
+
+        let no_section = TaskQuery {
+            section: Sel::None,
+            ..TaskQuery::default()
+        };
+        assert_eq!(ids(no_section), [loose.id.as_str()]);
+
+        // The section predicate composes with the parent predicate (product R12 scenario).
+        let top_of_backlog = TaskQuery {
+            parent: Sel::None,
+            section: Sel::Is("Backlog".into()),
+            ..TaskQuery::default()
+        };
+        assert_eq!(ids(top_of_backlog), [parent.id.as_str()]);
+
+        // A task that gains the relation stops matching.
+        update(
+            &cfg,
+            &loose.id,
+            UpdateTask {
+                parent: Some(parent.id.clone()),
+                ..UpdateTask::default()
+            },
+        )
+        .unwrap();
+        assert!(!ids(no_parent).contains(&loose.id));
+    }
+
+    #[test]
     fn due_filters_never_hide_an_undated_blocker_from_readiness() {
         let (_d, cfg) = vault();
         let a = new_task(&cfg, "A", NewTask::default());
@@ -2961,9 +3518,12 @@ mod tests {
                 ..NewTask::default()
             },
         );
-        let overdue = DueFilter {
-            overdue: true,
-            ..DueFilter::default()
+        let overdue = TaskQuery {
+            due: DueFilter {
+                overdue: true,
+                ..DueFilter::default()
+            },
+            ..TaskQuery::default()
         };
         let f = Filter::unbounded();
         assert!(list_with(&cfg, &f, Availability::Ready, &overdue)
@@ -3000,7 +3560,13 @@ mod tests {
             sort: SortKey::Due,
             ..Filter::unbounded()
         };
-        let ids = |d: DueFilter| view_ids(&list_with(&cfg, &f, Availability::Any, &d).unwrap());
+        let ids = |d: DueFilter| {
+            let q = TaskQuery {
+                due: d,
+                ..TaskQuery::default()
+            };
+            view_ids(&list_with(&cfg, &f, Availability::Any, &q).unwrap())
+        };
         assert_eq!(
             ids(DueFilter {
                 overdue: true,

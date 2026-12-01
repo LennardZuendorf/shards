@@ -1163,3 +1163,39 @@ after credential repair. Never print the secret while diagnosing repository perm
 **Rule:** mutate the guard under test and watch the scenario fail before trusting it; test each damaged-file kind in its own sync. Copy shared fake state to a local before formatting a message, and never lock twice in one statement. Give the fake an opt-in `simulate` mode that applies updates and closes (recurring tasks advance one day) when a test syncs more than once. Count every POST a local verb causes, not only the one under test. Exclude only the status file, lock and `.status.json.*.tmp` from a byte comparison.
 **Tags:** todoist, tests, offline, mutation, fake-server, harness
 **Date:** 2026-11-30
+
+### Time-dependent test fixtures expire with the clock
+**Pattern:** a task-view test hard-coded a due date of `2026-11-29` and failed once the clock rolled over to the next day, because the date moved from today to overdue.
+**Rule:** derive fixture dates from the clock, or pin the clock with fake timers. A literal calendar date in a test that depends on today, overdue or upcoming is a latent failure.
+**Tags:** tests, time, fixtures
+**Date:** 2026-11-30
+
+### Capability gates must reach every renderer
+**Pattern:** the Board re-derived `reorder = !sorted` for itself and wrote `order` across other projects, although the view-level policy already said when manual order applies.
+**Rule:** pass view-level policy flags such as `reorderable` as inputs to every renderer instead of re-deriving them, and assert that no `order` write happens in non-manual contexts.
+**Tags:** ui, drag, writes, review
+**Date:** 2026-11-30
+
+### Persist identifiers, not display names
+**Pattern:** member names and project titles baked into queries collided: two members called Claude and two projects named Personal matched each other's tasks, and the suggester, chips, menu and evaluator each resolved names their own way.
+**Rule:** write ids (or quoted ids) whenever a name is ambiguous, bake ids into saved scopes, and make the suggester, chips, menu and evaluator share one resolver. Show titles only in read-only displays.
+**Tags:** query, identity, saved-views
+**Date:** 2026-11-30
+
+### Review the fixes, not only the feature
+**Pattern:** a fix commit for review findings was tested but not reviewed; a second independent review found three medium defects in it: a lost legacy seed, a read around the shared storage adapter and an inconsistent resolver.
+**Rule:** independently review every fix commit before wrap-up. Passing tests is not review.
+**Tags:** review, verification
+**Date:** 2026-11-30
+
+### A depth-limited fetch of your own branch rewrites the shallow boundary
+**Pattern:** `git fetch --depth=1 origin <own-branch>` rewrote `.git/shallow`, so `git log main..HEAD` showed one commit and a subagent's claim about where a unit landed looked plausible.
+**Rule:** after any depth-limited fetch, verify `git rev-list --count main..HEAD` and `git merge-base`, restore the shallow boundary, and check agent claims about commits against git.
+**Tags:** git, shallow, verification
+**Date:** 2026-11-30
+
+### A clean text merge can still break a test that mocks a module
+**Pattern:** merging main left no conflict in `sidebar-views.test.tsx`, but its `vi.mock("@/lib/hooks")` lacked `useTodoistStatus`, which the branch's sidebar footer now calls. Nine tests failed.
+**Rule:** after a merge, run the full frontend suite, not only the conflicted files. When a branch adds a hook to a component, grep every test that mocks that hook module.
+**Tags:** merge, tests, mocks, desktop
+**Date:** 2026-12-01

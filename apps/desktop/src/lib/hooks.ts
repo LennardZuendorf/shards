@@ -22,8 +22,8 @@ import {
 import { todayBucket } from "./dates";
 import { useNow } from "./now";
 import { qk } from "./query";
-import { countTopLevel, isMine, projectCounts, useTaskScope } from "./scope";
-import { waitingOnMe } from "./status";
+import { projectCounts, useTaskScope } from "./scope";
+import { sidebarCounts } from "./task-counts";
 import type { TodoistStatusResult } from "./api";
 import type { HostStatus, Member, Project, Task } from "./types";
 
@@ -165,26 +165,15 @@ export function useTaskCounts() {
   const now = useNow();
   const me = useMe();
   const [scope] = useTaskScope("today");
-  // Archived projects never reach Waiting on me (R35), so their rows never count either.
+  // Archived projects never reach Today or Waiting on me (R35), so their rows never count either.
   const archived = useMemo(
     () => new Set((projects.data ?? []).filter((p) => p.archived).map((p) => p.id)),
     [projects.data],
   );
-  return useMemo(() => {
-    const inbox: Task[] = [];
-    const today: Task[] = [];
-    let overdue = 0;
-    for (const t of data ?? []) {
-      if (!t.project) inbox.push(t);
-      const b = todayBucket(t.due, t.deadline, now);
-      if (b && (scope === "everyone" || isMine(t, me))) {
-        today.push(t);
-        if (b === "overdue") overdue++;
-      }
-    }
-    const waiting = waitingOnMe(data ?? [], me, { archived }).length;
-    return { inbox: countTopLevel(inbox), today: today.length, overdue, waiting, open: data?.length ?? 0 };
-  }, [data, now, me, scope, archived]);
+  return useMemo(
+    () => sidebarCounts(data ?? [], now, me, scope, archived),
+    [data, now, me, scope, archived],
+  );
 }
 
 /** Open top-level task count per project: one number for the sidebar, palette and headers. */

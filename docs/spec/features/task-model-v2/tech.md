@@ -3,7 +3,7 @@ type: feature-tech
 feature: task-model-v2
 sibling: product.md
 parent: ../../tech/architecture/README.md
-updated: 2026-11-26
+updated: 2026-11-30
 ---
 
 # Feature: Task Model v2 — Architecture
@@ -40,9 +40,10 @@ Four rules keep v1 compatibility:
 >   snapshot), and the CLI and MCP params. That includes `order` as `OptNumOrClear` and
 >   `Ann::Write` on `shards_task_finish`. Evidence: `tests/task_v2_cli.rs` (18 tests),
 >   `cargo test -p shards` passed on 2026-10-16.
-> - **Not in the code:** `--final` / `final`, members in the core, the parent/section `none`
->   selectors, the rest rule, the cross-field rules (`recur` without `due` and `recur_from`
->   without `recur` are accepted today) and `pin_monthly` at write time.
+> - **Not in the code:** members in the core, the cross-field rules (`recur` without `due` and
+>   `recur_from` without `recur` are accepted today) and `pin_monthly` at write time. `--final`,
+>   the parent/section `none` selectors, the rest rule and `deps::readiness_all` landed
+>   2026-11-30.
 >
 > § Spec vs Implementation in [plan.md](plan.md) lists the deltas.
 
@@ -64,14 +65,14 @@ src/domain/taskline.rs   # NEW: the managed body line (parse/render/canonical/di
 src/domain/select.rs     # SortKey::{Due, Order}; SortValue::{Due, Order}; due_key, order_cmp [landed]
 src/domain/tasks.rs      # NewTask/UpdateTask v2 fields (raw text), v2_edits, apply_edits,
                          #   validate_parent, parse_order, reopen, Terminated, terminate_report,
-                         #   DueFilter, list_with, terminate_with (expected_due, warnings)   [landed; TaskQuery, rest rule, final not built]
+                         #   DueFilter, TaskQuery, list_with (rests, R14), terminate_with (expected_due, warnings)   [landed]
                          #   persist(.., actor) stamps updated_by; create stamps created_by  [landed, R19]
 src/domain/owner.rs      # roster = [tasks].collections ∪ [[members]].id                    [todo]
 src/config.rs            # Member, MemberKind, Config.members, [[members]] parse             [todo]
-src/cli/mod.rs           # TaskSub::{New,Update,Finish,List} new args, --expected-due        [landed; --final not built]
+src/cli/mod.rs           # TaskSub::{New,Update,Finish,List} new args, --expected-due        [landed; --final, none]
 src/cli/task.rs          # TASK_SORT_KEYS (6), arg mapping, terminate_report, meta_lines     [landed; + final, TaskQuery]
 src/cli/admin.rs         # `config show` lists members                                       [todo]
-src/mcp/schema.rs        # new params, enums, expected_due, finish annotation → Write        [landed; final not built]
+src/mcp/schema.rs        # new params, enums, expected_due, finish annotation → Write        [landed; final, none]
 src/mcp/tools.rs         # task_new/task_update/task_list/terminate read new args            [landed; + final, TaskQuery]
 src/mcp/instructions.rs, plugins/shards/skills/shards/SKILL.md, README.md, docs/concepts.md  [SKILL.md + README landed 2026-10-16; instructions.rs, concepts.md todo]
 tests/task_v2_cli.rs     # NEW: binary-level scenarios for R1–R17 (CLI + MCP round trip)      [landed, 18 tests]
@@ -86,7 +87,8 @@ tests/compat_corpus.rs   # v2 reads are byte-neutral on the corpus              
 
 ### Frontmatter on disk and JSON on the wire
 
-The canonical key order is `TASK_FIELDS`, 25 keys. The first 14 are unchanged. The v2 keys come
+The canonical key order is `TASK_FIELDS`: 25 model keys, then the three `todoist_*` importer keys
+when sync owns them. The first 14 are unchanged. The v2 keys come
 after them, in the decision-brief order, then the actor stamps (R19), then the managed-line
 baseline (R20). The existing prefix of a v1 file never moves:
 
@@ -224,8 +226,8 @@ invalid recur: '<x>' (<why>)                                  # why: expected KE
                                                               #   unsupported part '<KEY>'; use FREQ, INTERVAL, BYDAY, BYMONTHDAY,
                                                               #   FREQ is required, BYDAY/BYMONTHDAY is only supported with …
 invalid recur_from: '<x>' (use due, completion)
-recur_from requires recur                                     # NOT BUILT (accepted today)
-recur requires due                                            # NOT BUILT (accepted today)
+recur_from requires recur
+recur requires due
 invalid recur on <id>: '<raw>' — fix it, or finish for good with --final   # NOT BUILT (see below)
 invalid order: '<x>' (use a finite number)
 invalid parent: '<x>' (no such task) | (a task cannot be its own parent)
@@ -372,10 +374,11 @@ pub struct Config { /* … */ pub members: Vec<Member> }
    `parse_deadline`, `Rule::parse` → `Display`, `validate_recur_from`, the trimmed section, and
    `order_value`. `validate_parent` runs on the `rows(cfg)` scan that `create` and `update` already
    take for the dependency graph.
-2. **Add (not built):** the cross-field checks, run on the merged map.
+2. **Landed (task-model-v2/3):** the cross-field checks, run on the merged map.
    - `recur` set and `due` absent on the merged map: fill `due` from
      `first_on_or_after(today_local(), today_local())`. This applies to `create`, and to an
-     `update` that sets `recur` on a task with no due date.
+     `update` that sets `recur` on a task with no due date. If that first occurrence clamps
+     (yearly `BYMONTH=2` from the 31st), the rule is stored with the intended day pinned.
    - An `update` that clears `due` while `recur` stays set is refused with `recur requires due`.
    - `recur_from` set without `recur`: `recur_from requires recur`.
    - `recur` cleared: also remove `recur_from`.
@@ -499,12 +502,14 @@ Order of operations in `list_with`:
 | `after(d)` | `due.date > d` |
 | `overdue` | not terminal, and a date-only `due` before today, or a timed `due` earlier than now (local) |
 | `has_due` | a valid `due` |
-| `parent` | exact match on `parent` (delivered); `Unset`/`none` not built |
-| `section` | exact match (delivered); `Unset`/`none` not built |
+| `parent` | exact match on `parent`; `none` selects tasks with no parent (`Sel`) |
+| `section` | exact match; `none` selects tasks with no section (`Sel`) |
 
-**Add (not built), the rest rule:** in the `Availability::Ready` branch, drop rows where `recur` parses and
-`due.date > today_local()`. `deps::candidates` (`src/domain/deps.rs`) calls
-`tasks::list(.., Ready)`, so `task next` inherits the rule. Dashboard and lens ready counts follow.
+**Landed, the rest rule:** in the `Availability::Ready` branch, rows where `recur` parses and
+`due.date > today_local()` are dropped (`domain::tasks::rests`). `deps::candidates`
+(`src/domain/deps.rs`) calls `tasks::list(.., Ready)`, so `task next` inherits the rule.
+Dashboard and lens ready counts follow. The same branch, and `Blocked`, read readiness through
+one `deps::readiness_all` snapshot per list instead of rebuilding the graph per row.
 
 ### Sorting (landed)
 

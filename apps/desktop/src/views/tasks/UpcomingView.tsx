@@ -8,12 +8,12 @@ import { FilterMenu } from "@/components/task/FilterMenu";
 import { archivedProjectIds, upcomingGroups, upcomingRange } from "@/components/task/group-specs";
 import { useViewOptions } from "@/components/task/hooks";
 import { TaskList, type TaskGroupSpec } from "@/components/task/TaskList";
+import { useTaskViewModel } from "@/components/task/useTaskTable";
 import { TaskListSkeleton, TaskQueryError, TaskView } from "@/components/task/TaskView";
 import { startOfLocaleWeek, toDateKey } from "@/lib/dates";
 import { useMe, useProjects, useTasks } from "@/lib/hooks";
 import { useLocalePrefs } from "@/lib/locale";
 import { useTaskScope } from "@/lib/scope";
-import { applyViewOptions, isStaticGrouping } from "@/lib/view-options";
 import { useOthersGroup } from "@/components/task/others-group";
 import { ScopeToggle } from "@/components/task/ScopeToggle";
 import { cn } from "@/lib/utils";
@@ -43,13 +43,19 @@ export function UpcomingView() {
   const counts = (d: Date) => byDay.get(toDateKey(d))?.length ?? 0;
 
   // Day headers carry the anchor the week strip scrolls to.
-  const delivered: TaskGroupSpec[] = built.groups.map((g) =>
-    g.key.startsWith("day:")
-      ? { ...g, title: <span id={`day-${g.key.slice(4)}`} className="scroll-mt-28">{g.title}</span> }
-      : g,
-  );
-  if (othersGroup) delivered.push(othersGroup);
-  const groups = applyViewOptions(delivered, vo.options, vo.ctx);
+  const othersTitle = othersGroup?.title;
+  const delivered: TaskGroupSpec[] = useMemo(() => {
+    const list: TaskGroupSpec[] = built.groups.map((g) =>
+      g.key.startsWith("day:")
+        ? { ...g, title: <span id={`day-${g.key.slice(4)}`} className="scroll-mt-28">{g.title}</span> }
+        : g,
+    );
+    if (othersGroup) list.push(othersGroup);
+    return list;
+    // othersGroup is rebuilt every render; its tasks and title are what it carries.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [built, others, othersTitle]);
+  const model = useTaskViewModel({ delivered, storageKey: "upcoming", state: vo.state, setState: vo.setState, ctx: vo.ctx });
 
   // Highlight the day group nearest the top while scrolling.
   const main = useRef<HTMLElement | null>(null);
@@ -148,11 +154,10 @@ export function UpcomingView() {
         <TaskQueryError error={q.error} onRetry={() => void q.refetch()} />
       ) : (
         <TaskList
-          groups={groups}
+          groups={delivered}
+          model={model}
           storageKey="upcoming"
           rowProps={{ showProject: true, showDue: true, density: vo.options.density }}
-          sorted={vo.options.sort !== "manual"}
-          static={isStaticGrouping(vo.options)}
           filters={{ value: vo.options.filters, onChange: vo.setFilters }}
         />
       )}

@@ -3,7 +3,7 @@ type: feature-product
 feature: task-model-v2
 sibling: tech.md
 parent: ../../concepts/product/README.md
-updated: 2026-11-29
+updated: 2026-11-30
 ---
 
 # Feature: Task Model v2 — Product
@@ -163,9 +163,6 @@ short month.
 
 #### Scenario: Rule without due gets a first occurrence
 
-> Not built (2026-10-16): a rule with no `due` is stored as given; the first finish then anchors
-> on today. Tracked in [plan.md](plan.md) § Spec vs Implementation.
-
 - **Given** today is Thursday 2026-10-15
 - **When** an agent runs `shards task new "Review" --recur "FREQ=WEEKLY;BYDAY=MO"`
 - **Then** `due` is `2026-10-19`
@@ -181,8 +178,6 @@ short month.
 - **Then** `recur` is stored as `FREQ=MONTHLY;BYMONTHDAY=31`
 
 #### Scenario: Recur-from without a rule is rejected
-
-> Not built (2026-10-16): `recur_from` without `recur` is accepted and has no effect.
 
 - **Given** a task with no `recur`
 - **When** an agent runs `shards task update <id> --recur-from completion`
@@ -283,8 +278,6 @@ to the intended day.
 > The earlier draft refused the finish with exit 2 and a `--final` hint. Owner may revisit.
 
 ### Requirement: Ending a series (R6)
-
-> `--final` / MCP `final` is not built (2026-10-16). Cancel works today.
 
 The system SHALL let a user end a recurring series in two ways:
 

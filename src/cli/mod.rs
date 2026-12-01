@@ -615,6 +615,11 @@ pub enum TaskSub {
             help = "The due you saw (YYYY-MM-DD[THH:MM], \"\" for none). A recurring finish whose stored due differs writes nothing, so a retry cannot skip an occurrence."
         )]
         expected_due: Option<String>,
+        #[arg(
+            long = "final",
+            help = "End a recurring series: finish for good (done, completed, ## Outcome, file in done/) instead of advancing due. No effect on a one-off task."
+        )]
+        r#final: bool,
         #[command(flatten)]
         out: OutFlags,
     },
@@ -642,7 +647,15 @@ pub enum TaskSub {
         #[command(flatten)]
         out: OutFlags,
     },
-    #[command(display_order = 10, about = "List tasks.")]
+    #[command(
+        display_order = 10,
+        about = "List tasks.",
+        long_about = "List tasks.\n\n\
+            --ready and --blocked read the dependency graph once for the whole result set, not \
+            once per row. --ready also leaves out resting work: a recurring task whose due date \
+            is after today stays out of ready work until the day arrives, and out of `task next` \
+            (R14). A resting task still appears in every other listing."
+    )]
     List {
         #[arg(
             long,
@@ -683,10 +696,13 @@ pub enum TaskSub {
         available: bool,
         #[arg(
             long,
-            help = "Only ready work: available and unblocked (defaults --sort to priority)."
+            help = "Only ready work: available and unblocked, excluding resting recurring tasks due after today (defaults --sort to priority)."
         )]
         ready: bool,
-        #[arg(long, help = "Only open or claimed tasks with an unsatisfied blocker.")]
+        #[arg(
+            long,
+            help = "Only open or claimed tasks with an unsatisfied blocker; resting recurring tasks still appear here."
+        )]
         blocked: bool,
         #[arg(
             long = "due-before",
@@ -710,13 +726,13 @@ pub enum TaskSub {
         #[arg(
             long,
             value_name = "ID",
-            help = "Only direct subtasks of this task id; a blank value is an error."
+            help = "Only direct subtasks of this task id, or none for tasks with no parent; a blank value is an error."
         )]
         parent: Option<String>,
         #[arg(
             long,
             value_name = "TEXT",
-            help = "Only tasks in this section (exact match)."
+            help = "Only tasks in this section (exact match), or none for tasks with no section."
         )]
         section: Option<String>,
         #[arg(

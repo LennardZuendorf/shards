@@ -3,7 +3,7 @@ type: feature-plan
 feature: task-model-v2
 sibling: tech.md
 parent: ../../flows/delivery/README.md
-updated: 2026-11-24
+updated: 2026-11-30
 ---
 
 # Feature: Task Model v2 — Implementation Plan
@@ -216,23 +216,24 @@ src/domain/mod.rs     # pub mod recur (landed)
 
 ### task-model-v2/3 — Domain write path
 
-**Status:** PARTIAL (2026-10-16). Landed: `v2_edits`, `apply_edits`, `validate_parent` and
-`parse_order`, plus the `""` clear for `priority` and `project`. Evidence:
-`tests/task_v2_cli.rs::{new_writes_every_v2_field_and_get_returns_them_in_canonical_order,
-update_sets_and_an_empty_string_clears, invalid_values_exit_two_and_write_nothing,
-parent_rejects_self_and_cycles}`.
+**Status:** DONE (2026-11-30). Landed: `v2_edits`, `apply_edits`, `validate_parent`, `parse_order`,
+the `""` clear for `priority` and `project`, no-op detection in `update`, the R19 actor stamps
+(`created_by`/`updated_by` in `TASK_FIELDS`, `persist(.., actor)` called by every task writer),
+and the cross-field rules in `domain::tasks::recur_rules` — `recur requires due`, `recur_from
+requires recur`, clearing `recur` also clears `recur_from` — plus the create-time due default from
+`Rule::first_on_or_after`. Evidence: `cargo test -p shards --lib -- domain::tasks domain::deps
+model::task domain::recur` → 0 failed, including
+`a_rule_without_due_starts_on_the_first_occurrence_on_or_after_today`,
+`a_defaulted_rule_pins_the_day_its_first_occurrence_clamped`,
+`recur_from_without_recur_is_refused_on_create_and_on_update`,
+`clearing_due_on_a_recurring_task_is_refused_but_clearing_recur_is_not` and
+`first_on_or_after_starts_the_series_on_its_schedule`; through the binary,
+`tests/task_v2_cli.rs::{cross_field_rejections_name_the_field_and_write_nothing,
+a_rule_without_due_starts_on_its_first_occurrence, the_deadline_may_fall_before_the_due_date}`.
 
-To do (each checked against the binary on 2026-10-16):
-
-- the cross-field rules (`recur requires due`, `recur_from requires recur`, clearing `recur` also
-  clears `recur_from`): `task new x --recur FREQ=DAILY` and `--recur-from completion` alone are
-  both accepted today;
-- the due default from `first_on_or_after` on create;
-- ~~`pin_monthly`~~ superseded by the finish-time clamp pin (task-model-v2/2).
-
-Landed since: no-op detection in `update` (a repeated `task update <id> --section A` no longer
-bumps `updated`) and the R19 actor stamps (`created_by`, `updated_by` appended to `TASK_FIELDS` →
-25 keys, `persist(.., actor)` called by every task writer).
+The spec states no deadline/due ordering rule — R3 explicitly says the deadline need not fall on
+or after the due date — so none was invented; `the_deadline_may_fall_before_the_due_date` is its
+accepting control.
 
 **Goal:** Create and update validate and write every v2 field sparsely, before any lock. Every task
 write records its actor.
@@ -276,18 +277,17 @@ failed.
 
 ### task-model-v2/4 — Finish, final, completed, reopen
 
-**Status:** PARTIAL (2026-10-16). Landed: `terminate_with` with the recurring branch,
-`completed` on finish, `Terminated.{next_due, warnings}`, the `expected_due` precondition, the
-claim release, and `reopen`. A corrupt stored rule closes the task with a warning (product R5
-scenario changed to match). Evidence: `tests/task_v2_cli.rs::{finishing_a_recurring_task_advances_due_and_deadline_and_keeps_it_open,
+**Status:** DONE (2026-11-30). `--final` / MCP `final` closes a series through the ordinary
+finish: status `done`, `completed` set, an `## Outcome` section, the file in `done/`, the rule kept
+in the frontmatter as history, and no `next_due`. Without it a recurring finish advances exactly as
+before. Landed earlier: `terminate_with` with the recurring branch, `completed` on finish,
+`Terminated.{next_due, warnings}`, the `expected_due` precondition, the claim release, and
+`reopen`. A corrupt stored rule closes the task with a warning (product R5 scenario changed to
+match). Evidence: `tests/task_v2_cli.rs::{finishing_a_recurring_task_advances_due_and_deadline_and_keeps_it_open,
+finish_final_ends_a_recurring_series_and_plain_finish_still_advances,
 expected_due_makes_a_retried_recurring_finish_a_no_op,
-a_hand_edited_invalid_recur_never_blocks_a_finish, reopen_moves_a_done_task_back_and_clears_completed}`.
-
-To do:
-
-- `final_` parameter (`--final` / MCP `final`);
-- ~~the `invalid recur on <id>` message with the `--final` hint~~ replaced by the delivered
-  close-with-warning behaviour.
+a_hand_edited_invalid_recur_never_blocks_a_finish, reopen_moves_a_done_task_back_and_clears_completed}`;
+`domain::tasks::tests::final_ends_a_series_in_done_and_keeps_the_rule`.
 
 **Goal:** Finish advances recurring tasks in place, `--final` ends a series, and reopen restores a
 terminal task.
@@ -328,16 +328,21 @@ src/domain/deps.rs    # test call sites of terminate (signature unchanged via th
 
 ### task-model-v2/5 — List predicates and the rest rule
 
-**Status:** PARTIAL (2026-10-16). Landed: `DueFilter` (`before`, `after`, timed `overdue`,
+**Status:** DONE (2026-11-30). Landed: `DueFilter` (`before`, `after`, timed `overdue`,
 `has_due`) applied after the readiness snapshot (defect fixed:
 `domain::tasks::tests::due_filters_never_hide_an_undated_blocker_from_readiness`), exact-match
-`parent` and `section`. Evidence: `tests/task_v2_cli.rs::list_filters_by_due_window_overdue_parent_and_section`.
-
-To do:
-
-- `TaskQuery` with `Sel` for parent and section (`none` today matches the literal value);
-- the rest rule in `Availability::Ready`;
-- `deps::readiness_all` (O(n²) readiness on `--ready`/`--blocked`, root plan gap).
+`parent` and `section`, `TaskQuery` with `Sel` for both relations, so `--parent none` /
+`--section none` select the absence of the relation instead of matching the literal word, the
+R14 rest rule in `Availability::Ready`
+(`domain::tasks::tests::resting_recurring_tasks_leave_ready_but_stay_in_every_other_list`,
+`next_skips_a_resting_recurring_task_and_takes_the_same_task_without_recur`), and
+`deps::readiness_all` — one graph build per list, with the set verdict
+`ReadinessAll::all_ready` covering unsatisfied blockers, `needs-input` and `agent-error`.
+Evidence: `tests/task_v2_cli.rs::{list_filters_by_due_window_overdue_parent_and_section,
+none_selects_the_absence_of_a_parent_or_section}`,
+`domain::tasks::tests::none_selects_the_absence_of_a_relation`,
+`domain::deps::tests::{readiness_all_answers_for_a_whole_set_from_one_snapshot,
+the_batch_snapshot_matches_per_task_readiness}`.
 
 **Goal:** `task list` filters by due window, overdue, has-due, parent and section, and resting
 recurring tasks drop out of ready work.
@@ -371,10 +376,12 @@ src/domain/tasks.rs   # TaskQuery, Sel, list_with, rest rule, unit tests
 
 ### task-model-v2/6 — CLI surface
 
-**Status:** PARTIAL (2026-10-16). Landed: the new/update/list flags (incl. `--has-due`), the six
-sort keys, `task finish --expected-due`, and the `next_due` / `warnings` extras. Evidence:
-`shards task {new,update,list,finish} --help` and `tests/task_v2_cli.rs`. Still missing: `--final`,
-`none` for `--parent`/`--section`, and the binary-level R19 stamp test.
+**Status:** DONE (2026-11-30). Every v2 flag on `task new`, `update`, `finish` and `list` is on the
+binary: the six sort keys, `task finish --expected-due` and `--final`, the `none` selectors on
+`--parent` and `--section`, and the `next_due` / `warnings` extras. The binary-level R19 stamp test
+is `create_and_finish_stamp_the_acting_identity_with_no_new_flag`. Evidence:
+`shards task {new,update,list,finish} --help` and `tests/task_v2_cli.rs`; `tests/foundation_cli.rs::root_help_lists_the_commands_in_the_fixed_order`
+still pins the root-help order.
 
 **Goal:** Every v2 flag on `task new`, `update`, `finish` and `list`, with sort keys, report extras
 and meta lines.
@@ -410,12 +417,13 @@ failed. `cargo run -q -- task list --help` lists the new flags.
 
 ### task-model-v2/7 — MCP surface
 
-**Status:** PARTIAL (2026-10-16). Landed in `src/mcp/schema.rs` and `src/mcp/tools.rs`: the new
-params, `expected_due` on `shards_task_finish`, `order` as `OptNumOrClear` on `shards_task_update`,
-and `Ann::Write` on `shards_task_finish`. Evidence:
-`tests/task_v2_cli.rs::{the_mcp_schemas_carry_the_v2_parameters,
-mcp_round_trips_v2_fields_filters_and_a_recurring_finish}`. Still missing: `final`, and `none`
-for `parent`/`section`.
+**Status:** DONE (2026-11-30). `src/mcp/schema.rs` and `src/mcp/tools.rs` carry every v2 param:
+the new fields, `expected_due` and `final` on `shards_task_finish`, the `none` descriptions on
+`shards_task_list`, `order` as `OptNumOrClear` on `shards_task_update`, and `Ann::Write` on
+`shards_task_finish`. Evidence: `tests/task_v2_cli.rs::{the_mcp_schemas_carry_the_v2_parameters,
+mcp_round_trips_v2_fields_filters_and_a_recurring_finish,
+mcp_and_cli_agree_on_none_selectors_and_a_final_finish}`;
+`tests/mcp_cli.rs::the_tool_list_is_forty_two_names_in_registration_order`.
 
 **Goal:** CLI ↔ MCP parity for every v2 parameter, plus the finish annotation change.
 
@@ -491,10 +499,17 @@ tests/bundle.rs         # config.example.toml still loads
 
 ### task-model-v2/9 — Docs, compatibility proof, quick-add contract check
 
-**Status:** PARTIAL (2026-10-16). Landed: README (task flags, priorities, recurring finish) and
-the SKILL.md command surface (`cargo test -p shards --test bundle` green). Open: `src/mcp/instructions.rs`,
-`docs/concepts.md`, the corpus proof (`tests/compat_corpus.rs` has no v2 assertion), and the
-quick-add contract check (the desktop parser differs: see product R18 note).
+**Status:** PARTIAL (2026-11-30). Landed: README (task flags, priorities, recurring finish, the
+cross-field rules, actor stamps, `--takeover`/`--final`/`none`), the SKILL.md command surface,
+`src/mcp/instructions.rs` (`final:true`), `docs/concepts.md` (the v2 field table and the rest
+rule), and the corpus proof in `tests/compat_corpus.rs::{read_only_v2_verbs_keep_the_corpus_byte_identical,
+a_v1_task_loads_lists_round_trips_and_finishes_without_gaining_v2_keys}`;
+`cargo test -p shards --test compat_corpus --test bundle` is green. The R18 contract check was
+performed against `apps/desktop/src/lib/quickadd/parse.ts`: `ParsedTask` (parse.ts:28-48) carries
+exactly the table's fields, with `labels` becoming `tags`, plus `title`/`warning`/`tokens` that are
+not task fields. The desktop reviewer's sign-off on that check is the remaining formality.
+Still open: the `[[members]]` section of `docs/concepts.md` needs task-model-v2/8, which is parked
+with the owner as `t_9dafbd56`; documenting a roster shape that does not exist would be false.
 
 **Goal:** Prove R16 on the corpus. Document the model for humans and agents. Confirm that the
 desktop quick-add parser emits only the R18 field contract.
@@ -584,16 +599,13 @@ green.
 
 ## Spec vs Implementation
 
-Checked against the working tree on 2026-10-16 (code, `--help`, and binary probes).
+Checked against the working tree on 2026-11-30 (code, `--help`, and binary probes).
 
 | Gap | Tracked in | Notes |
 |---|---|---|
-| Cross-field rules and the create-time due default are missing | task-model-v2/3 | `recur` without `due` and `recur_from` without `recur` are accepted; the first finish anchors on today |
-| `--final` / `final` missing | task-model-v2/4, /6, /7 | A corrupt stored rule now closes the task with a warning instead of refusing (product R5 updated) |
-| No `none` selector for `--parent`/`--section`; no rest rule | task-model-v2/5, /6, /7 | `none` matches the literal value |
-| `--ready`/`--blocked` readiness is O(n²) | task-model-v2/5 | `deps::readiness_all` not built; blocks the host 5k budget |
+| ~~Cross-field rules and the create-time due default are missing~~ | task-model-v2/3 | delivered 2026-11-30: `recur_rules` + `Rule::first_on_or_after` |
 | `[[members]]` and `[core].me` are not read by the core | task-model-v2/8 | `shards-host` reads both for display only |
-| Instructions block, `docs/concepts.md` and the corpus proof are not updated | task-model-v2/9 | README and SKILL.md are |
+| The `[[members]]` roster section of `docs/concepts.md` is missing | task-model-v2/9, /8 | waits on /8; README, SKILL.md, `instructions.rs`, the field table and the corpus proof are done |
 
 ---
 
@@ -603,11 +615,11 @@ Checked against the working tree on 2026-10-16 (code, `--help`, and binary probe
 |---|---|---|
 | task-model-v2/1 | DONE | `cargo test -p shards` 1502/0; `tests/task_v2_cli.rs` sort and v1-shape tests |
 | task-model-v2/2 | DONE | `domain::recur` unit tests; monthly-31 and Feb-29 tests in `tests/task_v2_cli.rs` |
-| task-model-v2/3 | PARTIAL | R19 stamps (`created_by`/`updated_by`, 25 keys) and `update` no-op detection landed; cross-field rules open |
-| task-model-v2/4 | PARTIAL | recurring finish, `expected_due`, reopen tests; `--final` open |
-| task-model-v2/5 | PARTIAL | `list_filters_by_due_window_overdue_parent_and_section`; `none`, rest rule, `readiness_all` open |
-| task-model-v2/6 | PARTIAL | `shards task … --help`; `--final`, `none` open |
-| task-model-v2/7 | PARTIAL | `the_mcp_schemas_carry_the_v2_parameters`, `mcp_round_trips_…`; `final`, `none` open |
+| task-model-v2/3 | DONE | cross-field rules in `recur_rules` and the `first_on_or_after` due default; `recur_from_without_recur_is_refused_on_create_and_on_update`, `clearing_due_on_a_recurring_task_is_refused_but_clearing_recur_is_not`, `cross_field_rejections_name_the_field_and_write_nothing` |
+| task-model-v2/4 | DONE | `--final` and the plain recurring finish; `finish_final_ends_a_recurring_series_and_plain_finish_still_advances`, `final_ends_a_series_in_done_and_keeps_the_rule`, plus the landed recurring/`expected_due`/reopen tests |
+| task-model-v2/5 | DONE | `none` selectors (`none_selects_the_absence_of_a_parent_or_section`); rest rule (`resting_recurring_tasks_leave_ready_but_stay_in_every_other_list`, `next_skips_a_resting_recurring_task_…`); `readiness_all` (`readiness_all_answers_for_a_whole_set_from_one_snapshot`, `the_batch_snapshot_matches_per_task_readiness`) |
+| task-model-v2/6 | DONE | `shards task … --help`; `--final` and `none` landed; `create_and_finish_stamp_the_acting_identity_with_no_new_flag` |
+| task-model-v2/7 | DONE | `the_mcp_schemas_carry_the_v2_parameters`, `mcp_round_trips_…`, `mcp_and_cli_agree_on_none_selectors_and_a_final_finish`; tool count unchanged (42) |
 | task-model-v2/8 | NOT STARTED | core `src/config.rs` has no members code |
-| task-model-v2/9 | PARTIAL | README + SKILL.md; `cargo test -p shards --test bundle` green |
+| task-model-v2/9 | PARTIAL | README, SKILL.md, `instructions.rs`, `concepts.md` field table, corpus proof (`read_only_v2_verbs_keep_the_corpus_byte_identical`, `a_v1_task_loads_lists_round_trips_and_finishes_without_gaining_v2_keys`); members section waits on /8 |
 | task-model-v2/10 | DONE | `cargo test -p shards --test task_line_cli`; `cargo test -p shards` green |
