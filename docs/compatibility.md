@@ -42,12 +42,13 @@ does the config. Five things changed on the surface:
 
 - **The daemon is gone.** `shards daemon start|stop|status` still parses — it is a hidden,
   non-spawning shim that keeps every key, string and exit code so no existing script crashes —
-  but nothing runs in the background any more. A full-vault scan in Rust is milliseconds, so
-  every command reads disk directly and a write is visible to the very next read by
-  construction. What the daemon did for search freshness and folder reconciliation is now
-  **`shards watch`**, an explicit foreground process you start when you want it.
+  and no command depends on a background process. Every command reads disk directly and a write
+  is visible to the very next read by construction. What the daemon did for search freshness and
+  folder reconciliation is now **`shards watch`**, an explicit foreground process you start when
+  you want it. The one resident service is **`shards-host`**: the desktop app already runs it, and
+  the CLI can opt into it as a client with `SHARDS_HOST_URL`. It is never required.
   `recent-activity` no longer emits `daemon down, scanning the folder directly`, because the
-  direct scan is the only path; `search --health` keeps its `daemon_up` key at the same position
+  direct scan is the default path; `search --health` keeps its `daemon_up` key at the same position
   and now reports watcher liveness.
 - **Errors under `--json` are a JSON object on stderr**, not plain text. Human mode, stdout and
   every exit code are unchanged.
