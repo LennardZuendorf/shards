@@ -12,7 +12,7 @@ const wire = vi.hoisted(() => {
 vi.mock("../transport", async (importOriginal) => ({ ...(await importOriginal<typeof import("../transport")>()), call: wire.call }));
 
 import { CallError } from "../transport";
-import { hostTodoistStatus, hostTodoistSync, hostTodoistTokenClear, hostTodoistTokenSet, todoistStatusSafe } from "./todoist";
+import { hostTodoistConnect, hostTodoistStatus, hostTodoistSync, hostTodoistTokenClear, hostTodoistTokenSet, todoistStatusSafe } from "./todoist";
 
 const resolveWith = (v: unknown) => (wire.state.next = () => Promise.resolve(v));
 const rejectWith = (e: Error) => (wire.state.next = () => Promise.reject(e));
@@ -33,6 +33,17 @@ describe("todoist host wrappers", () => {
     resolveWith({ present: true, source: "keychain" });
     await expect(hostTodoistTokenSet("abc")).resolves.toEqual({ present: true, source: "keychain" });
     expect(wire.calls).toEqual([["host_todoist_token_set", { token: "abc" }]]);
+  });
+
+  it("connect sends the value as the only argument", async () => {
+    const outcome = {
+      token: { present: true, source: "file" },
+      config: { configured: true, interval_secs: 300, background: true, allow_list: [] },
+      first_sync: { busy: false, report: null, error: "offline" },
+    };
+    resolveWith(outcome);
+    await expect(hostTodoistConnect("tok-test-123")).resolves.toEqual(outcome);
+    expect(wire.calls).toEqual([["host_todoist_connect", { token: "tok-test-123" }]]);
   });
 
   it("token clear and sync take no arguments", async () => {

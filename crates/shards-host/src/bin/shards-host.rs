@@ -486,6 +486,8 @@ async fn serve(
     me: Option<String>,
 ) -> i32 {
     let host = Host::new(config, vault);
+    // The same tick the desktop runs: keeping this process up is enough to keep Todoist fresh.
+    let _scheduler = shards_host::Scheduler::start(&host);
 
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
     let listener = match tokio::net::TcpListener::bind(addr).await {

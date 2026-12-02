@@ -164,17 +164,27 @@ describe("useTodoistActions", () => {
     expect(toasts.log).toEqual([["error", "No Todoist token. Add one in Settings."]]);
   });
 
-  it("saves a token with the value only in the request, then refetches the status", async () => {
-    wire.state.reply = (tool) => Promise.resolve(tool === "host_todoist_token_set" ? { present: true, source: "keychain" } : status());
+  it("connects with the value only in the request, then refetches the status", async () => {
+    wire.state.reply = (tool) =>
+      Promise.resolve(
+        tool === "host_todoist_connect"
+          ? {
+              token: { present: true, source: "keychain" },
+              config: { configured: true, interval_secs: 300, background: true, allow_list: [] },
+              first_sync: { busy: false, report: { pulled: 2, pushed: 0, conflicts: 0, failed: 0 }, error: null },
+            }
+          : status(),
+      );
     await act(async () => root.render(wrap(<Probe onRender={(r) => (seen = r)} />)));
     await flush();
     const before = statusCalls();
-    await act(async () => void (await seen.actions?.saveToken("secret-123")));
+    await act(async () => void (await seen.actions?.connect("secret-123")));
     await flush();
-    expect(wire.calls.find(([t]) => t === "host_todoist_token_set")).toEqual(["host_todoist_token_set", { token: "secret-123" }]);
+    expect(wire.calls.find(([t]) => t === "host_todoist_connect")).toEqual(["host_todoist_connect", { token: "secret-123" }]);
+    expect(wire.calls.some(([t]) => t === "host_todoist_token_set")).toBe(false);
     expect(statusCalls()).toBe(before + 1);
     expect(JSON.stringify(toasts.log)).not.toContain("secret-123");
-    expect(toasts.log).toEqual([["success", "Token saved. Stored in the macOS keychain"]]);
+    expect(toasts.log).toEqual([["success", "Connected. 2 pulled"]]);
   });
 
   it("removes the token and says when one outlives the clear", async () => {

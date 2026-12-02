@@ -329,7 +329,7 @@ export interface TodoistStatus {
   next_due: string | null;
   consecutive_failures: number;
   last_report: TodoistReport | null;
-  source: "watch" | "cli" | "host" | null;
+  source: "watch" | "cli" | "host" | "connect" | null;
   /** Never the value. */
   token: { present: boolean; source: TodoistTokenSource };
   config: { configured: boolean; interval_secs: number; background: boolean; allow_list: string[] };
@@ -337,3 +337,10 @@ export interface TodoistStatus {
 
 /** `host_todoist_sync`: `busy` means another sync (watch, CLI) holds the lock. */
 export type TodoistSyncResult = { busy: false; report: TodoistReport } | { busy: true; report: null };
+
+/** `host_todoist_connect`: the token fact, the settings now in effect and the one sync it ran. */
+export interface TodoistConnectOutcome {
+  token: { present: boolean; source: TodoistTokenSource };
+  config: { configured: boolean; interval_secs: number; background: boolean; allow_list: string[] };
+  first_sync: { busy: boolean; report: TodoistReport | null; error: string | null };
+}

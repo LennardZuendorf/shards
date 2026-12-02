@@ -10,6 +10,7 @@
 )]
 
 pub mod members;
+mod schedule;
 mod tools;
 
 use std::path::{Path, PathBuf};
@@ -23,6 +24,8 @@ use shards::mcp::tools::Server;
 use shards::spaces::Space;
 
 pub use tools::HOST_TOOLS;
+
+pub use schedule::{Scheduler, TICK_EVERY};
 
 /// Error envelope sent to the UI. `Domain` carries shards' agent-facing JSON envelope text.
 #[derive(Debug, Serialize)]
@@ -143,6 +146,12 @@ impl Host {
     /// The config file this host reads (`--config`, `$SHARDS_CONFIG_PATH`, then the default).
     pub fn config_path(&self) -> PathBuf {
         resolve_config_path(self.config.as_deref())
+    }
+
+    /// The config and vault overrides this host was built with, for the background scheduler:
+    /// it reloads the config each tick so a token saved in the app is seen without a restart.
+    pub(crate) fn sources(&self) -> (Option<PathBuf>, Option<PathBuf>) {
+        (self.config.clone(), self.vault.clone())
     }
 
     /// The resolved vault root, when the config loads.

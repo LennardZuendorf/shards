@@ -1,9 +1,10 @@
 //! The background-sync scheduler: when is the next sync due.
 //!
 //! Pure on purpose. Time is passed in as an [`Instant`] and nothing here reads a clock, sleeps or
-//! spawns a thread, so every rule is tested without waiting. `shards watch` owns the loop and
-//! only asks [`Schedule::due`], then reports the result with `record_ok`, `record_err` or
-//! `record_busy`.
+//! spawns a thread, so every rule is tested without waiting. The callers that run a loop
+//! (`shards watch`, the desktop host) only ask [`Schedule::due`], then report the result with
+//! `record_ok`, `record_err` or `record_busy`. [`Schedule::resume`] rebuilds the same rules from
+//! the persisted status, so a loop that just started honours the one before it.
 //!
 //! The rules: the first sync is due at start; after a success the next is due one interval later;
 //! after a run-level failure the delay is 30 s, doubling to a 900 s cap, and a success resets it;
@@ -51,6 +52,26 @@ impl Schedule {
             failures: 0,
             next_due: on.then_some(start),
         }
+    }
+
+    /// A schedule picked up from the shared status file: `failures` is the stored streak (so the
+    /// backoff continues across processes and restarts) and `next_due_in` is how long until the
+    /// next sync. `None` means nothing was ever scheduled, so the first sync is due now; an
+    /// overdue instant collapses to zero.
+    pub fn resume(
+        interval_secs: u64,
+        background: bool,
+        unit: Duration,
+        failures: u32,
+        next_due_in: Option<Duration>,
+    ) -> Schedule {
+        let now = Instant::now();
+        let mut schedule = Schedule::scaled(interval_secs, background, now, unit);
+        schedule.failures = failures;
+        if schedule.interval.is_some() {
+            schedule.next_due = Some(now + next_due_in.unwrap_or(Duration::ZERO));
+        }
+        schedule
     }
 
     /// Whether background sync is switched on at all.
