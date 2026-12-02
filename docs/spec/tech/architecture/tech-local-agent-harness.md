@@ -23,7 +23,7 @@ Separate host artifacts preserve package identity and exact tested parser contra
 Native source and package checks pass. Historical host hook primitives, native
 packaged MCP reads and a native Codex parser preview are observed; candidate host
 hook execution, trust and activation remain
-pending. Operator instructions and evidence limits are in [README](../../../../README.md#local-agent-harness-source-verified).
+pending. Operator instructions and evidence limits are in the [MCP reference](../../../../docs/mcp-reference.md#local-agent-harness-source-verified).
 The [verification record](../../../research/local-agent-harness/2026-10-31-native-agent-harness-verification.md)
 separates native source checks from observed client behavior. Source closure does not
 approve installation, trust or enrollment; [plan.md](../../flows/delivery/plan-feature-sequence-2.md#local-harness-activation-follow-up)
