@@ -22,6 +22,7 @@ pub mod secret;
 pub mod status;
 pub mod store;
 pub mod sync;
+pub mod tick;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
