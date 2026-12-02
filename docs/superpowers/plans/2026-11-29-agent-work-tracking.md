@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust 1.94 (core, MCP, harness), React 19 + TypeScript + vitest (desktop).
 
-**Spec:** `docs/superpowers/specs/2026-11-29-agent-work-tracking-design.md` (brief: `2026-11-28-agent-work-tracking-brief.md`). Tracks #113, cross-ref #110, #12.
+**Spec:** `docs/superpowers/specs/2026-11-29-agent-work-tracking-design.md` (brief: `2026-11-28-agent-work-tracking-brief-design.md`). Tracks #113, cross-ref #110, #12.
 
 ## Global Constraints
 

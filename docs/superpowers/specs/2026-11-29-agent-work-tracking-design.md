@@ -1,7 +1,7 @@
 # Design: session-aware task claims (harness, label, optional link)
 
 Status: draft for approval. Tracks under #113; cross-ref #110 (board) and #12 (real-host activation).
-Brief: `2026-11-28-agent-work-tracking-brief.md`.
+Brief: `2026-11-28-agent-work-tracking-brief-design.md`.
 
 ## Intent
 
