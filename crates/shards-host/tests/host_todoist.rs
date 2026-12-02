@@ -594,3 +594,44 @@ fn every_todoist_tool_fails_cleanly_without_a_config() {
         }
     }
 }
+
+// ---------------------------------------------------------------------------------------
+// the host's background scheduler
+// ---------------------------------------------------------------------------------------
+
+/// The host ticks the shared schedule by itself: no CLI, no second process. The first tick is
+/// immediate, so a couple of seconds is plenty; dropping the scheduler joins the thread and the
+/// requests stop.
+#[test]
+fn the_todoist_scheduler_ticks_by_itself_and_stops_on_drop() {
+    let fake = Fake::new();
+    let fx = fixture(Some(&format!("{}\ninterval_secs = 1", body_for(&fake))));
+    fx.set_token(TOKEN);
+    let mut scheduler = shards_host::Scheduler::start(&fx.host);
+
+    let began = std::time::Instant::now();
+    while !fx.status().get("last_ok").is_some_and(|v| v.is_string()) {
+        assert!(
+            began.elapsed() < Duration::from_secs(5),
+            "the scheduler never synced: {:?}",
+            fake.requests()
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+    let status = fx.status();
+    assert_eq!(status["source"], "host", "{status}");
+    assert_eq!(status["last_report"]["pulled"], 1, "{status}");
+    assert!(status["next_due"].is_string(), "{status}");
+    assert!(fake.requests() > 0);
+
+    // ~2 s in: the point of the test is that this ran with no caller and stops without panic.
+    thread::sleep(Duration::from_secs(2));
+    let after_drop = fake.requests();
+    assert!(scheduler.stop(), "the scheduler thread panicked");
+    thread::sleep(Duration::from_millis(1200));
+    assert_eq!(
+        fake.requests(),
+        after_drop,
+        "no tick runs after the scheduler is stopped"
+    );
+}

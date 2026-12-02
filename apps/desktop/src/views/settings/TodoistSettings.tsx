@@ -56,7 +56,7 @@ export function TodoistSettings() {
 
   const display = todoistDisplay(data, syncing);
   if (display === "unsupported") return null;
-  const desc = "Two-way sync with your Todoist account. Saving a token sets the integration up, runs the first sync, and turns on the background schedule this screen shows.";
+  const desc = "Two-way sync with your Todoist account. Saving a token sets the integration up, runs the first sync, and turns on background sync: while Shards is open, it runs again at the interval below.";
 
   if (display === "loading") {
     return (
@@ -116,7 +116,7 @@ export function TodoistSettings() {
         <StatusText display={display} status={s} now={now} />
         {display === "not_configured" && (
           <Hint>
-            Not set up yet. Save a token here: Shards creates the [todoist] section, turns on background sync and runs the first sync.
+            Not set up yet. Save a token here: Shards creates the [todoist] section, turns on background sync and runs the first sync. It repeats while Shards is open.
           </Hint>
         )}
         {display === "error" && s.last_error && (
@@ -199,7 +199,7 @@ export function TodoistSettings() {
       <Row label="Background sync">
         {intervalLabel(s.config.interval_secs, s.config.background)}
         <Hint>
-          Stored in [todoist] as interval_secs and background. Saving a token sets them; this screen shows the values in effect.
+          Stored in [todoist] as interval_secs and background. Saving a token sets them; while Shards is open, syncs repeat at this interval. This screen shows the values in effect.
         </Hint>
       </Row>
       <Row label="Two-way projects">

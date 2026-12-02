@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::{Result, ShardsError};
 use crate::storage::atomic::atomic_write;
 use crate::storage::lock::{self, LockGuard};
-use crate::timefmt::{iso_seconds_z, now_utc};
+use crate::timefmt::{iso_seconds_z, iso_z, now_utc};
 
 pub use crate::storage::lock::LOCK_TTL;
 
@@ -249,9 +249,11 @@ pub fn record_off(vault: &Path, source: Source) -> Result<()> {
     })
 }
 
-/// A scheduling caller says when it will sync next.
+/// A scheduling caller says when it will sync next. Written with sub-second precision: a
+/// scheduler that wakes inside a second of its due instant must still see the interval elapsed
+/// only once, and a scaled-down test schedule has to survive the round trip.
 pub fn record_next_due(vault: &Path, due: Option<DateTime<Utc>>) -> Result<()> {
-    update(vault, |s| s.next_due = due.map(|at| iso_seconds_z(&at)))
+    update(vault, |s| s.next_due = due.map(|at| iso_z(&at)))
 }
 
 /// The held overlap lock. Dropping it releases the lock.
@@ -350,9 +352,16 @@ mod tests {
         let dir = vault();
         let due = now_utc() + Duration::seconds(300);
         record_next_due(dir.path(), Some(due)).unwrap();
-        assert_eq!(
-            read(dir.path()).unwrap().next_due,
-            Some(iso_seconds_z(&due))
+        let stored = read(dir.path()).unwrap().next_due.expect("next_due");
+        let back = DateTime::parse_from_rfc3339(&stored)
+            .unwrap()
+            .with_timezone(&Utc);
+        // The file keeps microseconds; the clock has nanoseconds. Anything under 1 µs is the
+        // same instant, and the scheduler's interval is never that short.
+        let drift = (back - due).num_microseconds().unwrap_or(i64::MAX);
+        assert!(
+            drift.abs() <= 1,
+            "sub-second precision survives the round trip: {stored} vs {due}"
         );
         record_next_due(dir.path(), None).unwrap();
         assert!(read(dir.path()).unwrap().next_due.is_none());

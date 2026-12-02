@@ -153,6 +153,14 @@ describe("TodoistSettings states", () => {
     expect([...host.querySelectorAll("input")].map((i) => i.getAttribute("aria-label"))).toEqual(["Todoist API token"]);
   });
 
+  it("describes background sync as running while Shards is open, not as a daemon", async () => {
+    await mount();
+    expect(text()).toContain("while Shards is open");
+    expect(text()).toContain("at the interval below");
+    expect(text()).not.toContain("daemon");
+    expect(text()).not.toContain("shards watch");
+  });
+
   it("an empty allow-list means nothing is pushed", async () => {
     await mount({ config: { configured: true, interval_secs: 300, background: true, allow_list: [] } });
     expect(text()).toContain("None: every project is pulled, nothing is pushed");
