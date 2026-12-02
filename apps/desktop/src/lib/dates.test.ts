@@ -146,7 +146,7 @@ describe("locale preferences (R38)", () => {
     setDateOrder("mdy");
     expect(shortDate(dec3, NOW)).toBe("12/3");
     expect(dueLabel("2026-12-03", NOW)).toBe("12/3");
-    expect(dayHeader(dec3)).toBe("Thu 12/3");
+    expect(dayHeader(dec3, NOW)).toBe("Thu 12/3");
     expect(numericDate(dec3)).toBe("12/3/2026");
     expect(timestampLabel(new Date(2026, 11, 3, 14, 30))).toBe("12/3/2026, 2:30 PM");
     expect(weekdayMonthDay(dec3)).toBe("Thu Dec 3");
@@ -155,7 +155,7 @@ describe("locale preferences (R38)", () => {
     setDateOrder("dmy");
     expect(shortDate(dec3, NOW)).toBe("3/12");
     expect(dueLabel("2026-12-03", NOW)).toBe("3/12");
-    expect(dayHeader(dec3)).toBe("Thu 3/12");
+    expect(dayHeader(dec3, NOW)).toBe("Thu 3/12");
     expect(numericDate(dec3)).toBe("3/12/2026");
     expect(timestampLabel(new Date(2026, 11, 3, 14, 30))).toBe("3/12/2026, 2:30 PM");
     expect(weekdayMonthDay(dec3)).toBe("Thu 3 Dec");
