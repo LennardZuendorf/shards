@@ -10,7 +10,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const rec = vi.hoisted(() => ({ items: new Map<string, () => void>(), groups: [] as string[], navigate: vi.fn() }));
+const rec = vi.hoisted(() => ({
+  items: new Map<string, () => void>(),
+  groups: [] as string[],
+  navigate: vi.fn(),
+  projects: [] as { id: string; title: string; archived?: boolean; open_count?: number }[],
+}));
 
 vi.mock("@/app/ui-store", () => {
   let open = true;
@@ -42,7 +47,7 @@ vi.mock("@/components/task/actions", () => ({ useTaskActions: () => ({ me: "lenn
 vi.mock("@/lib/hooks", () => ({
   useTasks: () => ({ data: [], isLoading: false, error: null }),
   useTask: () => ({ data: null, error: null }),
-  useProjects: () => ({ data: [] }),
+  useProjects: () => ({ data: rec.projects }),
   useProjectCounts: () => null,
   useLabels: () => [],
   useMemberMap: () => new Map(),
@@ -73,6 +78,7 @@ const draw = () => {
 beforeEach(() => {
   localStorage.clear();
   rec.navigate.mockClear();
+  rec.projects = [];
   dialogStore.closeSavedViewsDialog();
   host = document.createElement("div");
   document.body.append(host);
@@ -132,5 +138,19 @@ describe("ttv/13 palette saved views", () => {
     expect(state()).toMatchObject({ kind: "new", fromCurrent: false });
     act(() => openManageViews());
     expect(state().kind).toBe("manage");
+  });
+});
+
+describe("R35 — the palette is a picker", () => {
+  it("lists live projects and hides an archived one, whose count no view renders", () => {
+    rec.projects = [
+      { id: "p-live", title: "Garden", open_count: 2 },
+      { id: "p-old", title: "Old launch", archived: true, open_count: 1 },
+    ];
+    draw();
+    const values = [...rec.items.keys()].filter((k) => k.startsWith("project "));
+    expect(values).toContain("project Garden p-live");
+    expect(values).not.toContain("project Old launch p-old");
+    expect(rec.groups).toContain("Projects");
   });
 });
