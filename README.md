@@ -21,7 +21,7 @@ One Rust core with three surfaces:
 | Surface | For | Status |
 |---|---|---|
 | **Desktop app** (`apps/desktop`, Tauri 2 + React) | People. A monochrome UI (colour only for priority, due dates, agent state and errors). Sidebar: Search, Tasks (Inbox, Today, Upcoming, Projects, Labels), Agent team (Agents, Memories, Scratchpads) and Library (Notes), with collapsible sections. Task lists offer List, Table and Board layouts with multi-level grouping, multi-key sorting, density, a filter query bar and saved views (a sidebar group). Notes have Folders and nested Tags trees. Also ⌘K, quick add, a detail pane, and live refresh when an agent edits a file. Agents are visible as teammates: what each one is working on, plus its memories and scratchpads. A **Waiting on me** queue collects every task blocked on you, longest wait first; an agent-owned task nobody has taken yet reads **Queued** rather than idle. Settings → Locale sets week start, clock (12/24h) and date order, defaulting to the system locale. | **Preview**: macOS DMGs include CLI + MCP; ad-hoc signed, not notarized |
-| **`shards` CLI** | Scripts, terminals and agents. Granular verbs over five spaces, `--json` everywhere, cold start under 10 ms, no daemon. | v0.2.0 preview |
+| **`shards` CLI** | Scripts, terminals and agents. Granular verbs over five spaces, `--json` everywhere, cold start under 10 ms, no daemon required (it can opt into the resident `shards-host` as a client). | v0.2.0 preview |
 | **`shards-mcp`** (stdio MCP server) | Agents in Claude Code, Cowork and any MCP client. 42 `shards_*` tools over the same verbs, mountable as a `memory`-only profile. | v0.2.0 preview |
 
 The folder is divided into five **spaces**: `notes`, `tasks`, `memories`, `scratch` and `assets`.
@@ -1069,12 +1069,13 @@ does the config. Five things changed on the surface:
 
 - **The daemon is gone.** `shards daemon start|stop|status` still parses — it is a hidden,
   non-spawning shim that keeps every key, string and exit code so no existing script crashes —
-  but nothing runs in the background any more. A full-vault scan in Rust is milliseconds, so
-  every command reads disk directly and a write is visible to the very next read by
-  construction. What the daemon did for search freshness and folder reconciliation is now
-  **`shards watch`**, an explicit foreground process you start when you want it.
+  and no command depends on a background process. Every command reads disk directly and a write
+  is visible to the very next read by construction. What the daemon did for search freshness and
+  folder reconciliation is now **`shards watch`**, an explicit foreground process you start when
+  you want it. The one resident service is **`shards-host`**: the desktop app already runs it, and
+  the CLI can opt into it as a client with `SHARDS_HOST_URL`. It is never required.
   `recent-activity` no longer emits `daemon down, scanning the folder directly`, because the
-  direct scan is the only path; `search --health` keeps its `daemon_up` key at the same position
+  direct scan is the default path; `search --health` keeps its `daemon_up` key at the same position
   and now reports watcher liveness.
 - **Errors under `--json` are a JSON object on stderr**, not plain text. Human mode, stdout and
   every exit code are unchanged.
