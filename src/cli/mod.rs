@@ -98,8 +98,8 @@ pub struct Cli {
     pub quiet: bool,
     // Deliberately NOT `global = true`: four verbs declare their own `--owner` (a
     // reassignment), and a global argument would fold the root spelling into that field,
-    // reassigning on `shards --owner alice memory update X`. Placement is documented in the
-    // README and pinned by `owner_is_accepted_before_the_command_name_only`.
+    // reassigning on `shards --owner alice memory update X`. Placement is documented in
+    // docs/cli-reference.md and pinned by `owner_is_accepted_before_the_command_name_only`.
     #[arg(long, value_name = "TEXT", help = "Act as this agent identity.")]
     pub owner: Option<String>,
     #[arg(long, global = true, help = "Filter to owner or claimed_by == me.")]
@@ -2081,7 +2081,7 @@ mod tests {
     fn owner_is_accepted_before_the_command_name_only() {
         // Issue #71: `--owner` is deliberately not global, because four verbs also declare it
         // as their reassignment flag. A verb that does not declare it rejects the trailing
-        // spelling, which is exactly what the README documents.
+        // spelling, which is exactly what docs/cli-reference.md documents.
         let parsed =
             Cli::try_parse_from(["shards", "--owner", "comet", "task", "claim", "t-1"]).unwrap();
         assert_eq!(parsed.owner.as_deref(), Some("comet"));

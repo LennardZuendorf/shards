@@ -791,7 +791,8 @@ pub fn status_report(cfg: &Config) -> serde_json::Value {
     out.insert("watcher".to_string(), liveness(watcher));
 
     // Appended last, never inserted mid-payload: `shards status` keeps every pre-existing
-    // key at its old position (README §Migrating). The foreign Markdown the search
+    // key at its old position (docs/compatibility.md §Migrating from the Python-era
+    // version). The foreign Markdown the search
     // corpus sees and the lenses do not — the number that keeps `notes: 0` on a vault
     // full of foreign files from reading as "shards sees nothing".
     out.insert(

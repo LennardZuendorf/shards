@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="380" height="120" viewBox="0 0 380 120" fill="none" role="img" aria-label="Shards">
+  <title>Shards</title>
+  <g transform="translate(8 10) scale(0.96)">
+    <polygon points="32,8 82,22 92,62 52,94 10,56" fill="#1c1f22" stroke="#1c1f22" stroke-width="9" stroke-linejoin="round" />
+    <polygon points="32,8 82,22 92,62 54,52" fill="#656d74" stroke="#656d74" stroke-width="9" stroke-linejoin="round" />
+  </g>
+  <text x="126" y="80" fill="#1c1f22" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="66" font-weight="600" letter-spacing="-1.5">shards</text>
+</svg>
