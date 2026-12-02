@@ -1,9 +1,9 @@
 /**
- * Settings > Todoist: sync state, the write-only token field, Sync now, and the config that is
- * read-only here (change it with `shards config set`). The token goes to `host_todoist_token_set`
- * and nowhere else: the field is masked, cleared after every save, and no message, title or
- * error ever contains it. Sync now doubles as the connection test, because a sync is the only
- * honest check that the token and Todoist both work.
+ * Settings > Todoist: sync state, the write-only token field, Sync now, and the settings the
+ * connect wrote. The token goes to `host_todoist_connect` and nowhere else: the field is masked,
+ * cleared after every save, and no message, title or error ever contains it. Saving the first
+ * token is the whole setup: the host stores it, creates the `[todoist]` defaults and runs one
+ * sync, and this screen then shows what is in effect.
  */
 import { RefreshCwIcon } from "lucide-react";
 import { useState, type FormEvent } from "react";
@@ -16,6 +16,7 @@ import { timestampLabel } from "@/lib/dates";
 import { useNow } from "@/lib/now";
 import {
   agoLabel,
+  connectOutcomeMessage,
   intervalLabel,
   reportLabel,
   syncOutcomeMessage,
@@ -40,7 +41,6 @@ const DOT: Record<TodoistDisplay, string> = {
   not_configured: "bg-muted-foreground/50",
 };
 
-const Code = ({ children }: { children: string }) => <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">{children}</code>;
 const Hint = ({ children }: { children: React.ReactNode }) => <p className="mt-1 text-xs text-muted-foreground">{children}</p>;
 
 type Inline = { tone: "status" | "alert"; text: string } | null;
@@ -48,7 +48,7 @@ type Inline = { tone: "status" | "alert"; text: string } | null;
 export function TodoistSettings() {
   const { data } = useTodoistStatus();
   const syncing = useTodoistSyncing();
-  const { sync, saveToken, removeToken, savingToken, removingToken } = useTodoistActions();
+  const { sync, connect, removeToken, savingToken, removingToken } = useTodoistActions();
   const now = useNow();
   const [token, setToken] = useState("");
   const [tokenMsg, setTokenMsg] = useState<Inline>(null);
@@ -56,7 +56,7 @@ export function TodoistSettings() {
 
   const display = todoistDisplay(data, syncing);
   if (display === "unsupported") return null;
-  const desc = "Two-way sync with your Todoist account. Background sync runs while shards watch is running; this window only starts one-off syncs.";
+  const desc = "Two-way sync with your Todoist account. Saving a token sets the integration up, runs the first sync, and turns on the background schedule this screen shows.";
 
   if (display === "loading") {
     return (
@@ -92,8 +92,12 @@ export function TodoistSettings() {
     if (!value) return;
     // The field is emptied before the request goes out, so the value lives only in `value` and the call.
     setToken("");
-    const r = await saveToken(value);
-    setTokenMsg(r.ok ? null : { tone: "alert", text: r.message });
+    const r = await connect(value);
+    if (!r.ok) setTokenMsg({ tone: "alert", text: r.message });
+    else {
+      const m = connectOutcomeMessage(r.value);
+      setTokenMsg({ tone: m.tone === "error" ? "alert" : "status", text: m.text });
+    }
   };
   const onRemove = async () => {
     const r = await removeToken();
@@ -112,7 +116,7 @@ export function TodoistSettings() {
         <StatusText display={display} status={s} now={now} />
         {display === "not_configured" && (
           <Hint>
-            Add a <Code>[todoist]</Code> section to the config, for example with <Code>shards config set todoist.interval_secs 300</Code>.
+            Not set up yet. Save a token here: Shards creates the [todoist] section, turns on background sync and runs the first sync.
           </Hint>
         )}
         {display === "error" && s.last_error && (
@@ -133,7 +137,13 @@ export function TodoistSettings() {
         )}
       </Row>
       <Row label="Next sync">
-        {s.next_due ? timestampLabel(new Date(s.next_due)) : <span className="text-muted-foreground">Not scheduled. Start <Code>shards watch</Code> for background sync.</span>}
+        {s.next_due ? (
+          timestampLabel(new Date(s.next_due))
+        ) : s.config.background && s.config.interval_secs > 0 ? (
+          "Waiting for the next background run."
+        ) : (
+          <span className="text-muted-foreground">Not scheduled.</span>
+        )}
       </Row>
 
       <Row label="Token">
@@ -189,7 +199,7 @@ export function TodoistSettings() {
       <Row label="Background sync">
         {intervalLabel(s.config.interval_secs, s.config.background)}
         <Hint>
-          Change with <Code>shards config set todoist.interval_secs 300</Code> (0 turns it off) or <Code>shards config set todoist.background true</Code>.
+          Stored in [todoist] as interval_secs and background. Saving a token sets them; this screen shows the values in effect.
         </Hint>
       </Row>
       <Row label="Two-way projects">
@@ -205,7 +215,7 @@ export function TodoistSettings() {
           "None: every project is pulled, nothing is pushed."
         )}
         <Hint>
-          Change with <Code>shards config set todoist.projects Work,Home</Code>. Other projects are pulled and read-only.
+          Every project is pulled into tasks. Only these are pushed back to Todoist; the rest stay read-only here.
         </Hint>
       </Row>
     </Section>

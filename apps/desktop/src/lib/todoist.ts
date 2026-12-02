@@ -2,7 +2,7 @@
  * Pure rules for the Todoist surfaces: which state the sidebar and Settings show, the words they
  * use, and the per-task source badge. No I/O, so every rule is unit-tested.
  */
-import type { Task, TaskSyncState, TodoistReport, TodoistStatus, TodoistSyncResult, TodoistTokenSource } from "./types";
+import type { Task, TaskSyncState, TodoistConnectOutcome, TodoistReport, TodoistStatus, TodoistSyncResult, TodoistTokenSource } from "./types";
 import type { TodoistStatusResult } from "./api/todoist";
 
 export type { TodoistStatusResult };
@@ -119,6 +119,20 @@ export function syncOutcomeMessage(r: TodoistSyncResult): SyncOutcomeMessage {
   if (r.busy) return { tone: "info", text: "Another sync is already running. Try again in a moment." };
   const label = reportLabel(r.report);
   return { tone: r.report.failed > 0 ? "warning" : "success", text: label === "Nothing changed" ? "Already up to date" : `Synced: ${label}` };
+}
+
+export interface ConnectOutcomeMessage {
+  /** `error` is a connected integration whose first sync failed; the token is kept. */
+  tone: "success" | "warning" | "info" | "error";
+  text: string;
+}
+
+/** The words for a connect: the settings are live even when the first sync was not. */
+export function connectOutcomeMessage(o: TodoistConnectOutcome): ConnectOutcomeMessage {
+  if (o.first_sync.error) return { tone: "error", text: `Connected, but the first sync failed: ${o.first_sync.error}` };
+  if (o.first_sync.busy) return { tone: "info", text: "Connected. Another sync is already running; it will sync next time." };
+  const label = o.first_sync.report ? reportLabel(o.first_sync.report) : "";
+  return { tone: "success", text: label && label !== "Nothing changed" ? `Connected. ${label}` : "Connected. Background sync is on." };
 }
 
 /** The text for a failed sync. The two typed kinds say what to do; anything else keeps the host's words. */

@@ -128,11 +128,11 @@ describe("TodoistSettings states", () => {
     expect(btn("Remove token")?.hasAttribute("disabled")).toBe(true);
   });
 
-  it("off: says background sync is off, read-only, with the CLI hint", async () => {
+  it("off: says background sync is off, read-only, and never names a command", async () => {
     await mount({ state: "off", config: { configured: true, interval_secs: 0, background: true, allow_list: [] } });
     expect(text()).toContain("Sync off");
     expect(text()).toContain("Off (interval 0)");
-    expect(text()).toContain("shards config set todoist.interval_secs 300");
+    expect(text()).not.toContain("shards config");
   });
 
   it("not configured: explains the [todoist] section and still takes a token", async () => {
@@ -143,13 +143,12 @@ describe("TodoistSettings states", () => {
     expect(btn("Sync now")?.hasAttribute("disabled")).toBe(true);
   });
 
-  it("shows the interval, background flag and allow-list read-only with the CLI hints", async () => {
+  it("shows the interval, background flag and allow-list read-only as current state", async () => {
     await mount();
     expect(text()).toContain("On · every 5 min");
     expect(text()).toContain("Work");
     expect(text()).toContain("Home");
-    expect(text()).toContain("shards config set todoist.interval_secs");
-    expect(text()).toContain("shards config set todoist.projects");
+    expect(text()).not.toContain("shards config");
     // Read-only: the only inputs are the token field.
     expect([...host.querySelectorAll("input")].map((i) => i.getAttribute("aria-label"))).toEqual(["Todoist API token"]);
   });
@@ -157,6 +156,67 @@ describe("TodoistSettings states", () => {
   it("an empty allow-list means nothing is pushed", async () => {
     await mount({ config: { configured: true, interval_secs: 300, background: true, allow_list: [] } });
     expect(text()).toContain("None: every project is pulled, nothing is pushed");
+  });
+});
+
+describe("TodoistSettings connect", () => {
+  it("pressing Save connects, schedules and shows the first sync without a manual step", async () => {
+    wire.state.replies.host_todoist_connect = () => {
+      // The host stored the token, wrote `[todoist]` and synced: the next status poll says so.
+      wire.state.status = status({ last_report: { pulled: 2, pushed: 0, conflicts: 0, failed: 0 }, next_due: "2026-11-30T12:05:00Z" });
+      return Promise.resolve({
+        token: { present: true, source: "keychain" },
+        config: { configured: true, interval_secs: 300, background: true, allow_list: [] },
+        first_sync: { busy: false, report: { pulled: 2, pushed: 0, conflicts: 0, failed: 0 }, error: null },
+      });
+    };
+    await mount({ config: { configured: false, interval_secs: 300, background: true, allow_list: [] }, token: { present: false, source: "none" } });
+    expect(text()).toContain("Not set up");
+
+    await type(byLabel("Todoist API token")!, "tok-test-123");
+    await act(async () => btn("Save token")?.click());
+    await settle();
+
+    expect(wire.calls.filter((call: [string, unknown]) => call[0] === "host_todoist_connect")).toEqual([["host_todoist_connect", { token: "tok-test-123" }]]);
+    expect(wire.calls.some((call: [string, unknown]) => call[0] === "host_todoist_token_set")).toBe(false);
+    // No manual step: the same screen now reports the configured, scheduled integration.
+    expect(text()).not.toContain("Not set up");
+    expect(text()).toContain("On · every 5 min");
+    expect(text()).toContain("2 pulled");
+    expect(text()).toContain("Connected");
+    expect(host.innerHTML).not.toContain("tok-test-123");
+  });
+
+  it("shows a first-sync failure inline and still reports the integration as connected", async () => {
+    wire.state.replies.host_todoist_connect = () => {
+      wire.state.status = status({ state: "error", last_ok: null, last_report: null, last_error: "todoist: could not reach the API" });
+      return Promise.resolve({
+        token: { present: true, source: "keychain" },
+        config: { configured: true, interval_secs: 300, background: true, allow_list: [] },
+        first_sync: { busy: false, report: null, error: "todoist: could not reach the API" },
+      });
+    };
+    await mount({ config: { configured: false, interval_secs: 300, background: true, allow_list: [] }, token: { present: false, source: "none" } });
+    await type(byLabel("Todoist API token")!, "tok-test-123");
+    await act(async () => btn("Save token")?.click());
+    await settle();
+    expect(text()).toContain("On · every 5 min");
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("could not reach the API");
+  });
+
+  it("never tells the reader to run a config command, in any state", async () => {
+    const states: Partial<TodoistStatus>[] = [
+      {},
+      { state: "off", config: { configured: true, interval_secs: 0, background: true, allow_list: [] } },
+      { config: { configured: false, interval_secs: 300, background: true, allow_list: [] }, token: { present: false, source: "none" } },
+      { state: "error", last_error: "boom" },
+      { config: { configured: true, interval_secs: 0, background: false, allow_list: [] } },
+    ];
+    for (const over of states) {
+      await mount(over);
+      expect(text()).not.toContain("shards config");
+      expect(host.innerHTML).not.toContain("shards config");
+    }
   });
 });
 
@@ -176,19 +236,25 @@ describe("TodoistSettings token field", () => {
     expect(btn("Save token")?.hasAttribute("disabled")).toBe(false);
   });
 
-  it("sends the token once, clears the field and never prints it", async () => {
-    wire.state.replies.host_todoist_token_set = () => Promise.resolve({ present: true, source: "keychain" });
+  it("sends the token once through connect, clears the field and never prints it", async () => {
+    wire.state.replies.host_todoist_connect = () =>
+      Promise.resolve({
+        token: { present: true, source: "keychain" },
+        config: { configured: true, interval_secs: 300, background: true, allow_list: [] },
+        first_sync: { busy: false, report: null, error: null },
+      });
     await mount({ token: { present: false, source: "none" } });
     await type(byLabel("Todoist API token")!, "  secret-123  ");
     await act(async () => btn("Save token")?.click());
     await settle();
-    expect(wire.calls.filter(([t]) => t === "host_todoist_token_set")).toEqual([["host_todoist_token_set", { token: "secret-123" }]]);
+    expect(wire.calls.filter(([t]) => t === "host_todoist_connect")).toEqual([["host_todoist_connect", { token: "secret-123" }]]);
+    expect(wire.calls.some(([t]) => t === "host_todoist_token_set")).toBe(false);
     expect(byLabel("Todoist API token")?.value).toBe("");
     expect(host.innerHTML).not.toContain("secret-123");
   });
 
   it("clears the field even when the save fails, and shows the host's reason", async () => {
-    wire.state.replies.host_todoist_token_set = () => Promise.reject(new CallError("validation", "token is too long"));
+    wire.state.replies.host_todoist_connect = () => Promise.reject(new CallError("validation", "token is too long"));
     await mount();
     await type(byLabel("Todoist API token")!, "secret-123");
     await act(async () => btn("Save token")?.click());
@@ -203,7 +269,7 @@ describe("TodoistSettings token field", () => {
     await type(byLabel("Todoist API token")!, "abc");
     await act(async () => void host.querySelector("form")?.requestSubmit());
     await settle();
-    expect(wire.calls.some(([t]) => t === "host_todoist_token_set")).toBe(true);
+    expect(wire.calls.some(([t]) => t === "host_todoist_connect")).toBe(true);
   });
 
   it("removes a stored token", async () => {

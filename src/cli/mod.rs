@@ -1643,6 +1643,20 @@ pub enum TodoistSub {
     },
     #[command(
         display_order = 4,
+        about = "Store a token, create the [todoist] section and run the first sync."
+    )]
+    Connect {
+        /// Prefer stdin: an argument shows in `ps` and in shell history.
+        #[arg(
+            long,
+            help = "The API token. Omit it to read the token from stdin or a hidden prompt."
+        )]
+        token: Option<String>,
+        #[command(flatten)]
+        out: OutFlags,
+    },
+    #[command(
+        display_order = 5,
         about = "Set, clear or inspect the Todoist token (keychain, then ~/.shards/secrets/todoist)."
     )]
     Token {
@@ -1650,7 +1664,7 @@ pub enum TodoistSub {
         sub: TodoistTokenSub,
     },
     #[command(
-        display_order = 5,
+        display_order = 6,
         about = "Show the last sync: state, times, counts and the last error (reads the status file)."
     )]
     Status {

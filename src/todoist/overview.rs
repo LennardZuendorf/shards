@@ -10,6 +10,7 @@ use serde_json::{json, Value as Json};
 use super::client;
 use super::secret::{SecretStore, Source};
 use super::status::{self, State, Status};
+use super::{sync as run_sync, SyncOptions, SyncOutcome, SyncReport};
 use crate::config::{Config, TodoistConfig};
 use crate::error::{Result, ShardsError};
 
@@ -61,6 +62,136 @@ pub fn clear_token(cfg: &Config, config_path: &Path) -> Result<TokenInfo> {
     let store = token_store(cfg, config_path);
     store.clear()?;
     Ok(TokenInfo::of(&store))
+}
+
+/// The `[todoist]` settings a connect leaves the file with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConnectConfig {
+    pub configured: bool,
+    pub interval_secs: u64,
+    pub background: bool,
+    pub allow_list: Vec<String>,
+}
+
+/// The one sync a connect runs, or why it did not run. Never the token.
+#[derive(Clone, Debug)]
+pub struct FirstSync {
+    /// Another sync held the lock; nothing was read, sent or written.
+    pub busy: bool,
+    pub report: Option<SyncReport>,
+    /// A message only: no token, no config value.
+    pub error: Option<String>,
+}
+
+/// What `connect` came to: where the token lives, the settings now in effect, and the first sync.
+#[derive(Clone, Debug)]
+pub struct ConnectOutcome {
+    pub token: TokenInfo,
+    pub config: ConnectConfig,
+    pub first_sync: FirstSync,
+}
+
+impl ConnectOutcome {
+    /// `{token: {present, source}, config: {configured, interval_secs, background, allow_list},
+    /// first_sync: {busy, report, error}}`. The token value is never part of it.
+    pub fn to_json(&self) -> Json {
+        let report = match &self.first_sync.report {
+            Some(report) => report.to_json(),
+            None => Json::Null,
+        };
+        json!({
+            "token": self.token.to_json(),
+            "config": {
+                "configured": self.config.configured,
+                "interval_secs": self.config.interval_secs,
+                "background": self.config.background,
+                "allow_list": self.config.allow_list,
+            },
+            "first_sync": {
+                "busy": self.first_sync.busy,
+                "report": report,
+                "error": self.first_sync.error,
+            },
+        })
+    }
+}
+
+/// Connect Todoist from one pasted token: store it, make sure the `[todoist]` section exists with
+/// background sync on, then run exactly one sync against the reloaded config.
+///
+/// Existing `[todoist]` values are never overwritten, and neither is the file's formatting: the
+/// write goes through the same `toml_edit` path as `shards config set`. A failed first sync does
+/// not roll the token back — the outcome carries the message instead, so the next run retries.
+pub fn connect(cfg: &Config, config_path: &Path, token: &str) -> Result<ConnectOutcome> {
+    let token = token.trim();
+    if token.is_empty() {
+        return Err(ShardsError::Validation(
+            "todoist connect: the token is empty".to_string(),
+        ));
+    }
+    // Store first: a store failure writes nothing else.
+    let info = set_token(cfg, config_path, token)?;
+    ensure_defaults(config_path)?;
+    // The sync reads the section that was just written, not the copy loaded before it.
+    let reloaded = crate::config::load_config(Some(config_path), Some(cfg.vault()))?;
+    let (busy, report, error) = match run_sync(
+        &reloaded,
+        config_path,
+        SyncOptions::new(status::Source::Connect, false),
+    ) {
+        Ok(SyncOutcome::Busy) => (true, None, None),
+        Ok(SyncOutcome::Done(report)) => (false, Some(*report), None),
+        Err(error) => (false, None, Some(error.to_string())),
+    };
+    let (configured, section) = match &reloaded.todoist {
+        Some(section) => (true, section.clone()),
+        None => (false, TodoistConfig::default()),
+    };
+    Ok(ConnectOutcome {
+        token: info,
+        config: ConnectConfig {
+            configured,
+            interval_secs: section.interval_secs,
+            background: section.background,
+            allow_list: section.projects,
+        },
+        first_sync: FirstSync {
+            busy,
+            report,
+            error,
+        },
+    })
+}
+
+/// Add `background = true` and `interval_secs = 300` to `[todoist]`, creating the table when it is
+/// absent. A key the owner already set is left untouched, and an unchanged file is not rewritten.
+fn ensure_defaults(config_path: &Path) -> Result<()> {
+    let text = std::fs::read_to_string(config_path)?;
+    let mut doc = text.parse::<toml_edit::DocumentMut>().map_err(|e| {
+        ShardsError::Validation(format!("invalid config at {}: {e}", config_path.display()))
+    })?;
+    let entry = doc
+        .entry("todoist")
+        .or_insert_with(|| toml_edit::Item::Table(toml_edit::Table::new()));
+    let Some(section) = entry.as_table_like_mut() else {
+        return Err(ShardsError::Validation(format!(
+            "[todoist] is not a table in {}",
+            config_path.display()
+        )));
+    };
+    let mut changed = false;
+    if !section.contains_key("background") {
+        section.insert("background", toml_edit::Item::Value(true.into()));
+        changed = true;
+    }
+    if !section.contains_key("interval_secs") {
+        section.insert("interval_secs", toml_edit::Item::Value(300i64.into()));
+        changed = true;
+    }
+    if changed {
+        crate::storage::atomic_write(config_path, &doc.to_string())?;
+    }
+    Ok(())
 }
 
 /// The status file as a reader sees it, with the stale-`running` rule applied. A corrupt or

@@ -240,11 +240,12 @@ fn read(path: &Path) -> String {
 // ---------------------------------------------------------------------------------------
 
 #[test]
-fn the_four_todoist_tools_are_host_tools_and_never_agent_tools() {
-    assert_eq!(HOST_TOOLS.len(), 20);
+fn the_five_todoist_tools_are_host_tools_and_never_agent_tools() {
+    assert_eq!(HOST_TOOLS.len(), 21);
     for tool in [
         "host_todoist_status",
         "host_todoist_token_set",
+        "host_todoist_connect",
         "host_todoist_token_clear",
         "host_todoist_sync",
     ] {
@@ -368,6 +369,42 @@ fn status_never_contains_the_token_value() {
     fx.err("host_todoist_sync", json!({}));
     assert!(!fx.status().to_string().contains(TOKEN));
     assert!(!read(&fx.status_file()).contains(TOKEN));
+}
+
+// ---------------------------------------------------------------------------------------
+// host_todoist_connect
+// ---------------------------------------------------------------------------------------
+
+#[test]
+fn connect_stores_configures_and_syncs_once() {
+    let fake = Fake::new();
+    let fx = fixture(Some(&body_for(&fake)));
+    let reply = fx.value("host_todoist_connect", json!({ "token": TOKEN }));
+    assert_eq!(
+        reply["token"],
+        json!({"present": true, "source": "keychain"})
+    );
+    assert_eq!(reply["config"]["configured"], true, "{reply}");
+    assert_eq!(reply["config"]["interval_secs"], 300, "{reply}");
+    assert_eq!(reply["config"]["background"], true, "{reply}");
+    assert_eq!(reply["first_sync"]["busy"], false, "{reply}");
+    assert_eq!(reply["first_sync"]["error"], Value::Null, "{reply}");
+    assert_eq!(
+        reply["first_sync"]["report"]["pulled"]["counts"]["created"], 1,
+        "{reply}"
+    );
+    assert!(!reply.to_string().contains(TOKEN));
+    assert!(fake.requests() > 0, "the first sync reached Todoist");
+    assert_eq!(fx.status()["token"]["present"], true);
+}
+
+#[test]
+fn connect_requires_a_token_and_stores_nothing() {
+    let fx = fixture(None);
+    let (env, raw) = fx.err("host_todoist_connect", json!({}));
+    assert_eq!(env["kind"], "validation", "{env}");
+    assert!(raw.contains("token"), "{raw}");
+    assert_eq!(fx.status()["token"]["present"], false);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -543,6 +580,7 @@ fn every_todoist_tool_fails_cleanly_without_a_config() {
     for tool in [
         "host_todoist_status",
         "host_todoist_token_set",
+        "host_todoist_connect",
         "host_todoist_token_clear",
         "host_todoist_sync",
     ] {

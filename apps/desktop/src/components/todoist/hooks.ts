@@ -6,12 +6,12 @@
 import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
 import { toast } from "sonner";
-import { hostTodoistSync, hostTodoistTokenClear, hostTodoistTokenSet } from "@/lib/api";
+import { hostTodoistConnect, hostTodoistSync, hostTodoistTokenClear } from "@/lib/api";
 import { qk } from "@/lib/query";
 import { navigate, paths } from "@/lib/router";
 import { CallError } from "@/lib/transport";
-import { syncErrorMessage, syncOutcomeMessage, tokenSourceLabel } from "@/lib/todoist";
-import type { TodoistSyncResult } from "@/lib/types";
+import { connectOutcomeMessage, syncErrorMessage, syncOutcomeMessage, tokenSourceLabel } from "@/lib/todoist";
+import type { TodoistConnectOutcome, TodoistSyncResult } from "@/lib/types";
 
 const SYNC_KEY = ["todoist", "sync"] as const;
 
@@ -56,7 +56,15 @@ export function useTodoistActions() {
       void client.invalidateQueries({ queryKey: qk.tasks.all });
     },
   });
-  const setMutation = useMutation({ mutationFn: hostTodoistTokenSet, meta: { silent: true }, onSettled: () => void refetchStatus() });
+  const setMutation = useMutation({
+    mutationFn: hostTodoistConnect,
+    meta: { silent: true },
+    // The connect stored the token, wrote the `[todoist]` defaults and synced.
+    onSettled: () => {
+      void refetchStatus();
+      void client.invalidateQueries({ queryKey: qk.tasks.all });
+    },
+  });
   const clearMutation = useMutation({ mutationFn: hostTodoistTokenClear, meta: { silent: true }, onSettled: () => void refetchStatus() });
 
   /** One blocking sync on the host. A held lock is a result (`busy`), not an error. */
@@ -73,13 +81,14 @@ export function useTodoistActions() {
     }
   }, [syncMutation]);
 
-  /** The value leaves this function in the request and nowhere else. */
-  const saveToken = useCallback(
-    async (token: string): Promise<ActionResult> => {
+  /** Store the token and set the integration up; the value leaves in the request and nowhere else. */
+  const connect = useCallback(
+    async (token: string): Promise<ActionResult<TodoistConnectOutcome>> => {
       try {
-        const info = await setMutation.mutateAsync(token);
-        toast.success(`Token saved. ${tokenSourceLabel(info.source)}`);
-        return { ok: true, value: undefined };
+        const value = await setMutation.mutateAsync(token);
+        const m = connectOutcomeMessage(value);
+        toast[m.tone](m.text);
+        return { ok: true, value };
       } catch (e) {
         const f = failure(e);
         toast.error(f.message);
@@ -102,5 +111,5 @@ export function useTodoistActions() {
     }
   }, [clearMutation]);
 
-  return { sync, saveToken, removeToken, savingToken: setMutation.isPending, removingToken: clearMutation.isPending };
+  return { sync, connect, removeToken, savingToken: setMutation.isPending, removingToken: clearMutation.isPending };
 }

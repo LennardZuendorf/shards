@@ -59,6 +59,8 @@ pub enum Source {
     Watch,
     Cli,
     Host,
+    /// The one sync a `connect` runs after the token is stored.
+    Connect,
 }
 
 impl Source {
@@ -67,6 +69,7 @@ impl Source {
             Source::Watch => "watch",
             Source::Cli => "cli",
             Source::Host => "host",
+            Source::Connect => "connect",
         }
     }
 }

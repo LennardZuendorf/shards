@@ -1,11 +1,11 @@
 /**
  * Todoist sync host tools (UI-only `host_todoist_*`; never on the agent MCP table). The token
- * goes in through `hostTodoistTokenSet` and never comes back: every reply carries `{present,
- * source}` only.
+ * goes in through `hostTodoistConnect` and never comes back: every reply carries facts about the
+ * store, the config and the sync only.
  */
 import { isUnknownToolError } from "../errors";
 import { CallError } from "../transport";
-import type { TodoistStatus, TodoistSyncResult, TodoistTokenSource } from "../types";
+import type { TodoistConnectOutcome, TodoistStatus, TodoistSyncResult, TodoistTokenSource } from "../types";
 import { invokeTool } from "./util";
 
 export interface TodoistToken {
@@ -15,6 +15,8 @@ export interface TodoistToken {
 
 export const hostTodoistStatus = () => invokeTool<TodoistStatus>("host_todoist_status");
 export const hostTodoistTokenSet = (token: string) => invokeTool<TodoistToken>("host_todoist_token_set", { token });
+/** Store the token, create the `[todoist]` defaults and run the first sync, in one call. */
+export const hostTodoistConnect = (token: string) => invokeTool<TodoistConnectOutcome>("host_todoist_connect", { token });
 export const hostTodoistTokenClear = () => invokeTool<TodoistToken>("host_todoist_token_clear");
 /** One blocking sync on the host. Errors: `todoist_no_token`, `todoist_not_configured`, others. */
 export const hostTodoistSync = () => invokeTool<TodoistSyncResult>("host_todoist_sync");
