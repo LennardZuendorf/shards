@@ -6,8 +6,6 @@ truth for the live command list; this page is the shape behind it. Back to the
 
 ---
 
-`shards --help` is always the source of truth for the live command list; this is the shape.
-
 ```
 shards [--version] [--json] [--quiet] [--owner ID] [--mine] [--config PATH] [--vault PATH] <command>
 ```

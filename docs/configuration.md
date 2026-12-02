@@ -24,7 +24,7 @@ shards note from then on. The other spaces (`tasks/`, `memories/`, `scratch/`, `
 created lazily on first write.
 
 If you would rather not run `init` first, `shards config set core.vault_path ~/my-vault` seeds the
-config on its own: either order works in 0.2.0. Do not run `init` afterwards, though — it refuses
+config on its own: either order works in 0.2.0 and later. Do not run `init` afterwards, though — it refuses
 an existing config (exit 2). This path keeps the default layout, where a `notes/` directory inside
 the vault is the notes space, which is not what an Obsidian-style vault wants; use
 `init --path ~/my-vault --obsidian` for that. On 0.1.0 the reverse order applies: `config set`
@@ -49,7 +49,7 @@ the resolved path and the required key. The one exception is `shards config set`
 seeds the default config `init` starts from and then applies the key, so one setting never needs
 an `init` first (`init` stays the verb that creates and attaches a vault). A committed reference
 copy — every key `src/config.rs` reads, documented — is
-[`config.example.toml`](config.example.toml); `config.toml` itself is gitignored, since it names a
+[`config.example.toml`](../config.example.toml); `config.toml` itself is gitignored, since it names a
 real vault path and identity.
 
 ```toml

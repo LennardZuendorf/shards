@@ -71,8 +71,8 @@ read-only MCP calls with a deterministic localhost model on Claude Code `2.1.314
 and app-bundled Codex `0.165.0-alpha.1.2` on macOS. These are exact tested pins,
 not minimum versions. Other versions, native desktop conversation wiring and
 uncovered tool paths need separate verification. See the
-[capability report](docs/research/local-agent-harness/2026-10-30-local-agent-harness-capabilities.md)
-and [package-loading evidence](docs/research/local-agent-harness/2026-10-30-package-loading.md).
+[capability report](research/local-agent-harness/2026-10-30-local-agent-harness-capabilities.md)
+and [package-loading evidence](research/local-agent-harness/2026-10-30-package-loading.md).
 
 Installed hooks run the packaged Rust `shards-harness` executable. They require
 an initialized Shards configuration with a valid acting identity, but require
@@ -108,7 +108,7 @@ normal local-plugin flow, review the six hook commands and grant normal host hoo
 trust. Confirm both skills and the Shards MCP connection before enrolling a
 project. Installation, trust, enrollment and an observed lifecycle run are separate
 checks. Do not edit installed plugin caches. The
-[activation checklist](docs/spec/flows/delivery/plan-feature-sequence-2.md#local-harness-activation-follow-up)
+[activation checklist](spec/flows/delivery/plan-feature-sequence-2.md#local-harness-activation-follow-up)
 keeps these checks open until each host has run the candidate.
 
 Enrollment is an explicit `.shards-harness.json` at the requested project root:
@@ -179,9 +179,9 @@ Coverage remains bounded by host hook delivery. Hosted or specialized tools may
 skip hooks, and `write_stdin` does not repeat PreToolUse for a running process.
 PostToolUse cannot undo effects. Tested guard logic and a loaded package do not
 establish live enforcement. The
-[persistent technical contract](docs/spec/tech/surfaces/tech-surfaces-local-agent-harness-1.md#local-agent-harness)
+[persistent technical contract](spec/tech/surfaces/tech-surfaces-local-agent-harness-1.md#local-agent-harness)
 records the lifecycle and local-trust boundary. The
-[verification report](docs/research/local-agent-harness/2026-10-31-native-agent-harness-verification.md)
+[verification report](research/local-agent-harness/2026-10-31-native-agent-harness-verification.md)
 records observed checks and their limits.
 
 ---

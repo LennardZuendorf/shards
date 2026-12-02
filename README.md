@@ -102,9 +102,7 @@ created m-1MHC
 
 $ shards search terse
 search: using substring fallback (indexed unavailable)
-[{"id":"m-1MHC","type":"memory","title":"operator prefers terse output","score":0.8,
-  "path":"/home/you/.shards/vault/memories/m-1MHC.md","owner":"agent",
-  "updated":"2026-12-02T21:27:36.405739Z","snippet":"Terse. No prose.","space":"memories"}]
+[{"id":"m-1MHC","type":"memory","title":"operator prefers terse output","score":0.8,"path":"/home/you/.shards/vault/memories/m-1MHC.md","owner":"agent","updated":"2026-12-02T21:27:36.405739Z","snippet":"Terse. No prose.","space":"memories"}]
 ```
 
 IDs are content-derived hashes, so yours differ. `search` always prints one JSON array line on
@@ -151,7 +149,7 @@ default layout exactly.
 ## Screenshots
 
 The Flint desktop UI on the throwaway demo vault (`scripts/demo-vault.sh`).
-Four stones support light, dark and system appearance. [Verification and limits](docs/design/flint-verification.md).
+Light, dark and system appearance. [Verification and limits](docs/design/flint-verification.md).
 The [visual correction pass](docs/design/flint-verification.md#visual-correction-pass-requested-by-the-owner) includes built-in-browser screenshots of the corrected hover states and Notes tabs.
 
 | | |

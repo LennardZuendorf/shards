@@ -68,7 +68,7 @@ does the config. Five things changed on the surface:
   rejected, so a fleet mid-upgrade keeps working.
 
 Everything else — every flag, default, output line, key order, stderr notice and exit code — is
-preserved. `shards --version` prints the product version (`0.2.0` in this release).
+preserved. `shards --version` prints the product version (`0.3.0` in this release).
 
 ---
 
