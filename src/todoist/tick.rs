@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use chrono::{DateTime, Utc};
 
 use super::schedule::Schedule;
-use super::status::{self, Counts, Source, State};
+use super::status::{self, Counts, Source};
 use super::{client, sync, SyncOptions, SyncOutcome};
 use crate::config::Config;
 use crate::error::Result;
@@ -40,18 +40,38 @@ pub enum TickOutcome {
 }
 
 /// Run one tick when the shared schedule says one is due. See the module docs for the rules.
+///
+/// The host has no memory of its own between calls, so it continues the failure streak the
+/// status file holds: a restart resumes the same backoff instead of starting over at 30 s.
 pub fn tick_if_due(cfg: &Config, config_path: &Path) -> Result<TickOutcome> {
-    tick_in(cfg, config_path, Duration::from_secs(1), Source::Host)
+    let stored = cfg
+        .todoist
+        .as_ref()
+        .map(|_| status::read(cfg.vault()).unwrap_or_default());
+    let failures = stored.map_or(0, |s| s.consecutive_failures);
+    tick_in(
+        cfg,
+        config_path,
+        Duration::from_secs(1),
+        Source::Host,
+        failures,
+    )
 }
 
-/// [`tick_if_due`] with the schedule's second scaled and the status `source` named by the caller.
-/// `shards watch` uses both: its test seam scales the clock, and the status file must keep saying
-/// `watch`, not `host`. Production host callers use [`tick_if_due`].
+/// [`tick_if_due`] with the schedule's second scaled, the status `source` named, and the failure
+/// streak supplied by the caller's own loop.
+///
+/// `shards watch` passes the streak its in-memory [`Schedule`] holds, exactly as it did before the
+/// tick moved into the core: a freshly started watcher begins at 30 schedule seconds, while a
+/// long-running one keeps counting, and neither inherits a one-shot CLI command's failures. The
+/// host passes the stored count, because it has no loop state of its own. A `unit` of one second
+/// is production; scaling only changes how long a schedule second lasts, never a rule.
 pub(crate) fn tick_in(
     cfg: &Config,
     config_path: &Path,
     unit: Duration,
     source: Source,
+    failures: u32,
 ) -> Result<TickOutcome> {
     let Some(todoist) = cfg.todoist.as_ref() else {
         return Ok(TickOutcome::NotDue);
@@ -77,7 +97,7 @@ pub(crate) fn tick_in(
         todoist.interval_secs,
         todoist.background,
         unit,
-        stored.consecutive_failures,
+        failures,
         next_due_in,
     );
     if !schedule.due(Instant::now()) {
@@ -112,10 +132,10 @@ pub(crate) fn tick_in(
             Ok(TickOutcome::Busy)
         }
         Err(error) => {
-            // `sync` records a run-level failure itself (it wrote `running` first); only a
-            // failure it never reached, such as losing the lock, needs recording here.
-            let after = status::read(vault).unwrap_or_default();
-            let recorded = after.state == State::Error && after.last_started != stored.last_started;
+            // `sync` records a run-level failure itself, which bumps `consecutive_failures`.
+            // Only a failure it never reached, such as losing the lock, needs recording here.
+            let recorded = status::read(vault)
+                .is_ok_and(|after| after.consecutive_failures > stored.consecutive_failures);
             let message = error.to_string();
             if !recorded {
                 let _ = status::record_error(vault, source, &message);

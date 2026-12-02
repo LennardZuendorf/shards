@@ -428,7 +428,13 @@ impl TodoistLoop {
         if !self.schedule.due(Instant::now()) {
             return false;
         }
-        let result = tick::tick_in(cfg, &self.config_path, self.unit, TodoistSource::Watch);
+        let result = tick::tick_in(
+            cfg,
+            &self.config_path,
+            self.unit,
+            TodoistSource::Watch,
+            self.schedule.failures(),
+        );
         // The tick may have taken a while: schedule from when it ended, exactly as before.
         let ended = Instant::now();
         match result {
