@@ -48,7 +48,10 @@ export function CommandPalette() {
   const open = paletteStore.use();
   const [q, setQ] = useState("");
   const tasks = useTasks();
-  const projects = useProjects();
+  // R35: archive hides a project from the sidebar and the pickers; the sidebar's "Archived
+  // projects" list is the way back in, so the palette never offers one.
+  const projectList = useProjects();
+  const projects = useMemo(() => (projectList.data ?? []).filter((p) => !p.archived), [projectList.data]);
   const counts = useProjectCounts();
   const labels = useLabels();
   const savedViews = useSavedViews();
@@ -200,9 +203,9 @@ export function CommandPalette() {
             </CommandGroup>
           )}
 
-          {(projects.data?.length ?? 0) > 0 && (
+          {projects.length > 0 && (
             <CommandGroup heading="Projects">
-              {projects.data?.map((p) => (
+              {projects.map((p) => (
                 <CommandItem key={p.id} value={`project ${p.title} ${p.id}`} onSelect={run(() => navigate(paths.project(p.id)))} className={ITEM}>
                   <ProjectDot id={p.id} />
                   {p.title}
