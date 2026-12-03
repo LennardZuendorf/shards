@@ -63,7 +63,7 @@ export interface QueryContext {
   me?: string | null;
   /** Ids of every open task, for derived blocked and ready. */
   openIds?: ReadonlySet<string>;
-  projects?: readonly { id: string; title: string }[];
+  projects?: readonly { id: string; title: string; archived?: boolean }[];
   /** Display name to member id; unknown names are compared as ids. */
   resolveMember?: (name: string) => string | null;
   /** Suggestion sources. */
@@ -667,7 +667,8 @@ export function suggest(src: string, cursor: number, ctx: QueryContext = {}): Su
   };
 
   if (lower.startsWith("#")) {
-    return valueList(start + 1, prefix.slice(1).trimStart(), (ctx.projects ?? []).map((p) => p.title), "project", name);
+    // R35: the archive hides a project from every picker; resolution below still sees the full list.
+    return valueList(start + 1, prefix.slice(1).trimStart(), (ctx.projects ?? []).filter((p) => !p.archived).map((p) => p.title), "project", name);
   }
   if (lower.startsWith("@")) return valueList(start + 1, prefix.slice(1).trimStart(), ctx.labels ?? [], "label", name);
 
