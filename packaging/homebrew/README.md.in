@@ -1,4 +1,19 @@
-# Shards Homebrew tap
+# Homebrew tap
+
+## Vibe Kit
+
+```sh
+brew install {{TAP_NAME}}/vibe-kit
+vibe install
+```
+
+`vibe-kit` puts the `vibe` binary on your PATH; `vibe install` then wires it into the
+agents it finds (Claude Code, Codex, Droid, OpenCode, Hermes, OMP). Brew only installs the
+binary and never edits agent configuration. Run `vibe doctor` to see what is connected.
+`brew upgrade vibe-kit` moves to a newer release; run `vibe install` again afterwards.
+macOS and Linux, x86_64 and arm64. Details: [README.vibe.md](README.vibe.md).
+
+## Shards
 
 Install the CLI and the actual MCP executable:
 
