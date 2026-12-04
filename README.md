@@ -8,7 +8,7 @@
 ### The multiplayer task manager for humans and agents, backed by Markdown you own
 
 [![release](https://img.shields.io/github/v/release/LennardZuendorf/shards?include_prereleases&sort=semver)](https://github.com/LennardZuendorf/shards/releases)
-[![license: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![license: Sustainable Use](https://img.shields.io/badge/license-Sustainable%20Use-blue)](LICENSE)
 [![rust 1.94](https://img.shields.io/badge/rust-1.94-000000?logo=rust&logoColor=white)](rust-toolchain.toml)
 [![CI](https://github.com/LennardZuendorf/shards/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/LennardZuendorf/shards/actions/workflows/ci.yml)
 
@@ -179,7 +179,7 @@ Shards is pre-1.0. Milestones and every open item live in the
 - **Vault interop** — [#111](https://github.com/LennardZuendorf/shards/issues/111) managed tasks editable in any Markdown editor and Obsidian Tasks · [#109](https://github.com/LennardZuendorf/shards/issues/109) full-vault indexed search and memory recall · [#94](https://github.com/LennardZuendorf/shards/issues/94) AGENTS.md for main and the 42-tool surface.
 - **Product shape** — [#146](https://github.com/LennardZuendorf/shards/issues/146) a core server per vault, with the UI, CLI and MCP as consumers · [#114](https://github.com/LennardZuendorf/shards/issues/114) replace Todoist with two-way project sync · [#110](https://github.com/LennardZuendorf/shards/issues/110) prove the shared human + agent kanban workflow · [#100](https://github.com/LennardZuendorf/shards/issues/100) recover the v0.2.0 Apple Silicon Homebrew release.
 
-Pricing intent: **Local** free forever (MIT core, no account). **Personal Sync** planned at $5/mo
+Pricing intent: **Local** free forever (Sustainable Use License, no account). **Personal Sync** planned at $5/mo
 with a hosted MCP endpoint. **Team** at $8 per human seat, with agents free.
 
 ## What Shards does not do (yet)

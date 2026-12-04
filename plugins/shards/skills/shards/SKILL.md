@@ -1,7 +1,7 @@
 ---
 name: shards
 description: Use when creating, updating, recalling or coordinating notes, tasks, memories, scratch and assets in a shared Shards vault.
-license: MIT
+license: Sustainable Use License (see LICENSE)
 compatibility: Requires the shards MCP server (shards-mcp) or the shards CLI, connected to a configured Markdown vault folder; this plugin bundles the MCP server via its own .mcp.json.
 metadata:
   plugin: shards

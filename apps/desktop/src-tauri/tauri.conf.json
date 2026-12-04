@@ -46,7 +46,7 @@
       "binaries/shards-mcp"
     ],
     "resources": {
-      "../../../LICENSE": "licenses/Shards-MIT.txt",
+      "../../../LICENSE": "licenses/Shards-LICENSE.txt",
       "../src/components/animate-ui/LICENSE.md": "licenses/animate-ui-LICENSE.md"
     },
     "icon": [

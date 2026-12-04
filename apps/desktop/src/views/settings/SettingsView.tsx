@@ -490,7 +490,7 @@ export function SettingsView() {
             <div>
               <div className="text-[15px] font-semibold tracking-tight">Shards{s?.version ? ` ${s.version}` : ""}</div>
               <div className="text-[13px] text-muted-foreground">The multiplayer task manager for humans and agents — backed by Markdown you own.</div>
-              <div className="mt-1 text-xs text-muted-foreground">Local-first · MIT core · your vault, your files.</div>
+              <div className="mt-1 text-xs text-muted-foreground">Local-first · Sustainable Use License · your vault, your files.</div>
             </div>
           </div>
         </Section>

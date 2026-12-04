@@ -20,7 +20,7 @@ version = "0.3.0"
 edition = "2021"
 rust-version = "1.94"
 description = "Shards — the multiplayer task manager for humans and agents, backed by one Markdown folder"
-license = "MIT"
+license-file = "LICENSE"
 publish = false
 
 [lib]
