@@ -1,19 +1,27 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-11-02
+updated: 2026-12-04
 ---
 
 # design: Shapes
 
 ## Shapes
 
-The Shards mark becomes the reference's two-facet pebble, drawn as a local vector. Humans use
-circles with initials. Agents use artwork in a squircle; unknown agents use a bot glyph in the
-same silhouette. Names remain visible or available through an accessible label and tooltip.
+**Mark.** The Shards mark is R7.1, a worn shard drawn as a local vector from two fixed paths (body
+and flake) in the viewBox `0 -4 108 108`. The line variant, for 24px and larger, strokes the body
+at 1.5 in icon units and fills the flake carnelian. The solid variant serves 16 to 20px and the
+favicon. The mark is never rotated, recoloured or given effects.
 
-Projects use a stable choice of diamond, square, ring or triangle derived from their id.
-A mark is decorative beside the project name; it never becomes the sole project identifier.
-Configured member colors can appear as an outline or metadata without recoloring the chrome.
+**Radii.** Avatars and square chips 6, nav 10, rows 14, panels 22, art and cards 28; controls
+and chips are pills.
+
+**Identity.** People are circles with initials, or a PNG in a circle. An agent is a line-shard
+glyph (one of three, chosen by a stable hash of its id) in a square tile with radius 6. A member
+with `[[members]] avatar` set shows that PNG instead, square, cover-fit, in a line-strong ring.
+Names stay visible or available through an accessible label and tooltip.
+
+Projects use a stable diamond, square, ring or triangle derived from their id, decorative beside
+the name. Icons follow [icons](design-icons.md).
 
 Parent: [Section index](README.md).

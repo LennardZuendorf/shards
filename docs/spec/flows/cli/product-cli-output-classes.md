@@ -1,6 +1,6 @@
 ---
 type: flow
-updated: 2026-11-23
+updated: 2026-12-04
 ---
 
 # product-cli: Output classes
@@ -26,7 +26,8 @@ One tab-separated line per task, `-` for an absent value, and the free-text `tit
 The two columns that decide `task next`'s order (`due`, then `priority`) sit before the title, so
 the answer to "why this task" is visible in the row. `task list` and `task next` render through
 one function; neither has a row format of its own. The row format is human output only; it never
-replaces the `--json` payload or the `--quiet` id lines.
+replaces the `--json` payload or the `--quiet` id lines. On a terminal, rows are padded and dimmed
+per [terminal styling](product-cli-tty-styling.md); piped rows keep tabs.
 
 `task list` is capped at 20 rows. The cap is never silent: when rows are held back, one line
 goes to stderr (`showing 20 of 25 tasks — use --all`, suppressed by `--quiet`), and `--json`

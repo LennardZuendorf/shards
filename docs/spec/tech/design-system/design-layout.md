@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-11-29
+updated: 2026-12-04
 ---
 
 # design: Layout
@@ -12,10 +12,10 @@ The sidebar is 224px with three separated trays: Tasks, Agent team and Library. 
 task sit above the trays; operator identity, appearance and Settings sit below them. Tasks
 includes the existing project and label lists. Collapse state and keyboard routes remain.
 
-The main content is a rounded card on frame. Task lists use 52px comfortable rows and 36px
+The main content is a rounded (22px) panel on frame. Task lists use 48px comfortable rows and 36px
 compact rows. Existing saved density choices keep their meaning. Metadata may increase row
 height to prevent clipping. Focus rows are the larger of 46px and the
-comfortable row, in a centered 620px content column. Actions reserve their own row space in
+comfortable row (48px), in a centered 620px content column. Actions reserve their own row space in
 hover and keyboard states. Wrapped metadata must not cover other metadata or vertically displace
 the title below its completion control.
 

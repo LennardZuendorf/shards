@@ -80,7 +80,8 @@ Before you touch anything:
      explicit sign-off.
    - The owner has signed off on this growth for the pivot: the task-model-v2 fields, recurrence,
      the UI-only `host_*` tools, the `[[members]]` config table and (2026-11-29) the
-     `shards todoist projects` and `shards todoist sync` verbs.
+     `shards todoist projects` and `shards todoist sync` verbs, the host-only `[[members]] avatar` key
+     and (2026-12-04) the tty-only CLI styling layer.
    - Anything beyond that list needs its own sign-off.
 
 ---

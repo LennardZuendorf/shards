@@ -1199,3 +1199,10 @@ after credential repair. Never print the secret while diagnosing repository perm
 **Rule:** after a merge, run the full frontend suite, not only the conflicted files. When a branch adds a hook to a component, grep every test that mocks that hook module.
 **Tags:** merge, tests, mocks, desktop
 **Date:** 2026-12-01
+
+---
+### Derive terminal styling at one seam and prove it with piped output
+**Pattern:** the brand v3 CLI layer adds colour and padding for people, while agents and scripts parse the same commands.
+**Rule:** decide styling once from stdout being a terminal plus `NO_COLOR`, `TERM=dumb`, `--json` and `--quiet`; every renderer asks that seam. Pin piped goldens byte-for-byte so a leaked escape or a changed column fails a test.
+**Tags:** cli, styling, tty, goldens, brand
+**Date:** 2026-12-04

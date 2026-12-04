@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-11-30
+updated: 2026-12-04
 ---
 
 # tech: Host Tool Contract (1/2)
@@ -29,7 +29,7 @@ structured fields), or `{kind: "unknown", message}` for a host fault. Tauri: com
 | `host_status` | `{}` → `{vault, config_path, me, version, spaces: {name: root\|null}, counts: {notes, tasks, memories, scratch, assets}, obsidian_vault}`. `obsidian_vault` = the nearest folder at or above the vault that holds a `.obsidian/` folder, else `null` |
 | `host_notes_browse` | `{}` → list of `{path, abs_path, folder, title, id, tags, modified}` for **every** Markdown file in the notes space (the one walk: nested space roots, dot components, > 4 MiB and non-UTF-8 files skipped; the browser also skips `node_modules` folders), Shards notes and foreign files alike, newest `modified` first. `title` = frontmatter `title`, else the file stem; `id` = the Shards id or `null`; `folder` = notes-relative parent (`""` at the root); `modified` = RFC 3339 mtime |
 | `host_note_read` | `{path}` (as `host_notes_browse` returns it) → the browse row plus `body` (frontmatter stripped). Only a file `host_notes_browse` would list resolves; anything else is `not_found`. Read-only |
-| `host_members` | `{}` → list of `{id, kind: human\|agent, name, color}`: `[[members]]` rows, then `me`, `[tasks].collections`, then every owner, claimer, memory author and scratch agent on disk (kind heuristic for undeclared ids) |
+| `host_members` | `{}` → list of `{id, kind: human\|agent, name, color, avatar?}` (`avatar` is a `data:` URL built from the member's optional PNG): `[[members]]` rows, then `me`, `[tasks].collections`, then every owner, claimer, memory author and scratch agent on disk (kind heuristic for undeclared ids) |
 | `host_projects` | `{}` → list of `{id, title, slug, color, sections, stored_sections, open_count, archived}`. Project notes first (by `order`, then title), then project ids only tasks reference. `sections` = the note's stored `sections:` order, then sections only tasks use; `stored_sections` = the stored part alone, so the app can pin a column order before writing |
 | `host_project_update` | `{id, title?, color?, archived?, sections?, renames?}` → the `host_projects` row plus `renamed_tasks: [ids]`. `color` = `red orange yellow green teal sky blue violet pink gray` (+ `purple`, `grey`) or `#rgb`/`#rrggbb`/`#rrggbbaa`, stored lowercase, `""` removes; `archived: false` removes the key; `sections` trimmed, de-duplicated, no control characters, ≤ 120 chars, `[]` removes the key; `renames` `{old: new}` (`""` removes) rewrites `section` on every task of the project, done ones included, one atomic write per task, then one frontmatter write (`notes::set_meta`). Everything is validated before the first write. No `id` → validation error (the UI's feature probe) |
 | `host_dashboard` | `{}` → `{agents, tasks: {ready, blocked, claimed}, activity, health}` from the dashboard `DashFrame` |
