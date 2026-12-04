@@ -4,6 +4,7 @@ import { useMemo, type ReactNode } from "react";
 import { Avatar } from "@/components/shared/Avatar";
 import { Kbd } from "@/components/shared/Kbd";
 import { Switch } from "@/components/ui/switch";
+import { archivedProjectIds } from "@/lib/archive";
 import { useMemberMap, useProjects } from "@/lib/hooks";
 import { setRouteQuery, useRouteQuery } from "@/lib/router";
 import { MEMORY_KINDS, type Memory } from "@/lib/types";
@@ -62,7 +63,9 @@ function FacetItem({ active, onClick, children, count }: { active: boolean; onCl
 
 export function FilterRail({ all, filters, className }: { all: Memory[]; filters: MemoryFilters; className?: string }) {
   const members = useMemberMap();
-  const projects = useProjects().data ?? [];
+  const loadedProjects = useProjects().data;
+  const projects = loadedProjects ?? [];
+  const archived = useMemo(() => archivedProjectIds(loadedProjects), [loadedProjects]);
   const now = useNow();
   const counts = useMemo(() => {
     const kind = new Map<string, number>();
@@ -160,11 +163,15 @@ export function FilterRail({ all, filters, className }: { all: Memory[]; filters
 
       {counts.project.size > 0 && (
         <Facet title="Project">
-          {[...counts.project.entries()].map(([id, c]) => (
-            <FacetItem key={id} active={filters.project === id} onClick={() => setRouteQuery({ project: filters.project === id ? null : id })} count={c}>
-              <span className="truncate">{projects.find((p) => p.id === id)?.title ?? id}</span>
-            </FacetItem>
-          ))}
+          {[...counts.project.entries()]
+            // R35: an archived project is not offered as a filter value — unless it is the value
+            // already applied, so a saved/deep link on it still names itself.
+            .filter(([id]) => filters.project === id || !archived.has(id))
+            .map(([id, c]) => (
+              <FacetItem key={id} active={filters.project === id} onClick={() => setRouteQuery({ project: filters.project === id ? null : id })} count={c}>
+                <span className="truncate">{projects.find((p) => p.id === id)?.title ?? id}</span>
+              </FacetItem>
+            ))}
         </Facet>
       )}
 
