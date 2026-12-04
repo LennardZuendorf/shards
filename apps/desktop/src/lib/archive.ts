@@ -19,3 +19,17 @@ export function archivedProjectIds(
 export function inArchivedProject(task: Task, archivedIds: ReadonlySet<string>): boolean {
   return task.project != null && archivedIds.has(task.project);
 }
+
+/**
+ * The other half of R35: an archived project is never OFFERED again ("hide the project from the
+ * sidebar and the pickers"). `current` is the id already selected — it stays in the list, because a
+ * task or memory that still points at an archived project must render and keep its value; only
+ * choosing an archived project for something else is refused. Resolution of the title keeps using
+ * the full list.
+ */
+export function selectableProjects<T extends { id: string; archived?: boolean }>(
+  projects: ReadonlyArray<T> | undefined,
+  current?: string | null,
+): T[] {
+  return (projects ?? []).filter((p) => !p.archived || p.id === current);
+}
