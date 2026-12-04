@@ -23,6 +23,9 @@ const projects: Project[] = [
   { id: "p-old", title: "Old launch", color: null, sections: [], open_count: 0, archived: true, order: 1 },
 ];
 
+/** What `useProjects()` answers; a test can set it to `undefined` for the loading window. */
+let projectRows: Project[] | undefined = projects;
+
 function mem(over: Partial<Memory> & { id: string }): Memory {
   return {
     type: "memory",
@@ -73,7 +76,7 @@ vi.mock("@/lib/hooks", () => ({
   useMe: () => "lennard",
   useMembers: () => ({ data: [{ id: "lennard", name: "Lennard", kind: "human" }], isLoading: false }),
   useMemberMap: () => new Map([["lennard", { id: "lennard", name: "Lennard", kind: "human" }]]),
-  useProjects: () => ({ data: projects, isLoading: false }),
+  useProjects: () => ({ data: projectRows, isLoading: false }),
 }));
 
 vi.mock("./hooks", () => ({
@@ -112,6 +115,7 @@ const NO_FILTERS: MemoryFilters = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  projectRows = projects;
 });
 
 /* ------------------------------------------------------------------ tests */
@@ -151,6 +155,15 @@ describe("R35 — the memory list's Project facet", () => {
       <FilterRail all={all} filters={{ ...NO_FILTERS, project: "p-old" }} />,
     );
     expect(html).toContain("Old launch");
+  });
+
+  it("offers nothing but the active filter while the project list has not loaded", () => {
+    projectRows = undefined;
+    const all = [mem({ id: "m-garden", project: "p-garden" }), mem({ id: "m-old", project: "p-old" })];
+    const html = renderToStaticMarkup(<FilterRail all={all} filters={NO_FILTERS} />);
+    // An id cannot be classified before the project list arrives, and a raw id is not a project.
+    expect(html).not.toContain("p-garden");
+    expect(html).not.toContain("p-old");
   });
 });
 

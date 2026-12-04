@@ -165,8 +165,10 @@ export function FilterRail({ all, filters, className }: { all: Memory[]; filters
         <Facet title="Project">
           {[...counts.project.entries()]
             // R35: an archived project is not offered as a filter value — unless it is the value
-            // already applied, so a saved/deep link on it still names itself.
-            .filter(([id]) => filters.project === id || !archived.has(id))
+            // already applied, so a saved/deep link on it still names itself. Until the project
+            // list has loaded, nothing but that value is offered: an id cannot be classified yet,
+            // and a raw id is not a project the user can pick.
+            .filter(([id]) => filters.project === id || (loadedProjects !== undefined && !archived.has(id)))
             .map(([id, c]) => (
               <FacetItem key={id} active={filters.project === id} onClick={() => setRouteQuery({ project: filters.project === id ? null : id })} count={c}>
                 <span className="truncate">{projects.find((p) => p.id === id)?.title ?? id}</span>
