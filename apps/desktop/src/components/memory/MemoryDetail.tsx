@@ -47,6 +47,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { tagSpec, type MemoryUpdateArgs } from "@/lib/api";
+import { selectableProjects } from "@/lib/archive";
 import { useHotkey } from "@/lib/hotkeys";
 import { useMemberMap, useProjects } from "@/lib/hooks";
 import { MEMORY_KINDS, type Memory, type MemoryKind } from "@/lib/types";
@@ -382,7 +383,7 @@ function OwnerValue({ owner }: { owner: string | null }) {
   );
 }
 
-function ProjectSelect({ value, onChange }: { value: string | null; onChange: (id: string) => void }) {
+export function ProjectSelect({ value, onChange }: { value: string | null; onChange: (id: string) => void }) {
   const projects = useProjects().data ?? [];
   const title = projects.find((p) => p.id === value)?.title ?? value;
   return (
@@ -392,7 +393,7 @@ function ProjectSelect({ value, onChange }: { value: string | null; onChange: (i
       </SelectTrigger>
       <SelectContent>
         {!value && <SelectItem value={NONE}>No project</SelectItem>}
-        {projects.map((p) => (
+        {selectableProjects(projects, value).map((p) => (
           <SelectItem key={p.id} value={p.id}>
             {p.title}
           </SelectItem>

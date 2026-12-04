@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import type { MemoryNewArgs } from "@/lib/api";
+import { selectableProjects } from "@/lib/archive";
 import { useMe, useMembers, useProjects } from "@/lib/hooks";
 import { MEMORY_KINDS, type Memory, type MemoryKind, type MemoryScope } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -200,7 +201,7 @@ export function MemoryDialog({
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value={NONE}>No project</SelectItem>
-                    {projects.map((p) => (
+                    {selectableProjects(projects, project).map((p) => (
                       <SelectItem key={p.id} value={p.id}>
                         {p.title}
                       </SelectItem>
