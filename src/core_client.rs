@@ -197,15 +197,7 @@ impl CoreClient {
             )));
         }
         let expected = rustix::process::geteuid().as_raw();
-        let owner = metadata.uid();
-        if owner != expected {
-            return Err(CoreClientError::PeerRefused {
-                path: self.socket.clone(),
-                owner,
-                expected,
-            });
-        }
-        Ok(())
+        peer_decision(&self.socket, metadata.uid(), expected)
     }
 
     /// One bounded `GET /api/health` over the socket, returning the status and body bytes.
@@ -377,6 +369,18 @@ impl CoreClient {
             },
         }
     }
+}
+
+/// The peer-uid decision: a socket owned by any uid but this process is refused.
+fn peer_decision(path: &Path, owner: u32, expected: u32) -> Result<(), CoreClientError> {
+    if owner != expected {
+        return Err(CoreClientError::PeerRefused {
+            path: path.to_path_buf(),
+            owner,
+            expected,
+        });
+    }
+    Ok(())
 }
 
 /// The `kind` of an error envelope, when the body carries a known transport kind.
@@ -559,6 +563,23 @@ mod tests {
     fn recv_head(rx: Receiver<String>) -> String {
         rx.recv_timeout(Duration::from_secs(2))
             .expect("the client sent a request")
+    }
+
+    #[test]
+    fn a_foreign_socket_owner_is_refused_by_the_pure_decision() {
+        let path = Path::new("/tmp/shards-abcdef.core.sock");
+        let err = peer_decision(path, 65534, 1000).unwrap_err();
+        match err {
+            CoreClientError::PeerRefused {
+                owner, expected, ..
+            } => {
+                assert_eq!(owner, 65534);
+                assert_eq!(expected, 1000);
+            }
+            other => panic!("expected PeerRefused, got {other:?}"),
+        }
+        assert!(err.to_string().contains("uid 65534"), "{err}");
+        assert!(peer_decision(path, 1000, 1000).is_ok());
     }
 
     #[test]
