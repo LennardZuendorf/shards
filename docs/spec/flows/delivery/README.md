@@ -1,6 +1,6 @@
 ---
 type: hub
-updated: 2026-11-23
+updated: 2026-12-05
 ---
 
 # Shards — Implementation Plan
@@ -21,5 +21,6 @@ Current contracts and decisions for plan.
 
 - [Private MCP deployment acceptance](plan-private-mcp-deployment-acceptance.md).
 - [Real-host desktop workflow](plan-real-host-e2e.md).
+- [Resident core rollout](plan-resident-core-rollout.md).
 
 Parent: [Root hub](../../plan.md).
