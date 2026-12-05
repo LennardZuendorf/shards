@@ -47,15 +47,16 @@ pub fn tick_if_due(cfg: &Config, config_path: &Path) -> Result<TickOutcome> {
     tick_if_due_observing(cfg, config_path, |_| {})
 }
 
-/// [`tick_if_due`] with one test seam: `before_publish` runs in the tick's own thread, after the
-/// sync has recorded its outcome and immediately before the tick publishes `next_due` — the
-/// window in which a concurrent reader can observe the persisted status. Production callers use
-/// [`tick_if_due`], whose callback is a no-op; the `todoist_tick` tests pass a callback that reads
-/// the status file inside that window and asserts it is never internally inconsistent.
+/// [`tick_if_due`] with one test seam: `before_publish` runs in the tick's own thread, right
+/// before the tick publishes its one status write — the moment in which the previous status is
+/// still what a concurrent reader sees, and the one chance for a reader to catch the tick
+/// mid-flight. Production callers use [`tick_if_due`], whose callback is a no-op; the
+/// `todoist_tick` tests pass a callback that reads the status file there and asserts it is never
+/// internally inconsistent.
 ///
-/// A tick that publishes one snapshot (instead of a separate `last_ok` and `next_due` write)
-/// keeps this seam: call it immediately before that single write, while the previous status is
-/// still what a reader would see.
+/// The tick publishes one snapshot (state, counts or error, and `next_due` together), so this
+/// seam never shows the "synced, nothing scheduled" state a separate `last_ok` and `next_due`
+/// write used to leave behind.
 #[doc(hidden)]
 pub fn tick_if_due_observing(
     cfg: &Config,
@@ -140,51 +141,76 @@ fn tick_in_observing(
         .get()
         .is_none()
     {
-        let _ = status::record_no_token(vault, source);
         schedule.record_ok(Instant::now());
-        publish_next_due(vault, &schedule, before_publish);
+        publish_tick(
+            vault,
+            source,
+            status::TickRecord::NoToken,
+            &schedule,
+            before_publish,
+        );
         return Ok(TickOutcome::NoToken);
     }
 
-    let result = sync(cfg, config_path, SyncOptions::new(source, false));
+    let result = sync(cfg, config_path, SyncOptions::scheduled(source));
     // The sync may have taken a while: schedule from when it ended.
     let ended = Instant::now();
     match result {
         Ok(SyncOutcome::Done(report)) => {
             let counts = report.counts();
             schedule.record_ok(ended);
-            publish_next_due(vault, &schedule, before_publish);
+            publish_tick(
+                vault,
+                source,
+                status::TickRecord::Ok(&counts),
+                &schedule,
+                before_publish,
+            );
             Ok(TickOutcome::Synced(counts))
         }
         Ok(SyncOutcome::Busy) => {
             schedule.record_busy(ended);
-            publish_next_due(vault, &schedule, before_publish);
+            publish_tick(
+                vault,
+                source,
+                status::TickRecord::Busy,
+                &schedule,
+                before_publish,
+            );
             Ok(TickOutcome::Busy)
         }
         Err(error) => {
-            // `sync` records a run-level failure itself, which bumps `consecutive_failures`.
-            // Only a failure it never reached, such as losing the lock, needs recording here.
-            let recorded = status::read(vault)
-                .is_ok_and(|after| after.consecutive_failures > stored.consecutive_failures);
+            // The sync published nothing ([`SyncOptions::scheduled`]): the tick records the
+            // failure itself, in the same single write as the backoff it schedules.
             let message = error.to_string();
-            if !recorded {
-                let _ = status::record_error(vault, source, &message);
-            }
             schedule.record_err(ended);
-            publish_next_due(vault, &schedule, before_publish);
+            publish_tick(
+                vault,
+                source,
+                status::TickRecord::Error(&message),
+                &schedule,
+                before_publish,
+            );
             Ok(TickOutcome::Failed(message))
         }
     }
 }
 
-/// Write when the next sync is due, for `todoist status` and the app. Advisory: a write failure
-/// changes nothing.
+/// Publish what this tick came to, and when the next sync is due, in one status write, so a
+/// reader (`todoist status`, the app) can never see a finished sync without its schedule.
+/// Advisory: a write failure changes nothing.
 ///
 /// `before_publish` is the test seam: it runs in the tick's thread immediately before this write,
-/// when the status a reader can still see is the one the sync left behind. Production passes a
-/// no-op; the tick tests read the file there to prove no reader can catch `last_ok` without
-/// `next_due`.
-fn publish_next_due(vault: &Path, schedule: &Schedule, before_publish: &mut dyn FnMut(&Path)) {
+/// when the status a reader can still see is the one the previous tick left behind. Production
+/// passes a no-op; the tick tests read the file there to prove no reader can catch `last_ok`
+/// without `next_due`.
+fn publish_tick(
+    vault: &Path,
+    source: Source,
+    record: status::TickRecord<'_>,
+    schedule: &Schedule,
+    before_publish: &mut dyn FnMut(&Path),
+) {
     let due = schedule.next_due().and_then(|at| {
         let left = at.saturating_duration_since(Instant::now());
         chrono::Duration::from_std(left)
@@ -192,5 +218,5 @@ fn publish_next_due(vault: &Path, schedule: &Schedule, before_publish: &mut dyn 
             .map(|left| now_utc() + left)
     });
     before_publish(vault);
-    let _ = status::record_next_due(vault, due);
+    let _ = status::record_tick(vault, source, record, due);
 }

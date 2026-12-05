@@ -219,10 +219,15 @@ pub fn record_ok(vault: &Path, source: Source, counts: Counts) -> Result<()> {
     })
 }
 
+/// A message as the status file keeps it: trimmed and cut to [`MAX_ERROR_CHARS`].
+fn error_line(message: &str) -> String {
+    message.trim().chars().take(MAX_ERROR_CHARS).collect()
+}
+
 /// A sync failed as a whole. `message` must not hold a secret; it is cut to
 /// [`MAX_ERROR_CHARS`].
 pub fn record_error(vault: &Path, source: Source, message: &str) -> Result<()> {
-    let line: String = message.trim().chars().take(MAX_ERROR_CHARS).collect();
+    let line = error_line(message);
     update(vault, |s| {
         s.state = State::Error;
         s.last_error = Some(line);
@@ -249,11 +254,58 @@ pub fn record_off(vault: &Path, source: Source) -> Result<()> {
     })
 }
 
-/// A scheduling caller says when it will sync next. Written with sub-second precision: a
-/// scheduler that wakes inside a second of its due instant must still see the interval elapsed
-/// only once, and a scaled-down test schedule has to survive the round trip.
-pub fn record_next_due(vault: &Path, due: Option<DateTime<Utc>>) -> Result<()> {
-    update(vault, |s| s.next_due = due.map(|at| iso_z(&at)))
+/// What one scheduled tick came to, as the status file records it.
+#[derive(Clone, Copy, Debug)]
+pub enum TickRecord<'a> {
+    /// The tick's sync ran; these are its counts.
+    Ok(&'a Counts),
+    /// No token is stored: not a failure, and the failure streak stays.
+    NoToken,
+    /// The tick's sync failed as a whole. The message must not hold a secret; it is cut to
+    /// [`MAX_ERROR_CHARS`].
+    Error(&'a str),
+    /// Another process holds the sync lock: only the schedule moves.
+    Busy,
+}
+
+/// Publish one tick's whole outcome: the state, `last_ok`/`last_error`, the counts, the source
+/// and when the next sync is due, in a single write.
+///
+/// A scheduler must publish this way rather than [`record_ok`] or [`record_error`] followed by a
+/// separate `next_due` write: between those two writes the file says "synced, nothing
+/// scheduled", and any reader (the app's poll, `shards todoist status`) can land in it.
+pub fn record_tick(
+    vault: &Path,
+    source: Source,
+    record: TickRecord<'_>,
+    next_due: Option<DateTime<Utc>>,
+) -> Result<()> {
+    update(vault, |s| {
+        s.next_due = next_due.map(|at| iso_z(&at));
+        match record {
+            TickRecord::Ok(counts) => {
+                s.state = State::Idle;
+                s.last_ok = Some(now_string());
+                s.last_error = None;
+                s.consecutive_failures = 0;
+                s.last_report = Some(counts.clone());
+                s.source = Some(source);
+            }
+            TickRecord::NoToken => {
+                s.state = State::NoToken;
+                s.last_error = None;
+                s.source = Some(source);
+            }
+            TickRecord::Error(message) => {
+                s.state = State::Error;
+                s.last_error = Some(error_line(message));
+                s.consecutive_failures = s.consecutive_failures.saturating_add(1);
+                s.source = Some(source);
+            }
+            // Another process ran the sync: its state and counts stay, only the schedule moves.
+            TickRecord::Busy => {}
+        }
+    })
 }
 
 /// The held overlap lock. Dropping it releases the lock.
@@ -351,7 +403,9 @@ mod tests {
     fn next_due_is_written_and_cleared_by_the_scheduler() {
         let dir = vault();
         let due = now_utc() + Duration::seconds(300);
-        record_next_due(dir.path(), Some(due)).unwrap();
+        // A tick that only reschedules (another process holds the sync lock) still publishes
+        // `next_due` in its one write.
+        record_tick(dir.path(), Source::Host, TickRecord::Busy, Some(due)).unwrap();
         let stored = read(dir.path()).unwrap().next_due.expect("next_due");
         let back = DateTime::parse_from_rfc3339(&stored)
             .unwrap()
@@ -363,7 +417,7 @@ mod tests {
             drift.abs() <= 1,
             "sub-second precision survives the round trip: {stored} vs {due}"
         );
-        record_next_due(dir.path(), None).unwrap();
+        record_tick(dir.path(), Source::Host, TickRecord::Busy, None).unwrap();
         assert!(read(dir.path()).unwrap().next_due.is_none());
     }
 
