@@ -1,13 +1,18 @@
 //! Shared client for the resident core over its per-vault Unix socket.
 //!
 //! Phase 0 of the resident-core rollout: connect to `~/.shards/run/shards-<hash12>.core.sock`,
-//! check that the socket belongs to this uid, speak HTTP/1.1 over it, carry the
+//! prove the peer before a token is read or sent, speak HTTP/1.1 over the socket, carry the
 //! `x-shards-protocol` handshake and parse the `GET /api/health` reply. One typed error
-//! ([`CoreClientError`]) covers a foreign socket owner, a missing or rejected token, a version
-//! mismatch and the 5 s wall clock, so every later consumer maps the same outcomes the same way.
+//! ([`CoreClientError`]) covers a foreign peer, a missing or rejected token, a version mismatch
+//! and the 5 s wall clock, so every later consumer maps the same outcomes the same way instead
+//! of re-deriving them per surface.
 //!
-//! `src/cli/forward.rs` (the opt-in `SHARDS_HOST_URL` TCP client) is deliberately untouched;
-//! a later phase may fold it onto this module.
+//! What this module deliberately does not do: it spawns no process, starts no binary and
+//! switches no consumer. Demand-spawn, the singleton lock, idle exit and the `--pin` lifecycle
+//! are later phases ([rollout plan]). `src/cli/forward.rs` (the opt-in `SHARDS_HOST_URL` TCP
+//! client) is untouched; a later phase may fold it onto this module.
+//!
+//! [rollout plan]: ../docs/spec/flows/delivery/plan-resident-core-rollout.md
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::ffi::OsStrExt;
@@ -16,24 +21,28 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use rustix::net::sockopt::socket_peercred;
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
+use sha2::Digest;
 
 use crate::VERSION;
 
-/// The wire protocol integer this client speaks. Additive fields do not bump it.
+/// The wire protocol integer this client speaks. Additive fields and new tools do not bump it;
+/// a renamed tool, a new required argument or a changed envelope does.
 pub const PROTOCOL: u32 = 1;
 
 /// A wedged core must fail a consumer instead of hanging it.
 pub const DEFAULT_DEADLINE: Duration = Duration::from_secs(5);
 
-/// One health reply can never need a megabyte.
-const MAX_BODY: usize = 1024 * 1024;
+/// The largest reply this client will read. The core never sends more than its wire cap
+/// (`crates/shards-gateway` pins the same 16 MiB above the 4 MiB document limit), so a bigger
+/// body is a protocol violation rather than a payload to buffer.
+const MAX_REPLY_BYTES: usize = 16 * 1024 * 1024;
 
-/// Every failure the shared core client can report.
+/// Every failure the shared core client can report. Machines key on the variant, never the text.
 #[derive(Debug, thiserror::Error)]
 pub enum CoreClientError {
-    /// The socket at `path` belongs to another uid; the client refuses to send a token to it.
+    /// The peer on the socket is not this uid; the client refuses before any token is read.
     #[error(
         "resident core socket {} is owned by uid {owner}, not by this process (uid {expected}); \
          refusing to connect",
@@ -44,12 +53,17 @@ pub enum CoreClientError {
         owner: u32,
         expected: u32,
     },
-    /// No readable token file for this vault.
+    /// No readable token file for this vault, or an empty one.
     #[error(
         "no resident core token at {}; start the core or run `shards core status`",
         path.display()
     )]
     TokenMissing { path: PathBuf },
+    /// The token on disk is not a usable bearer token; its value never reaches the message.
+    #[error(
+        "the resident core token for this vault is malformed; restart the core to mint a new one"
+    )]
+    TokenInvalid,
     /// The core answered 401: the token is unknown or belongs to another vault.
     #[error("resident core rejected the token for this vault; restart the core to mint a new one")]
     TokenRejected,
@@ -86,11 +100,17 @@ pub enum CoreClientError {
         #[source]
         source: std::io::Error,
     },
+    /// No home directory to derive `~/.shards/run/` from.
+    #[error("cannot locate the home directory for the resident core's run directory")]
+    NoRunDir,
     /// The reply is not the HTTP/JSON shape the protocol promises.
     #[error("resident core sent a malformed reply: {0}")]
     Protocol(String),
     /// Any other HTTP refusal, carrying the envelope `kind` when the core sent one.
-    #[error("resident core returned HTTP {status}{}", kind.as_deref().map(|k| format!(" ({k})")).unwrap_or_default())]
+    #[error(
+        "resident core returned HTTP {status}{}",
+        kind.as_deref().map(|k| format!(" ({k})")).unwrap_or_default()
+    )]
     Http { status: u16, kind: Option<String> },
 }
 
@@ -105,19 +125,25 @@ pub struct Health {
     pub idle_exit_in: u64,
 }
 
+/// The uid this process runs as — the identity every peer check compares against.
+fn own_uid() -> u32 {
+    rustix::process::geteuid().as_raw()
+}
+
 /// A client bound to one vault and its per-vault socket and token.
 #[derive(Debug, Clone)]
 pub struct CoreClient {
     socket: PathBuf,
     token: PathBuf,
     vault: String,
+    peer_uid: u32,
     deadline: Duration,
 }
 
 impl CoreClient {
     /// Bind to `vault` under the default `~/.shards/run/` directory.
     pub fn new(vault: &Path) -> Result<Self, CoreClientError> {
-        Self::in_run_dir(vault, default_run_dir())
+        Self::in_run_dir(vault, default_run_dir()?)
     }
 
     /// Bind to `vault` under an explicit run directory (embedded use and tests).
@@ -127,6 +153,7 @@ impl CoreClient {
             socket: run_dir.join(format!("shards-{digest}.core.sock")),
             token: run_dir.join(format!("shards-{digest}.core.token")),
             vault: digest,
+            peer_uid: own_uid(),
             deadline: DEFAULT_DEADLINE,
         })
     }
@@ -134,6 +161,15 @@ impl CoreClient {
     /// Replace the wall clock. Tests inject a short one; every consumer uses the default.
     pub fn with_deadline(mut self, deadline: Duration) -> Self {
         self.deadline = deadline;
+        self
+    }
+
+    /// Test-only seam: act as though this process expected another uid *on the connected peer*,
+    /// so the `SO_PEERCRED` refusal is exercised without a second user. The socket-file gate
+    /// still compares against the real uid, so the two gates are covered independently.
+    #[cfg(test)]
+    fn expecting_peer(mut self, uid: u32) -> Self {
+        self.peer_uid = uid;
         self
     }
 
@@ -149,9 +185,10 @@ impl CoreClient {
 
     /// `GET /api/health`, parsed and checked against this client's protocol and vault.
     pub fn health(&self) -> Result<Health, CoreClientError> {
+        let mut stream = self.connect()?;
+        // Only now, with the peer proven to be this uid, is the token read and sent.
         let token = self.read_token()?;
-        self.check_socket_owner()?;
-        let (status, body) = self.exchange(&token)?;
+        let (status, body) = self.exchange(&mut stream, &token)?;
         match status {
             200 => {
                 let health: Health = serde_json::from_slice(&body).map_err(|error| {
@@ -169,6 +206,101 @@ impl CoreClient {
         }
     }
 
+    /// Refuse anything at the socket path that is not a plain Unix socket this uid owns.
+    fn check_socket(&self) -> Result<(), CoreClientError> {
+        let metadata = std::fs::symlink_metadata(&self.socket).map_err(|source| {
+            CoreClientError::Unreachable {
+                path: self.socket.clone(),
+                source,
+            }
+        })?;
+        // A symlink in the run directory would let another uid's socket answer in our name.
+        if metadata.file_type().is_symlink() {
+            return Err(CoreClientError::Protocol(format!(
+                "{} is a symlink, not a resident core socket",
+                self.socket.display()
+            )));
+        }
+        if !metadata.file_type().is_socket() {
+            return Err(CoreClientError::Protocol(format!(
+                "{} is not a Unix socket",
+                self.socket.display()
+            )));
+        }
+        Ok(())
+    }
+
+    /// Gate two: the socket file itself must belong to this uid, so a socket another user
+    /// placed in the run directory is refused even if the peer check could not see it.
+    fn check_owner(&self) -> Result<(), CoreClientError> {
+        let metadata = std::fs::symlink_metadata(&self.socket).map_err(|source| {
+            CoreClientError::Unreachable {
+                path: self.socket.clone(),
+                source,
+            }
+        })?;
+        let owner = metadata.uid();
+        if owner != own_uid() {
+            return Err(CoreClientError::PeerRefused {
+                path: self.socket.clone(),
+                owner,
+                expected: own_uid(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Connect, then prove the peer with `SO_PEERCRED` before anything is written to it, then
+    /// confirm the socket file itself belongs to this uid.
+    fn connect(&self) -> Result<UnixStream, CoreClientError> {
+        self.check_socket()?;
+        let stream =
+            UnixStream::connect(&self.socket).map_err(|source| self.connect_failure(source))?;
+        self.check_peer(&stream)?;
+        self.check_owner()?;
+        Ok(stream)
+    }
+
+    /// The authoritative peer check: the kernel reports the uid on the other end of this
+    /// connection, so a socket swapped between the stat and the connect cannot slip through.
+    fn check_peer(&self, stream: &UnixStream) -> Result<(), CoreClientError> {
+        let credentials = socket_peercred(stream).map_err(|errno| {
+            self.io_failure(
+                "peer credentials",
+                std::io::Error::from_raw_os_error(errno.raw_os_error()),
+            )
+        })?;
+        let owner = credentials.uid.as_raw();
+        if owner != self.peer_uid {
+            return Err(CoreClientError::PeerRefused {
+                path: self.socket.clone(),
+                owner,
+                expected: self.peer_uid,
+            });
+        }
+        Ok(())
+    }
+
+    /// A socket this uid owns but cannot write to is a permissions problem, not a foreign peer.
+    fn connect_failure(&self, source: std::io::Error) -> CoreClientError {
+        if source.kind() == std::io::ErrorKind::PermissionDenied {
+            if let Ok(metadata) = std::fs::symlink_metadata(&self.socket) {
+                let owner = metadata.uid();
+                if owner != own_uid() {
+                    return CoreClientError::PeerRefused {
+                        path: self.socket.clone(),
+                        owner,
+                        expected: own_uid(),
+                    };
+                }
+            }
+        }
+        CoreClientError::Unreachable {
+            path: self.socket.clone(),
+            source,
+        }
+    }
+
     /// Read the per-vault token. Its value never enters an error message.
     fn read_token(&self) -> Result<String, CoreClientError> {
         let text =
@@ -176,37 +308,28 @@ impl CoreClient {
                 path: self.token.clone(),
             })?;
         let token = text.trim();
-        if token.is_empty() || !token.chars().all(|c| c.is_ascii_graphic()) {
-            return Err(CoreClientError::TokenRejected);
+        if token.is_empty() {
+            return Err(CoreClientError::TokenMissing {
+                path: self.token.clone(),
+            });
+        }
+        // Printable ASCII only: a control character could inject a header into the request.
+        if !token.chars().all(|c| c.is_ascii_graphic()) {
+            return Err(CoreClientError::TokenInvalid);
         }
         Ok(token.to_string())
     }
 
-    /// Refuse a socket another uid owns before a token is written to it.
-    fn check_socket_owner(&self) -> Result<(), CoreClientError> {
-        let metadata = std::fs::symlink_metadata(&self.socket).map_err(|source| {
-            CoreClientError::Unreachable {
-                path: self.socket.clone(),
-                source,
-            }
-        })?;
-        if !metadata.file_type().is_socket() {
-            return Err(CoreClientError::Protocol(format!(
-                "{} is not a Unix socket",
-                self.socket.display()
-            )));
-        }
-        let expected = rustix::process::geteuid().as_raw();
-        peer_decision(&self.socket, metadata.uid(), expected)
-    }
-
     /// One bounded `GET /api/health` over the socket, returning the status and body bytes.
-    fn exchange(&self, token: &str) -> Result<(u16, Vec<u8>), CoreClientError> {
+    fn exchange(
+        &self,
+        stream: &mut UnixStream,
+        token: &str,
+    ) -> Result<(u16, Vec<u8>), CoreClientError> {
         let started = Instant::now();
-        let mut stream = UnixStream::connect(&self.socket)
-            .map_err(|source| self.io_failure("connect", source))?;
         // One timeout, set while the peer is still open: macOS rejects a later `SO_RCVTIMEO`
-        // on a socket whose peer has already closed. The total wall clock is checked separately.
+        // once the peer has closed, so the option is never re-written mid-reply. The wall clock
+        // is then checked at each stage boundary.
         stream
             .set_read_timeout(Some(self.deadline))
             .and_then(|()| stream.set_write_timeout(Some(self.deadline)))
@@ -226,10 +349,10 @@ impl CoreClient {
         stream
             .write_all(request.as_bytes())
             .map_err(|source| self.io_failure("write", source))?;
-        self.read_reply(&mut stream, started)
+        self.read_reply(stream, started)
     }
 
-    /// HTTP/1.1 status line, headers and a body capped at [`MAX_BODY`].
+    /// HTTP/1.1 status line, headers and a body capped at [`MAX_REPLY_BYTES`].
     fn read_reply(
         &self,
         stream: &mut UnixStream,
@@ -294,9 +417,9 @@ impl CoreClient {
 
         self.ensure_time_left(started)?;
         let body = match content_length {
-            Some(length) if length > MAX_BODY => {
+            Some(length) if length > MAX_REPLY_BYTES => {
                 return Err(CoreClientError::Protocol(format!(
-                    "reply body is {length} bytes, over the {MAX_BODY} byte cap"
+                    "reply body is {length} bytes, over the {MAX_REPLY_BYTES} byte cap"
                 )));
             }
             Some(length) => {
@@ -309,12 +432,12 @@ impl CoreClient {
             None => {
                 let mut body = Vec::new();
                 reader
-                    .take(MAX_BODY as u64 + 1)
+                    .take(MAX_REPLY_BYTES as u64 + 1)
                     .read_to_end(&mut body)
                     .map_err(|source| self.io_failure("read body", source))?;
-                if body.len() > MAX_BODY {
+                if body.len() > MAX_REPLY_BYTES {
                     return Err(CoreClientError::Protocol(format!(
-                        "reply body is over the {MAX_BODY} byte cap"
+                        "reply body is over the {MAX_REPLY_BYTES} byte cap"
                     )));
                 }
                 body
@@ -342,7 +465,9 @@ impl CoreClient {
         Ok(())
     }
 
-    /// Fail when the one wall clock has run out between reads.
+    /// Fail when the one wall clock has run out between reads. The socket option is not
+    /// re-written here: macOS rejects a later `SO_RCVTIMEO` once the peer has closed, and the
+    /// option set before the send already bounds each individual read.
     fn ensure_time_left(&self, started: Instant) -> Result<(), CoreClientError> {
         if started.elapsed() >= self.deadline {
             return Err(CoreClientError::Timeout {
@@ -352,7 +477,7 @@ impl CoreClient {
         Ok(())
     }
 
-    /// Map an IO failure onto the wall clock or an unreachable socket.
+    /// Map an IO failure onto the wall clock or an unreachable socket, naming the stage.
     fn io_failure(&self, stage: &'static str, source: std::io::Error) -> CoreClientError {
         match source.kind() {
             std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => {
@@ -369,18 +494,6 @@ impl CoreClient {
             },
         }
     }
-}
-
-/// The peer-uid decision: a socket owned by any uid but this process is refused.
-fn peer_decision(path: &Path, owner: u32, expected: u32) -> Result<(), CoreClientError> {
-    if owner != expected {
-        return Err(CoreClientError::PeerRefused {
-            path: path.to_path_buf(),
-            owner,
-            expected,
-        });
-    }
-    Ok(())
 }
 
 /// The `kind` of an error envelope, when the body carries a known transport kind.
@@ -440,7 +553,7 @@ pub fn vault_digest(vault: &Path) -> Result<String, CoreClientError> {
             path: vault.to_path_buf(),
             source,
         })?;
-    let mut hasher = Sha256::new();
+    let mut hasher = sha2::Sha256::new();
     hasher.update(canonical.as_os_str().as_bytes());
     let hex: String = hasher
         .finalize()
@@ -451,11 +564,10 @@ pub fn vault_digest(vault: &Path) -> Result<String, CoreClientError> {
 }
 
 /// `~/.shards/run/`, where the core keeps its socket and token.
-pub fn default_run_dir() -> PathBuf {
+pub fn default_run_dir() -> Result<PathBuf, CoreClientError> {
     dirs::home_dir()
-        .unwrap_or_default()
-        .join(".shards")
-        .join("run")
+        .map(|home| home.join(".shards").join("run"))
+        .ok_or(CoreClientError::NoRunDir)
 }
 
 #[cfg(test)]
@@ -467,7 +579,9 @@ pub fn default_run_dir() -> PathBuf {
 )]
 mod tests {
     use super::*;
-    use std::io::BufRead;
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::net::{UnixListener, UnixStream};
     use std::sync::mpsc::{self, Receiver};
     use std::thread;
     use std::time::Instant;
@@ -511,8 +625,8 @@ mod tests {
             std::fs::write(&self.token, value).unwrap();
         }
 
-        fn listener(&self) -> std::os::unix::net::UnixListener {
-            std::os::unix::net::UnixListener::bind(&self.socket).unwrap()
+        fn listener(&self) -> UnixListener {
+            UnixListener::bind(&self.socket).unwrap()
         }
 
         /// Serve exactly one request, then return the request head to the test.
@@ -522,7 +636,9 @@ mod tests {
             let body = body.to_string();
             let (tx, rx) = mpsc::channel();
             thread::spawn(move || {
-                let (mut stream, _) = listener.accept().unwrap();
+                let Ok((mut stream, _)) = listener.accept() else {
+                    return;
+                };
                 let head = read_head(&stream);
                 let _ = tx.send(head);
                 let response = format!(
@@ -534,12 +650,14 @@ mod tests {
             rx
         }
 
-        /// Accept one connection and never answer.
+        /// Accept one connection and hold it open without answering.
         fn serve_silence(&self) {
             let listener = self.listener();
             thread::spawn(move || {
-                let (_stream, _) = listener.accept().unwrap();
-                thread::sleep(Duration::from_secs(3));
+                let Ok((_stream, _)) = listener.accept() else {
+                    return;
+                };
+                thread::sleep(Duration::from_secs(30));
             });
         }
     }
@@ -549,7 +667,7 @@ mod tests {
         let mut head = String::new();
         loop {
             let mut line = String::new();
-            if reader.read_line(&mut line).unwrap() == 0 {
+            if reader.read_line(&mut line).unwrap_or(0) == 0 {
                 break;
             }
             if line.trim().is_empty() {
@@ -560,66 +678,114 @@ mod tests {
         head
     }
 
-    fn recv_head(rx: Receiver<String>) -> String {
+    fn recv_head(rx: &Receiver<String>) -> String {
         rx.recv_timeout(Duration::from_secs(2))
             .expect("the client sent a request")
     }
 
+    /// True when the served connection carried no request at all: the client refused to write.
+    fn head_is_empty(rx: &Receiver<String>) -> bool {
+        rx.recv_timeout(Duration::from_secs(2))
+            .map(|head| head.is_empty())
+            .unwrap_or(true)
+    }
+
     #[test]
-    fn a_foreign_socket_owner_is_refused_by_the_pure_decision() {
-        let path = Path::new("/tmp/shards-abcdef.core.sock");
-        let err = peer_decision(path, 65534, 1000).unwrap_err();
+    fn a_socket_owned_by_another_uid_is_refused_before_any_token_is_sent() {
+        let fx = Fixture::new();
+        fx.write_token("tok-peer-do-not-send");
+        let request = fx.serve_once("200 OK", "{}");
+        let started = Instant::now();
+        let err = fx
+            .client()
+            .expecting_peer(own_uid() + 1)
+            .health()
+            .unwrap_err();
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "the refusal must not hang: {elapsed:?}"
+        );
         match err {
             CoreClientError::PeerRefused {
                 owner, expected, ..
             } => {
-                assert_eq!(owner, 65534);
-                assert_eq!(expected, 1000);
+                assert_eq!(owner, own_uid());
+                assert_eq!(expected, own_uid() + 1);
             }
             other => panic!("expected PeerRefused, got {other:?}"),
         }
-        assert!(err.to_string().contains("uid 65534"), "{err}");
-        assert!(peer_decision(path, 1000, 1000).is_ok());
+        assert!(
+            head_is_empty(&request),
+            "the client wrote to a socket it refused"
+        );
     }
 
     #[test]
-    fn a_socket_owned_by_another_uid_is_refused_without_hanging() {
+    fn a_socket_another_uid_owns_on_disk_is_named_in_the_refusal() {
         let fx = Fixture::new();
         fx.write_token("tok-peer");
-        // Bind and drop so the filesystem entry exists but nobody answers.
-        drop(fx.listener());
+        let listener = fx.listener();
+        std::fs::set_permissions(&fx.socket, std::fs::Permissions::from_mode(0o777)).unwrap();
         let foreign = 65534;
         if std::os::unix::fs::chown(&fx.socket, Some(foreign), Some(foreign)).is_err() {
             eprintln!(
-                "SKIP peer-uid refusal: cannot chown {} away from uid {} (needs root)",
-                fx.socket.display(),
-                rustix::process::geteuid().as_raw()
+                "SKIP: cannot chown {} to uid {foreign} without root; covering the peer check \
+                 with the injected-uid test instead",
+                fx.socket.display()
             );
             return;
         }
-        let started = Instant::now();
         let err = fx.client().health().unwrap_err();
+        drop(listener);
         assert!(
-            started.elapsed() < Duration::from_secs(2),
-            "the refusal must not hang: {:?}",
-            started.elapsed()
+            matches!(err, CoreClientError::PeerRefused { owner, .. } if owner == foreign),
+            "expected PeerRefused for uid {foreign}, got {err:?}"
         );
-        match err {
-            CoreClientError::PeerRefused { owner, .. } => assert_eq!(owner, foreign),
-            other => panic!("expected PeerRefused, got {other:?}"),
-        }
+    }
+
+    #[test]
+    fn a_socket_this_uid_cannot_write_to_is_unreachable_not_peer_refused() {
+        let fx = Fixture::new();
+        fx.write_token("tok");
+        let listener = fx.listener();
+        std::fs::set_permissions(&fx.socket, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let err = fx.client().health().unwrap_err();
+        drop(listener);
+        assert!(
+            matches!(
+                err,
+                CoreClientError::Unreachable { ref source, .. }
+                    if source.kind() == std::io::ErrorKind::PermissionDenied
+            ),
+            "expected Unreachable(PermissionDenied), got {err:?}"
+        );
     }
 
     #[test]
     fn a_missing_or_rejected_token_is_typed_and_never_echoed() {
-        let fx = Fixture::new();
-        let missing = fx.client().health().unwrap_err();
+        // No socket at all means no core, which is unreachable rather than unauthorised.
+        let absent = Fixture::new();
+        assert!(
+            matches!(
+                absent.client().health().unwrap_err(),
+                CoreClientError::Unreachable { .. }
+            ),
+            "a missing socket is an unreachable core, not a token problem"
+        );
+
+        let waiting = Fixture::new();
+        let _listening = waiting.listener();
+        let missing = waiting.client().health().unwrap_err();
         assert!(
             matches!(missing, CoreClientError::TokenMissing { .. }),
             "expected TokenMissing, got {missing:?}"
         );
 
-        const SECRET: &str = "tok-secret-5f3a-do-not-leak";
+        let fx = Fixture::new();
+
+        const SECRET: &str =
+            "v1.deadbeefcafe.5f3a9c0d1e2b3a4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4";
         fx.write_token(SECRET);
         let request = fx.serve_once(
             "401 Unauthorized",
@@ -638,10 +804,35 @@ mod tests {
             !format!("{err:?}").contains(SECRET),
             "the debug form leaked the token: {err:?}"
         );
-        let head = recv_head(request).to_ascii_lowercase();
+        let head = recv_head(&request).to_ascii_lowercase();
         assert!(
             head.contains(&format!("x-shards-token: {}", SECRET.to_ascii_lowercase())),
-            "{head}"
+            "the request did not carry the token: {head}"
+        );
+    }
+
+    #[test]
+    fn a_malformed_token_file_is_typed_and_never_echoed() {
+        let fx = Fixture::new();
+        let _listening = fx.listener();
+        fx.write_token("   \n");
+        assert!(
+            matches!(
+                fx.client().health().unwrap_err(),
+                CoreClientError::TokenMissing { .. }
+            ),
+            "an empty token file is a missing token"
+        );
+        const BAD: &str = "tok-injected\r\nx-shards-token: forged";
+        fx.write_token(BAD);
+        let err = fx.client().health().unwrap_err();
+        assert!(
+            matches!(err, CoreClientError::TokenInvalid),
+            "expected TokenInvalid, got {err:?}"
+        );
+        assert!(
+            !err.to_string().contains("tok-injected"),
+            "the message leaked the token: {err}"
         );
     }
 
@@ -668,15 +859,15 @@ mod tests {
             }
             other => panic!("expected VersionMismatch, got {other:?}"),
         }
-        let head = recv_head(request).to_ascii_lowercase();
+        let head = recv_head(&request).to_ascii_lowercase();
         assert!(
             head.contains(&format!("x-shards-protocol: {PROTOCOL}")),
-            "{head}"
+            "the handshake header is missing: {head}"
         );
     }
 
     #[test]
-    fn a_health_reply_for_another_protocol_major_or_vault_is_refused() {
+    fn a_healthy_core_on_another_protocol_major_or_vault_is_refused() {
         let protocol = Fixture::new();
         protocol.write_token("tok");
         let body = format!(
@@ -719,8 +910,11 @@ mod tests {
 
         let vault = Fixture::new();
         vault.write_token("tok");
-        let body = "{\"status\":\"ok\",\"version\":\"0.3.0\",\"protocol\":1,\"vault\":\"ffffffffffff\",\"pid\":1,\"idle_exit_in\":30}";
-        let _ = vault.serve_once("200 OK", body);
+        let body = format!(
+            r#"{{"status":"ok","version":"{}","protocol":1,"vault":"ffffffffffff","pid":1,"idle_exit_in":30}}"#,
+            env!("CARGO_PKG_VERSION")
+        );
+        let _ = vault.serve_once("200 OK", &body);
         match vault.client().health().unwrap_err() {
             CoreClientError::VaultMismatch { expected, answered } => {
                 assert_eq!(expected, vault.digest);
@@ -731,13 +925,35 @@ mod tests {
     }
 
     #[test]
-    fn a_silent_core_hits_the_wall_clock_and_the_default_is_five_seconds() {
+    fn a_silent_core_is_cut_off_at_the_five_second_wall_clock() {
         assert_eq!(DEFAULT_DEADLINE, Duration::from_secs(5));
         let fx = Fixture::new();
         fx.write_token("tok");
         fx.serve_silence();
         assert_eq!(fx.client().deadline(), Duration::from_secs(5));
 
+        let started = Instant::now();
+        let err = fx.client().health().unwrap_err();
+        let elapsed = started.elapsed();
+        assert!(
+            matches!(err, CoreClientError::Timeout { .. }),
+            "expected Timeout, got {err:?}"
+        );
+        assert!(
+            elapsed >= Duration::from_secs(4),
+            "the default wall clock returned too early: {elapsed:?}"
+        );
+        assert!(
+            elapsed < Duration::from_secs(8),
+            "the default wall clock did not apply: {elapsed:?}"
+        );
+    }
+
+    #[test]
+    fn an_injected_deadline_is_honoured() {
+        let fx = Fixture::new();
+        fx.write_token("tok");
+        fx.serve_silence();
         let client = fx.client().with_deadline(Duration::from_millis(150));
         assert_eq!(client.deadline(), Duration::from_millis(150));
         let started = Instant::now();
@@ -748,11 +964,7 @@ mod tests {
             "expected Timeout, got {err:?}"
         );
         assert!(
-            elapsed >= Duration::from_millis(100),
-            "returned too early: {elapsed:?}"
-        );
-        assert!(
-            elapsed < Duration::from_secs(2),
+            elapsed >= Duration::from_millis(100) && elapsed < Duration::from_secs(2),
             "the injected deadline did not apply: {elapsed:?}"
         );
     }
@@ -762,7 +974,8 @@ mod tests {
         let fx = Fixture::new();
         fx.write_token("tok-good");
         let body = format!(
-            r#"{{"status":"ok","version":"0.3.0","protocol":1,"vault":"{}","pid":4321,"idle_exit_in":300}}"#,
+            r#"{{"status":"ok","version":"{}","protocol":1,"vault":"{}","pid":4321,"idle_exit_in":300}}"#,
+            env!("CARGO_PKG_VERSION"),
             fx.digest
         );
         let request = fx.serve_once("200 OK", &body);
@@ -771,14 +984,14 @@ mod tests {
             health,
             Health {
                 status: "ok".to_string(),
-                version: "0.3.0".to_string(),
+                version: env!("CARGO_PKG_VERSION").to_string(),
                 protocol: 1,
                 vault: fx.digest.clone(),
                 pid: 4321,
                 idle_exit_in: 300,
             }
         );
-        let head = recv_head(request).to_ascii_lowercase();
+        let head = recv_head(&request).to_ascii_lowercase();
         assert!(head.starts_with("get /api/health "), "{head}");
         assert!(
             head.contains(&format!("x-shards-protocol: {PROTOCOL}")),
@@ -788,7 +1001,10 @@ mod tests {
             head.contains(&format!("x-shards-vault: {}", fx.digest)),
             "{head}"
         );
-        assert!(head.contains("x-shards-client: 0.3.0"), "{head}");
+        assert!(
+            head.contains(&format!("x-shards-client: {}", env!("CARGO_PKG_VERSION"))),
+            "{head}"
+        );
         assert!(head.contains("x-shards-token: tok-good"), "{head}");
     }
 }
