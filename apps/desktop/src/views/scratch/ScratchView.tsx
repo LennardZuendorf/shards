@@ -162,7 +162,7 @@ export function ScratchView() {
                     <div className="mb-3 flex items-center gap-3">
                       <MemberAvatar id={g.agent} size="md" active={g.live} />
                       <div className="min-w-0">
-                        <Link to={paths.agents(g.agent)} className="font-heading text-lg font-medium tracking-tight hover:underline">
+                        <Link to={paths.agents(g.agent)} className="font-heading text-lg font-medium tracking-[-0.03em] hover:underline">
                           {members.get(g.agent)?.name ?? g.agent}
                         </Link>
                         <div className="flex items-center gap-2 text-xs text-muted-foreground">

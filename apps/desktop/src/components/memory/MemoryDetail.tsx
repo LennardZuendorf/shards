@@ -252,7 +252,7 @@ export function MemoryDetail({ id, all = [], onClose, onNavigate, className }: M
                     key={s}
                     type="button"
                     onClick={() => memory.scope !== s && set({ scope: s })}
-                    className={cn("rounded-md px-2.5 text-xs font-medium capitalize", memory.scope === s ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}
+                    className={cn("rounded-md px-2.5 text-xs font-medium capitalize", memory.scope === s ? "bg-background text-foreground ring-1 ring-border" : "text-muted-foreground hover:text-foreground")}
                   >
                     {s}
                   </button>
@@ -341,7 +341,7 @@ function EditableTitle({ value, onSave, struck }: { value: string; onSave: (v: s
               setDraft(null);
             }
           }}
-          className="field-sizing-content w-full resize-none rounded-md bg-transparent font-heading text-2xl leading-tight font-medium tracking-tight outline-none ring-2 ring-ring"
+          className="field-sizing-content w-full resize-none rounded-md bg-transparent font-heading text-[26px] leading-tight font-medium tracking-[-0.03em] outline-none ring-2 ring-ring"
         />
         {conflict && (
           <SourceConflictNotice
@@ -358,7 +358,7 @@ function EditableTitle({ value, onSave, struck }: { value: string; onSave: (v: s
   }
   return (
     <h2
-      className={cn("cursor-text rounded-md font-heading text-2xl leading-tight font-medium tracking-tight hover:bg-muted/50", struck && "line-through decoration-muted-foreground/50")}
+      className={cn("cursor-text rounded-md font-heading text-[26px] leading-tight font-medium tracking-[-0.03em] hover:bg-muted/50", struck && "line-through decoration-muted-foreground/50")}
       onClick={() => {
         setBase(value);
         setDraft(value);
@@ -540,7 +540,7 @@ function BodySection({ memory, loading }: { memory: Memory; loading: boolean }) 
         loading && !body ? (
           <Skeleton className="h-20 w-full" />
         ) : body.trim() ? (
-          <div className="rounded-2xl border border-border/70 bg-card px-4 py-3 shadow-sm">
+          <div className="rounded-2xl border border-border/70 bg-card px-4 py-3 ring-1 ring-border">
             <Markdown>{body}</Markdown>
           </div>
         ) : (

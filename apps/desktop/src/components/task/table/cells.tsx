@@ -37,7 +37,7 @@ const Empty = () => (
 );
 
 const STATE_STYLE: Record<RowState["kind"], { cls: string; Icon: typeof CheckIcon | null; dot?: string }> = {
-  needs: { cls: "rounded-full bg-(--sh-ember-bg) px-2 text-(--sh-ember-fg)", Icon: HandIcon },
+  needs: { cls: "rounded-full flint-needs-you px-2", Icon: HandIcon },
   error: { cls: "text-status-error", Icon: CircleAlertIcon },
   working: { cls: "text-foreground", Icon: null, dot: "bg-status-working" },
   queued: { cls: "text-muted-foreground", Icon: CircleDashedIcon },

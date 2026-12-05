@@ -179,10 +179,10 @@ export function ScratchViewer({ agent, name, onClose }: { agent: string; name: s
           {!editing && (
             <>
               <div className="mr-1 inline-flex h-7 rounded-lg bg-muted p-0.5" role="radiogroup" aria-label="View mode">
-                <button type="button" role="radio" aria-checked={!raw} onClick={() => setRaw(false)} className={cn("inline-flex items-center gap-1 rounded-md px-2 text-xs", !raw ? "bg-background shadow-sm" : "text-muted-foreground")}>
+                <button type="button" role="radio" aria-checked={!raw} onClick={() => setRaw(false)} className={cn("inline-flex items-center gap-1 rounded-md px-2 text-xs", !raw ? "bg-background ring-1 ring-border" : "text-muted-foreground")}>
                   <EyeIcon className="size-3" /> Rendered
                 </button>
-                <button type="button" role="radio" aria-checked={raw} onClick={() => setRaw(true)} className={cn("inline-flex items-center gap-1 rounded-md px-2 text-xs", raw ? "bg-background shadow-sm" : "text-muted-foreground")}>
+                <button type="button" role="radio" aria-checked={raw} onClick={() => setRaw(true)} className={cn("inline-flex items-center gap-1 rounded-md px-2 text-xs", raw ? "bg-background ring-1 ring-border" : "text-muted-foreground")}>
                   <CodeIcon className="size-3" /> Raw
                 </button>
               </div>
@@ -299,7 +299,7 @@ export function ScratchViewer({ agent, name, onClose }: { agent: string; name: s
 
       {!editing && (
         <div className="shrink-0 border-t bg-muted/20 p-3">
-          <div className="rounded-2xl border border-border/70 bg-card shadow-sm focus-within:border-ring focus-within:ring-2 focus-within:ring-ring">
+          <div className="rounded-2xl border border-border/70 bg-card ring-1 ring-border focus-within:border-ring focus-within:ring-2 focus-within:ring-ring">
             <textarea
               id="scratch-append"
               aria-label="Leave a note"

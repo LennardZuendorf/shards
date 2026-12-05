@@ -52,9 +52,9 @@ describe("avatarFill", () => {
   });
 
   it("lets [[members]].color override the fill, named or raw CSS", () => {
-    expect(avatarFill({ kind: "agent", color: "teal" }).background).toBe("oklch(0.66 0.11 190)");
+    expect(avatarFill({ kind: "agent", color: "teal" }).background).toBe("var(--project-teal)");
     expect(avatarFill({ kind: "human", color: "#ff8800" }).background).toBe("#ff8800");
-    expect(avatarFill({ kind: "human", color: "#ff8800" }).foreground).toBe("oklch(1 0 0)");
+    expect(avatarFill({ kind: "human", color: "#ff8800" }).foreground).toBe("var(--sh-on-color)");
   });
 
   it("never derives a hue from the id", () => {

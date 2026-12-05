@@ -32,7 +32,7 @@ export const MemoryRow = forwardRef<HTMLButtonElement, MemoryRowProps>(function 
       className={cn(
         "group/row relative flex w-full items-start gap-3 rounded-xl px-3.5 py-3 text-left outline-none transition-colors",
         "hover:bg-muted/65 focus-visible:ring-2 focus-visible:ring-ring",
-        selected && "bg-muted shadow-sm",
+        selected && "bg-muted ring-1 ring-border",
         (superseded || expired) && "opacity-70",
       )}
     >

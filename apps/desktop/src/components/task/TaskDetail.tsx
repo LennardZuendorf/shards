@@ -289,7 +289,7 @@ function TitleEditor({ task, actions }: { task: Task; actions: TaskActions }) {
           }
         }}
         className={cn(
-          "-mx-1.5 w-[calc(100%+0.75rem)] resize-none overflow-hidden rounded-md bg-transparent px-1.5 py-0.5 font-heading text-2xl leading-tight font-medium tracking-tight outline-none hover:bg-accent/50 focus:bg-transparent focus:ring-2 focus:ring-ring",
+          "-mx-1.5 w-[calc(100%+0.75rem)] resize-none overflow-hidden rounded-md bg-transparent px-1.5 py-0.5 font-heading text-[26px] leading-tight font-medium tracking-[-0.03em] outline-none hover:bg-accent/50 focus:bg-transparent focus:ring-2 focus:ring-ring",
           (task.status === "done" || task.status === "cancelled") && "text-muted-foreground line-through decoration-muted-foreground/50",
         )}
       />

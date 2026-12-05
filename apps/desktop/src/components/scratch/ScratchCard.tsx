@@ -23,9 +23,9 @@ export const ScratchCard = forwardRef<
       type="button"
       onClick={onSelect}
       className={cn(
-        "group flex w-full flex-col gap-2 rounded-[18px] border border-border/70 bg-card px-3.5 py-3 text-left shadow-sm transition-[background-color,box-shadow] outline-none",
-        "hover:bg-muted/30 hover:shadow-md focus-visible:ring-3 focus-visible:ring-ring",
-        selected && "bg-muted/55 shadow-md",
+        "group flex w-full flex-col gap-2 rounded-[18px] border border-border/70 bg-card px-3.5 py-3 text-left  transition-[background-color] outline-none",
+        "hover:bg-muted/30 focus-visible:ring-3 focus-visible:ring-ring",
+        selected && "bg-muted/55",
         live === "stale" && "opacity-75",
       )}
     >

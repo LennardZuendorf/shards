@@ -22,7 +22,6 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useMemo } from "react";
-import { STONES } from "@/lib/appearance";
 import { useTheme, type ThemeMode } from "@/app/theme";
 import { collectMembers } from "@/components/agent/agent-utils";
 import { useAllMemories } from "@/components/memory/hooks";
@@ -223,7 +222,7 @@ export function SettingsView() {
   const noteFiles = useNoteFiles();
   const memories = useAllMemories();
   const scratch = useScratchList();
-  const { theme, setTheme, stone, setStone } = useTheme();
+  const { theme, setTheme } = useTheme();
   const registered = useHotkeyList();
   // An older host has no Todoist tools: no panel, so no nav entry either.
   const hasTodoist = todoistDisplay(useTodoistStatus().data, false) !== "unsupported";
@@ -376,11 +375,6 @@ export function SettingsView() {
         <TodoistSettings />
 
         <Section id="appearance" title="Appearance" icon={PaletteIcon}>
-          <div className="flex flex-wrap gap-2 px-4 pt-4" role="group" aria-label="Stone theme">
-            {STONES.map(value => <button key={value} type="button" aria-pressed={stone === value} onClick={() => setStone(value)} className={cn("rounded-[10px] border border-input px-3 py-1.5 text-sm capitalize outline-none focus-visible:ring-2 focus-visible:ring-ring", stone === value ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent")}>
-              {value}
-            </button>)}
-          </div>
           <div className="grid grid-cols-3 gap-3 p-4">
             {(
               [

@@ -248,7 +248,7 @@ export function NotesView() {
                         onClick={() => goFile(f.path, query)}
                         className={cn(
                           "relative flex h-full w-full items-center gap-2.5 overflow-hidden rounded-[10px] px-2.5 text-left outline-none transition-colors hover:bg-muted/70 focus-visible:ring-2 focus-visible:ring-ring",
-                          sel && "bg-muted shadow-sm",
+                          sel && "bg-muted ring-1 ring-border",
                         )}
                       >
                         <FileTextIcon className={cn("mt-0.5 size-4 shrink-0", f.id ? "text-foreground" : "text-muted-foreground")} />

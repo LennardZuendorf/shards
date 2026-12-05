@@ -16,27 +16,31 @@ function firstPaint(values: Record<string, string>, systemDark = false, blocked 
   runInNewContext(boot, {
     document: { documentElement: root },
     window: { matchMedia: () => ({ matches: systemDark }) },
-    localStorage: { getItem: (key: string) => { if (blocked) throw new Error("blocked"); return values[key] ?? null; } },
+    localStorage: {
+      getItem: (key: string) => { if (blocked) throw new Error("blocked"); return values[key] ?? null; },
+      removeItem: (key: string) => { if (blocked) throw new Error("blocked"); delete values[key]; },
+    },
   });
-  return { dark: classes.has("dark"), stone: attributes.get("data-stone"), scheme: root.style.colorScheme };
+  return { dark: classes.has("dark"), attributes: [...attributes.keys()], scheme: root.style.colorScheme };
 }
 
 describe("appearance before first paint", () => {
-  for (const stone of ["flint", "jade", "moonstone", "sandstone"]) {
-    for (const mode of ["light", "dark"]) {
-      it(`restores ${stone} in ${mode} without depending on system appearance`, () => {
-        expect(firstPaint({ "shards-theme": mode, "shards-stone": stone }, mode === "light")).toEqual({
-          dark: mode === "dark", stone, scheme: mode,
-        });
-      });
-    }
+  for (const mode of ["light", "dark"]) {
+    it(`restores ${mode} without depending on system appearance`, () => {
+      expect(firstPaint({ "shards-theme": mode }, mode === "light")).toEqual({ dark: mode === "dark", attributes: [], scheme: mode });
+    });
   }
-  it("keeps the stone while system mode follows the operating system", () => {
-    expect(firstPaint({ "shards-stone": "jade" }, true)).toEqual({ dark: true, stone: "jade", scheme: "dark" });
-    expect(firstPaint({ "shards-theme": "system", "shards-stone": "jade" }, false)).toEqual({ dark: false, stone: "jade", scheme: "light" });
+  it("follows the operating system in system mode", () => {
+    expect(firstPaint({}, true)).toEqual({ dark: true, attributes: [], scheme: "dark" });
+    expect(firstPaint({ "shards-theme": "system" }, false)).toEqual({ dark: false, attributes: [], scheme: "light" });
   });
-  it("rejects malformed stones and handles denied storage", () => {
-    expect(firstPaint({ "shards-stone": "jade evil", "shards-theme": "invalid" }, true)).toEqual({ dark: true, stone: "flint", scheme: "dark" });
-    expect(firstPaint({}, false, true)).toEqual({ dark: false, stone: "flint", scheme: "light" });
+  it("ignores and clears a stored retired stone", () => {
+    const stored = { "shards-stone": "jade", "shards-theme": "dark" };
+    expect(firstPaint(stored, false)).toEqual({ dark: true, attributes: [], scheme: "dark" });
+    expect(stored).toEqual({ "shards-theme": "dark" });
+  });
+  it("rejects malformed theme values and handles denied storage", () => {
+    expect(firstPaint({ "shards-theme": "invalid" }, true)).toEqual({ dark: true, attributes: [], scheme: "dark" });
+    expect(firstPaint({}, false, true)).toEqual({ dark: false, attributes: [], scheme: "light" });
   });
 });

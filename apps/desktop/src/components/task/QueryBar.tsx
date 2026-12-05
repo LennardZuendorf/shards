@@ -303,7 +303,7 @@ export function QueryBar({ view, defaultMode = "chips", showSave = true }: { vie
                 onClick={() => setMode(m)}
                 className={cn(
                   "inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  mode === m ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                  mode === m ? "bg-background text-foreground ring-1 ring-border" : "text-muted-foreground hover:text-foreground",
                 )}
               >
                 {m === "chips" ? <TagIcon className="size-3" aria-hidden /> : <CodeIcon className="size-3" aria-hidden />}
@@ -314,7 +314,7 @@ export function QueryBar({ view, defaultMode = "chips", showSave = true }: { vie
           {showSave && canSaveAsView(view) && !view.startsWith("view:") && <SaveViewPopover view={view} state={state} />}
         </div>
         {mode === "query" && listOpen && (
-          <div className="absolute top-full left-0 z-30 mt-1.5 w-[min(30rem,100%)] overflow-hidden rounded-[var(--radius-tray)] bg-popover text-popover-foreground shadow-(--sh-shadow-lift)">
+          <div className="absolute top-full left-0 z-30 mt-1.5 w-[min(30rem,100%)] overflow-hidden rounded-[var(--radius-tray)] bg-popover text-popover-foreground ring-1 ring-border">
             <ul id={listId} role="listbox" aria-label="Filter suggestions" className="max-h-80 overflow-y-auto p-2">
               {suggestions.map((s, i) => (
                 <li

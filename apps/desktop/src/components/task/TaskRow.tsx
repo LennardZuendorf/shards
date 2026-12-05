@@ -357,13 +357,13 @@ function TaskRowImpl({
       className={cn(
         "group/row relative outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
         card
-          ? "rounded-xl bg-card px-4 py-3.5 shadow-[0_0_0_1px_var(--sh-line)] transition-[box-shadow,background-color] duration-(--dur-instant) hover:shadow-[0_0_0_1px_var(--sh-input)]"
+          ? "rounded-xl bg-card px-4 py-3.5 ring-1 ring-border transition-[box-shadow,background-color] duration-(--dur-instant) hover:ring-(--sh-line-strong)"
           : "rounded-xl pr-3 pl-3.5 transition-colors duration-(--dur-instant)",
         !card && (selected || open || picked ? "bg-(--task-row-selected)" : "hover:bg-(--task-row-hover)"),
         card && (selected || open || picked) && "ring-2 ring-ring",
         card && picked && "bg-accent",
         drag?.isDragging && "opacity-40",
-        drag?.isOverlay && (card ? "rotate-[1.5deg] shadow-lg" : "rounded-xl border bg-background shadow-lg"),
+        drag?.isOverlay && (card ? "ring-1 ring-border" : "rounded-xl border bg-background ring-1 ring-border"),
         (completing || done) && "text-muted-foreground",
         completing && !task.recur && "animate-out fade-out-0 fill-mode-forwards [animation-delay:250ms] [animation-duration:350ms]",
       )}
@@ -459,7 +459,7 @@ function TaskRowImpl({
             onDoubleClick={(e) => e.stopPropagation()}
             className={cn(
               "flex shrink-0 items-center gap-0.5 transition-opacity duration-100",
-              card ? "absolute top-1.5 right-1.5 rounded-md bg-card/95 shadow-xs" : "w-[88px] justify-end self-start rounded-md",
+              card ? "absolute top-1.5 right-1.5 rounded-md bg-card ring-1 ring-border" : "w-[88px] justify-end self-start rounded-md",
               menuOpen || dateOpen ? "opacity-100" : "opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100",
               selected && !card && "opacity-100",
             )}

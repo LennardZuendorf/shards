@@ -21,7 +21,7 @@ export function PageHeader({
   return (
     <div className={cn("mb-6 flex min-h-10 flex-wrap items-start gap-3", className)}>
       <div className="min-w-0 flex-1">
-        <h1 className="flex items-center gap-2 font-heading text-[32px] leading-tight font-medium tracking-tight">
+        <h1 className="flex items-center gap-2 font-heading text-[44px] leading-[1.05] font-medium tracking-[-0.04em]">
           {icon}
           <span className="truncate">{title}</span>
         </h1>

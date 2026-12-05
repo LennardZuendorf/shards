@@ -35,7 +35,7 @@ export function BulkBar() {
       role="toolbar"
       aria-label={`${count} tasks selected`}
       data-bulk-bar=""
-      className="sticky bottom-6 z-40 mx-auto mt-2 flex w-fit max-w-full items-center gap-1 overflow-x-auto rounded-(--radius-sheet) bg-popover px-3 py-2 whitespace-nowrap text-popover-foreground shadow-(--sh-shadow-lift)"
+      className="sticky bottom-6 z-40 mx-auto mt-2 flex w-fit max-w-full items-center gap-1 overflow-x-auto rounded-(--radius-sheet) bg-popover px-3 py-2 whitespace-nowrap text-popover-foreground ring-1 ring-border"
     >
       <span className="pr-3.5 pl-2 text-[13px] font-medium tabular-nums">{count} selected</span>
       <Pop icon={<CalendarIcon />} label="Schedule">

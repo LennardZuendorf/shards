@@ -66,7 +66,7 @@ function Chip({ children, onRemove, className, title }: { children: ReactNode; o
     <span
       title={title}
       className={cn(
-        "group/chip inline-flex h-7 items-center gap-1.5 rounded-md border bg-background px-2 text-xs text-foreground/90 shadow-xs",
+        "group/chip inline-flex h-7 items-center gap-1.5 rounded-md border bg-background px-2 text-xs text-foreground/90 ",
         className,
       )}
     >

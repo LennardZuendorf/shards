@@ -573,7 +573,7 @@ export function AppSidebar() {
       <SidebarHeader className="gap-1 px-3 pt-3 pb-1">
         <div data-tauri-drag-region="deep" className="titlebar-drag titlebar-inset flex h-8 items-center gap-2 px-1">
           <ShardsLogo className="size-[22px]" />
-          <span className="font-heading text-xl font-medium tracking-tight">Shards</span>
+          <span className="font-heading text-xl font-medium tracking-[-0.03em]">Shards</span>
           <div className="ml-auto flex items-center">
             <Tooltip>
               <TooltipTrigger asChild>
