@@ -9,6 +9,7 @@
     clippy::string_slice
 )]
 
+pub mod core_service;
 pub mod members;
 mod schedule;
 mod tools;
