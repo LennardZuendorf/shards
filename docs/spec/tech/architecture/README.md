@@ -1,6 +1,6 @@
 ---
 type: hub
-updated: 2026-12-02
+updated: 2026-12-05
 ---
 
 # Shards — Technical Architecture
@@ -14,6 +14,8 @@ Current contracts and decisions for tech.
 - [Tech Stack](tech-tech-stack.md).
 - [Invariants](tech-invariants.md).
 - [Resident core service — decision](tech-core-service-decision.md) · [spike](tech-core-service-spike.md).
+- [Core lifecycle](tech-core-service-lifecycle.md) · [transport](tech-core-service-transport.md) · [network threat model](tech-core-service-network-threat.md).
+- [Core consumers](tech-core-service-consumers.md) · [API surface](tech-core-service-api.md).
 - [Data Contracts](tech-data-contracts.md).
 - [Host Tool Contract (1/2)](tech-host-tool-contract-1.md).
 - [Host Tool Contract (2/2)](tech-host-tool-contract-2.md).

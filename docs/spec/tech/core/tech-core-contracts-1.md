@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-11-30
+updated: 2026-12-05
 ---
 
 # tech-core: Contracts (1/2)
@@ -52,5 +52,8 @@ the planned map (desktop-app gap).
 | `cursor_expired`, `cursor_ahead` | — | 410 | sync |
 | `device_revoked` | — | 401 | sync |
 | `upgrade_required` | — | 426 | sync |
+| `core_unavailable`, `core_spawn`, `core_timeout` (no core, spawn failed, no reply before the call deadline) | 1 | 503 | core (client + host) |
+| `core_version_mismatch`, `protocol_mismatch` (binary or wire version differs; not dispatched) | 1 | 409 | core (client + host) |
+| `core_busy`, `payload_too_large` (queue deadline passed, or body over 1 MiB) | — | 503 / 413 | host |
 
 Parent: [Section index](README.md).
