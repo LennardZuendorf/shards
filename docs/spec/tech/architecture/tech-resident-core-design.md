@@ -27,7 +27,7 @@ is the only writer, transports call verbs and never touch `storage`, the graph s
 | # | Question | Chosen |
 |---|---|---|
 | 1 | Lifecycle | [Opt-in demand-spawn](tech-resident-core-lifecycle/binding-contract.md), one core per vault; lock-loser and readiness rules in [spawn](tech-resident-core-lifecycle/spawn.md), idle exit and recovery in [exit](tech-resident-core-lifecycle/exit-and-recovery.md) |
-| 2 | Local transport | [Unix socket](tech-resident-core-transport.md); its path, permissions and authenticator are that file's to state |
+| 2 | Local transport | [Unix socket](tech-resident-core-transport.md); the state-dir layout, socket path, permissions and authenticator are that file's to state |
 | 3 | Network transport | [Opt-in tailnet bind](tech-resident-core-transport.md), bearer token, [threat model](tech-resident-core-network-threat-model.md) |
 | 4 | Consumers | [All connect by default](tech-resident-core-consumers.md); fail closed, link only when no core can exist |
 | 5 | API | [One call endpoint](tech-resident-core-api.md), agent verbs only, streaming deferred |
