@@ -17,6 +17,7 @@ pub const POLL: Duration = Duration::from_millis(20);
 
 pub struct Env {
     _dir: tempfile::TempDir,
+    _xdg_dir: tempfile::TempDir,
     pub root: PathBuf,
     pub vault: PathBuf,
     pub config: PathBuf,
@@ -28,15 +29,33 @@ pub fn env() -> Env {
     let dir = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(dir.path()).unwrap();
     let vault = root.join("vault");
-    let xdg = root.join("xdg");
     let home = root.join("home");
-    for d in [&vault, &xdg, &home] {
+    for d in [&vault, &home] {
         std::fs::create_dir_all(d).unwrap();
     }
+    // $XDG_RUNTIME_DIR lives under a short base, not $TMPDIR: macOS's
+    // /private/var/folders/…/T/ pushes <xdg>/shards/<key>/core.sock past its 104-byte sun_path,
+    // and the core would then (correctly) fall back to loopback TCP.
+    let xdg_dir = tempfile::Builder::new()
+        .prefix("sh-xdg-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let xdg = std::fs::canonicalize(xdg_dir.path()).unwrap();
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&xdg, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
+    let default_socket =
+        shards_host::core_service::state_dir_for(&vault, Some(xdg.clone().into()), None)
+            .unwrap()
+            .join(shards_host::uds::SOCKET_FILE);
+    assert!(
+        shards_host::uds::fits(&default_socket),
+        "the default socket path must fit sun_path ({} bytes): {} is {} bytes",
+        shards_host::uds::SUN_PATH_LEN,
+        default_socket.display(),
+        default_socket.as_os_str().len()
+    );
     let config = root.join("config.toml");
     std::fs::write(
         &config,
@@ -48,6 +67,7 @@ pub fn env() -> Env {
     .unwrap();
     Env {
         _dir: dir,
+        _xdg_dir: xdg_dir,
         root,
         vault,
         config,
