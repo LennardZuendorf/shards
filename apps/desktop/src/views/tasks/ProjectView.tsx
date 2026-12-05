@@ -196,10 +196,9 @@ export function ProjectView() {
           <SectionedList project={id} tasks={tasks} storageKey={`project.${id}`} options={vo.options} state={state} setState={vo.setState} ctx={vo.ctx} onFilters={vo.setFilters} />
           <EmptyState
             compact
-            icon={ShardsGlyph.done}
-            tone="success"
-            title="All clear in this project"
-            description="Add a task above, or press Q anywhere."
+            art="tasks"
+            title="No open tasks in this project."
+            description={<>Add a task above, or press <kbd className="font-mono">q</kbd>.</>}
             className="-mt-4"
           />
         </>

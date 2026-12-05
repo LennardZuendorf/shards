@@ -9,7 +9,7 @@ import { rowTask, useSelectedId, visibleRowIds } from "@/components/task/selecti
 import { DueChip } from "@/components/shared/DueChip";
 import { Kbd } from "@/components/shared/Kbd";
 import { PriorityFlag } from "@/components/shared/PriorityFlag";
-import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator } from "@/components/ui/command";
+import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator, CommandShortcut } from "@/components/ui/command";
 import { useSidebar } from "@/components/ui/sidebar";
 import { openManageViews, openNewView } from "@/components/views/dialog-store";
 import { handoffContext } from "@/lib/handoff-context";
@@ -19,6 +19,7 @@ import { useSavedViews } from "@/lib/saved-views";
 import { openTask, useDetail } from "./detail";
 import { focusModeStore } from "./focus-mode";
 import { PALETTE_ROUTES } from "./nav-lists";
+import { PALETTE_CLI, ROUTE_CLI } from "./palette-cli";
 import { openQuickAdd } from "./quickadd-store";
 import { openAddProject } from "./project-dialog-store";
 import { ROUTES } from "./routes";
@@ -28,6 +29,15 @@ import { openShortcuts, paletteStore } from "./ui-store";
 const NAV = PALETTE_ROUTES;
 
 const ITEM = "gap-2.5 [&>svg:last-child]:hidden";
+
+/** The CLI equivalent of a command, right-aligned in mono. */
+function Cli({ cmd }: { cmd: string }) {
+  return (
+    <CommandShortcut data-cli="" className="font-mono tracking-normal">
+      {cmd}
+    </CommandShortcut>
+  );
+}
 
 /** ⌘K: navigate, create, toggle theme, jump to a task by title. */
 export function CommandPalette() {
@@ -101,6 +111,7 @@ export function CommandPalette() {
                 <CommandItem key={member.id} value={`handoff:${member.id}`} keywords={["hand", "handoff", "assign", member.name, member.id]} onSelect={run(() => actions.setOwner(contextTask, member.id))} className={ITEM}>
                   <MemberAvatar id={member.id} size="xs" />
                   Hand off to {member.name}
+                  <Cli cmd={PALETTE_CLI.handoff} />
                 </CommandItem>
               ))}
             </CommandGroup>
@@ -122,12 +133,13 @@ export function CommandPalette() {
           )}
 
           <CommandGroup heading="Actions">
-            {contextTask && handoff.canTakeBack && <CommandItem value="take back release handoff" onSelect={run(() => actions.release(contextTask))} className={ITEM}><ShardsGlyph.release />Take back</CommandItem>}
+            {contextTask && handoff.canTakeBack && <CommandItem value="take back release handoff" onSelect={run(() => actions.release(contextTask))} className={ITEM}><ShardsGlyph.release />Take back<Cli cmd={PALETTE_CLI.takeBack} /></CommandItem>}
             {focusEligible && <CommandItem value="focus mode toggle" onSelect={run(() => focusModeStore.toggle())} className={ITEM}><ShardsGlyph.focus />Toggle Focus<Kbd keys={"mod+\\"} className="ml-auto" /></CommandItem>}
             <CommandItem value="add task create new" onSelect={run(() => openQuickAdd())} className={ITEM}>
               <ShardsGlyph.add />
               Add task
-              <Kbd keys="q" className="ml-auto" />
+              <Cli cmd={PALETTE_CLI.addTask} />
+              <Kbd keys="q" />
             </CommandItem>
             <CommandItem value="save current view as saved view" keywords={["save", "view", "filter", "query"]} onSelect={run(() => openNewView({ fromCurrent: true }))} className={ITEM}>
               <BookmarkIcon />
@@ -145,6 +157,7 @@ export function CommandPalette() {
               <CommandItem value={`search everywhere ${q}`} onSelect={run(() => navigate(paths.search(q.trim())))} className={ITEM}>
                 <ShardsGlyph.search />
                 Search everywhere for “{q.trim()}”
+                <Cli cmd={PALETTE_CLI.searchEverywhere} />
               </CommandItem>
             )}
             <CommandItem value={`theme toggle dark light system ${theme.next}`} onSelect={run(theme.cycle)} className={ITEM}>
@@ -171,7 +184,8 @@ export function CommandPalette() {
                 <CommandItem key={n} value={`go ${r.title}`} onSelect={run(() => navigate((paths[n as "inbox"] as () => string)()))} className={ITEM}>
                   <r.icon />
                   {r.title}
-                  {r.hotkey && <Kbd keys={r.hotkey} className="ml-auto" />}
+                  {ROUTE_CLI[n] ? <Cli cmd={ROUTE_CLI[n]} /> : null}
+                  {r.hotkey && <Kbd keys={r.hotkey} className={ROUTE_CLI[n] ? undefined : "ml-auto"} />}
                 </CommandItem>
               );
             })}

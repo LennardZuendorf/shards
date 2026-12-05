@@ -25,8 +25,8 @@ export function LabelChip({ name, className, link = true, onRemove, size = "sm" 
       role={link ? "link" : undefined}
       onClick={go}
       className={cn(
-        "group/label inline-flex max-w-40 items-center gap-1 rounded-md text-muted-foreground transition-colors",
-        size === "sm" ? "text-xs" : "bg-secondary px-1.5 py-0.5 text-xs",
+        "group/label inline-flex h-5 max-w-40 items-center gap-1 rounded-full border border-(--sh-line-strong) px-2 font-mono text-xs leading-none text-muted-foreground transition-colors duration-(--dur-quick)",
+        size === "md" && "h-6",
         link && "cursor-pointer hover:text-foreground",
         className,
       )}

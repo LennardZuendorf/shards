@@ -223,7 +223,17 @@ export function NotesView() {
                 <EmptyState compact icon={TriangleAlertIcon} tone="muted" title="Couldn’t load notes" description={(files.error as Error).message} />
               )
             ) : all.length === 0 ? (
-              <EmptyState compact icon={ShardsGlyph.note} title="No Markdown files yet" description="Notes are the Markdown files in your vault. Write them in your editor; Shards shows them here." />
+              <EmptyState
+                compact
+                art="notes"
+                title="No Markdown files in the notes space."
+                description="Write a note in your editor and Shards shows it here."
+                action={
+                  <Button asChild variant="outline" size="sm">
+                    <a href={`#${paths.settings()}`}>Open Settings</a>
+                  </Button>
+                }
+              />
             ) : rows.length === 0 ? (
               <EmptyState
                 compact

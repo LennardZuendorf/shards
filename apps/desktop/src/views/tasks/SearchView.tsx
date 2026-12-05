@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { SearchXIcon, XIcon } from "lucide-react";
+import { XIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { EmptyState } from "@/components/shared/EmptyState";
@@ -149,7 +149,7 @@ export function SearchView() {
       </div>
 
       {panel.state === "idle" ? (
-        <EmptyState icon={ShardsGlyph.search} title="Search everything" description="Titles, labels, sections and ids match instantly; full text comes from the vault index." />
+        <EmptyState art="search" title="Search everything." description="Titles, labels, sections and ids match instantly; full text comes from the vault index." />
       ) : panel.state === "loading" ? (
         <div className="space-y-3">
           {Array.from({ length: 4 }, (_, i) => (
@@ -160,9 +160,8 @@ export function SearchView() {
         <TaskQueryError error={hits.error} onRetry={() => void hits.refetch()} />
       ) : panel.state === "empty" ? (
         <EmptyState
-          icon={SearchXIcon}
-          tone="muted"
-          title={`No results for “${query}”`}
+          art="search"
+          title={`No results for “${query}”.`}
           description={scope === "open" ? "Try “All” to include completed tasks." : "Try fewer or different words."}
           action={
             <Button variant="outline" size="sm" onClick={() => openQuickAdd({ text: query })}>

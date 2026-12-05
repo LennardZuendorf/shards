@@ -154,7 +154,7 @@ export function FilterRail({ all, filters, className }: { all: Memory[]; filters
               const m = members.get(id);
               return (
                 <FacetItem key={id} active={filters.owner === id} onClick={() => setRouteQuery({ owner: filters.owner === id ? null : id })} count={c}>
-                  <Avatar id={id} kind={m?.kind} name={m?.name} color={m?.color} size="xs" />
+                  <Avatar id={id} kind={m?.kind} name={m?.name} color={m?.color} avatar={m?.avatar} size="xs" />
                   <span className="truncate">{m?.name ?? id}</span>
                 </FacetItem>
               );

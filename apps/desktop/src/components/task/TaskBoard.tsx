@@ -66,7 +66,7 @@ type Column = BoardColumn & { icon?: ReactNode };
 const STATUS_ICON: Record<BoardStatus, ReactNode> = {
   open: <CircleDashedIcon className="size-3.5 text-muted-foreground" />,
   progress: <CircleDotIcon className="size-3.5 text-status-working" />,
-  blocked: <ShardsGlyph.blocked className="size-3.5 text-warning" />,
+  blocked: <ShardsGlyph.blocked className="size-3.5 text-muted-foreground" />,
   done: <ShardsGlyph.done className="size-3.5 text-success" />,
   cancelled: <CircleSlashIcon className="size-3.5 text-muted-foreground" />,
 };

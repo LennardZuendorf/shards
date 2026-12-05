@@ -19,7 +19,7 @@ export interface DueChipProps {
 }
 
 /**
- * Due date chip: overdue ember, today/tomorrow neutral foreground, later dates muted.
+ * Due date chip: overdue carnelian, today/tomorrow neutral foreground, later dates muted.
  * A repeat icon replaces the calendar for recurring tasks (tooltip = rule description).
  */
 export function DueChip({ due, recur, recurFrom, now, className, variant = "text" }: DueChipProps) {
@@ -36,7 +36,7 @@ export function DueChip({ due, recur, recurFrom, now, className, variant = "text
       className={cn(
         "inline-flex items-center gap-1 font-mono text-xs whitespace-nowrap tabular-nums",
         dueToneClass(tone),
-        variant === "pill" && "rounded-md bg-muted px-1.5 py-0.5",
+        variant === "pill" && "rounded-full border border-(--sh-line-strong) px-2 py-0.5",
         className,
       )}
     >
@@ -59,12 +59,12 @@ export function DeadlineChip({ deadline, now, className }: { deadline: string | 
     ? "text-due-overdue ring-due-overdue/40"
     : differenceInCalendarDays(p.date, at) <= 2
       ? "text-warning ring-warning/40"
-      : "text-muted-foreground ring-border";
+      : "text-muted-foreground ring-(--sh-line-strong)";
   return (
     <span
       title={`Deadline ${deadline}`}
       className={cn(
-        "inline-flex items-center gap-1 rounded-md px-1 py-0.5 font-mono text-xs whitespace-nowrap ring-1 ring-inset",
+        "inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono text-xs whitespace-nowrap ring-1 ring-inset",
         tone,
         className,
       )}

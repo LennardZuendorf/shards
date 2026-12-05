@@ -187,7 +187,7 @@ export function MemoryDialog({
                     <SelectItem value={NONE}>Default (me)</SelectItem>
                     {ownerOptions.map((m) => (
                       <SelectItem key={m.id} value={m.id}>
-                        <Avatar id={m.id} kind={m.kind} name={m.name} size="xs" /> {m.name}
+                        <Avatar id={m.id} kind={m.kind} name={m.name} avatar={m.avatar} size="xs" /> {m.name}
                       </SelectItem>
                     ))}
                   </SelectContent>

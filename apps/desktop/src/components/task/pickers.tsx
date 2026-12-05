@@ -270,7 +270,7 @@ export function RecurList({ recur, recurFrom, onPick }: { recur: string | null; 
           <button
             type="button"
             onClick={() => onPick(null, null)}
-            className="flex h-7 items-center gap-2 rounded-md px-2 text-left text-xs text-destructive hover:bg-destructive/10"
+            className="flex h-7 items-center gap-2 rounded-md px-2 text-left text-xs text-destructive hover:bg-muted"
           >
             <XIcon className="size-3.5" /> Don’t repeat
           </button>
@@ -354,7 +354,7 @@ export function MemberPickerContent({ value, onPick, label = "Assign to" }: { va
   const agents = members.filter((m) => m.kind === "agent");
   const row = (m: (typeof members)[number]) => (
     <CommandItem key={m.id} value={`${m.name} ${m.id}`} onSelect={() => onPick(m.id)} className="gap-2">
-      <Avatar id={m.id} name={m.name} kind={m.kind} color={m.color} size="sm" />
+      <Avatar id={m.id} name={m.name} kind={m.kind} color={m.color} avatar={m.avatar} size="sm" />
       <span className="truncate">{m.name}</span>
       {m.name !== m.id && <span className="truncate text-xs text-muted-foreground">{m.id}</span>}
       {value === m.id && <CheckIcon className="ml-auto size-3.5 text-foreground" />}

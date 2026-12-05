@@ -302,6 +302,7 @@ export function SettingsView() {
               kind="human"
               name={allMembers.find((m) => m.id === me)?.name ?? me ?? "You"}
               color={allMembers.find((m) => m.id === me)?.color}
+              avatar={allMembers.find((m) => m.id === me)?.avatar}
               size="lg"
             />
             <div>
@@ -330,7 +331,7 @@ export function SettingsView() {
             <ul>
               {allMembers.map((m) => (
                 <li key={m.id} className="flex items-center gap-3 border-b px-4 py-2.5 last:border-b-0">
-                  <Avatar id={m.id} kind={m.kind} name={m.name} color={m.color} size="md" />
+                  <Avatar id={m.id} kind={m.kind} name={m.name} color={m.color} avatar={m.avatar} size="md" />
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-[13px] font-medium">
                       {m.name}

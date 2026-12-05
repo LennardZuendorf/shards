@@ -16,11 +16,12 @@
  */
 import { useQueries } from "@tanstack/react-query";
 import { SendIcon } from "lucide-react";
-import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useMemo, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { useDetail } from "@/app/detail";
 import { EmptyState } from "@/components/shared/EmptyState";
+import { Button } from "@/components/ui/button";
+import { paths } from "@/lib/router";
 import { archivedProjectIds } from "@/components/task/group-specs";
 import { errorText } from "@/components/task/patch";
 import { TaskListSkeleton, TaskQueryError, TaskView } from "@/components/task/TaskView";
@@ -202,10 +203,14 @@ export function WaitingView() {
         <TaskQueryError error={error} onRetry={() => void active.refetch()} />
       ) : rows.length === 0 ? (
         <EmptyState
-          icon={ShardsGlyph.waiting}
-          tone="muted"
-          title="Nothing is waiting on you"
-          description="Tasks whose agent asked a question, hit an error, or sit behind one of your own tasks appear here — across every project, longest wait first."
+          art="tasks"
+          title="Nothing is waiting on you."
+          description="A task lands here when its agent asks a question, reports an error or sits behind one of your tasks."
+          action={
+            <Button asChild variant="outline" size="sm">
+              <a href={`#${paths.agents()}`}>Open Agents</a>
+            </Button>
+          }
         />
       ) : (
         <ul className="divide-y divide-border/60">

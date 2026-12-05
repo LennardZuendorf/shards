@@ -4,6 +4,7 @@ export { PriorityCheckbox } from "./PriorityCheckbox";
 export { DueChip, DeadlineChip } from "./DueChip";
 export { LabelChip } from "./LabelChip";
 export { StatusBadge } from "./StatusBadge";
+export { Chip, type ChipProps, type ChipTone } from "./Chip";
 export { EmptyState } from "./EmptyState";
 export { Kbd } from "./Kbd";
 export { ProjectDot } from "./ProjectDot";

@@ -93,9 +93,9 @@ function AlertDialogOverlay({
       <motion.div
         key="alert-dialog-overlay"
         // shards: reduced-motion patch (desktop-app/35)
-        initial={reduceMotion ? { opacity: 0 } : { opacity: 0, filter: 'blur(4px)' }}
-        animate={reduceMotion ? { opacity: 1 } : { opacity: 1, filter: 'blur(0px)' }}
-        exit={reduceMotion ? { opacity: 0 } : { opacity: 0, filter: 'blur(4px)' }}
+        initial={reduceMotion ? { opacity: 0 } : { opacity: 0 }}
+        animate={reduceMotion ? { opacity: 1 } : { opacity: 1 }}
+        exit={reduceMotion ? { opacity: 0 } : { opacity: 0 }}
         transition={reduceMotion ? TRANSITION_REDUCED : transition}
         {...props}
       />
@@ -144,7 +144,6 @@ function AlertDialogContent({
             ? { opacity: 0 }
             : {
                 opacity: 0,
-                filter: 'blur(4px)',
                 transform: `perspective(500px) ${rotateAxis}(${initialRotation}) scale(0.8)`,
               }
         }
@@ -153,7 +152,6 @@ function AlertDialogContent({
             ? { opacity: 1 }
             : {
                 opacity: 1,
-                filter: 'blur(0px)',
                 transform: `perspective(500px) ${rotateAxis}(0deg) scale(1)`,
               }
         }
@@ -162,7 +160,6 @@ function AlertDialogContent({
             ? { opacity: 0 }
             : {
                 opacity: 0,
-                filter: 'blur(4px)',
                 transform: `perspective(500px) ${rotateAxis}(${initialRotation}) scale(0.8)`,
               }
         }

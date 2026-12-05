@@ -53,9 +53,10 @@ export function PriorityCheckbox({
         "group/check relative inline-flex shrink-0 items-center justify-center rounded-full border-[1.5px] transition-[background-color,border-color] duration-(--dur-quick) outline-none",
         "focus-visible:ring-3 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
         size === "sm" ? "size-4" : "size-[18px]",
-        tinted ? cn(m.border, m.bg) : "border-input",
+        // Open = hollow circle (priority only changes the neutral ring weight); done = chalk fill, ink check.
+        tinted ? m.border : "border-input",
         recurring && !checked && "border-dashed",
-        checked && (tinted ? cn(m.fill, m.border) : "border-primary bg-primary"),
+        checked && "border-foreground bg-foreground",
         className,
       )}
     >

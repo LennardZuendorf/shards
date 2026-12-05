@@ -58,7 +58,7 @@ function ReassignMenu({ task }: { task: Task }) {
           .filter((m) => m.id !== task.owner)
           .map((m) => (
             <DropdownMenuItem key={m.id} onSelect={() => void reassign(m.id)}>
-              <Avatar id={m.id} kind={m.kind} name={m.name} color={m.color} size="xs" /> {m.name}
+              <Avatar id={m.id} kind={m.kind} name={m.name} color={m.color} avatar={m.avatar} size="xs" /> {m.name}
               {m.kind === "agent" && <span className="ml-auto text-xs text-muted-foreground">agent</span>}
             </DropdownMenuItem>
           ))}
@@ -200,7 +200,7 @@ export function AgentCard({ card, now, readyIds, projectTitle, expanded, isMe, o
       )}
     >
       <header className="flex items-start gap-3 px-4 pt-4 pb-3">
-        <Avatar id={m.id} kind={m.kind} name={m.name} color={m.color} size="lg" active={card.state === "working"} />
+        <Avatar id={m.id} kind={m.kind} name={m.name} color={m.color} avatar={m.avatar} size="lg" active={card.state === "working"} />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             <Link to={paths.agents(m.id)} className="truncate text-[15px] font-semibold tracking-tight hover:underline">

@@ -50,7 +50,7 @@ function Chip({ children, onRemove, className, title }: { children: ReactNode; o
     <span
       title={title}
       className={cn(
-        "group/chip inline-flex h-7 items-center gap-1.5 rounded-md border bg-background px-2 text-xs text-foreground/90 ",
+        "group/chip inline-flex h-6 items-center gap-1.5 rounded-full border border-(--sh-line-strong) px-2 font-mono text-xs text-foreground",
         className,
       )}
     >
@@ -350,6 +350,7 @@ export function QuickAddForm({ defaults, onDone }: { defaults: QuickAddDefaults;
         {/* highlighted input: overlay renders colored tokens, textarea on top has transparent text */}
         <Popover open={suggestOpen} onOpenChange={(o) => !o && setDismissedAt(trigger?.start ?? null)}>
         <PopoverAnchor asChild>
+          <div data-qa-field="" className="rounded-[22px] border border-input px-4 py-2 transition-shadow duration-(--dur-quick) focus-within:ring-1 focus-within:ring-input">
           <div className="relative text-[15px] leading-6 font-medium">
             <div aria-hidden className="pointer-events-none absolute inset-0 break-words whitespace-pre-wrap">
               {segs.map((s, i) =>
@@ -411,6 +412,7 @@ export function QuickAddForm({ defaults, onDone }: { defaults: QuickAddDefaults;
               }}
               className="relative block w-full resize-none overflow-hidden bg-transparent break-words whitespace-pre-wrap text-transparent caret-foreground outline-none selection:bg-primary/25 selection:text-transparent placeholder:font-normal placeholder:text-muted-foreground/70"
             />
+          </div>
           </div>
         </PopoverAnchor>
         {suggestOpen && trigger && (
@@ -488,13 +490,13 @@ export function QuickAddForm({ defaults, onDone }: { defaults: QuickAddDefaults;
         )}
         {owner ? (
           <Chip onRemove={() => removeToken(["owner"])}>
-            <Avatar id={owner.id} kind={owner.kind} name={owner.name} color={owner.color} size="xs" />
+            <Avatar id={owner.id} kind={owner.kind} name={owner.name} color={owner.color} avatar={owner.avatar} size="xs" />
             {owner.name}
           </Chip>
         ) : ownerProblem ? (
           <Chip
             onRemove={() => removeToken(["owner"])}
-            className="border-destructive/40 bg-destructive/8 text-destructive"
+            className="border-destructive text-destructive"
             title={ownerProblem.status === "ambiguous" ? ownerProblem.matches.map((m) => m.name || m.id).join(", ") : "Members come from the Shards config"}
           >
             <UserXIcon className="size-3.5" />
@@ -566,7 +568,7 @@ function SuggestList({
   onHover: (i: number) => void;
   onPick: (c: Candidate) => void;
   projects: Project[];
-  members: { id: string; kind: "human" | "agent"; name: string; color?: string | null }[];
+  members: { id: string; kind: "human" | "agent"; name: string; color?: string | null; avatar?: string | null }[];
 }) {
   const listRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -601,7 +603,7 @@ function SuggestList({
             {kind === "project" && <ProjectDot id={p?.id ?? c.key} className="size-3 shrink-0" />}
             {kind === "section" && <LayoutListIcon className="size-4 shrink-0 text-muted-foreground" />}
             {kind === "label" && <ShardsGlyph.label className="size-4 shrink-0 text-muted-foreground" />}
-            {kind === "owner" && <Avatar id={c.key} kind={m?.kind} name={m?.name} color={m?.color} size="xs" />}
+            {kind === "owner" && <Avatar id={c.key} kind={m?.kind} name={m?.name} color={m?.color} avatar={m?.avatar} size="xs" />}
             <span className="min-w-0 flex-1 truncate">{c.label}</span>
             {c.hint && <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{c.hint}</span>}
           </div>

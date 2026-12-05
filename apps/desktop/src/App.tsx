@@ -2,6 +2,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { MotionConfig } from "motion/react";
 import { useEffect } from "react";
 import { Toaster } from "@/components/ui/sonner";
+import { TOAST_MS, TOAST_VISIBLE } from "@/lib/actor-toast";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { startLocaleSync } from "@/lib/locale";
 import { queryClient } from "@/lib/query";
@@ -25,7 +26,7 @@ export default function App() {
         <QueryClientProvider client={queryClient}>
           <TooltipProvider delayDuration={400}>
             <AppShell />
-            <Toaster position="bottom-left" closeButton={false} visibleToasts={4} offset={16} />
+            <Toaster position="bottom-left" closeButton={false} visibleToasts={TOAST_VISIBLE} duration={TOAST_MS} offset={16} />
           </TooltipProvider>
         </QueryClientProvider>
       </MotionConfig>

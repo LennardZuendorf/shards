@@ -1,9 +1,9 @@
 import { startOfDay } from "date-fns";
-import { PartyPopperIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useMemo, useState } from "react";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { Button } from "@/components/ui/button";
+import { openQuickAdd } from "@/app/quickadd-store";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { usePatchMany } from "@/components/task/actions";
 import { ScheduleContent } from "@/components/task/pickers";
@@ -88,7 +88,7 @@ export function TodayView() {
           {q.data && <span className="text-muted-foreground/40">·</span>}
           {q.data && (
             <span className="inline-flex items-center gap-1">
-              {total ? `${total} task${total > 1 ? "s" : ""}` : "All clear"}
+              {total ? `${total} task${total > 1 ? "s" : ""}` : "No tasks"}
               {overdue.length > 0 && <span className="text-due-overdue">({overdue.length} overdue)</span>}
               {others.length > 0 && <span className="text-muted-foreground">· {others.length} delegated</span>}
             </span>
@@ -104,10 +104,10 @@ export function TodayView() {
         <>
           <TaskComposer defaults={{ due: todayKey }} />
           <EmptyState
-            icon={PartyPopperIcon}
-            tone="success"
-            title="You’re all done for today"
-            description="Enjoy the rest of your day. Anything new you add here is due today."
+            art="tasks"
+            title="Nothing due today."
+            description={<>Press <kbd className="font-mono">q</kbd> to add a task, or let an agent run <code className="font-mono text-xs">shards task next</code>.</>}
+            action={<Button size="sm" onClick={() => openQuickAdd({ due: todayKey })}>Add task</Button>}
           />
         </>
       ) : layout === "table" ? (

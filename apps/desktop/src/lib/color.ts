@@ -68,21 +68,18 @@ export interface AvatarFill {
 }
 
 /**
- * Avatar colours (design.md § Colors, Identity): shape is the signal, not hue. A human is a
- * neutral circle (`--identity-human-fill`, foreground initials); an agent is inverted
- * (`--identity-agent-fill` = primary, primary-foreground glyph). A `[[members]].color` overrides
- * the fill for operators who want colour; nothing is derived from the id any more.
+ * Avatar colours (brand v3): neutrals only, never a coloured fill. Shape is the signal (people are
+ * circles, agents are r6 tiles). A `[[members]].color` survives only as an outline ring: it is
+ * returned as `outline`, never as `background`.
  */
-export function avatarFill(member: { kind?: MemberKind | null; color?: string | null }): AvatarFill {
-  if (member.color) return { background: NAMED[member.color.toLowerCase()] ?? member.color, foreground: "var(--sh-on-color)" };
-  return member.kind === "agent"
-    ? { background: "var(--identity-agent-fill)", foreground: "var(--primary-foreground)" }
-    : { background: "var(--identity-human-fill)", foreground: "var(--foreground)" };
+export function avatarFill(member: { kind?: MemberKind | null; color?: string | null }): AvatarFill & { outline: string | null } {
+  const outline = member.color ? (NAMED[member.color.toLowerCase()] ?? member.color) : null;
+  return { background: "var(--muted)", foreground: member.kind === "agent" ? "var(--muted-foreground)" : "var(--foreground)", outline };
 }
 
-/** Avatar shape class: humans are circles, agents rounded squares (shape is the identity signal). */
+/** Avatar shape class: people are circles, agents are r6 tiles (shape is the identity signal). */
 export function avatarShape(kind?: MemberKind | null): string {
-  return kind === "agent" ? "rounded-sm" : "rounded-full";
+  return kind === "agent" ? "rounded-[6px]" : "rounded-full";
 }
 
 /** Initials from a display name or id: two words → two letters ("claude-code" → "CC"), one word → one ("lennard" → "L"). */

@@ -32,40 +32,26 @@ describe("initials", () => {
 });
 
 describe("avatarFill", () => {
-  it("is neutral for a human without a member colour: neutral circle fill, foreground text", () => {
-    expect(avatarFill({ kind: "human" })).toEqual({
-      background: "var(--identity-human-fill)",
-      foreground: "var(--foreground)",
-    });
-    expect(avatarFill({ kind: "human", color: null })).toEqual(avatarFill({ kind: "human" }));
-  });
-
-  it("inverts an agent without a member colour: primary fill, primary-foreground glyph", () => {
-    expect(avatarFill({ kind: "agent" })).toEqual({
-      background: "var(--identity-agent-fill)",
-      foreground: "var(--primary-foreground)",
-    });
-  });
-
-  it("treats an unknown kind as human", () => {
+  it("is always a neutral fill, never a colour", () => {
+    for (const kind of ["human", "agent", undefined] as const) {
+      const f = avatarFill({ kind });
+      expect(f.background).toBe("var(--muted)");
+      expect(f.outline).toBeNull();
+    }
     expect(avatarFill({})).toEqual(avatarFill({ kind: "human" }));
   });
 
-  it("lets [[members]].color override the fill, named or raw CSS", () => {
-    expect(avatarFill({ kind: "agent", color: "teal" }).background).toBe("var(--project-teal)");
-    expect(avatarFill({ kind: "human", color: "#ff8800" }).background).toBe("#ff8800");
-    expect(avatarFill({ kind: "human", color: "#ff8800" }).foreground).toBe("var(--sh-on-color)");
-  });
-
-  it("never derives a hue from the id", () => {
-    expect(avatarFill({ kind: "agent" })).toEqual(avatarFill({ kind: "agent", color: "" }));
+  it("keeps [[members]].color only as an outline, named or raw CSS", () => {
+    expect(avatarFill({ kind: "agent", color: "teal" }).outline).toBe("var(--project-teal)");
+    expect(avatarFill({ kind: "human", color: "#ff8800" }).outline).toBe("#ff8800");
+    expect(avatarFill({ kind: "human", color: "#ff8800" }).background).toBe("var(--muted)");
   });
 });
 
 describe("avatarShape", () => {
-  it("is a circle for humans (and unknown kinds) and a rounded square for agents", () => {
+  it("is a circle for humans (and unknown kinds) and an r6 tile for agents", () => {
     expect(avatarShape("human")).toBe("rounded-full");
     expect(avatarShape(undefined)).toBe("rounded-full");
-    expect(avatarShape("agent")).toBe("rounded-sm");
+    expect(avatarShape("agent")).toBe("rounded-[6px]");
   });
 });

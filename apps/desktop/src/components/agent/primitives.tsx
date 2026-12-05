@@ -153,8 +153,8 @@ export function Banner({
 }) {
   const cls = {
     info: "border-border bg-muted/50 text-foreground",
-    warning: "border-warning/30 bg-warning/10 text-foreground",
-    danger: "border-destructive/25 bg-destructive/8 text-foreground",
+    warning: "border-warning/40 bg-transparent text-foreground",
+    danger: "border-destructive/40 bg-transparent text-foreground",
     muted: "border-border bg-muted/50 text-muted-foreground",
   }[tone];
   const iconCls = { info: "text-muted-foreground", warning: "text-warning", danger: "text-destructive", muted: "text-muted-foreground" }[tone];

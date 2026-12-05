@@ -221,6 +221,8 @@ export interface Member {
   kind: MemberKind;
   name: string;
   color?: string | null;
+  /** `data:` URL of the `[[members]].avatar` PNG, served by `host_members`. */
+  avatar?: string | null;
 }
 
 export interface Project {

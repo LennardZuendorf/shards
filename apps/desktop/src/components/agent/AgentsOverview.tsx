@@ -23,7 +23,7 @@ export function NeedsYouSection({ agents }: { agents: IdentityCard[] }) {
       <ul className="divide-y divide-status-awaiting/15">
         {items.map(({ member, task }) => (
           <li key={`${member.id}:${task.id}`} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-3 first:pt-0 last:pb-0">
-            <Avatar id={member.id} kind={member.kind} name={member.name} color={member.color} size="md" />
+            <Avatar id={member.id} kind={member.kind} name={member.name} color={member.color} avatar={member.avatar} size="md" />
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-[13px] font-medium">{member.name}</span>
@@ -64,7 +64,7 @@ export function AgentCrewRow({ card, isMe, onAssign }: { card: IdentityCard; isM
   const m = card.member;
   return (
     <article className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-3 border-b border-border/70 px-3 py-3 last:border-b-0 xl:grid-cols-[auto_minmax(140px,0.8fr)_minmax(140px,1.3fr)_auto] xl:gap-4 xl:px-4">
-      <Avatar id={m.id} kind={m.kind} name={m.name} color={m.color} size="lg" active={card.state === "working"} />
+      <Avatar id={m.id} kind={m.kind} name={m.name} color={m.color} avatar={m.avatar} size="lg" active={card.state === "working"} />
       <div className="min-w-0">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <Link to={paths.agents(m.id)} className="truncate text-sm font-semibold hover:underline">{m.name}</Link>
@@ -101,7 +101,7 @@ export function PeopleSection({ people, me }: { people: IdentityCard[]; me: stri
       <div className="flex flex-wrap gap-2">
         {people.map((card) => (
           <Link key={card.member.id} to={paths.agents(card.member.id)} className="inline-flex min-w-0 items-center gap-2 rounded-full border bg-card py-1.5 pr-3 pl-1.5 text-sm hover:bg-row-hover">
-            <Avatar id={card.member.id} kind="human" name={card.member.name} color={card.member.color} size="md" />
+            <Avatar id={card.member.id} kind="human" name={card.member.name} color={card.member.color} avatar={card.member.avatar} size="md" />
             <span className="max-w-40 truncate font-medium">{card.member.name}</span>
             {card.member.id === me && <span className="text-xs text-muted-foreground">You</span>}
             <span className="font-mono text-xs text-muted-foreground">{card.doneToday} today</span>

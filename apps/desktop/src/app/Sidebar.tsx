@@ -270,7 +270,7 @@ function ViewRow({ view, active, count, modified, onDialog }: { view: SavedView;
           <span>{view.name}</span>
           {modified && (
             <>
-              <span aria-hidden="true" data-view-modified-dot="" className="size-1.5 shrink-0 rounded-full bg-warning" />
+              <span aria-hidden="true" data-view-modified-dot="" className="size-1.5 shrink-0 rounded-full bg-muted-foreground" />
               <span className="sr-only">(modified)</span>
             </>
           )}
@@ -377,7 +377,6 @@ export function AppSidebar() {
           to={paths.today()}
           active={is(n)}
           badge={counts.today}
-          badgeClass={counts.overdue ? "text-due-overdue!" : undefined}
         />
       );
     if (n === "waiting")
@@ -388,7 +387,7 @@ export function AppSidebar() {
           to={paths.waiting()}
           active={is(n)}
           badge={counts.waiting || null}
-          badgeClass="text-status-awaiting!"
+          extra={counts.waiting ? <span aria-hidden data-nav-dot="" className="size-1.5 shrink-0 rounded-full bg-carnelian" /> : null}
         />
       );
     if (n === "agents")
@@ -399,8 +398,6 @@ export function AppSidebar() {
           to={paths.agents()}
           active={is(n)}
           badge={workingAgents || null}
-          badgeClass="text-status-working!"
-          extra={workingAgents ? <span className="size-1.5 animate-pulse-dot rounded-full bg-status-working" aria-label="agents working" /> : null}
         />
       );
     return <NavItem key={n} name={n} to={(paths[n as "inbox"] as () => string)()} active={is(n)} />;
@@ -649,7 +646,7 @@ export function AppSidebar() {
       <SidebarFooter className="gap-1 px-3 py-3">
         <div className="flex items-center gap-2">
           {identityReady && me ? (
-            <Avatar id={me} name={meMember?.name} kind={meMember?.kind ?? "human"} color={meMember?.color} size="md" />
+            <Avatar id={me} name={meMember?.name} kind={meMember?.kind ?? "human"} color={meMember?.color} avatar={meMember?.avatar} size="md" />
           ) : (
             <span className="size-7 rounded-full bg-muted" />
           )}
@@ -659,7 +656,7 @@ export function AppSidebar() {
               <span
                 className={cn(
                   "size-1.5 shrink-0 rounded-full",
-                  offline || refused ? "bg-destructive" : conn === "live" ? "bg-success" : "animate-pulse-dot bg-warning",
+                  offline || refused ? "bg-destructive" : conn === "live" ? "bg-success" : "bg-muted-foreground",
                 )}
               />
               <span title={refused ? loadError?.hint : undefined}>{offline ? "Offline" : refused ? "Refused by host" : conn === "live" ? "Live" : "Connecting…"}</span>

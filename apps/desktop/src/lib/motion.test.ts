@@ -111,4 +111,9 @@ describe("vendored animate-ui tree", () => {
       .map((v) => `${v.file}: ${v.found.join(", ")}`);
     expect(bad).toEqual([]);
   });
+
+  it("has no filter blur in enter/exit animations (brand v3: opacity and transform only)", () => {
+    const bad = files.filter((f) => /\bfilter\s*:\s*['"`]?blur|\bblur\(/.test(readFileSync(f, "utf8"))).map((f) => relative(ROOT, f));
+    expect(bad).toEqual([]);
+  });
 });

@@ -14,6 +14,7 @@ import { DeadlineChip, DueChip } from "@/components/shared/DueChip";
 import { LabelChip } from "@/components/shared/LabelChip";
 import { SyncBadge } from "@/components/todoist/SyncBadge";
 import { PriorityCheckbox } from "@/components/shared/PriorityCheckbox";
+import { Chip as PillChip } from "@/components/shared/Chip";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -90,9 +91,12 @@ export interface TaskRowProps {
   density?: Density;
 }
 
+/** A row shows at most two pill chips; the rest are in the detail pane. */
+export const MAX_ROW_CHIPS = 2;
+
 function Chip({ children, className, title }: { children: ReactNode; className?: string; title?: string }) {
   return (
-    <span title={title} className={cn("inline-flex items-center gap-1 text-xs whitespace-nowrap text-muted-foreground", className)}>
+    <span title={title} className={cn("inline-flex items-center gap-1 font-mono text-xs whitespace-nowrap text-muted-foreground", className)}>
       {children}
     </span>
   );
@@ -237,8 +241,7 @@ function TaskRowImpl({
 
   const owner = task.owner;
   const people: string[] = [];
-  if (owner && owner !== me) people.push(owner);
-  if (claimer && claimer !== owner) people.push(claimer);
+  if (owner && owner !== me && owner !== claimer) people.push(owner);
 
   const chips: ReactNode[] = [];
   if (showCompleted && done && task.completed) {
@@ -265,18 +268,36 @@ function TaskRowImpl({
         {subtaskCount}
       </Chip>,
     );
-  if (blockedCount > 0)
-    chips.push(
-      <Chip key="blocked" title={`Blocked by ${blockedCount} open task${blockedCount > 1 ? "s" : ""}`} className="text-warning">
-        <ShardsGlyph.blocked className="size-3" />
-        Blocked
-      </Chip>,
+  // Pill chips (state first, then labels) are capped at two per row; the rest lives in the detail.
+  const pills: ReactNode[] = [];
+  if (agentWork && (state === "awaiting" || state === "error")) pills.push(<StatusBadge key="state" state={state} />);
+  if (claimer && !done)
+    pills.push(
+      <PillChip key="claimed" title={`Claimed by ${members.get(claimer)?.name ?? claimer}`}>
+        <MemberAvatar id={claimer} size="xs" />
+        <span className="truncate">{members.get(claimer)?.name ?? claimer}</span>
+      </PillChip>,
     );
-  if (agentWork && (state === "awaiting" || state === "error")) chips.push(<StatusBadge key="state" state={state} className="h-[18px] px-1.5 text-xs" />);
-  else if (state === "queued") chips.push(<StatusBadge key="state" state="queued" className="h-[18px] px-1.5 text-xs" />);
+  if (blockedCount > 0 && !done)
+    pills.push(
+      <PillChip key="blocked" tone="muted" title={`Blocked by ${blockedCount} open task${blockedCount > 1 ? "s" : ""}`}>
+        <ShardsGlyph.blocked aria-hidden className="size-3" />
+        blocked · {blockedCount}
+      </PillChip>,
+    );
+  else if (!done && !claimer && task.ready === true && (task.blocked_by.length > 0 || task.blocks.length > 0))
+    pills.push(
+      <PillChip key="ready" tone="muted" title="Every blocker is finished">
+        <ShardsGlyph.ready aria-hidden className="size-3" />
+        ready
+      </PillChip>,
+    );
+  if (state === "queued" && !claimer) pills.push(<StatusBadge key="queued" state="queued" />);
+  if (task.status === "cancelled") pills.push(<PillChip key="cancelled" tone="muted">cancelled</PillChip>);
   // Todoist source and sync state: quiet unless something needs attention. Before the labels.
   if (syncBadge(task)) chips.push(<SyncBadge key="sync" task={task} />);
-  for (const l of task.tags) chips.push(<LabelChip key={`l-${l}`} name={l} />);
+  for (const l of task.tags) pills.push(<LabelChip key={`l-${l}`} name={l} />);
+  chips.push(...pills.slice(0, MAX_ROW_CHIPS));
 
   const hasMeta = chips.length > 0 || !!projectChip;
   const avatars = (size: "xs" | "sm") =>
@@ -346,12 +367,11 @@ function TaskRowImpl({
       className={cn(
         "group/row relative outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
         card
-          ? "rounded-xl bg-card px-4 py-3.5 ring-1 ring-border transition-[box-shadow,background-color] duration-(--dur-instant) hover:ring-(--sh-line-strong)"
-          : "rounded-xl pr-3 pl-3.5 transition-colors duration-(--dur-instant)",
-        !card && (selected || open || picked ? "bg-(--task-row-selected)" : "hover:bg-(--task-row-hover)"),
-        card && (selected || open || picked) && "ring-2 ring-ring",
-        card && picked && "bg-accent",
-        drag?.isDragging && "opacity-40",
+          ? "rounded-(--radius-row) bg-card px-4 py-3.5 ring-1 ring-border transition-[box-shadow,background-color] duration-(--dur-instant) hover:ring-(--sh-line-strong)"
+          : "rounded-(--radius-row) pr-3 pl-3.5 transition-colors duration-(--dur-quick)",
+        !card && (selected || open || picked ? "bg-(--task-row-selected) ring-1 ring-(--sh-line-strong) ring-inset" : "hover:bg-(--task-row-hover)"),
+        card && (selected || open || picked) && "bg-(--task-row-selected) ring-1 ring-(--sh-line-strong)",
+                drag?.isDragging && "opacity-40",
         drag?.isOverlay && (card ? "ring-1 ring-border" : "rounded-xl border bg-background ring-1 ring-border"),
         (completing || done) && "text-muted-foreground",
         completing && !task.recur && "animate-out fade-out-0 fill-mode-forwards [animation-delay:250ms] [animation-duration:350ms]",
@@ -401,9 +421,9 @@ function TaskRowImpl({
             <div
               data-task-title=""
               className={cn(
-                "min-w-0 flex-1 text-[14.5px] leading-5 break-words",
+                "min-w-0 flex-1 text-[15px] leading-5 break-words",
                 card && "text-sm",
-                checked && "line-through decoration-muted-foreground/60",
+                checked && "text-muted-foreground line-through decoration-muted-foreground/60",
                 task.status === "cancelled" && "opacity-70",
               )}
             >
@@ -421,7 +441,7 @@ function TaskRowImpl({
               </span>
             )}
           </div>
-          {preview && !card && <div className="mt-0.5 truncate text-[12.5px] leading-[18px] text-muted-foreground">{preview}</div>}
+          {preview && !card && <div className="mt-0.5 truncate text-xs leading-[18px] text-muted-foreground">{preview}</div>}
           {hasMeta && (
             <div className={cn("flex min-w-0 gap-y-1", card ? "mt-3 items-end gap-x-3" : "mt-1 flex-wrap items-center justify-end gap-x-4 sm:mt-0 sm:max-w-[55%]")}>
               {/* Cards: chips wrap inside their column so avatars stay on the last chip line. */}

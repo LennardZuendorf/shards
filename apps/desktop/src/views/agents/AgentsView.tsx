@@ -88,7 +88,7 @@ export function AgentsView() {
               <DropdownMenuLabel className="text-xs text-muted-foreground">Hand a task to…</DropdownMenuLabel>
               {board.agents.map((c) => (
                 <DropdownMenuItem key={c.member.id} onSelect={() => setAssignTo(c.member)}>
-                  <Avatar id={c.member.id} kind={c.member.kind} name={c.member.name} color={c.member.color} size="xs" />
+                  <Avatar id={c.member.id} kind={c.member.kind} name={c.member.name} color={c.member.color} avatar={c.member.avatar} size="xs" />
                   <span className="truncate">{c.member.name}</span>
                   <StatusBadge state={c.state} compact className="ml-auto" />
                 </DropdownMenuItem>
@@ -115,9 +115,14 @@ export function AgentsView() {
           ) : board.agents.length === 0 ? (
             <div className="rounded-xl border border-dashed">
               <EmptyState
-                icon={ShardsGlyph.mcp}
-                title="No agents yet"
-                description={<>Connect an agent through your Shards MCP configuration. Agents appear here when they own or claim work, write a memory or keep a scratchpad.</>}
+                art="agents"
+                title="No agents yet."
+                description={<>Agents appear here once they own or claim a task, write a memory or keep a scratchpad. Connect one through <code className="font-mono text-xs">shards-mcp</code>.</>}
+                action={
+                  <Button asChild variant="outline" size="sm">
+                    <a href={`#${paths.settings()}`}>Open Settings</a>
+                  </Button>
+                }
               />
             </div>
           ) : (
