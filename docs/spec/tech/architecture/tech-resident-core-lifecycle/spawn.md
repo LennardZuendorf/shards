@@ -6,7 +6,7 @@ updated: 2026-12-05
 
 # tech: Resident core — spawn and single instance
 ## Spawn
-1. Resolve vault and config as the CLI does, then connect to `core.sock`; connected → handshake (`GET /api/health` + `x-shards-protocol`), then call.
+1. Resolve vault and config as the CLI does, then connect to the core socket; connected → handshake (`GET /api/health` + `x-shards-protocol`), then call.
 2. Absent or refused → take `core.lock` non-blocking. Won: spawn **`shards-host --service`** (the trigger that makes a process bind the socket and take
    the lock) with the vault the consumer resolved (`--vault <canonical path>`, plus `--config <path>` when one was in play), detached (own session,
    stdin `/dev/null`, stdout/stderr to `core.log`), then poll readiness. Lost: another consumer is already spawning; poll the same readiness condition —
@@ -32,8 +32,8 @@ that could reap a healthy core. Entity locks (`storage::lock`, O_EXCL + pid + TT
 - **Loser semantics.** Neither loser serves, and neither removes anything it does not own (inode CAS; no pid heuristic). A **consumer** that loses the
   spawn race polls the readiness condition and proceeds as a client. A **`--service` invocation** that loses prints the owner pid from the manifest and
   exits 0 — it never turns into a client.
-- Every reply states the vault it served; a mismatch is an error, never a silent cross-vault answer. Paths are relative to the
-  [state dir](binding-contract.md).
+- Every reply states the vault it served; a mismatch is an error, never a silent cross-vault answer. Paths are named by the
+  [binding contract](binding-contract.md).
 ## Version handshake
 Every request carries `x-shards-protocol: 1`, `x-shards-client: <semver>` and `x-shards-vault: <key>`; the manifest and health carry `version`, the
 integer `protocol` and the vault key. Same `protocol` integer is compatible: additive fields and new tools do not bump it; a renamed tool, a new required

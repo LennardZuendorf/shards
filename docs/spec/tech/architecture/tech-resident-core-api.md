@@ -10,8 +10,8 @@ One endpoint, one dispatcher, one error envelope. The API is the MCP agent surfa
 ## Routes
 | Route | Auth | Purpose |
 |---|---|---|
-| `POST /api/call/{tool}?shape=mcp\|cli` | peer uid on the socket (no token); token on loopback and tailnet | one call endpoint for every verb; body is the tool's JSON arguments |
-| `GET /api/health` | socket: peer uid; loopback: none; network: token | `{ok, version, protocol, pid, vault, started_at, uptime_ms, in_flight, idle_ms}` |
+| `POST /api/call/{tool}?shape=mcp\|cli` | peer uid on the socket (no token check); token on loopback and tailnet | one call endpoint for every verb; body is the tool's JSON arguments |
+| `GET /api/health` | socket: peer uid; loopback: none; network: token | `{status, version, protocol, vault, pid, idle_exit_in}`; the legacy `{ok, started_at, uptime_ms, in_flight, idle_ms}` fields stay for TCP consumers |
 | `POST /api/shutdown` | socket or loopback only; refuses while `in_flight > 0` | `{mode:"idle"}`; `shards core stop` uses it |
 | `GET /api/events` (SSE) | local only in this slice | vault-change events; network tailing is a later item |
 Per-domain routes (`/api/tasks`, `/api/notes`) are rejected: ~40 tools sit behind one dispatcher and one tool table, so per-domain routes would

@@ -6,15 +6,15 @@ updated: 2026-12-05
 
 # tech: Resident core — transport
 One API, three listeners. The router, tool dispatch and error envelopes are identical; only the authenticator and the guard differ. Paths are
-relative to the [state dir](tech-resident-core-lifecycle/binding-contract.md); exposure risk is in the [network threat model](tech-resident-core-network-threat-model.md).
+named by the [binding contract](tech-resident-core-lifecycle/binding-contract.md); exposure risk is in the [network threat model](tech-resident-core-network-threat-model.md).
 ## Listeners
 | Listener | Default | Authenticator | Guard |
 |---|---|---|---|
-| Unix socket `core.sock` | **on**, every start | socket permissions + peer credentials; no secret crosses the socket | none — no `Host`, no `Origin`, no token: a socket cannot be reached by a web page or another user |
+| Unix socket `shards-<hash12>.core.sock` | **on**, every start | socket permissions + peer credentials; the client's 0600 token proves configuration, not access | none — no `Host`, no `Origin`, no token check: a socket cannot be reached by a web page or another user |
 | Loopback TCP | off; on for browser dev (`--port`), or when the socket path is unusable | `x-shards-token`, per launch, 0600 `<state-dir>/core.http-token` | existing `Host` loopback check, loopback `Origin` only, `x-shards-client: 1` |
 | Tailnet TCP | off; opt-in `[core.network].expose` | `Authorization: Bearer` / `x-shards-token`, long-lived, 0600 `core.token` | `Host` allowlist, **any** `Origin` refused, no browser path |
-- **UDS.** `<state-dir>/core.sock`, mode 0600 in a 0700 directory. The server reads `SO_PEERCRED` (Linux) / `LOCAL_PEERCRED` (macOS) per connection and refuses any other uid with 403 — that check *is* the authenticator: no secret crosses a socket, so none can be read out of a file.
-- **Path budget.** `sun_path` is 108 bytes on Linux and 104 on macOS. When `<state-dir>/core.sock` would overflow it, the core publishes a loopback TCP
+- **UDS.** `~/.shards/run/shards-<hash12>.core.sock`, mode 0600 in a 0700 directory. The server reads `SO_PEERCRED` (Linux) / `LOCAL_PEERCRED` (macOS) per connection and refuses any other uid with 403 — that check *is* the authenticator: the bearer token is not consulted on this listener, so a stolen token file buys nothing here.
+- **Path budget.** `sun_path` is 108 bytes on Linux and 104 on macOS. When the socket path would overflow it, the core publishes a loopback TCP
   listener on an ephemeral port in `core.json` and the per-launch token file stays the authenticator; `shards-host --print-endpoint` names the winner.
 - **Why the socket is the default.** Peer credentials are kernel-checked per connection, so no token file can drift into a readable secret; there is no
   port to collide with, no DNS-rebinding surface and no plaintext secret in a header. The `Host`/`Origin`/client-header guard is meaningless over a
@@ -22,7 +22,7 @@ relative to the [state dir](tech-resident-core-lifecycle/binding-contract.md); e
 ## Client resolution, in order
 1. `SHARDS_CORE=off` → the linked core in-process for every verb: the operator's mode, never a per-call fallback, and write verbs work identically because the linked core is the same library, not a shim.
 2. `SHARDS_HOST_URL` set → that explicit endpoint (loopback or tailnet), with `SHARDS_CORE_TOKEN` or `SHARDS_CORE_TOKEN_FILE` for the bearer secret when the state dir is not shared; `--core <url>` is the per-invocation spelling and wins over it, and this path keeps its meaning for one release, then retires.
-3. Otherwise → `<state-dir>/core.sock`, spawning the core if needed. `SHARDS_CORE_SOCKET` and `SHARDS_CORE_TIMEOUT_MS` only adjust the socket path and
+3. Otherwise → the socket path, spawning the core if needed. `SHARDS_CORE_SOCKET` and `SHARDS_CORE_TIMEOUT_MS` only adjust the socket path and
    the call deadline; `SHARDS_CORE=off` wins over both.
 ## Client deadline
 - Reads **5 s**; mutating verbs **30 s**, because a write may legitimately wait out the 15 s entity-lock budget. Both sit below the core's watchdog

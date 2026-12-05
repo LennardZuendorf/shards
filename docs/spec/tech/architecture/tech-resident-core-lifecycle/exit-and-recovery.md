@@ -9,8 +9,8 @@ updated: 2026-12-05
 Default **300 s** with no `/api/call`, no `/api/events` subscriber and `in_flight: 0`; an open but idle connection does **not** keep it alive, and every
 request resets the clock. `[core].idle_timeout_s` / `SHARDS_CORE_IDLE_TIMEOUT`; `0` means never (app-supervised `--pin`, `shards watch`). The desktop
 starts the core with `--pin`, which means *no idle exit*, not *killed with the app*: a pinned core is shared, so the app may spawn it and never stops it —
-quitting leaves it serving until idle ([consumers](../tech-resident-core-consumers.md)). On exit the core stops accepting, drains, removes **socket and
-manifest only** under the flock and exits 0, releasing the lock through `Drop` plus the inode check.
+quitting leaves it serving until idle ([consumers](../tech-resident-core-consumers.md)). On exit the core stops accepting, drains, removes **the socket,
+its client token and the manifest** under the flock and exits 0, releasing the lock through `Drop` plus the inode check.
 
 `core.token` is **not removed**: it is the persistent network credential and must survive idle exit and `--shutdown`, or a remote tailnet consumer could
 not reconnect after the first idle window. Only network-token rotation replaces it, and the per-launch loopback dev token (`core.http-token`) dies with
