@@ -605,6 +605,7 @@ struct ProjectAcc {
     title: String,
     slug: Option<String>,
     color: Option<String>,
+    icon: Option<String>,
     rank: Option<f64>,
     from_note: bool,
     archived: bool,
@@ -642,6 +643,8 @@ fn projects(src: &Sources) -> Result<Vec<Json>> {
             title: v.item.title.clone(),
             slug: Some(slugify(&v.item.title)),
             color: meta_str("color"),
+            // An unknown stored value reads back as absent (the UI hashes a default).
+            icon: meta_str("icon").filter(|i| PROJECT_ICON_NAMES.contains(&i.as_str())),
             rank,
             from_note: true,
             archived: matches!(
@@ -673,6 +676,7 @@ fn projects(src: &Sources) -> Result<Vec<Json>> {
                     slug: Some(slugify(&title)),
                     title,
                     color: None,
+                    icon: None,
                     rank: None,
                     from_note: false,
                     archived: false,
@@ -728,6 +732,7 @@ fn projects(src: &Sources) -> Result<Vec<Json>> {
                 "title": a.title,
                 "slug": a.slug,
                 "color": a.color,
+                "icon": a.icon,
                 // The sidebar `order` the note already sorts by (`cmp_rank` above): null when the
                 // project note carries none, so the app can plan a drag without inventing one.
                 "order": a.rank,
@@ -747,6 +752,11 @@ fn projects(src: &Sources) -> Result<Vec<Json>> {
 pub const PROJECT_COLOR_NAMES: [&str; 12] = [
     "red", "orange", "yellow", "green", "teal", "sky", "blue", "violet", "pink", "gray", "purple",
     "grey",
+];
+
+/// The eight shard icons a project may store.
+pub const PROJECT_ICON_NAMES: [&str; 8] = [
+    "whole", "scar", "split", "flake", "facet", "cluster", "edge", "chip",
 ];
 
 /// Longest accepted section name, in characters.
@@ -784,6 +794,16 @@ fn validate_color(color: &str) -> Result<()> {
     Err(ShardsError::Validation(format!(
         "invalid color '{color}' (one of {}, or #rgb / #rrggbb)",
         PROJECT_COLOR_NAMES.join(", ")
+    )))
+}
+
+fn validate_icon(icon: &str) -> Result<()> {
+    if PROJECT_ICON_NAMES.contains(&icon) {
+        return Ok(());
+    }
+    Err(ShardsError::Validation(format!(
+        "invalid icon '{icon}' (one of {})",
+        PROJECT_ICON_NAMES.join(", ")
     )))
 }
 
@@ -846,7 +866,7 @@ fn opt_renames(args: &Json) -> Result<Vec<(String, String)>> {
     }
 }
 
-/// `host_project_update {id, title?, color?, archived?, order?, sections?, renames?}`.
+/// `host_project_update {id, title?, color?, icon?, archived?, order?, sections?, renames?}`.
 ///
 /// Everything is validated before the first write. Then every task of the project whose
 /// `section` is a rename source is rewritten through `tasks::update` (its own lock and atomic
@@ -857,6 +877,7 @@ fn project_update(src: &Sources, args: &Json) -> Result<Json> {
     let id = req_str(args, "id")?;
     let title = opt_str(args, "title")?;
     let color = opt_str(args, "color")?;
+    let icon = opt_str(args, "icon")?;
     let archived = opt_bool(args, "archived")?;
     let order = opt_num(args, "order")?;
     let sections = opt_str_list(args, "sections")?;
@@ -868,6 +889,9 @@ fn project_update(src: &Sources, args: &Json) -> Result<Json> {
     }
     if let Some(c) = color.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
         validate_color(c)?;
+    }
+    if let Some(i) = icon.as_deref().map(str::trim).filter(|i| !i.is_empty()) {
+        validate_icon(i)?;
     }
     if let Some(list) = &sections {
         for s in list {
@@ -924,6 +948,14 @@ fn project_update(src: &Sources, args: &Json) -> Result<Json> {
             "color",
             (!c.is_empty()).then(|| shards::fm::Value::str(c.to_ascii_lowercase())),
         ));
+    }
+    if let Some(i) = &icon {
+        let i = i.trim();
+        // Skip an unchanged value so a no-op never rewrites the note (`updated` stays put).
+        let stored = view.item.meta.get("icon").and_then(|x| x.as_str());
+        if stored != Some(i) && !(i.is_empty() && stored.is_none()) {
+            changes.push(("icon", (!i.is_empty()).then(|| shards::fm::Value::str(i))));
+        }
     }
     if let Some(a) = archived {
         changes.push(("archived", a.then_some(shards::fm::Value::Bool(true))));

@@ -814,6 +814,7 @@ fn projects_shape_counts_and_orders_sections() {
             "title": "Shards Launch",
             "slug": "shards-launch",
             "color": null,
+            "icon": null,
             "order": null,
             "from_note": true,
             "sections": ["Now", "Next", "Later"],
@@ -1100,6 +1101,55 @@ fn project_update_validates_everything_before_writing() {
         json!({ "id": pid, "color": "#0EA5E9" }),
     );
     assert_eq!(row["color"], json!("#0ea5e9"));
+}
+
+#[test]
+fn project_icon_writes_validates_reads_back_clears_and_keeps_unknown_keys() {
+    let v = vault();
+    let pid = project(&v, "Iconic");
+    let path = v.root.join(format!("notes/projects/{pid}.md"));
+    // Absent by default.
+    assert_eq!(project_row(&v, &pid)["icon"], json!(null));
+    let row = v.value("host_project_update", json!({ "id": pid, "icon": "facet" }));
+    assert_eq!(row["icon"], json!("facet"));
+    assert!(read(&path).contains("icon: facet"));
+    assert_eq!(project_row(&v, &pid)["icon"], json!("facet"));
+
+    // Invalid is a validation error and writes nothing.
+    let before = read(&path);
+    for bad in ["Facet", "star", " nope "] {
+        v.err("host_project_update", json!({ "id": pid, "icon": bad }));
+    }
+    v.err("host_project_update", json!({ "id": pid, "icon": 3 }));
+    v.err(
+        "host_project_update",
+        json!({ "id": pid, "title": "X", "icon": "star" }),
+    );
+    assert_eq!(read(&path), before);
+
+    // A no-op write does not rewrite the file.
+    v.value("host_project_update", json!({ "id": pid, "icon": "facet" }));
+    assert_eq!(read(&path), before);
+
+    // Unknown frontmatter keys round-trip through an icon change.
+    let text = before.replacen("icon: facet", "icon: facet\nx_custom: keep me", 1);
+    std::fs::write(&path, text).unwrap();
+    v.value("host_project_update", json!({ "id": pid, "icon": "chip" }));
+    let after = read(&path);
+    assert!(after.contains("x_custom: keep me"), "{after}");
+    assert!(after.contains("icon: chip"), "{after}");
+
+    // An unknown stored value reads back as absent.
+    std::fs::write(&path, after.replacen("icon: chip", "icon: star", 1)).unwrap();
+    assert_eq!(project_row(&v, &pid)["icon"], json!(null));
+
+    // The empty string removes the key.
+    v.value("host_project_update", json!({ "id": pid, "icon": "edge" }));
+    let row = v.value("host_project_update", json!({ "id": pid, "icon": "" }));
+    assert_eq!(row["icon"], json!(null));
+    let text = read(&path);
+    assert!(!text.contains("icon:"), "{text}");
+    assert!(text.contains("x_custom: keep me"), "{text}");
 }
 
 // ---------------------------------------------------------------------------------------
