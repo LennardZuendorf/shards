@@ -35,6 +35,12 @@ describe("harnessBadge", () => {
     expect(b?.slug).toBe("other:zed");
     expect(harnessBadge(t({ claim_harness: "weird" }))?.icon).toBe("?");
   });
+  it("badge_inherited_object_keys_get_the_generic_icon", () => {
+    const icon = (h: string) => harnessBadge(t({ claim_harness: h }))?.icon;
+    expect(icon("__proto__")).toBe("?");
+    expect(icon("constructor")).toBe("?");
+    expect(icon("toString")).toBe("?");
+  });
   it("badge_self_reported_for_opencode", () => {
     expect(harnessBadge(t({ claim_harness: "opencode" }))?.selfReported).toBe(true);
     expect(harnessBadge(t({ claim_harness: "cowork" }))?.selfReported).toBe(true);

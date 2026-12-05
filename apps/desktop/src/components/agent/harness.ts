@@ -34,7 +34,7 @@ export function harnessBadge(
   const session = nonEmpty(task.claim_session) ? Array.from(task.claim_session).slice(0, 8).join("") : null;
   return {
     slug,
-    icon: MONOGRAMS[slug] ?? "?",
+    icon: Object.hasOwn(MONOGRAMS, slug) ? MONOGRAMS[slug]! : "?",
     label: nonEmpty(task.claim_label) ? task.claim_label.trim() : null,
     sessionShort: session,
     selfReported: !VERIFIED.has(slug),
