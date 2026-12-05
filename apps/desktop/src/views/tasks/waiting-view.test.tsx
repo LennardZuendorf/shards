@@ -51,9 +51,11 @@ const bodies: Record<string, string> = {
   "t-archived": body([["2026-11-25T08:00:00Z", "claude", "Still here?"]]),
 };
 
-vi.mock("@/lib/hooks", () => ({
-  useTasks: () => ({ data: data.tasks, isLoading: false, error: null, refetch: vi.fn() }),
-  useProjects: () => ({ data: data.projects, isLoading: false, error: null }),
+vi.mock("@/lib/hooks", async () => ({
+  ...(await import("@/lib/working-set-hooks")).workingSetHooks(
+    () => ({ data: data.tasks, isLoading: false, error: null, refetch: vi.fn() }),
+    () => ({ data: data.projects, isLoading: false, error: null }),
+  ),
   useMemberMap: () => new Map([["claude", { id: "claude", kind: "agent", name: "claude-code" }]]),
   useMe: () => "lennard",
 }));
@@ -104,6 +106,21 @@ describe("the Waiting on me queue (R39)", () => {
 
   it("offers an answer box on a Needs input row", () => {
     expect(render()).toContain("Answer &amp; resume");
+  });
+
+  it("drops a live task whose only blocker of mine sits in an archived project", () => {
+    const blocked = task("t-blocked", { project: "n-active", blocked_by: ["t-mine"] });
+    const mine = task("t-mine", { project: "n-arch", owner: "lennard" });
+    data.tasks.push(blocked, mine);
+    try {
+      // The archived project is out of play: its task blocks nothing the queue lists.
+      expect(ids(render())).toEqual(["t-waiting"]);
+      // Control: the same blocker in a live project puts the row in the queue (the older wait first).
+      mine.project = "n-active";
+      expect(ids(render())).toEqual(["t-blocked", "t-waiting"]);
+    } finally {
+      data.tasks.splice(-2, 2);
+    }
   });
 
   it("orders two waiting tasks by how long they have waited, the older first", () => {

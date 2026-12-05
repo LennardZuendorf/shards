@@ -10,9 +10,9 @@ import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, 
 import { Button } from "@/components/ui/button";
 import { useViewQueryContext } from "@/components/views/use-view-query";
 import { useListQuery } from "@/components/views/use-list-query";
-import { useMemberMap, useProjects, useTasks } from "@/lib/hooks";
-import { archivedProjectIds, inArchivedProject } from "@/lib/archive";
-import { canSaveAsView, canonicalQuery, mergeQueries, scopeQueryFor, tasksForQuery, viewDropsArchived } from "@/lib/saved-views";
+import { useMemberMap, useProjects, useWorkingSet } from "@/lib/hooks";
+import { archivePolicyFor } from "@/lib/archive";
+import { canSaveAsView, canonicalQuery, mergeQueries, scopeQueryFor, tasksForQuery } from "@/lib/saved-views";
 import { memberDirectory, parseQuery, queryToChips, suggest, tokenize, type QueryToken, type Suggestion } from "@/lib/task-query";
 import type { ViewId } from "@/lib/ui-contract";
 import { chipLabel } from "@/lib/view-options";
@@ -120,8 +120,7 @@ const KIND_HINT: Record<Suggestion["kind"], string> = { term: "term", operator: 
 export function QueryBar({ view, defaultMode = "chips", showSave = true }: { view: ViewId; defaultMode?: QueryBarMode; showSave?: boolean }) {
   const { query, setQuery, state } = useListQuery(view);
   const ctx = useViewQueryContext();
-  const tasks = useTasks();
-  const projects = useProjects();
+  const ws = useWorkingSet(view);
   const [pref, setPref] = usePersistentState<unknown>(MODE_KEY, null);
   const mode: QueryBarMode = isMode(pref) ? pref : defaultMode;
   const ids = useId();
@@ -160,22 +159,18 @@ export function QueryBar({ view, defaultMode = "chips", showSave = true }: { vie
     setScroll(el.scrollLeft);
   }, [text, mode]);
 
-  // The result count: the list's own scope narrowed by the query, out of that scope — and out
-  // of the archived projects a scoped list drops (R35), so the number is never larger than the
-  // rows. The archived set lives in the project metadata, so the count waits for it instead of
-  // counting work the list will take back a moment later.
-  const dropsArchived = viewDropsArchived(view);
-  const archivedLoaded = projects.data !== undefined;
-  const archived = useMemo(() => archivedProjectIds(projects.data), [projects.data]);
+  // The result count: the list's own scope narrowed by the query, over the list's own working set
+  // (R35), so the number is never larger than the rows. A drop view's set needs the project
+  // metadata, so its count waits for it instead of counting work the list will take back.
+  const waitsForProjects = archivePolicyFor(view) === "drop" && !ws.ready;
+  const loaded = ws.query.data !== undefined;
   const count = useMemo(() => {
-    if (!tasks.data || !query.trim()) return null;
-    if (dropsArchived && !archivedLoaded) return null;
-    const pool = dropsArchived ? tasks.data.filter((t) => !inArchivedProject(t, archived)) : tasks.data;
+    if (!loaded || !query.trim() || waitsForProjects) return null;
     const scope = scopeQueryFor(view);
-    const all = tasksForQuery(pool, scope, ctx.query);
-    const hit = tasksForQuery(pool, mergeQueries(scope, query), ctx.query);
+    const all = tasksForQuery(ws.tasks, scope, ctx.query);
+    const hit = tasksForQuery(ws.tasks, mergeQueries(scope, query), ctx.query);
     return all.ok && hit.ok ? { n: hit.tasks.length, of: all.tasks.length } : null;
-  }, [tasks.data, view, query, ctx.query, dropsArchived, archivedLoaded, archived]);
+  }, [loaded, waitsForProjects, ws.tasks, view, query, ctx.query]);
 
   const edit = (next: string, caret: number, arm = true) => {
     setCursor(caret);

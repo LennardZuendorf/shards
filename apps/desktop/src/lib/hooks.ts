@@ -3,7 +3,7 @@
  * (and invalidated by vault events) across the sidebar, palette and views.
  */
 import { withProjectColors } from "./color";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
 import {
   hostProjectUpdateSupported,
@@ -19,7 +19,7 @@ import {
   type NoteListArgs,
   type TaskListArgs,
 } from "./api";
-import { archivedProjectIds } from "./archive";
+import { workingSetOf, type WorkingSet } from "./archive";
 import { todayBucket } from "./dates";
 import { useNow } from "./now";
 import { qk } from "./query";
@@ -27,6 +27,7 @@ import { labelCounts, projectCounts, useTaskScope } from "./scope";
 import { sidebarCounts } from "./task-counts";
 import type { TodoistStatusResult } from "./api";
 import type { HostStatus, Member, Project, Task } from "./types";
+import type { ViewId } from "./ui-contract";
 
 /** Open + claimed tasks: the working set most views filter client-side. */
 export const OPEN_ARGS: TaskListArgs = { status: "open,claimed" };
@@ -141,20 +142,19 @@ export interface LabelInfo {
 }
 
 /**
- * Labels = distinct tags across open tasks, most used first. The archived filter is R35's: an
+ * Labels = distinct tags across open tasks, most used first, over the label working set (R35): an
  * archived project's task is in no label view, so it must not badge one (or offer the label in a
- * picker) — otherwise the sidebar reads "launch 3" over a view that says "No open tasks".
+ * picker) — otherwise the sidebar reads "launch 3" over a view that says "No open tasks". The
+ * bare `label:` prefix is the badge scope: the policy of every label view, with no name.
  */
 export function useLabels(): LabelInfo[] {
-  const { data } = useTasks();
-  const projects = useProjects();
-  const archived = useMemo(() => archivedProjectIds(projects.data), [projects.data]);
+  const ws = useWorkingSet("label:");
   return useMemo(() => {
-    const counts = labelCounts(data ?? [], archived);
+    const counts = labelCounts(ws.tasks);
     return [...counts.entries()]
       .map(([name, count]) => ({ name, count }))
       .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, "en"));
-  }, [data, archived]);
+  }, [ws.tasks]);
 }
 
 /** Today = due today, deadline today, or either already past (R3) — the view's own rule. */
@@ -166,24 +166,35 @@ export const isTodayTask = (t: Task, now = new Date()) => todayBucket(t.due, t.d
  * view's Mine/Everyone scope.
  */
 export function useTaskCounts() {
-  const { data } = useTasks();
-  const projects = useProjects();
+  // Today, Upcoming and Waiting on me share the drop policy, so one working set backs every badge.
+  const ws = useWorkingSet("today");
   const now = useNow();
   const me = useMe();
   const [scope] = useTaskScope("today");
-  // Archived projects never reach Today or Waiting on me (R35), so their rows never count either.
-  const archived = useMemo(
-    () => new Set((projects.data ?? []).filter((p) => p.archived).map((p) => p.id)),
-    [projects.data],
-  );
-  return useMemo(
-    () => sidebarCounts(data ?? [], now, me, scope, archived),
-    [data, now, me, scope, archived],
-  );
+  return useMemo(() => sidebarCounts(ws.tasks, now, me, scope), [ws.tasks, now, me, scope]);
 }
 
 /** Open top-level task count per project: one number for the sidebar, palette and headers. */
 export function useProjectCounts(): Map<string, number> | null {
   const { data } = useTasks();
   return useMemo(() => (data ? projectCounts(data) : null), [data]);
+}
+
+export interface ViewWorkingSet extends WorkingSet {
+  /** The underlying `OPEN_ARGS` query: isLoading, error and refetch, for the view's chrome. */
+  query: UseQueryResult<Task[]>;
+  /** The `host_projects` query behind `ready`. While `ready` is false, a drop view must render this query's error branch rather than a loading state. */
+  projects: UseQueryResult<Project[]>;
+}
+
+/**
+ * The one React binding of the working set (R35): loads, memoizes and delegates to
+ * `workingSetOf`; it never filters on its own. `useProjects` shares the `useTasks` query key, so
+ * one fetch backs both.
+ */
+export function useWorkingSet(view: ViewId): ViewWorkingSet {
+  const query = useTasks();
+  const projects = useProjects();
+  const set = useMemo(() => workingSetOf(query.data, projects.data, view), [query.data, projects.data, view]);
+  return useMemo(() => ({ ...set, query, projects }), [set, query, projects]);
 }
