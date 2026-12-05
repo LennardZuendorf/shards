@@ -40,9 +40,11 @@ const env = vi.hoisted(() => ({
   headerTitle: null as string | null,
 }));
 
-vi.mock("@/lib/hooks", () => ({
-  useTasks: () => ({ data: env.tasks, isLoading: false, error: null, refetch: vi.fn() }),
-  useProjects: () => ({ data: [] }),
+vi.mock("@/lib/hooks", async () => ({
+  ...(await import("@/lib/working-set-hooks")).workingSetHooks(
+    () => ({ data: env.tasks, isLoading: false, error: null, refetch: vi.fn() }),
+    () => ({ data: [] }),
+  ),
   useMemberMap: () => new Map(),
   useMe: () => "lennard",
 }));

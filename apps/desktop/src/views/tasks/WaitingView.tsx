@@ -4,7 +4,8 @@
  * blocked by one of the operator's own open tasks, across all projects, longest wait first.
  *
  * Tasks inside an archived project never reach the queue (R35): an archived project is out of
- * play, so nothing in it can be waiting on anyone.
+ * play, so nothing in it can be waiting on anyone — nor block a task that is. The queue is built
+ * from the `waiting` working set, which has already dropped them.
  *
  * A Needs input or Error row answers inline: the box appends the operator's signed comment and
  * clears the labels the agent raised, in one action. The stamp is the operator's own, which is
@@ -20,13 +21,12 @@ import { useMemo, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { useDetail } from "@/app/detail";
 import { EmptyState } from "@/components/shared/EmptyState";
-import { archivedProjectIds } from "@/components/task/group-specs";
 import { errorText } from "@/components/task/patch";
-import { TaskListSkeleton, TaskQueryError, TaskView } from "@/components/task/TaskView";
+import { TaskListSkeleton, TaskQueryError, TaskView, WorkingSetPending } from "@/components/task/TaskView";
 import { taskAppend, taskGet, taskUpdate } from "@/lib/api";
 import { tagSpec } from "@/lib/api/util";
 import { relativeTime } from "@/lib/dates";
-import { useMe, useMemberMap, useProjects, useTasks } from "@/lib/hooks";
+import { useMe, useMemberMap, useWorkingSet } from "@/lib/hooks";
 import { useNow } from "@/lib/now";
 import { invalidateSpaces, qk } from "@/lib/query";
 import { ERROR_LABELS, NEEDS_INPUT_LABELS, waitingOnMe, type WaitKind, type WaitingTask } from "@/lib/status";
@@ -150,17 +150,17 @@ function WaitingRow({ row, now, project, agent, onOpen, onOpenBlocker }: Waiting
 }
 
 export function WaitingView() {
-  const active = useTasks();
-  const projects = useProjects();
+  const ws = useWorkingSet("waiting");
+  const active = ws.query;
+  const projects = ws.projects;
   const me = useMe();
   const members = useMemberMap();
   const now = useNow();
   const { openTask } = useDetail();
 
-  const archived = useMemo(() => archivedProjectIds(projects.data), [projects.data]);
   // Membership and a first order come from the list payload; the wait start and the agent's
   // question live in the body, so each queued row asks for one `shards_task_get`.
-  const queued = useMemo(() => waitingOnMe(active.data ?? [], me, { archived }), [active.data, me, archived]);
+  const queued = useMemo(() => waitingOnMe(ws.tasks, me), [ws.tasks, me]);
   const ids = useMemo(() => queued.map((r) => r.task.id), [queued]);
   const details = useQueries({
     queries: ids.map((id) => ({ queryKey: qk.tasks.detail(id), queryFn: () => taskGet(id) })),
@@ -173,10 +173,7 @@ export function WaitingView() {
     return map;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [idsKey, loadedKey]);
-  const rows = useMemo(
-    () => waitingOnMe(active.data ?? [], me, { archived, bodies }),
-    [active.data, me, archived, bodies],
-  );
+  const rows = useMemo(() => waitingOnMe(ws.tasks, me, { bodies }), [ws.tasks, me, bodies]);
 
   const projectTitle = (id: string | null) =>
     id ? (projects.data?.find((p) => p.id === id)?.title ?? null) : null;
@@ -188,7 +185,7 @@ export function WaitingView() {
     <TaskView
       title="Waiting on me"
       subtitle={
-        active.data ? (
+        active.data && ws.ready ? (
           <span>
             {rows.length ? `${rows.length} waiting · longest first` : "Nothing is waiting on you"}
           </span>
@@ -199,6 +196,10 @@ export function WaitingView() {
         <TaskListSkeleton groups={1} rows={3} />
       ) : error ? (
         <TaskQueryError error={error} onRetry={() => void active.refetch()} />
+      ) : !ws.ready ? (
+        <WorkingSetPending projects={projects}>
+          <TaskListSkeleton groups={1} rows={3} />
+        </WorkingSetPending>
       ) : rows.length === 0 ? (
         <EmptyState
           icon={HourglassIcon}

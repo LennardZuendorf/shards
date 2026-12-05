@@ -35,9 +35,11 @@ const tasks: Task[] = [
 
 const projects: Project[] = [{ id: "n-1", title: "Launch", color: null, sections: [], open_count: 2 }];
 
-vi.mock("@/lib/hooks", () => ({
-  useTasks: () => ({ data: tasks, isLoading: false, error: null, refetch: vi.fn() }),
-  useProjects: () => ({ data: projects, isLoading: false, error: null }),
+vi.mock("@/lib/hooks", async () => ({
+  ...(await import("@/lib/working-set-hooks")).workingSetHooks(
+    () => ({ data: tasks, isLoading: false, error: null, refetch: vi.fn() }),
+    () => ({ data: projects, isLoading: false, error: null }),
+  ),
   useMemberMap: () => new Map(),
   useMe: () => "lennard",
 }));

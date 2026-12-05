@@ -50,8 +50,10 @@ const h = vi.hoisted(() => {
 
 vi.mock("@/lib/hooks", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/hooks")>()),
-  useTasks: () => ({ data: h.tasks, isLoading: false, error: null, refetch: vi.fn() }),
-  useProjects: () => ({ data: [], isLoading: false }),
+  ...(await import("@/lib/working-set-hooks")).workingSetHooks(
+    () => ({ data: h.tasks, isLoading: false, error: null, refetch: vi.fn() }),
+    () => ({ data: [], isLoading: false }),
+  ),
   useHostStatus: () => ({ data: { counts: { tasks: 3 } } }),
   useMemberMap: () => new Map(),
   useMe: () => "lennard",

@@ -10,10 +10,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@/lib/hooks", () => ({
-  useTasks: () => ({ data: [], isLoading: false, error: null, refetch: vi.fn() }),
+vi.mock("@/lib/hooks", async () => ({
+  ...(await import("@/lib/working-set-hooks")).workingSetHooks(
+    () => ({ data: [], isLoading: false, error: null, refetch: vi.fn() }),
+    () => ({ data: [], isLoading: false, error: null }),
+  ),
   useMe: () => null,
-  useProjects: () => ({ data: [], isLoading: false, error: null }),
 }));
 
 // Thursday: from it, a Sunday week and a Monday week begin on different days.
@@ -41,6 +43,7 @@ vi.mock("@/components/task/TaskView", () => ({
   ),
   TaskListSkeleton: () => null,
   TaskQueryError: () => null,
+  WorkingSetPending: () => null,
 }));
 
 import { resetLocalePrefs, setWeekStart } from "@/lib/locale";

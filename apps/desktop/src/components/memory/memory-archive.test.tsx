@@ -157,6 +157,13 @@ describe("R35 — the memory list's Project facet", () => {
     expect(html).toContain("Old launch");
   });
 
+  it("still offers a project id the project list does not know (not archived, so not hidden)", () => {
+    const all = [mem({ id: "m-gone", project: "p-gone" }), mem({ id: "m-old", project: "p-old" })];
+    const html = renderToStaticMarkup(<FilterRail all={all} filters={NO_FILTERS} />);
+    expect(html).toContain("p-gone");
+    expect(html).not.toContain("Old launch");
+  });
+
   it("offers nothing but the active filter while the project list has not loaded", () => {
     projectRows = undefined;
     const all = [mem({ id: "m-garden", project: "p-garden" }), mem({ id: "m-old", project: "p-old" })];

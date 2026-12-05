@@ -14,14 +14,10 @@ import {
   todayBucket as datesTodayBucket,
 } from "@/lib/dates";
 import type { WeekStart } from "@/lib/locale";
-import { archivedProjectIds, inArchivedProject } from "@/lib/archive";
 import { isMine, splitMine, type TaskScope } from "@/lib/scope";
 import type { Task } from "@/lib/types";
 import { compareByDue, compareByToday, compareManual, groupByProject, groupBySection } from "./model";
 import type { TaskGroupSpec } from "./TaskList";
-
-/** The archive filter lives in `lib/archive`; re-exported so views keep their grouping import. */
-export { archivedProjectIds, inArchivedProject };
 
 const active = (t: Task) => t.status === "open" || t.status === "claimed";
 
@@ -43,18 +39,15 @@ export function todayBucket(t: Task, now: Date): "overdue" | "today" | null {
   return datesTodayBucket(t.due, t.deadline, now);
 }
 
-/** Open tasks overdue or due/deadline today; Mine keeps the acting human's plan and sets the rest aside. */
-export function todaySets(
-  all: readonly Task[],
-  now: Date,
-  scope: TaskScope,
-  me: string | null,
-  archivedIds: ReadonlySet<string> = new Set(),
-): TodaySets {
+/**
+ * Open tasks overdue or due/deadline today; Mine keeps the acting human's plan and sets the rest
+ * aside. `all` is the `today` working set: archived projects' tasks are already gone (R35).
+ */
+export function todaySets(all: readonly Task[], now: Date, scope: TaskScope, me: string | null): TodaySets {
   const o: Task[] = [];
   const t: Task[] = [];
   for (const x of all) {
-    if (!active(x) || inArchivedProject(x, archivedIds)) continue;
+    if (!active(x)) continue;
     const b = todayBucket(x, now);
     if (b === "overdue") o.push(x);
     else if (b === "today") t.push(x);
@@ -104,13 +97,15 @@ export function upcomingRange(todayKey: string, week: number, firstDay?: WeekSta
   });
 }
 
-/** Overdue, one group per day (empty days included), then Later; Mine sets delegated work aside. */
+/**
+ * Overdue, one group per day (empty days included), then Later; Mine sets delegated work aside.
+ * `all` is the `upcoming` working set: archived projects' tasks are already gone (R35).
+ */
 export function upcomingGroups(
   all: readonly Task[],
   days: readonly UpcomingDay[],
   scope: TaskScope,
   me: string | null,
-  archivedIds: ReadonlySet<string> = new Set(),
 ): { groups: TaskGroupSpec[]; byDay: Map<string, Task[]>; others: Task[] } {
   const overdue: Task[] = [];
   const byDay = new Map<string, Task[]>();
@@ -119,7 +114,7 @@ export function upcomingGroups(
   const start = days[0]?.date;
   const end = days[days.length - 1]?.date;
   for (const t of all) {
-    if (!active(t) || inArchivedProject(t, archivedIds)) continue;
+    if (!active(t)) continue;
     const p = parseDue(t.due);
     if (!p || !start || !end) continue;
     if (scope === "mine" && !isMine(t, me)) {
@@ -156,13 +151,13 @@ export function upcomingGroups(
 /* ------------------------------------------------------------- Label */
 
 /**
- * The tasks a label view shows: the label's open tasks, minus archived projects' tasks (R35).
- * The view drives its groups, its count and its empty branch from this one list, so the three
- * agree: every task archived reads as an honest zero with a next step (R28), never as a count
- * over a blank pane.
+ * The tasks a label view shows: the label's open tasks in its working set (`label:<name>`,
+ * which has already dropped archived projects' tasks under R35). The view drives its groups, its
+ * count and its empty branch from this one list, so the three agree: every task archived reads as
+ * an honest zero with a next step (R28), never as a count over a blank pane.
  */
-export function labelViewTasks(tasks: readonly Task[], archivedIds: ReadonlySet<string> = new Set()): Task[] {
-  return tasks.filter((t) => !inArchivedProject(t, archivedIds));
+export function labelViewTasks(tasks: readonly Task[], label: string): Task[] {
+  return tasks.filter((t) => active(t) && t.tags.includes(label));
 }
 
 /** One group per project (Inbox first, then sidebar order); dropping on a header moves the task. */
@@ -171,12 +166,8 @@ export function labelGroups(
   projectOrder: readonly string[],
   projectTitle: (id: string | null) => string,
   label: string,
-  archivedIds: ReadonlySet<string> = new Set(),
 ): TaskGroupSpec[] {
-  return groupByProject(
-    tasks.filter((t) => !inArchivedProject(t, archivedIds)),
-    projectOrder,
-  ).map((g) => ({
+  return groupByProject(tasks, projectOrder).map((g) => ({
     key: `p:${g.project ?? ""}`,
     title: projectTitle(g.project),
     collapsible: false,

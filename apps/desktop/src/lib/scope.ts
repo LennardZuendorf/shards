@@ -7,7 +7,6 @@
  * browser storage; the sidebar badge reads the same preference so it matches the view.
  */
 import { useSyncExternalStore } from "react";
-import { inArchivedProject } from "./archive";
 import type { Task } from "./types";
 
 export type TaskScope = "mine" | "everyone";
@@ -52,18 +51,15 @@ export function projectCounts(open: readonly Task[]): Map<string, number> {
 }
 
 /**
- * Open task count per label — the number the sidebar badge shows. R35 excludes an archived
- * project's tasks from label views, so they carry nothing here either: a label whose only tasks
- * sit in an archived project disappears (R7) instead of badging a view that reads zero.
+ * Open task count per label — the number the sidebar badge shows — over the list it is given.
+ * Callers pass the label working set (`workingSetOf(..., "label:")`), which has already dropped
+ * an archived project's tasks (R35): a label whose only tasks sit there disappears (R7) instead
+ * of badging a view that reads zero.
  */
-export function labelCounts(
-  open: readonly Task[],
-  archivedIds: ReadonlySet<string> = new Set(),
-): Map<string, number> {
+export function labelCounts(open: readonly Task[]): Map<string, number> {
   const counts = new Map<string, number>();
   for (const t of open) {
     if (t.status !== "open" && t.status !== "claimed") continue;
-    if (inArchivedProject(t, archivedIds)) continue;
     for (const tag of t.tags) counts.set(tag, (counts.get(tag) ?? 0) + 1);
   }
   return counts;

@@ -1,6 +1,7 @@
 /** R39: the "Waiting on me" queue — membership, order and the derived wait start. */
 import { describe, expect, it } from "vitest";
 import type { Member, Task } from "@/lib/types";
+import { workingSetOf } from "./archive";
 import { sessionState, waitStart, waitingOnMe } from "./status";
 
 const task = (id: string, over: Partial<Task> = {}): Task => ({
@@ -49,11 +50,24 @@ describe("waitingOnMe", () => {
     expect(ids(waitingOnMe(tasks, "lennard", { bodies }))).toEqual(["t-older", "t-younger"]);
   });
 
-  it("never lists a task inside an archived project, and does without the filter", () => {
+  const archivedProjects = [{ id: "n-arch", archived: true }];
+  const waitingSet = (tasks: Task[]) => workingSetOf(tasks, archivedProjects, "waiting").tasks;
+
+  it("lists what the caller's set holds; the waiting working set never holds an archived project's task", () => {
     const tasks = [task("t-archived", { tags: ["needs-input"], project: "n-arch" })];
-    expect(ids(waitingOnMe(tasks, "lennard", { archived: new Set(["n-arch"]) }))).toEqual([]);
-    // Negative control: drop the archived set and the row comes back — the filter is what hides it.
+    expect(ids(waitingOnMe(waitingSet(tasks), "lennard"))).toEqual([]);
+    // Negative control: the builder filters nothing, so the raw pool brings the row back.
     expect(ids(waitingOnMe(tasks, "lennard"))).toEqual(["t-archived"]);
+  });
+
+  it("drops a live task whose only blocker of mine sits in an archived project", () => {
+    const tasks = [
+      task("t-live", { project: "n-live", blocked_by: ["t-mine"] }),
+      task("t-mine", { project: "n-arch", owner: "lennard" }),
+    ];
+    // An archived project is out of play: its task blocks nothing the queue lists.
+    expect(ids(waitingOnMe(waitingSet(tasks), "lennard"))).toEqual([]);
+    expect(ids(waitingOnMe(tasks, "lennard"))).toEqual(["t-live"]);
   });
 
   it("takes the wait start from the newest stamp that is not the operator's own", () => {
