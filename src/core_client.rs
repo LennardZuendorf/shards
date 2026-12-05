@@ -27,8 +27,11 @@ pub const PROTOCOL: u32 = 1;
 /// A wedged core must fail a consumer instead of hanging it.
 pub const DEFAULT_DEADLINE: Duration = Duration::from_secs(5);
 
-/// One health reply can never need a megabyte.
-const MAX_BODY: usize = 1024 * 1024;
+/// The largest reply this client will read. The core never sends more than its wire cap
+/// (`crates/shards-gateway` pins the same 16 MiB above the 4 MiB document limit), so a bigger
+/// body is a protocol violation rather than a payload to buffer. A 1 MiB cap here would refuse
+/// the `/api/call` results this client carries from phase 3 on.
+const MAX_REPLY_BYTES: usize = 16 * 1024 * 1024;
 
 /// Every failure the shared core client can report.
 #[derive(Debug, thiserror::Error)]
@@ -111,6 +114,8 @@ pub struct CoreClient {
     socket: PathBuf,
     token: PathBuf,
     vault: String,
+    /// The uid a socket must belong to. Only tests move it, to prove the refusal without root.
+    peer_uid: u32,
     deadline: Duration,
 }
 
@@ -127,8 +132,17 @@ impl CoreClient {
             socket: run_dir.join(format!("shards-{digest}.core.sock")),
             token: run_dir.join(format!("shards-{digest}.core.token")),
             vault: digest,
+            peer_uid: rustix::process::geteuid().as_raw(),
             deadline: DEFAULT_DEADLINE,
         })
+    }
+
+    /// Test-only seam: expect another uid, so the refusal path runs without a second user or
+    /// root. Compiled for unit tests only and never reachable in a build.
+    #[cfg(test)]
+    fn expecting_uid(mut self, uid: u32) -> Self {
+        self.peer_uid = uid;
+        self
     }
 
     /// Replace the wall clock. Tests inject a short one; every consumer uses the default.
@@ -149,8 +163,11 @@ impl CoreClient {
 
     /// `GET /api/health`, parsed and checked against this client's protocol and vault.
     pub fn health(&self) -> Result<Health, CoreClientError> {
-        let token = self.read_token()?;
+        // The socket gate runs before the token is read: a socket this process does not own is
+        // refused without the secret ever being loaded, and a missing socket reports the more
+        // actionable `Unreachable` rather than a token problem.
         self.check_socket_owner()?;
+        let token = self.read_token()?;
         let (status, body) = self.exchange(&token)?;
         match status {
             200 => {
@@ -196,7 +213,7 @@ impl CoreClient {
                 self.socket.display()
             )));
         }
-        let expected = rustix::process::geteuid().as_raw();
+        let expected = self.peer_uid;
         peer_decision(&self.socket, metadata.uid(), expected)
     }
 
@@ -229,7 +246,7 @@ impl CoreClient {
         self.read_reply(&mut stream, started)
     }
 
-    /// HTTP/1.1 status line, headers and a body capped at [`MAX_BODY`].
+    /// HTTP/1.1 status line, headers and a body capped at [`MAX_REPLY_BYTES`].
     fn read_reply(
         &self,
         stream: &mut UnixStream,
@@ -294,9 +311,9 @@ impl CoreClient {
 
         self.ensure_time_left(started)?;
         let body = match content_length {
-            Some(length) if length > MAX_BODY => {
+            Some(length) if length > MAX_REPLY_BYTES => {
                 return Err(CoreClientError::Protocol(format!(
-                    "reply body is {length} bytes, over the {MAX_BODY} byte cap"
+                    "reply body is {length} bytes, over the {MAX_REPLY_BYTES} byte cap"
                 )));
             }
             Some(length) => {
@@ -309,12 +326,12 @@ impl CoreClient {
             None => {
                 let mut body = Vec::new();
                 reader
-                    .take(MAX_BODY as u64 + 1)
+                    .take(MAX_REPLY_BYTES as u64 + 1)
                     .read_to_end(&mut body)
                     .map_err(|source| self.io_failure("read body", source))?;
-                if body.len() > MAX_BODY {
+                if body.len() > MAX_REPLY_BYTES {
                     return Err(CoreClientError::Protocol(format!(
-                        "reply body is over the {MAX_BODY} byte cap"
+                        "reply body is over the {MAX_REPLY_BYTES} byte cap"
                     )));
                 }
                 body
@@ -542,6 +559,17 @@ mod tests {
                 thread::sleep(Duration::from_secs(3));
             });
         }
+
+        /// Accept one connection and hold it open far longer than any client deadline.
+        fn hold_open(&self) {
+            let listener = self.listener();
+            thread::spawn(move || {
+                let Ok((_stream, _)) = listener.accept() else {
+                    return;
+                };
+                thread::sleep(Duration::from_secs(30));
+            });
+        }
     }
 
     fn read_head(stream: &UnixStream) -> String {
@@ -563,6 +591,46 @@ mod tests {
     fn recv_head(rx: Receiver<String>) -> String {
         rx.recv_timeout(Duration::from_secs(2))
             .expect("the client sent a request")
+    }
+
+    /// The uid this test process runs as; a socket must belong to it.
+    fn own_uid() -> u32 {
+        rustix::process::geteuid().as_raw()
+    }
+
+    #[test]
+    fn a_socket_another_uid_owns_is_refused_before_any_token_is_sent() {
+        let fx = Fixture::new();
+        fx.write_token("tok-peer-do-not-send");
+        let request = fx.serve_once("200 OK", "{}");
+        let started = Instant::now();
+        // The seam moves only the expected uid, so this runs unprivileged in CI.
+        let err = fx
+            .client()
+            .expecting_uid(own_uid() + 1)
+            .health()
+            .unwrap_err();
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "the refusal must not hang: {elapsed:?}"
+        );
+        match err {
+            CoreClientError::PeerRefused {
+                owner, expected, ..
+            } => {
+                assert_eq!(owner, own_uid());
+                assert_eq!(expected, own_uid() + 1);
+            }
+            other => panic!("expected PeerRefused, got {other:?}"),
+        }
+        assert!(
+            request
+                .recv_timeout(Duration::from_millis(500))
+                .map(|head| head.is_empty())
+                .unwrap_or(true),
+            "the client wrote to a socket it refused"
+        );
     }
 
     #[test]
@@ -612,13 +680,26 @@ mod tests {
 
     #[test]
     fn a_missing_or_rejected_token_is_typed_and_never_echoed() {
-        let fx = Fixture::new();
-        let missing = fx.client().health().unwrap_err();
+        // No socket at all means no core: that is unreachable, not a token problem.
+        let absent = Fixture::new();
+        assert!(
+            matches!(
+                absent.client().health().unwrap_err(),
+                CoreClientError::Unreachable { .. }
+            ),
+            "a missing socket is an unreachable core, not a token problem"
+        );
+
+        // A core is listening but this vault has no token file.
+        let waiting = Fixture::new();
+        let _listening = waiting.listener();
+        let missing = waiting.client().health().unwrap_err();
         assert!(
             matches!(missing, CoreClientError::TokenMissing { .. }),
             "expected TokenMissing, got {missing:?}"
         );
 
+        let fx = Fixture::new();
         const SECRET: &str = "tok-secret-5f3a-do-not-leak";
         fx.write_token(SECRET);
         let request = fx.serve_once(
@@ -728,6 +809,29 @@ mod tests {
             }
             other => panic!("expected VaultMismatch, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_silent_core_is_cut_off_at_the_five_second_wall_clock() {
+        // No injected deadline: this is the default every consumer gets.
+        let fx = Fixture::new();
+        fx.write_token("tok");
+        fx.hold_open();
+        let started = Instant::now();
+        let err = fx.client().health().unwrap_err();
+        let elapsed = started.elapsed();
+        assert!(
+            matches!(err, CoreClientError::Timeout { .. }),
+            "expected Timeout, got {err:?}"
+        );
+        assert!(
+            elapsed >= Duration::from_secs(4),
+            "the default wall clock returned too early: {elapsed:?}"
+        );
+        assert!(
+            elapsed < Duration::from_secs(8),
+            "the default wall clock did not apply: {elapsed:?}"
+        );
     }
 
     #[test]
