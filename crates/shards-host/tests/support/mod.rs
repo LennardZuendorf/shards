@@ -18,6 +18,7 @@ pub const POLL: Duration = Duration::from_millis(20);
 pub struct Env {
     _dir: tempfile::TempDir,
     _xdg_dir: tempfile::TempDir,
+    _home_dir: tempfile::TempDir,
     pub root: PathBuf,
     pub vault: PathBuf,
     pub config: PathBuf,
@@ -29,26 +30,30 @@ pub fn env() -> Env {
     let dir = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(dir.path()).unwrap();
     let vault = root.join("vault");
-    let home = root.join("home");
-    for d in [&vault, &home] {
-        std::fs::create_dir_all(d).unwrap();
-    }
-    // $XDG_RUNTIME_DIR lives under a short base, not $TMPDIR: macOS's
-    // /private/var/folders/…/T/ pushes <xdg>/shards/<key>/core.sock past its 104-byte sun_path,
-    // and the core would then (correctly) fall back to loopback TCP.
+    std::fs::create_dir_all(&vault).unwrap();
+    // Both the state dir ($XDG_RUNTIME_DIR) and the client's run dir ($HOME/.shards/run) live
+    // under a short base, not $TMPDIR: macOS's /private/var/folders/…/T/ pushes
+    // `~/.shards/run/shards-<hash12>.core.sock` past its 104-byte sun_path, and the core would
+    // then (correctly) fall back to loopback TCP.
     let xdg_dir = tempfile::Builder::new()
         .prefix("sh-xdg-")
         .tempdir_in("/tmp")
         .unwrap();
     let xdg = std::fs::canonicalize(xdg_dir.path()).unwrap();
+    let home_dir = tempfile::Builder::new()
+        .prefix("sh-home-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let home = std::fs::canonicalize(home_dir.path()).unwrap();
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&xdg, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
-    let default_socket =
-        shards_host::core_service::state_dir_for(&vault, Some(xdg.clone().into()), None)
-            .unwrap()
-            .join(shards_host::uds::SOCKET_FILE);
+    let digest = shards::core_client::vault_digest(&vault).unwrap();
+    let default_socket = home
+        .join(".shards")
+        .join("run")
+        .join(format!("shards-{digest}.core.sock"));
     assert!(
         shards_host::uds::fits(&default_socket),
         "the default socket path must fit sun_path ({} bytes): {} is {} bytes",
@@ -68,12 +73,33 @@ pub fn env() -> Env {
     Env {
         _dir: dir,
         _xdg_dir: xdg_dir,
+        _home_dir: home_dir,
         root,
         vault,
         config,
         xdg,
         home,
     }
+}
+
+/// The child's `$HOME/.shards/run`: where the client contract puts the socket and its token.
+pub fn run_dir(env: &Env) -> PathBuf {
+    env.home.join(".shards").join("run")
+}
+
+/// The per-vault digest the client and the core share.
+pub fn vault_digest(env: &Env) -> String {
+    shards::core_client::vault_digest(&env.vault).unwrap()
+}
+
+/// `~/.shards/run/shards-<hash12>.core.sock` for this env's vault.
+pub fn run_socket(env: &Env) -> PathBuf {
+    run_dir(env).join(format!("shards-{}.core.sock", vault_digest(env)))
+}
+
+/// `~/.shards/run/shards-<hash12>.core.token` for this env's vault.
+pub fn run_token(env: &Env) -> PathBuf {
+    run_dir(env).join(format!("shards-{}.core.token", vault_digest(env)))
 }
 
 /// A child process killed on drop, with its stdout/stderr captured to files.

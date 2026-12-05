@@ -2,11 +2,17 @@
 //! `GET /api/health` (JSON) and `POST /api/shutdown`, on 127.0.0.1 only.
 //!
 //! `--service` runs the same API as the vault's resident core: one process per vault, held by a
-//! `flock` on `<state-dir>/core.lock`, on the Unix socket `<state-dir>/core.sock` that
-//! `core.json` names. The socket serves the same router with no guard: its authenticator is the
-//! peer uid, checked per connection before any request is read (`shards_host::uds`). Loopback
-//! TCP joins it only for `--port` (browser dev) or when the socket path overflows `sun_path`.
-//! `--print-endpoint` and `--shutdown` find that core through the same state dir.
+//! `flock` on `<state-dir>/core.lock`, on the Unix socket `~/.shards/run/shards-<hash12>.core.sock`
+//! that `core.json` names and the phase-0 client dials. It also writes the per-vault
+//! `shards-<hash12>.core.token` beside it. The socket serves the same router with no loopback
+//! guard: its authenticator is the peer uid, checked per connection before any request is read
+//! (`shards_host::uds`). Loopback TCP joins it only for `--port` (browser dev) or when the socket
+//! path overflows `sun_path`. `--print-endpoint` and `--shutdown` find that core through the same
+//! state dir.
+//!
+//! A plain `shards-host` — no `--service` — is the standalone TCP host the desktop, Vite dev and
+//! harness use: it binds no core socket, takes no core lock and writes no core state
+//! (`tech-resident-core-lifecycle/binding-contract.md`).
 //!
 //! Any web page can make the browser send requests to localhost, and any local process can
 //! connect to a loopback port, so four checks guard the loopback TCP API:
@@ -45,6 +51,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures_util::stream::Stream;
 use serde_json::{json, Value};
+use shards::core_client::vault_digest;
 use shards::spaces::Space;
 use shards::ShardsError;
 use shards_host::core_service::{self, CoreLock, Manifest, HTTP_TOKEN_FILE, PROTOCOL, VERSION};
@@ -68,6 +75,9 @@ const SHUTDOWN_WAIT: Duration = Duration::from_secs(5);
 const POLL: Duration = Duration::from_millis(20);
 /// Overrides where the per-launch token is written (default `~/.shards/run/host-<port>.token`).
 const TOKEN_FILE_ENV: &str = "SHARDS_HOST_TOKEN_FILE";
+/// The idle countdown a core reports until phase 2 enforces it. The field is part of the
+/// phase-0 client's health contract; a core that reports zero would look wedged.
+const IDLE_EXIT_SECS: u64 = 300;
 /// Change events buffered per SSE subscriber before it lags (and gets a full refresh).
 const EVENT_BUFFER: usize = 1024;
 
@@ -86,7 +96,9 @@ Options:
   --vault <PATH>     Vault folder (above $SHARDS_VAULT and [core].vault_path)
   --service          Run as the vault's resident core: one per vault, state in
                      $XDG_RUNTIME_DIR/shards/<key>/ (else ~/.shards/run/<key>/),
-                     serving its Unix socket core.sock (or $SHARDS_CORE_SOCKET)
+                     serving the per-vault socket
+                     ~/.shards/run/shards-<hash12>.core.sock (or $SHARDS_CORE_SOCKET)
+                     and its token beside it
   --print-endpoint   Print the running core's endpoint from its core.json
   --shutdown         Ask the running core to exit, or clear a dead core's manifest
   -h, --help         Print this help
@@ -95,6 +107,7 @@ Every /api/call and /api/events request must carry `x-shards-token: <token>`. Th
 new on every launch and is written (mode 0600) to $SHARDS_HOST_TOKEN_FILE, else to
 ~/.shards/run/host-<PORT>.token. The Vite dev proxy reads that file and adds the header.
 A --service core needs no token on its Unix socket: only the same user can connect. It writes
+the per-vault shards-<hash12>.core.token beside its socket for the shared client, and
 core.http-token in its state dir only while it also serves loopback TCP: with --port, or when
 the socket path is too long for the platform.
 ";
@@ -110,6 +123,9 @@ struct AppState {
 struct Core {
     pid: u32,
     vault: Option<String>,
+    /// The per-vault digest every reply states and the client compares. `None` when the vault
+    /// cannot be canonicalised (a standalone host whose config did not load).
+    vault_digest: Option<String>,
     started: Instant,
     started_at: String,
     in_flight: AtomicU64,
@@ -125,9 +141,13 @@ struct Core {
 impl Core {
     fn new(vault: Option<String>, manifest: Option<(PathBuf, Manifest)>) -> Core {
         let started_at = shards::timefmt::iso_seconds_z(&shards::timefmt::now_utc());
+        let digest = vault
+            .as_deref()
+            .and_then(|path| vault_digest(FsPath::new(path)).ok());
         Core {
             pid: std::process::id(),
             vault,
+            vault_digest: digest,
             started: Instant::now(),
             manifest: manifest.map(|(dir, m)| {
                 let m = Manifest {
@@ -186,11 +206,18 @@ impl Core {
     fn health(&self) -> Value {
         let now = self.elapsed_ms();
         json!({
-            "ok": true,
+            // The phase-0 client's contract: `{status, version, protocol, vault, pid,
+            // idle_exit_in}` with `vault` the per-vault digest (spawn.md, version handshake).
+            "status": "ok",
             "version": VERSION,
             "protocol": PROTOCOL,
+            "vault": self.vault_digest.clone().or_else(|| self.vault.clone()),
             "pid": self.pid,
-            "vault": self.vault,
+            "idle_exit_in": IDLE_EXIT_SECS,
+            // Retained for the TCP consumers that predate the client contract: desktop's
+            // watchdog only reads the status, and the manifest mirrors the same snapshot.
+            "ok": true,
+            "vault_path": self.vault,
             "started_at": self.started_at,
             "uptime_ms": now,
             "in_flight": self.in_flight.load(Ordering::SeqCst),
@@ -434,6 +461,42 @@ fn protocol_refusal(headers: &HeaderMap) -> Option<Response> {
     ))
 }
 
+/// 409 `version_mismatch` when the health probe names a protocol other than ours. This is the
+/// body the phase-0 client maps onto `CoreClientError::VersionMismatch`; an absent header is
+/// protocol 1. `protocol_refusal` stays the `/api/call` envelope (kind `protocol_mismatch`).
+fn version_refusal(headers: &HeaderMap) -> Option<Response> {
+    let raw = headers.get(PROTOCOL_HEADER)?;
+    let text = raw.to_str().unwrap_or("").trim();
+    let parsed = text.parse::<u32>().ok();
+    if parsed == Some(PROTOCOL) {
+        return None;
+    }
+    let client_protocol = parsed.unwrap_or(0);
+    let client_version = headers
+        .get(CLIENT_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .filter(|value| !value.is_empty())
+        .unwrap_or(VERSION)
+        .to_string();
+    Some(
+        (
+            StatusCode::CONFLICT,
+            Json(json!({
+                "kind": "version_mismatch",
+                "message": format!(
+                    "core {VERSION} (protocol {PROTOCOL}), client {client_version} (protocol {client_protocol})"
+                ),
+                "next_action": "run shards core stop, then retry",
+                "core_version": VERSION,
+                "core_protocol": PROTOCOL,
+                "client_version": client_version,
+                "client_protocol": client_protocol,
+            })),
+        )
+            .into_response(),
+    )
+}
+
 async fn call(
     State(st): State<AppState>,
     Path(tool): Path<String>,
@@ -484,8 +547,11 @@ fn change_event(item: Result<VaultChange, BroadcastStreamRecvError>) -> VaultCha
     }
 }
 
-async fn health(State(st): State<AppState>) -> Json<Value> {
-    Json(st.core.health())
+async fn health(State(st): State<AppState>, headers: HeaderMap) -> Response {
+    if let Some(refusal) = version_refusal(&headers) {
+        return refusal;
+    }
+    Json(st.core.health()).into_response()
 }
 
 /// Stop serving once idle. The full drain under the flock is idle exit's job; this refuses
@@ -791,9 +857,25 @@ fn claim_service(config: Option<&FsPath>, vault: Option<&FsPath>) -> Claim {
         eprintln!("shards-host: state dir {}: {e}", dir.display());
         return Claim::Exit(1);
     }
+    // The socket and token live in the client's run dir; create it private before binding, or
+    // the bind would fail ENOENT on a fresh home.
+    if let Some(run) = core_service::client_run_dir() {
+        if let Err(e) = core_service::ensure_private_dir(&run) {
+            eprintln!("shards-host: run dir {}: {e}", run.display());
+            return Claim::Exit(1);
+        }
+    }
     match CoreLock::try_acquire(&dir) {
         Ok(Some(lock)) => {
-            // Whatever is here belongs to a core that died holding this lock.
+            // Whatever is here belongs to a core that died holding this lock. Its socket and
+            // token live at the client contract path, not in the state dir, so reclaim them
+            // here — a stale socket is unlinked only while we hold the lock.
+            if let Some(socket) = core_service::core_socket_path(&vault) {
+                let _ = uds::remove_socket(&socket, None);
+            }
+            if let Some(token) = core_service::client_token_path(&vault) {
+                let _ = std::fs::remove_file(&token);
+            }
             lock.clear_state();
             Claim::Serve(Service { lock, vault })
         }
@@ -925,6 +1007,14 @@ fn shutdown_core(config: Option<&FsPath>, vault: Option<&FsPath>) -> i32 {
 fn clear_stale(vault: &FsPath, dir: &FsPath, manifest: &Manifest) -> i32 {
     match CoreLock::try_acquire(dir) {
         Ok(Some(lock)) => {
+            // The manifest names the socket the dead core bound: unlink it only now that the
+            // lock proves the core is gone, and drop the token that died with it.
+            if let Some(socket) = manifest.socket.as_deref() {
+                let _ = uds::remove_socket(FsPath::new(socket), None);
+            }
+            if let Some(token) = core_service::client_token_path(vault) {
+                let _ = std::fs::remove_file(token);
+            }
             drop(lock);
             println!("removed stale core manifest");
             0
@@ -1085,7 +1175,13 @@ async fn serve(
     // bound for length falls back to an ephemeral loopback port and its token.
     let (socket, port) = match &service {
         Some(s) => {
-            let path = uds::socket_path(s.lock.dir());
+            let Some(path) = core_service::core_socket_path(&s.vault) else {
+                eprintln!(
+                    "shards-host: no home directory for the per-vault socket; set $HOME or ${}",
+                    uds::SOCKET_ENV
+                );
+                return 2;
+            };
             if uds::fits(&path) {
                 (Some(path), port)
             } else {
@@ -1102,6 +1198,22 @@ async fn serve(
     let unix = match (&socket, service.as_mut()) {
         (Some(path), Some(s)) => match uds::bind(path) {
             Ok((listener, id)) => {
+                // The phase-0 client reads this 0600 token beside the socket before every call.
+                // It is written only while the socket serves, and removed with it on release.
+                if let Some(token_path) = core_service::client_token_path(&s.vault) {
+                    let written = new_token()
+                        .and_then(|token| core_service::write_core_token(&token_path, &token));
+                    match written {
+                        Ok(()) => s.lock.record_token(token_path),
+                        Err(e) => {
+                            eprintln!(
+                                "shards-host: cannot write the core token {}: {e}",
+                                token_path.display()
+                            );
+                            return 1;
+                        }
+                    }
+                }
                 s.lock.record_socket(path.clone(), id);
                 Some(listener)
             }
@@ -1336,12 +1448,22 @@ mod tests {
 
     #[test]
     fn health_reports_the_live_counter_and_idle_time() {
-        let core = Arc::new(Core::new(Some("/v".into()), None));
+        let dir = tempfile::tempdir().unwrap();
+        let vault = dir.path().to_path_buf();
+        let core = Arc::new(Core::new(Some(vault.display().to_string()), None));
         let h = core.health();
-        assert_eq!(h["ok"], true);
+        // The phase-0 client contract: status, digest and a positive idle countdown.
+        assert_eq!(h["status"], "ok");
         assert_eq!(h["protocol"], PROTOCOL);
         assert_eq!(h["version"], VERSION);
-        assert_eq!(h["vault"], "/v");
+        assert_eq!(
+            h["vault"],
+            shards::core_client::vault_digest(&vault).unwrap()
+        );
+        assert_eq!(h["vault_path"], vault.display().to_string());
+        assert_eq!(h["idle_exit_in"], IDLE_EXIT_SECS);
+        // And the fields the existing TCP consumers see.
+        assert_eq!(h["ok"], true);
         assert_eq!(h["in_flight"], 0);
         let call = core.enter();
         assert_eq!(core.health()["in_flight"], 1);
