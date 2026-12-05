@@ -213,12 +213,12 @@ impl CoreClient {
         let started = Instant::now();
         let mut stream = UnixStream::connect(&self.socket)
             .map_err(|source| self.io_failure("connect", source))?;
+        // One timeout, set while the peer is still open: macOS rejects a later `SO_RCVTIMEO`
+        // on a socket whose peer has already closed. The total wall clock is checked separately.
         stream
-            .set_write_timeout(Some(self.deadline))
-            .map_err(|source| self.io_failure("write timeout", source))?;
-        let control = stream
-            .try_clone()
-            .map_err(|source| self.io_failure("clone", source))?;
+            .set_read_timeout(Some(self.deadline))
+            .and_then(|()| stream.set_write_timeout(Some(self.deadline)))
+            .map_err(|source| self.io_failure("socket timeout", source))?;
 
         let request = format!(
             "GET /api/health HTTP/1.1\r\n\
@@ -234,19 +234,18 @@ impl CoreClient {
         stream
             .write_all(request.as_bytes())
             .map_err(|source| self.io_failure("write", source))?;
-        self.read_reply(&mut stream, &control, started)
+        self.read_reply(&mut stream, started)
     }
 
     /// HTTP/1.1 status line, headers and a body capped at [`MAX_BODY`].
     fn read_reply(
         &self,
         stream: &mut UnixStream,
-        control: &UnixStream,
         started: Instant,
     ) -> Result<(u16, Vec<u8>), CoreClientError> {
         let mut reader = BufReader::new(stream);
         let mut status_line = String::new();
-        self.arm(control, started)?;
+        self.ensure_time_left(started)?;
         reader
             .read_line(&mut status_line)
             .map_err(|source| self.io_failure("read status", source))?;
@@ -271,7 +270,7 @@ impl CoreClient {
 
         let mut content_length: Option<usize> = None;
         loop {
-            self.arm(control, started)?;
+            self.ensure_time_left(started)?;
             let mut header = String::new();
             if reader
                 .read_line(&mut header)
@@ -301,7 +300,7 @@ impl CoreClient {
             }
         }
 
-        self.arm(control, started)?;
+        self.ensure_time_left(started)?;
         let body = match content_length {
             Some(length) if length > MAX_BODY => {
                 return Err(CoreClientError::Protocol(format!(
@@ -351,24 +350,14 @@ impl CoreClient {
         Ok(())
     }
 
-    /// Re-arm the socket for the time left on the one wall clock.
-    fn arm(&self, stream: &UnixStream, started: Instant) -> Result<(), CoreClientError> {
-        let remaining = self
-            .deadline
-            .checked_sub(started.elapsed())
-            .filter(|remaining| !remaining.is_zero())
-            .ok_or(CoreClientError::Timeout {
+    /// Fail when the one wall clock has run out between reads.
+    fn ensure_time_left(&self, started: Instant) -> Result<(), CoreClientError> {
+        if started.elapsed() >= self.deadline {
+            return Err(CoreClientError::Timeout {
                 deadline: self.deadline,
-            })?;
-        stream
-            .set_read_timeout(Some(remaining))
-            .map_err(|source| CoreClientError::Unreachable {
-                path: self.socket.clone(),
-                source: std::io::Error::new(
-                    source.kind(),
-                    format!("read timeout {remaining:?}: {source}"),
-                ),
-            })
+            });
+        }
+        Ok(())
     }
 
     /// Map an IO failure onto the wall clock or an unreachable socket.
