@@ -48,7 +48,6 @@
     "resources": {
       "../../../LICENSE": "licenses/Shards-LICENSE.txt",
       "../src/components/animate-ui/LICENSE.md": "licenses/animate-ui-LICENSE.md",
-      "../src/components/hairline/LICENSE.md": "licenses/Hairline-LICENSE.txt",
       "../public/fonts/Geist-OFL.txt": "licenses/Geist-OFL.txt",
       "../public/fonts/Geist-Mono-OFL.txt": "licenses/Geist-Mono-OFL.txt"
     },
