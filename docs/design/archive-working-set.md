@@ -1,13 +1,15 @@
 # The archived working set: one boundary for R35
 
-Status: **proposed, decision-ready.** Not accepted; no product code written.
-Date: 2026-12-05. Verified against `b809ba5` (`main`).
+Status: **accepted and delivered.** Accepted by Lennard 2026-12-05 (Hermes HQ `q-f9fe027d`);
+delivered on `main` as `6d05cd6` (the boundary, #169), `9595e90` (the call-site migration, #170)
+and `715338e` (the enumeration test, #174, `Closes #171`).
+Date: 2026-12-05. Verified against `b809ba5` (`main`); shipped state is `715338e`.
 Related: `docs/spec/features/desktop-app/product.md` R35, `tech.md` § Archived projects;
 card `t_8f0f8faa` (proposal), `t_206fdb83` (this spec).
 
-> This is a decision document, not the canonical spec. On acceptance, the policy table
-> below moves into `docs/spec/features/desktop-app/tech.md` § Archived projects through
-> the `spec` skill; the enum test becomes the executable copy of the table.
+> This is a decision record, not the canonical spec. The canonical policy now lives in
+> `docs/spec/features/desktop-app/tech.md` **Archived projects (R35)**, written through the
+> `spec` skill; `lib/archive.test.ts` is the executable copy of the table in §4.
 
 ## 1. Decision in one paragraph
 
@@ -182,7 +184,7 @@ export type ViewId = "inbox" | "today" | "upcoming" | "waiting"
 | Project | `project:<id>` | keeps; an archived project still opens from the archived list and shows its work | **keep** | `ProjectView.tsx:66-70,146`; sidebar archived list `Sidebar.tsx:309-313` |
 | Label | `label:<name>` | drops archived rows | **drop** | `group-specs.ts:164-177`; `LabelView.tsx:56-58,67` |
 | Saved view | `view:<id>` | keeps — the query runs over the full pool | **keep** | `SavedViewPage.tsx:79`; `saved-views.ts:215-220` |
-| Search *(route, not a ViewId)* | — | keeps (global retrieval) | **keep** | `SearchView.tsx:72-75,93`; R35 list in `tech.md:314` omits it |
+| Search *(route, not a ViewId)* | — | keeps (global retrieval) | **keep** | `SearchView.tsx:72-75,93`; the R35 list at `tech.md:314` then omitted it |
 | Completed *(route, not a ViewId)* | — | keeps, by design ("archived ones included") | **keep** | `CompletedView.tsx:1-6,80` |
 | Memory project *(not a task view)* | — | a memory already pointing at an archived project keeps its value and title | **keep current** | `FilterRail.tsx:167-171`; `selectableProjects` `archive.ts:30-34` |
 
