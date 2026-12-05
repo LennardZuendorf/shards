@@ -212,7 +212,7 @@ export function EmptyState({ icon: Icon, art, title, description, action, classN
   return (
     <div data-empty-state="" className={cn("flex flex-col items-center justify-center text-center", compact ? "gap-2 py-8" : "gap-3 py-16", className)}>
       {art ? (
-        <EmptyArtwork art={art} className={compact ? "w-44 px-4 pt-3 pb-2" : undefined} />
+        <EmptyArtwork art={art} className={compact ? "w-48 px-4 pt-3 pb-2" : undefined} />
       ) : Icon ? (
         <Icon aria-hidden className={cn("text-muted-foreground", compact ? "size-5" : "size-6")} />
       ) : null}

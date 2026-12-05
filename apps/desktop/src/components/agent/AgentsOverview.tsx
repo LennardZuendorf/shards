@@ -132,7 +132,7 @@ export function RecentMemoriesSection({ memories }: { memories: Memory[] }) {
             </li>
           ))}
         </ul>
-      ) : <p className="rounded-xl border border-dashed px-4 py-5 text-sm text-muted-foreground">No memories available yet.</p>}
+      ) : <p className="rounded-xl border border-dashed px-4 py-5 text-sm text-muted-foreground">No memories yet</p>}
     </section>
   );
 }

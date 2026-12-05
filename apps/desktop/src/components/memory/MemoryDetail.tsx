@@ -147,7 +147,7 @@ export function MemoryDetail({ id, all = [], onClose, onNavigate, className }: M
               </span>
             )}
             {memory.scope === "private" && (
-              <span className="inline-flex h-5 items-center gap-1 rounded-full px-2 text-xs font-medium text-warning">
+              <span className="inline-flex h-5 items-center gap-1 rounded-full px-2 text-xs font-medium text-foreground">
                 <LockIcon className="size-3" /> Private to {memory.owner ?? "its author"}
               </span>
             )}

@@ -191,8 +191,8 @@ export function ExpiryBadge({ expires, now, className, hideFuture }: { expires: 
       title={st === "expired" ? `Expired ${abs} (${rel}) · not recalled` : `Expires ${abs}`}
       className={cn(
         "inline-flex h-5 items-center gap-1 rounded-md px-1.5 text-xs font-medium whitespace-nowrap",
-        st === "expired" && "text-danger",
-        st === "soon" && "text-warning",
+        // Expiry is state, not an error: chalk text beside the icon (carnelian is for errors and needs-you).
+        (st === "expired" || st === "soon") && "text-foreground",
         st === "future" && "text-muted-foreground",
         className,
       )}
