@@ -15,6 +15,7 @@ pub mod note;
 pub mod out;
 pub mod scratch;
 pub mod search;
+pub mod style;
 pub mod task;
 pub mod task_dep;
 pub mod todoist;
@@ -22,6 +23,7 @@ pub mod watch;
 
 use std::path::PathBuf;
 
+use clap::builder::Styles;
 use clap::{Args, Parser, Subcommand};
 
 use crate::ctx::Ctx;
@@ -84,6 +86,7 @@ pub struct OutFlags {
 #[command(
     name = "shards",
     about = ROOT_ABOUT,
+    styles = CLAP_STYLES,
     disable_version_flag = true,
     disable_help_subcommand = true,
     subcommand_required = false,
@@ -1801,7 +1804,11 @@ pub enum DaemonSub {
 }
 
 /// Print a command's long help to **stdout** and report exit code 2 (deviation 18).
-pub fn help_to_stdout(path: &[&str]) -> i32 {
+pub fn help_to_stdout(path: &[&str], style: &style::Style) -> i32 {
+    if path.is_empty() && style.enabled {
+        out::line(root_help(style).trim_end());
+        return 2;
+    }
     let mut command = <Cli as clap::CommandFactory>::command();
     for name in path {
         let next = command.find_subcommand(name).cloned();
@@ -1814,6 +1821,94 @@ pub fn help_to_stdout(path: &[&str]) -> i32 {
     out::line(text.trim_end());
     2
 }
+
+/// The root help's command groups, by space. Commands not listed fall under `vault`.
+const HELP_GROUPS: &[(&str, &[&str])] = &[
+    ("notes", &["note"]),
+    ("tasks", &["task", "todoist"]),
+    ("memories", &["memory"]),
+    ("scratch", &["scratch"]),
+    ("assets", &["asset"]),
+    (
+        "recall",
+        &[
+            "search",
+            "recent-activity",
+            "build-context",
+            "graph",
+            "project",
+            "session-start",
+        ],
+    ),
+];
+
+/// The styled root help: header, commands grouped by space, then the global flags. Only
+/// printed on a styled terminal; piped and machine runs keep clap's own text.
+pub fn root_help(style: &style::Style) -> String {
+    let root = <Cli as clap::CommandFactory>::command();
+    let subs: Vec<&clap::Command> = root
+        .get_subcommands()
+        .filter(|c| !c.is_hide_set())
+        .collect();
+    let width = subs
+        .iter()
+        .map(|c| c.get_name().chars().count())
+        .max()
+        .unwrap_or(0);
+    let entry = |c: &clap::Command| {
+        let name = c.get_name();
+        let pad = " ".repeat(width.saturating_sub(name.chars().count()) + 2);
+        let about = c.get_about().map(ToString::to_string).unwrap_or_default();
+        format!("  {}{pad}{about}\n", style.bold(name))
+    };
+    let mut text = format!(
+        "{}  tasks for humans and agents, in Markdown you own\n",
+        style.bold(&format!("shards {}", crate::VERSION))
+    );
+    let mut listed: Vec<&str> = Vec::new();
+    for (group, names) in HELP_GROUPS {
+        text.push_str(&format!("\n{}\n", style.dim(group)));
+        for name in *names {
+            if let Some(c) = subs.iter().find(|c| c.get_name() == *name) {
+                text.push_str(&entry(c));
+                listed.push(name);
+            }
+        }
+    }
+    text.push_str(&format!("\n{}\n", style.dim("vault")));
+    for c in subs.iter().filter(|c| !listed.contains(&c.get_name())) {
+        text.push_str(&entry(c));
+    }
+    text.push_str(&format!("\n{}\n", style.dim("options")));
+    for arg in root.get_arguments() {
+        let (Some(long), Some(help)) = (arg.get_long(), arg.get_help()) else {
+            continue;
+        };
+        text.push_str(&format!("  {}  {help}\n", style.bold(&format!("--{long}"))));
+    }
+    text.push_str(&format!(
+        "\n{}\n",
+        style.dim("run `shards <command> --help` for a command's verbs")
+    ));
+    text
+}
+
+/// clap's own help and usage-error colours: no background, one accent for errors.
+const CLAP_STYLES: clap::builder::Styles = {
+    use clap::builder::styling::{Ansi256Color, Color, Effects, Style};
+    Styles::styled()
+        .header(Style::new().effects(Effects::BOLD))
+        .usage(Style::new().effects(Effects::BOLD))
+        .literal(Style::new().effects(Effects::BOLD))
+        .placeholder(Style::new().effects(Effects::DIMMED))
+        .error(
+            Style::new()
+                .fg_color(Some(Color::Ansi256(Ansi256Color(202))))
+                .effects(Effects::BOLD),
+        )
+        .valid(Style::new())
+        .invalid(Style::new())
+};
 
 /// The subcommand a bare group verb's `--json` hint names, per group.
 ///
@@ -1860,7 +1955,7 @@ fn needs_subcommand(group: &str) -> String {
 /// spelling per group verb.
 fn bare_group(ctx: &Ctx, group: &str) -> Result<i32> {
     if !ctx.g.json {
-        return Ok(help_to_stdout(&[group]));
+        return Ok(help_to_stdout(&[group], &ctx.style()));
     }
     out::err_line(&needs_subcommand(group));
     Ok(2)

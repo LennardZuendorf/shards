@@ -90,7 +90,7 @@ pub fn mutation(ctx: &Ctx, id: &str, verb: &str, fields: &[(&str, Json)], update
         out(&json_line(&Json::Object(payload)));
         return;
     }
-    line(&format!("{verb} {id}"));
+    line(&format!("{verb} {}", ctx.style().dim(id)));
 }
 
 /// Class M for the name-addressed spaces: the same precedence with a `name` key.
@@ -108,7 +108,7 @@ pub fn mutation_named(ctx: &Ctx, name: &str, verb: &str, fields: &[(&str, Json)]
         out(&json_line(&Json::Object(payload)));
         return;
     }
-    line(&format!("{verb} {name}"));
+    line(&format!("{verb} {}", ctx.style().dim(name)));
 }
 
 /// Class L — a row listing. `--json` beats `--quiet`.
@@ -124,8 +124,9 @@ pub fn rows(ctx: &Ctx, entries: &[Json], render: impl Fn(&Json) -> String) {
         }
         return;
     }
-    for entry in entries {
-        line(&render(entry));
+    let rendered: Vec<String> = entries.iter().map(&render).collect();
+    for text in ctx.style().table(&rendered, &[]) {
+        line(&text);
     }
 }
 
@@ -168,9 +169,39 @@ pub fn capped_rows(
         }
         return;
     }
-    for entry in entries {
-        line(&render(entry));
+    let style = ctx.style();
+    let rendered: Vec<String> = entries.iter().map(&render).collect();
+    // Task rows carry the actor (`claimed_by`) in the third column.
+    let bold: &[usize] = if key == "tasks" { &[2] } else { &[] };
+    for text in style.table(&rendered, bold) {
+        line(&text);
     }
+    if style.enabled {
+        line(&style.footer(&footer_parts(key, entries, total)));
+    }
+}
+
+/// The footer facts for a capped listing, from data the rows already carry.
+fn footer_parts(key: &str, entries: &[Json], total: usize) -> Vec<String> {
+    let shown = entries.len();
+    let count = if total > shown {
+        format!("{shown} of {total} {key}")
+    } else {
+        format!("{shown} {key}")
+    };
+    let mut parts = vec![count];
+    if key == "tasks" {
+        let claimed = entries
+            .iter()
+            .filter(|e| {
+                e.get("claimed_by")
+                    .and_then(Json::as_str)
+                    .is_some_and(|s| !s.is_empty())
+            })
+            .count();
+        parts.push(format!("{claimed} claimed"));
+    }
+    parts
 }
 
 /// An infrastructure notice on stderr. Suppressed by `--quiet`, never inside a payload.
@@ -178,7 +209,7 @@ pub fn notice(ctx: &Ctx, text: &str) {
     if ctx.g.quiet {
         return;
     }
-    err(&format!("{text}\n"));
+    err(&format!("{}\n", ctx.style_err().dim(text)));
 }
 
 /// The delete decision table (surface.md §10).
@@ -236,8 +267,22 @@ pub fn render_error(ctx: &Ctx, e: &ShardsError) {
     if ctx.g.json {
         err(&json_line(&error_envelope(e)));
     } else {
-        err(&format!("{e}\n"));
+        err(&error_text(&ctx.style_err(), e));
     }
+}
+
+/// The human error: `message`, styled with the `kind` in carnelian and a dim `next  …` line.
+/// Unstyled it is exactly the message line, as before.
+pub fn error_text(style: &crate::cli::style::Style, e: &ShardsError) -> String {
+    if !style.enabled {
+        return format!("{e}\n");
+    }
+    let first = e.to_string().lines().collect::<Vec<_>>().join(" ");
+    format!(
+        "{}  {first}\n{}\n",
+        style.carnelian(e.kind()),
+        style.dim(&format!("next  {}", e.next_action()))
+    )
 }
 
 #[cfg(test)]
@@ -316,6 +361,32 @@ mod tests {
         let payload = error_envelope(&ShardsError::Lock("lock is held: /x".into()));
         assert_eq!(payload["kind"], Json::String("lock_conflict".into()));
         assert_eq!(payload["retry_after_ms"], Json::from(LOCK_RETRY_AFTER_MS));
+    }
+
+    #[test]
+    fn a_styled_error_is_two_lines_and_a_plain_one_is_unchanged() {
+        use crate::cli::style::{Depth, Style};
+        let e = ShardsError::TaskNotFound("t-1".into());
+        assert_eq!(error_text(&Style::PLAIN, &e), "task not found: t-1\n");
+        let style = Style {
+            enabled: true,
+            depth: Depth::Ansi256,
+        };
+        let text = error_text(&style, &e);
+        assert_eq!(text.lines().count(), 2);
+        assert!(text.starts_with("\x1b[38;5;202mnot_found\x1b[0m  task not found: t-1\n"));
+        assert!(text.contains("\x1b[2mnext  check the id"));
+        assert!(!text.contains("\x1b[4"), "no background");
+    }
+
+    #[test]
+    fn the_task_footer_counts_claimed_rows() {
+        let entries = vec![
+            serde_json::json!({"id": "t-1", "claimed_by": "bob"}),
+            serde_json::json!({"id": "t-2"}),
+        ];
+        assert_eq!(footer_parts("tasks", &entries, 2), ["2 tasks", "1 claimed"]);
+        assert_eq!(footer_parts("tasks", &entries, 9)[0], "2 of 9 tasks");
     }
 
     #[test]
