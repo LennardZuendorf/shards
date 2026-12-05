@@ -41,8 +41,8 @@ The wire contract every consumer shares. Lifecycle: [lifecycle](tech-core-servic
 ## Bounds
 
 - Request body ≤ 1 MiB, else 413 without reading further.
-- 8 concurrent calls; beyond that a 1 s queue deadline, then 503 `busy`. Concurrency is bounded before any blocking vault work starts.
-- A per-call watchdog (25 s) reports 504 `core_busy` for a call that overruns; it does not cancel the blocking task, so a slow write still finishes and its result stays on disk. The client's own deadline is the primary bound (see transport).
+- 8 concurrent calls; beyond that a 1 s queue deadline, then 503 `core_busy`. Concurrency is bounded before any blocking vault work starts.
+- A per-call watchdog (25 s) reports 503 `core_timeout` for a call that overruns; it does not cancel the blocking task, so a slow write still finishes and its result stays on disk. The client's own deadline is the primary bound (see transport).
 
 ## Streaming and tailing — later
 

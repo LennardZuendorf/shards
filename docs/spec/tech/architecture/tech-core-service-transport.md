@@ -13,7 +13,7 @@ One API, three listeners. The router, tool dispatch and error envelopes are iden
 | Listener | Default | Authenticator | Guard |
 |---|---|---|---|
 | Unix domain socket `core.sock` | **on**, every start | socket permissions + peer credentials | none (no `Host`, no `Origin`, no token: a socket cannot be reached by a web page or another user) |
-| Loopback TCP | off; on for desktop/Vite dev, or when the socket path is unusable | `x-shards-token`, per launch, 0600 file | existing `Host` loopback check, loopback `Origin` only, `x-shards-client: 1` |
+| Loopback TCP | off; on for browser dev (Vite), or when the socket path is unusable | `x-shards-token`, per launch, 0600 file | existing `Host` loopback check, loopback `Origin` only, `x-shards-client: 1` |
 | Tailnet TCP | off; opt-in `[core].bind` | `Authorization: Bearer` / `x-shards-token`, long-lived, 0600 file | `Host` allowlist, **any** `Origin` refused, no browser path |
 
 - **UDS path:** `<state-dir>/core.sock`, mode 0600, in a 0700 directory. The server reads `SO_PEERCRED` (Linux) / `getpeereid` (macOS) per connection and refuses with 403 when the uid is not its own. This is the authenticator: no secret crosses a socket, so none can be read out of a file.
@@ -30,7 +30,7 @@ One API, three listeners. The router, tool dispatch and error envelopes are iden
 2. `SHARDS_HOST_URL` set → that explicit endpoint (loopback or tailnet), with `SHARDS_CORE_TOKEN` or `SHARDS_CORE_TOKEN_FILE` for the bearer secret when the run dir is not shared. This is how an agent on another tailnet machine consumes the vault.
 3. Otherwise → `<state-dir>/core.sock`, spawning the core if needed.
 
-`SHARDS_CORE_SOCKET` overrides the socket path; `SHARDS_CORE_TIMEOUT_MS` overrides the call deadline; `--core <url>` is the per-invocation spelling of (2) for scripts. Precedence among these is: flag > `SHARDS_CORE=off` > `SHARDS_HOST_URL` > socket.
+`--core <url>` is the per-invocation spelling of (2) for scripts and wins over `SHARDS_HOST_URL`; `SHARDS_CORE=off` wins over both; `SHARDS_CORE_SOCKET` and `SHARDS_CORE_TIMEOUT_MS` only adjust the socket path and the call deadline.
 
 ## Client deadline
 
