@@ -192,6 +192,8 @@ export function useProjectCounts(): Map<string, number> | null {
 export interface ViewWorkingSet extends WorkingSet {
   /** The underlying `OPEN_ARGS` query: isLoading, error and refetch, for the view's chrome. */
   query: UseQueryResult<Task[]>;
+  /** The `host_projects` query behind `ready`. While `ready` is false, a drop view must render this query's error branch rather than a loading state. */
+  projects: UseQueryResult<Project[]>;
 }
 
 /**
@@ -203,5 +205,5 @@ export function useWorkingSet(view: ViewId): ViewWorkingSet {
   const query = useTasks();
   const projects = useProjects();
   const set = useMemo(() => workingSetOf(query.data, projects.data, view), [query.data, projects.data, view]);
-  return useMemo(() => ({ ...set, query }), [set, query]);
+  return useMemo(() => ({ ...set, query, projects }), [set, query, projects]);
 }
