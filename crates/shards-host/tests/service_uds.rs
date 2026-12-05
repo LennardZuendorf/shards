@@ -142,8 +142,19 @@ fn a_peer_with_another_uid_is_refused_before_dispatch() {
     let dir = state_dir(&env);
 
     // Simulate permission drift, so the other uid can reach the socket at all: the peer check
-    // must refuse it even then.
-    for d in [&env.root, &env.xdg, &env.xdg.join("shards"), &dir] {
+    // must refuse it even then. The socket lives under `$HOME/.shards/run`, so that chain needs
+    // traverse too: without it the other uid dies at `connect` with EACCES and the server's peer
+    // check is never reached — the test would then pass or fail for the wrong reason.
+    let run = run_dir(&env);
+    for d in [
+        &env.root,
+        &env.xdg,
+        &env.xdg.join("shards"),
+        &env.home,
+        &env.home.join(".shards"),
+        &run,
+        &dir,
+    ] {
         chmod(d, 0o711);
     }
     chmod(&socket, 0o666);
