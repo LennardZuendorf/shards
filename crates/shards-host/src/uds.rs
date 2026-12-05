@@ -1,5 +1,7 @@
-//! The resident core's default local listener: `<state-dir>/core.sock`, mode 0600, whose
-//! authenticator is the kernel-checked peer credential of every connection.
+//! The resident core's local listener: a per-vault Unix socket, mode 0600, whose authenticator is
+//! the kernel-checked peer credential of every connection. The core binds it at the client
+//! contract path `~/.shards/run/shards-<hash12>.core.sock` (`core_service::core_socket_path`),
+//! or at `$SHARDS_CORE_SOCKET` when that override is set.
 //!
 //! A connection from another uid is answered 403 by [`PeerListener`] before axum ever sees the
 //! stream, so no request from it is parsed or dispatched. The socket file is removed only by
@@ -15,9 +17,11 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 
-/// The socket's file name inside the state dir.
+/// The generic socket file name `socket_path` falls back to inside a caller-supplied directory.
+/// The core itself uses the client contract path, not this name.
 pub const SOCKET_FILE: &str = "core.sock";
-/// Overrides the socket path (default `<state-dir>/core.sock`).
+/// Overrides the socket path (default: the client contract path from
+/// `core_service::core_socket_path`).
 pub const SOCKET_ENV: &str = "SHARDS_CORE_SOCKET";
 
 /// `sizeof(sockaddr_un.sun_path)`, NUL terminator included.
@@ -45,8 +49,10 @@ pub fn socket_path_for(dir: &Path, over: Option<OsString>) -> PathBuf {
     }
 }
 
-/// `$SHARDS_CORE_SOCKET` when set and non-empty, else `<dir>/core.sock`. The one place the
-/// claim path, the bind path and `--shutdown` get the socket path from.
+/// `$SHARDS_CORE_SOCKET` when set and non-empty, else `<dir>/core.sock`. A generic
+/// override-aware path for callers that pass a directory (the lock's legacy fallback and the
+/// tests); the core gets its path from `core_service::core_socket_path(vault)`, whose default is
+/// the client contract `~/.shards/run/shards-<hash12>.core.sock`.
 pub fn socket_path(dir: &Path) -> PathBuf {
     socket_path_for(dir, std::env::var_os(SOCKET_ENV))
 }

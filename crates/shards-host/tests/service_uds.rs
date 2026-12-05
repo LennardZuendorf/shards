@@ -42,7 +42,11 @@ fn the_socket_answers_without_a_token_and_tcp_keeps_its_guard() {
     let manifest = wait_manifest(&env, &mut a, DEADLINE);
     let dir = state_dir(&env);
     let socket = socket_of(&manifest);
-    assert_eq!(socket, dir.join("core.sock"), "{manifest}");
+    assert_eq!(
+        socket,
+        run_socket(&env),
+        "the socket must sit where the phase-0 client dials it: {manifest}"
+    );
     assert!(
         manifest["listener"].is_null(),
         "no TCP by default: {manifest}"
@@ -52,7 +56,14 @@ fn the_socket_answers_without_a_token_and_tcp_keeps_its_guard() {
     assert_eq!(mode(&socket), 0o600);
     assert!(
         !dir.join("core.http-token").exists(),
-        "a socket-only core writes no token"
+        "a socket-only core writes no loopback token"
+    );
+    // The per-vault token the shared client reads is minted beside the socket, 0600; nothing
+    // token-shaped is left in the state dir.
+    assert_eq!(
+        mode(&run_token(&env)),
+        0o600,
+        "the client's per-vault token must be written beside the socket"
     );
     let tokens: Vec<_> = std::fs::read_dir(&dir)
         .unwrap()
@@ -226,7 +237,7 @@ fn an_overlong_socket_path_falls_back_to_loopback_tcp() {
     let dir = state_dir(&env);
     assert!(manifest["socket"].is_null(), "{manifest}");
     let tcp = Endpoint::Tcp(listener_port(&manifest));
-    assert!(!long.exists() && !dir.join("core.sock").exists());
+    assert!(!long.exists() && !run_socket(&env).exists());
 
     let token_file = dir.join("core.http-token");
     assert_eq!(mode(&token_file), 0o600);
