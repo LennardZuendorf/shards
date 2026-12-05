@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-12-04
+updated: 2026-12-05
 ---
 
 # tech: Data Contracts
@@ -29,6 +29,8 @@ drifts. `expected_due` (optional) makes a retried recurring finish a no-op with 
 closed instead), a failed `expected_due` precondition, or outcome text on a recurring finish (not
 recorded). Reopen = update `status: open`. Memory, scratch, note and asset
 models are unchanged (→ [tech-core.md](../core/README.md) § Entity fields).
+
+**Project note `icon`.** A project note may carry an optional `icon` key, one of `whole`, `scar`, `split`, `flake`, `facet`, `cluster`, `edge`, `chip`. It is written only through `host_project_update`; the core ignores it. A missing, unknown or invalid value means the marker defaults to a stable hash of the project id. A stored `color` stays in the file untouched and the project marker ignores it ([icons](../design-system/design-icons.md)).
 
 **Identity config.** `[[members]]` = `id`, `kind` (`human`\|`agent`), `name`, optional `color`;
 optional host-only `avatar` (path to a PNG, resolved against the config directory or the vault, sandboxed and size-capped, returned by `host_members` as a `data:` URL; the core `Config` ignores it). `[tasks].collections` stays the validation list. `[core].me` names the human operator. Delivered:

@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-12-04
+updated: 2026-12-05
 ---
 
 # design: Shapes
@@ -21,7 +21,9 @@ glyph (one of three, chosen by a stable hash of its id) in a square tile with ra
 with `[[members]] avatar` set shows that PNG instead, square, cover-fit, in a line-strong ring.
 Names stay visible or available through an accessible label and tooltip.
 
-Projects use a stable diamond, square, ring or triangle derived from their id, decorative beside
-the name. Icons follow [icons](design-icons.md).
+Projects use one of the eight shard icons, by default a stable hash of their id, decorative beside
+the name and always neutral. The UI offers no project colour swatches; a stored `color` stays in
+the file and the marker ignores it. The `[[members]] color` outline on an avatar is unchanged.
+Icons follow [icons](design-icons.md).
 
 Parent: [Section index](README.md).
