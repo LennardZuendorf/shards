@@ -15,7 +15,7 @@ unchanged: [the spike](tech-core-service-spike.md). Design: [resident core](tech
 ## Decision (2026-12-05)
 | # | Question | Chosen | Detail |
 |---|---|---|---|
-| 1 | Lifecycle | Demand-spawn one core per vault under the existing watch lock; 300 s idle exit | [lifecycle](tech-resident-core-lifecycle.md) |
+| 1 | Lifecycle | Demand-spawn one core per vault under the existing watch lock; 300 s idle exit | [lifecycle](tech-resident-core-lifecycle/README.md) |
 | 2 | Local transport | HTTP over a per-vault Unix socket with peer credentials, token kept | [transport](tech-resident-core-transport.md) |
 | 3 | Network transport | Loopback by default; opt-in Tailscale CGNAT bind, bearer token, read-only unless write is granted | [transport](tech-resident-core-transport.md), [threat model](tech-resident-core-network-threat-model.md) |
 | 4 | Consumers | CLI, stdio MCP, desktop and harness connect by default; fail closed except when no core can exist | [consumers](tech-resident-core-consumers.md) |

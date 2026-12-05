@@ -24,7 +24,7 @@ is the only writer; transports call verbs and never touch `storage`; the graph s
 
 | # | Question | Chosen |
 |---|---|---|
-| 1 | Lifecycle | [Demand-spawn](tech-resident-core-lifecycle.md), one per vault, 300 s idle exit |
+| 1 | Lifecycle | [Demand-spawn](tech-resident-core-lifecycle/README.md), one per vault, 300 s idle exit |
 | 2 | Local transport | [Unix socket](tech-resident-core-transport.md) with peer credentials plus token |
 | 3 | Network transport | [Opt-in tailnet bind](tech-resident-core-transport.md), bearer token, [threat model](tech-resident-core-network-threat-model.md) |
 | 4 | Consumers | [All connect by default](tech-resident-core-consumers.md); fail closed, link only when no core can exist |
