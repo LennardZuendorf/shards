@@ -566,6 +566,7 @@ fn members(src: &Sources) -> Result<Vec<Json>> {
             kind: guess_kind(id, me.as_deref(), only_authored).to_string(),
             name: id.to_string(),
             color: None,
+            avatar: None,
         });
     };
     if let Some(me) = &me {
@@ -580,9 +581,18 @@ fn members(src: &Sources) -> Result<Vec<Json>> {
     for id in &discovered {
         push(&mut out, id);
     }
+    let config_path = src.config_path();
+    let config_dir = config_path.parent();
+    let vault = cfg.vault();
     Ok(out
         .into_iter()
-        .map(|m| serde_json::to_value(m).unwrap_or(Json::Null))
+        .map(|mut m| {
+            m.avatar = m
+                .avatar
+                .take()
+                .and_then(|v| crate::avatar::load_avatar(&v, config_dir, vault));
+            serde_json::to_value(m).unwrap_or(Json::Null)
+        })
         .collect())
 }
 

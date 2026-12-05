@@ -9,6 +9,7 @@
     clippy::string_slice
 )]
 
+mod avatar;
 pub mod members;
 mod schedule;
 mod tools;
