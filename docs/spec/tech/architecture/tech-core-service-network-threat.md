@@ -28,7 +28,7 @@ Written **before** any network code. This is the tailnet listener, not `shards-s
 
 | # | Threat | Control |
 |---|---|---|
-| 1 | Token read off disk on a peer | 0600 file in a 0700 dir, never logged, new value per start, `SHARDS_CORE_TOKEN`/`FILE` on the client so it need not be shared over a home directory |
+| 1 | Token read off disk on a peer | Network token is a **persistent** 0600 value in the vault's state dir (stable so remote consumers survive a restart), never logged, rotated on demand by `shards-host --rotate-token`; the loopback dev token stays per-launch as today; `SHARDS_CORE_TOKEN`/`_FILE` on the client so it need not be shared over a home directory |
 | 2 | Token guessed or brute-forced | 32 random bytes, constant-time compare, process-local failure counter with 1 s → 30 s exponential backoff, refused attempts logged without the value |
 | 3 | Plaintext sniffing | Refused by the bind rule; wire is WireGuard between tailnet peers |
 | 4 | Forged `Tailscale-User-*` headers | **Never trusted** on a directly bound listener: any peer can forge them. Not read at all in this slice; they could only ever become an audit label behind `tailscale serve` (see Later) and never an authorization input or the actor |

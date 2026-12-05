@@ -10,14 +10,14 @@ Demand-spawned: the first consumer that needs a verb starts `shards-host` as a s
 
 ## Identity and single instance
 
-- **One core per (user, vault).** Key = first 16 hex of `sha256(canonical vault path)`; state dir `$XDG_RUNTIME_DIR/shards/<key>/` when set, else `~/.shards/run/<key>/`. Dir 0700, files 0600: `core.sock`, `core.lock`, `core.json` (pid, version, protocol, socket, listener, started_at, vault, in_flight), `core.token`, `core.log`. A consumer derives the key from its own config, so "which core" is never a guess and a call can never address a second vault.
+- **One core per (user, vault).** Key = first 16 hex of `sha256(canonical vault path)`; state dir `$XDG_RUNTIME_DIR/shards/<key>/` when set, else `~/.shards/run/<key>/`. Dir 0700, files 0600: `core.sock`, `core.lock`, `core.json` (pid, version, protocol, socket, listener, started_at, vault, in_flight), `core.token` (network bearer, persistent — see the threat model), `core.log`. A consumer derives the key from its own config, so "which core" is never a guess and a call can never address a second vault.
 - `core.lock` is held `flock(LOCK_EX|LOCK_NB)` for the process lifetime: the kernel releases it on death, so there is no stale-pid heuristic and no TTL that could reap a healthy core. Entity locks (`storage::lock`, O_EXCL + pid + TTL) are **not** reused for it.
 - A process that loses the flock never serves: it removes nothing it does not own (inode CAS), reads the owner's pid and version from the manifest, and becomes a client.
 
 ## Spawn protocol, client side
 
 1. Connect to `core.sock`; connected → handshake (`GET /api/health` + `x-shards-protocol`), then call.
-2. Absent or refused → take `core.lock` non-blocking. Won: spawn `shards-host --service --config <path>` detached (own session, stdin `/dev/null`, stdout/stderr to `core.log`) and poll readiness. Lost: another consumer is already spawning; poll the same readiness condition — no thundering herd.
+2. Absent or refused → take `core.lock` non-blocking. Won: spawn `shards-host --service` with the vault the consumer resolved (`--vault <canonical path>`, plus `--config <path>` when one was in play) detached (own session, stdin `/dev/null`, stdout/stderr to `core.log`) and poll readiness. Lost: another consumer is already spawning; poll the same readiness condition — no thundering herd.
 3. Readiness budget **2 s**, poll 5 ms — ~100× the measured 17.9 ms start-to-health. Ready means the socket accepts a connection and health reports our `protocol`.
 4. Timeout → kill the child we spawned, clear its state under the flock, fail `core_spawn` naming the log path. A client kills only a core it spawned, and never one mid-request.
 
