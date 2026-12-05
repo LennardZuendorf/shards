@@ -68,14 +68,25 @@ fn health_is_json_naming_the_core() {
     let manifest = wait_manifest(&env, &mut a, DEADLINE);
     let (status, h) = health(&endpoint(&manifest));
     assert_eq!(status, 200, "{h}");
+    assert_eq!(h["status"], "ok", "{h}");
     assert_eq!(h["ok"], true, "{h}");
     assert_eq!(h["version"], env!("CARGO_PKG_VERSION"), "{h}");
     assert_eq!(h["protocol"], 1, "{h}");
     assert_eq!(h["pid"].as_u64(), Some(u64::from(a.pid())), "{h}");
+    // `vault` is the per-vault digest the phase-0 client compares; the path is reported beside it.
     assert_eq!(
-        h["vault"].as_str().map(PathBuf::from),
+        h["vault"].as_str(),
+        Some(vault_digest(&env).as_str()),
+        "the health reply must state the digest the client compares: {h}"
+    );
+    assert_eq!(
+        h["vault_path"].as_str().map(PathBuf::from),
         Some(std::fs::canonicalize(&env.vault).unwrap()),
         "{h}"
+    );
+    assert!(
+        h["idle_exit_in"].as_u64().is_some_and(|s| s > 0),
+        "the client parses a positive idle countdown: {h}"
     );
     assert!(
         h["started_at"].as_str().is_some_and(|s| !s.is_empty()),
@@ -105,14 +116,23 @@ fn health_is_json_naming_the_core() {
             "in_flight"
         ]
     );
-    assert_eq!(manifest["vault"], h["vault"]);
+    assert_eq!(
+        manifest["vault"].as_str().map(PathBuf::from),
+        Some(std::fs::canonicalize(&env.vault).unwrap()),
+        "the manifest names the vault path"
+    );
     assert_eq!(manifest["started_at"], h["started_at"]);
 
     let dir = state_dir(&env);
     assert_eq!(mode(&dir), 0o700);
-    for f in ["core.lock", "core.json", "core.sock"] {
+    for f in ["core.lock", "core.json"] {
         assert_eq!(mode(&dir.join(f)), 0o600, "{f}");
     }
+    // The client contract puts the socket and its token in `~/.shards/run`, both private; the
+    // run directory itself must not be group/world writable.
+    assert_eq!(mode(&run_dir(&env)), 0o700, "the client run dir");
+    assert_eq!(mode(&run_socket(&env)), 0o600, "the client socket");
+    assert_eq!(mode(&run_token(&env)), 0o600, "the client token");
     assert!(
         !dir.join("core.http-token").exists(),
         "a socket-only core has no loopback token"
@@ -162,6 +182,7 @@ fn shutdown_stops_the_core_and_leaves_nothing_behind() {
     let mut a = service(&env, "a");
     let manifest = wait_manifest(&env, &mut a, DEADLINE);
     let dir = state_dir(&env);
+    let socket = PathBuf::from(manifest["socket"].as_str().unwrap());
 
     let mut ep = run(&env, "endpoint", &["--print-endpoint"]);
     assert!(ep.wait().success(), "{}", ep.output());
@@ -174,7 +195,8 @@ fn shutdown_stops_the_core_and_leaves_nothing_behind() {
     assert!(status.success(), "a clean exit: {status}\n{}", a.output());
     assert!(!dir.join("core.json").exists(), "manifest removed");
     assert!(!dir.join("core.http-token").exists(), "token removed");
-    assert!(!dir.join("core.sock").exists(), "socket removed");
+    assert!(!socket.exists(), "socket removed");
+    assert!(!run_token(&env).exists(), "client token removed");
 
     // Idempotent: no core, nothing to stop.
     let mut again = run(&env, "again", &["--shutdown"]);
@@ -202,6 +224,7 @@ fn sigterm_exits_cleanly_and_releases_everything() {
     let manifest = wait_manifest(&env, &mut a, DEADLINE);
     let tcp = Endpoint::Tcp(listener_port(&manifest));
     let dir = state_dir(&env);
+    let socket = PathBuf::from(manifest["socket"].as_str().unwrap());
 
     // Shutdown is guarded like a call: no client header or token, no shutdown.
     let (status, _) = http(&tcp, "POST", "/api/shutdown", &[], "");
@@ -225,7 +248,8 @@ fn sigterm_exits_cleanly_and_releases_everything() {
     assert!(status.success(), "a clean exit: {status}\n{}", a.output());
     assert!(!dir.join("core.json").exists(), "manifest removed");
     assert!(!dir.join("core.http-token").exists(), "token removed");
-    assert!(!dir.join("core.sock").exists(), "socket removed");
+    assert!(!socket.exists(), "socket removed");
+    assert!(!run_token(&env).exists(), "client token removed");
 
     let mut next = service(&env, "next");
     wait_manifest(&env, &mut next, Duration::from_secs(1));
@@ -235,8 +259,9 @@ fn sigterm_exits_cleanly_and_releases_everything() {
 fn shutdown_clears_a_sigkilled_cores_manifest() {
     let env = env();
     let mut a = service(&env, "a");
-    wait_manifest(&env, &mut a, DEADLINE);
+    let manifest = wait_manifest(&env, &mut a, DEADLINE);
     let dir = state_dir(&env);
+    let socket = PathBuf::from(manifest["socket"].as_str().unwrap());
     a.child.kill().unwrap();
     a.wait();
     assert!(
@@ -244,9 +269,10 @@ fn shutdown_clears_a_sigkilled_cores_manifest() {
         "SIGKILL leaves the manifest"
     );
     assert!(
-        std::fs::symlink_metadata(dir.join("core.sock")).is_ok(),
+        std::fs::symlink_metadata(&socket).is_ok(),
         "SIGKILL leaves the socket"
     );
+    assert!(run_token(&env).exists(), "SIGKILL leaves the token");
 
     let mut stop = run(&env, "stop", &["--shutdown"]);
     assert!(stop.wait().success(), "{}", stop.output());
@@ -258,9 +284,10 @@ fn shutdown_clears_a_sigkilled_cores_manifest() {
     assert!(!dir.join("core.json").exists());
     assert!(!dir.join("core.http-token").exists());
     assert!(
-        std::fs::symlink_metadata(dir.join("core.sock")).is_err(),
+        std::fs::symlink_metadata(&socket).is_err(),
         "the stale socket is removed"
     );
+    assert!(!run_token(&env).exists(), "the stale token is removed");
 }
 
 #[test]

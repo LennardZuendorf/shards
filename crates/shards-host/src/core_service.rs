@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use rustix::fs::{flock, FlockOperation};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use shards::core_client::{default_run_dir, vault_digest};
 
 use crate::uds::{self, SocketId};
 
@@ -59,6 +60,46 @@ pub fn state_dir(vault: &Path) -> Option<PathBuf> {
         std::env::var_os("XDG_RUNTIME_DIR"),
         std::env::var_os("HOME"),
     )
+}
+
+/// The phase-0 client's run directory, `~/.shards/run`. It is the one place the core's socket
+/// and token live, so server and client cannot drift apart. `None` when no home is resolvable.
+pub fn client_run_dir() -> Option<PathBuf> {
+    let dir = default_run_dir();
+    dir.is_absolute().then_some(dir)
+}
+
+/// `~/.shards/run/shards-<hash12>.core.sock`: the path the phase-0 client dials
+/// (`tech-resident-core-transport.md`, `tech-resident-core-lifecycle/binding-contract.md`).
+pub fn client_socket_path(vault: &Path) -> Option<PathBuf> {
+    let digest = vault_digest(vault).ok()?;
+    Some(client_run_dir()?.join(format!("shards-{digest}.core.sock")))
+}
+
+/// `~/.shards/run/shards-<hash12>.core.token`: the bearer token the phase-0 client reads
+/// before every call. It exists only while a core serves the vault.
+pub fn client_token_path(vault: &Path) -> Option<PathBuf> {
+    let digest = vault_digest(vault).ok()?;
+    Some(client_run_dir()?.join(format!("shards-{digest}.core.token")))
+}
+
+/// The socket this core binds: `$SHARDS_CORE_SOCKET` when set and non-empty (tests, embedding),
+/// else the client contract path. `None` only when neither a home nor an override exists.
+pub fn core_socket_path(vault: &Path) -> Option<PathBuf> {
+    match std::env::var_os(uds::SOCKET_ENV).filter(|p| !p.is_empty()) {
+        Some(over) => Some(PathBuf::from(over)),
+        None => client_socket_path(vault),
+    }
+}
+
+/// Write the per-vault bearer token the phase-0 client reads: the run directory is forced to
+/// 0700 and the token atomically to 0600. A stale file or symlink is replaced, never followed.
+pub fn write_core_token(path: &Path, token: &str) -> std::io::Result<()> {
+    let dir = path.parent().ok_or_else(|| {
+        std::io::Error::other(format!("{} has no parent directory", path.display()))
+    })?;
+    ensure_private_dir(dir)?;
+    write_private_atomic(path, token.as_bytes())
 }
 
 /// Create `dir` (and missing parents) as 0700 and force the leaf to 0700 whatever the umask
@@ -120,6 +161,8 @@ pub struct CoreLock {
     dir: PathBuf,
     /// The socket this holder bound, with the identity it had at bind time.
     socket: Option<(PathBuf, SocketId)>,
+    /// The per-vault client token this holder wrote, removed with the socket on release.
+    token: Option<PathBuf>,
     _file: File,
 }
 
@@ -139,6 +182,7 @@ impl CoreLock {
             Ok(()) => Ok(Some(CoreLock {
                 dir: dir.to_path_buf(),
                 socket: None,
+                token: None,
                 _file: file,
             })),
             Err(e) if e == rustix::io::Errno::WOULDBLOCK => Ok(None),
@@ -156,6 +200,12 @@ impl CoreLock {
         self.socket = Some((path, id));
     }
 
+    /// Record the per-vault client token this holder wrote; clearing removes it beside the
+    /// socket, so no credential outlives the process that honoured it.
+    pub fn record_token(&mut self, path: PathBuf) {
+        self.token = Some(path);
+    }
+
     /// Remove the state a previous holder left (a SIGKILLed core cannot clean up), or this
     /// holder's own on drop. The socket goes only while it is still the one bound here, or,
     /// before this holder bound one, the socket observed at [`uds::socket_path`]; a file of
@@ -163,6 +213,9 @@ impl CoreLock {
     pub fn clear_state(&self) {
         for name in [MANIFEST_FILE, HTTP_TOKEN_FILE] {
             let _ = std::fs::remove_file(self.dir.join(name));
+        }
+        if let Some(token) = &self.token {
+            let _ = std::fs::remove_file(token);
         }
         let _ = match &self.socket {
             Some((path, id)) => uds::remove_socket(path, Some(*id)),
