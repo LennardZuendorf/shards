@@ -13,11 +13,11 @@ dispatch, and no product code is part of this spec change.
 |---|---|---|
 | 0 | Shared client: UDS connect, `x-shards-protocol`, version/health parsing, one error mapping | unit tests for peer refusal, token, 409 and 5 s timeout; `cargo test -p shards` |
 | 1 | Server: `shards-host` listens on the per-vault socket; JSON health, protocol, graceful shutdown; TCP unchanged | `cargo test -p shards-host`; manual `curl --unix-socket` health |
-| 2 | Lifecycle: demand-spawn, watch lock, stale reclaim, idle exit, log rotation, `core status/stop` | N concurrent first calls yield one core; SIGKILL recovery; idle test leaves no files |
+| 2 | Lifecycle: demand-spawn, `core.lock` flock for the process lifetime, stale reclaim, idle exit, log rotation, `core status/stop` | N concurrent first calls yield one core; SIGKILL recovery; idle test leaves no files |
 | 3 | CLI: connect by default, spawn when absent, `SHARDS_CORE=off`, fallback only when no core can exist | parity of linked vs core on a mutating vault; `cargo test -p shards` |
 | 4 | stdio MCP + harness: connect at initialize, no mid-session switch, 5 s hook deadline | `cargo test -p shards --test mcp_cli`; harness fixtures |
-| 5 | Desktop: `--pin`, shared client, restart once then banner, stop on quit | `cargo test -p shards-host`; `pnpm -C apps/desktop test`; real-host e2e |
-| 6 | Network: opt-in listener, token/scopes/actor, refusals, audit, 1 MiB and rate caps | tests for wildcard/LAN/public bind, no token, `host_*`, identity args, read-only write, 409; threat-model checklist |
+| 5 | Desktop: `--pin`, shared client, restart once then banner, never kills the core on quit | `cargo test -p shards-host`; `pnpm -C apps/desktop test`; real-host e2e |
+| 6 | Network: opt-in listener, token/scopes/actor, refusals, audit, 16 MiB and rate caps | tests for wildcard/LAN/public bind, no token, `host_*`, identity args, read-only write, 409; threat-model checklist |
 | 7 | Distribution + docs: ship `shards-host` with the CLI; correct the no-daemon absolutes; soak | installer test; 24 h soak with idle exits; release notes |
 
 ## Gates
