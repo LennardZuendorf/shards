@@ -362,7 +362,13 @@ impl CoreClient {
             })?;
         stream
             .set_read_timeout(Some(remaining))
-            .map_err(|source| self.io_failure("read timeout", source))
+            .map_err(|source| CoreClientError::Unreachable {
+                path: self.socket.clone(),
+                source: std::io::Error::new(
+                    source.kind(),
+                    format!("read timeout {remaining:?}: {source}"),
+                ),
+            })
     }
 
     /// Map an IO failure onto the wall clock or an unreachable socket.
