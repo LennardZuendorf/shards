@@ -207,8 +207,23 @@ pub fn record_running(vault: &Path, source: Source) -> Result<()> {
     })
 }
 
-/// A sync finished without a run-level failure.
-pub fn record_ok(vault: &Path, source: Source, counts: Counts) -> Result<()> {
+/// Store the scheduling caller's next sync in the same update as the outcome, so a reader never
+/// sees one without the other. `None` leaves the stored instant as it was: a one-shot sync has no
+/// schedule to publish.
+fn set_next_due(status: &mut Status, due: Option<DateTime<Utc>>) {
+    if let Some(at) = due {
+        status.next_due = Some(iso_z(&at));
+    }
+}
+
+/// A sync finished without a run-level failure. `next_due` is the scheduling caller's next sync,
+/// written together with the outcome; `None` leaves it alone.
+pub fn record_ok(
+    vault: &Path,
+    source: Source,
+    counts: Counts,
+    next_due: Option<DateTime<Utc>>,
+) -> Result<()> {
     update(vault, |s| {
         s.state = State::Idle;
         s.last_ok = Some(now_string());
@@ -216,27 +231,42 @@ pub fn record_ok(vault: &Path, source: Source, counts: Counts) -> Result<()> {
         s.consecutive_failures = 0;
         s.last_report = Some(counts);
         s.source = Some(source);
+        set_next_due(s, next_due);
     })
 }
 
 /// A sync failed as a whole. `message` must not hold a secret; it is cut to
-/// [`MAX_ERROR_CHARS`].
-pub fn record_error(vault: &Path, source: Source, message: &str) -> Result<()> {
+/// [`MAX_ERROR_CHARS`]. `next_due` is the scheduling caller's retry, written together with the
+/// outcome; `None` leaves it alone.
+pub fn record_error(
+    vault: &Path,
+    source: Source,
+    message: &str,
+    next_due: Option<DateTime<Utc>>,
+) -> Result<()> {
     let line: String = message.trim().chars().take(MAX_ERROR_CHARS).collect();
     update(vault, |s| {
         s.state = State::Error;
         s.last_error = Some(line);
         s.consecutive_failures = s.consecutive_failures.saturating_add(1);
         s.source = Some(source);
+        set_next_due(s, next_due);
     })
 }
 
 /// No token is set, so no sync was attempted. This is not a failure: the counter stays.
-pub fn record_no_token(vault: &Path, source: Source) -> Result<()> {
+/// `next_due` is the scheduling caller's next look, written together with the state; `None`
+/// leaves it alone.
+pub fn record_no_token(
+    vault: &Path,
+    source: Source,
+    next_due: Option<DateTime<Utc>>,
+) -> Result<()> {
     update(vault, |s| {
         s.state = State::NoToken;
         s.last_error = None;
         s.source = Some(source);
+        set_next_due(s, next_due);
     })
 }
 
@@ -310,8 +340,8 @@ mod tests {
         assert!(raw.last_started.is_some());
         assert_eq!(running.state, State::Error);
 
-        record_error(v, Source::Watch, "boom").unwrap();
-        record_error(v, Source::Cli, "boom again").unwrap();
+        record_error(v, Source::Watch, "boom", None).unwrap();
+        record_error(v, Source::Cli, "boom again", None).unwrap();
         let failed = read(v).unwrap();
         assert_eq!(failed.state, State::Error);
         assert_eq!(failed.consecutive_failures, 2);
@@ -319,7 +349,7 @@ mod tests {
         assert_eq!(failed.source, Some(Source::Cli));
         assert!(failed.last_ok.is_none());
 
-        record_no_token(v, Source::Watch).unwrap();
+        record_no_token(v, Source::Watch, None).unwrap();
         let no_token = read(v).unwrap();
         assert_eq!(no_token.state, State::NoToken);
         assert_eq!(
@@ -334,7 +364,7 @@ mod tests {
             conflicts: 1,
             failed: 0,
         };
-        record_ok(v, Source::Host, counts.clone()).unwrap();
+        record_ok(v, Source::Host, counts.clone(), None).unwrap();
         let ok = read(v).unwrap();
         assert_eq!(ok.state, State::Idle);
         assert_eq!(ok.consecutive_failures, 0);
@@ -370,7 +400,7 @@ mod tests {
     #[test]
     fn a_long_error_is_cut() {
         let dir = vault();
-        record_error(dir.path(), Source::Cli, &"x".repeat(5000)).unwrap();
+        record_error(dir.path(), Source::Cli, &"x".repeat(5000), None).unwrap();
         let status = read(dir.path()).unwrap();
         assert_eq!(status.last_error.unwrap().chars().count(), MAX_ERROR_CHARS);
     }
@@ -443,7 +473,7 @@ mod tests {
     fn a_write_leaves_only_the_file_and_is_valid_json() {
         let dir = vault();
         let v = dir.path();
-        record_ok(v, Source::Cli, Counts::default()).unwrap();
+        record_ok(v, Source::Cli, Counts::default(), None).unwrap();
         let names: Vec<String> = std::fs::read_dir(v.join(".shards/todoist"))
             .unwrap()
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
@@ -476,7 +506,7 @@ mod tests {
         std::fs::write(path(v), "{nope").unwrap();
         let err = read(v).unwrap_err();
         assert!(err.to_string().contains("status.json"), "{err}");
-        record_ok(v, Source::Cli, Counts::default()).unwrap();
+        record_ok(v, Source::Cli, Counts::default(), None).unwrap();
         assert_eq!(read(v).unwrap().state, State::Idle);
     }
 

@@ -351,11 +351,25 @@ pub struct SyncOptions {
     pub dry_run: bool,
     /// Who is syncing, recorded in the status file.
     pub source: Source,
+    /// Whether `sync` writes the run's outcome itself. A one-shot caller leaves this on; the
+    /// background tick turns it off and writes the outcome with `next_due` in one status update.
+    pub record_outcome: bool,
 }
 
 impl SyncOptions {
     pub fn new(source: Source, dry_run: bool) -> SyncOptions {
-        SyncOptions { dry_run, source }
+        SyncOptions {
+            dry_run,
+            source,
+            record_outcome: true,
+        }
+    }
+
+    /// The caller writes the outcome: the background tick, which must publish it together with
+    /// `next_due` so no reader sees a sync that has no next one scheduled.
+    pub fn deferring_outcome(mut self) -> SyncOptions {
+        self.record_outcome = false;
+        self
     }
 }
 
@@ -386,7 +400,9 @@ impl SyncReport {
 /// A dry run merges and reports; it posts and writes nothing, and takes no lock. A real run holds
 /// `.shards/todoist/sync.lock` (`Busy` when another sync holds it) and records `running`, then
 /// `idle` or `error`, in `.shards/todoist/status.json`. A run-level failure happens before any
-/// write, so it leaves every file and base as it was.
+/// write, so it leaves every file and base as it was. A caller that schedules syncs
+/// ([`SyncOptions::deferring_outcome`]) records the outcome itself, so it can publish it and
+/// `next_due` in one update.
 pub fn sync(cfg: &Config, config_path: &Path, options: SyncOptions) -> Result<SyncOutcome> {
     // A missing [todoist] section is a config error: no lock, no status.
     let todoist = todoist_cfg(cfg)?;
@@ -403,7 +419,9 @@ pub fn sync(cfg: &Config, config_path: &Path, options: SyncOptions) -> Result<Sy
         .get()
         .is_none()
     {
-        let _ = status::record_no_token(vault, options.source);
+        if options.record_outcome {
+            let _ = status::record_no_token(vault, options.source, None);
+        }
         // The same error every command gives, naming where the token was looked for.
         return Err(client::resolve_token(todoist, config_path, vault)
             .err()
@@ -412,11 +430,15 @@ pub fn sync(cfg: &Config, config_path: &Path, options: SyncOptions) -> Result<Sy
     let _ = status::record_running(vault, options.source);
     match run(cfg, config_path, false, Some(&lock)) {
         Ok(report) => {
-            let _ = status::record_ok(vault, options.source, report.counts());
+            if options.record_outcome {
+                let _ = status::record_ok(vault, options.source, report.counts(), None);
+            }
             Ok(SyncOutcome::Done(Box::new(report)))
         }
         Err(error) => {
-            let _ = status::record_error(vault, options.source, &error.to_string());
+            if options.record_outcome {
+                let _ = status::record_error(vault, options.source, &error.to_string(), None);
+            }
             Err(error)
         }
     }

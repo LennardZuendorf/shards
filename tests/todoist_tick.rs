@@ -158,3 +158,56 @@ fn a_second_immediate_tick_respects_the_interval_and_sends_nothing() {
         "the second call changed nothing"
     );
 }
+
+// ---------------------------------------------------------------------------------------
+// the publish window: a reader never sees `last_ok` without `next_due`
+// ---------------------------------------------------------------------------------------
+
+/// While `background = true` and `interval_secs > 0`, a tick must never leave a persisted status
+/// with `last_ok` set and `next_due` absent: a reader (the desktop's poll, `shards todoist
+/// status`, the host's own test) can land between the tick's status writes and see "synced,
+/// nothing scheduled".
+///
+/// The tick calls the seam in its own thread immediately before it publishes `next_due` — inside
+/// the window, with no timing race. On the two-write path this sample is the sync's `record_ok`
+/// write, so the assertion fails; a tick that publishes one snapshot passes.
+#[test]
+fn a_tick_never_persists_last_ok_without_next_due() {
+    let fake = FakeTodoist::new();
+    let f = fixture(&fake, "background = true\ninterval_secs = 1\n");
+    let cfg = config(&f);
+    let todoist = cfg.todoist.as_ref().expect("[todoist] section");
+    assert!(
+        todoist.background && todoist.interval_secs > 0,
+        "the invariant only applies to an active background schedule"
+    );
+
+    let mut samples: Vec<serde_json::Value> = Vec::new();
+    let outcome = tick::tick_if_due_observing(&cfg, &f.config, |vault| {
+        let text = std::fs::read_to_string(status::path(vault)).expect("the status file mid-tick");
+        let status: serde_json::Value = serde_json::from_str(&text).expect("status json");
+        assert!(
+            !status["last_ok"].is_string() || status["next_due"].is_string(),
+            "the window is open: background = true and interval_secs = {} but the persisted \
+             status has last_ok without next_due: {status}",
+            todoist.interval_secs
+        );
+        samples.push(status);
+    })
+    .expect("tick");
+
+    assert!(
+        matches!(outcome, TickOutcome::Synced(_)),
+        "expected one sync, got {outcome:?}"
+    );
+    assert_eq!(
+        samples.len(),
+        1,
+        "the seam runs once, at the tick's final publish"
+    );
+
+    // The completed tick is consistent; the red run failed before this point.
+    let status = stored_status(&f);
+    assert!(status["last_ok"].is_string(), "{status}");
+    assert!(status["next_due"].is_string(), "{status}");
+}
