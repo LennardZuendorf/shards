@@ -146,6 +146,16 @@ export function canSaveAsView(view: ViewId): boolean {
 }
 
 /**
+ * The lists whose rows drop an archived project's tasks (R35). Today, Upcoming and a label
+ * view each filter them out in `components/task/group-specs`, so anything that counts "the
+ * list's own scope" — the query bar's `n of m` — must use the same pool or promise rows the
+ * list will not show. A project view and a saved view are explicit, and keep them.
+ */
+export function viewDropsArchived(view: ViewId | null): boolean {
+  return view === "today" || view === "upcoming" || (view?.startsWith("label:") ?? false);
+}
+
+/**
  * The implicit scope of a list as query text: a project list is `#<project id>` (a title is not
  * unique and changes on rename; the query matches ids before titles), a label list
  * `@label`, Inbox `#Inbox`, Today `today | overdue` and Upcoming everything dated and not
