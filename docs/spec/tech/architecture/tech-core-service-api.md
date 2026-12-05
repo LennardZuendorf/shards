@@ -35,14 +35,14 @@ The wire contract every consumer shares. Lifecycle: [lifecycle](tech-core-servic
 
 - Every request sends `x-shards-protocol: 1`; a mismatch is HTTP 409 `{kind:"protocol_mismatch", code:1, message:"core speaks protocol 2, client 1"}` and is not dispatched.
 - Error envelope: `{kind, code, message, next_action?}` where **`code` is the CLI exit status**. This fixes the spike's exit-code collapse (every 4xx became 2, so a missing task could not exit 3): the client reproduces the core's code instead of inventing one.
-- Status mapping follows the [error kind registry](../core/tech-core-contracts-1.md#error-kind-registry) per kind: 401 credential · 403 guard or peer credentials · 404 unknown route or `host_*` on the network · 409 protocol/version mismatch · 422 domain, validation or unknown tool · 503 shutting down or over the queue deadline. This replaces the host's current "every domain error is 422 `domain`" wrapper; a refusal always carries a body.
+- Status is the **registry's per-kind row**, not a bucket: `validation`/`ambiguous_slug` 422 · `not_found` 404 · `claim_conflict`/`lock_conflict`/`blocked` 409 · `core_version_mismatch`/`protocol_mismatch` 409 · `core_busy` 503 · `payload_too_large` 413 · `outcome_unknown` 504 · credential 401 · guard or peer credentials 403 · unknown route or `host_*` on the network 404. This replaces the delivered host's "every domain error is 422 `domain`" wrapper; the registry is authoritative and a refusal always carries a body.
 - Evolution rules: new optional fields may appear in any envelope; existing field names, types and meanings never change inside a protocol version; a renamed or removed tool requires a protocol bump.
 
 ## Bounds
 
-- Request body ≤ 1 MiB, else 413 without reading further.
-- 8 concurrent calls; beyond that a 1 s queue deadline, then 503 `core_busy`. Concurrency is bounded before any blocking vault work starts.
-- A per-call watchdog (25 s) reports 503 `core_timeout` for a call that overruns; it does not cancel the blocking task, so a slow write still finishes and its result stays on disk. The client's own deadline is the primary bound (see transport).
+- Request body ≤ **16 MiB**, else 413 `payload_too_large` without reading further. The cap sits **above** the vault's 4 MiB readable/writable document limit, so no write the linked core accepts is refused at the wire; content between 4 and 16 MiB reaches the domain and is refused there with `validation` exit 2 in both modes, and the gateway's delivered 16 MiB `MAX_BYTES` matches this bound.
+- 8 concurrent calls; beyond that a 1 s queue deadline, then 503 `core_busy` (exit 1). Concurrency is bounded before any blocking vault work starts.
+- A per-call watchdog bounds the core: **10 s** reads → 503 `core_timeout`; **60 s** mutating → 504 `outcome_unknown`. It does not cancel the blocking task, so a slow write still finishes and stays on disk — exactly why a mutating overrun is `outcome_unknown`, never a plain failure: the client re-reads and never reports "not written". Both watchdogs sit above the client deadlines (5 s / 30 s), so the client times out first and the core watchdog only catches orphaned work.
 
 ## Streaming and tailing — later
 

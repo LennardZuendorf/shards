@@ -27,6 +27,7 @@ A verb has one implementation in `src/domain`; the transport picks who runs it. 
 ## Rules the switch fixes
 
 - **No per-call fallback, for reads and writes.** `auto` means "the core answers this call", `off` means "this process answers it". A read that fell back would hide a broken core; a write that fell back is the split brain a resident core exists to prevent. The spike's write rule becomes the general rule, with `off` as the operator's explicit mode rather than a rescue.
+- **Same answer, one transport difference.** For every request the vault accepts, `auto` and `off` return byte-identical output. Only transport refusals have no linked analogue — the 16 MiB wire cap (`payload_too_large`), the queue deadline (`core_busy`) and a protocol/version mismatch — and they keep the linked code's exit (2 for too-large, 1 for capacity and version). The 16 MiB cap sits above the 4 MiB document limit, so no legal write diverges.
 - **A failed write is reported, never retried.** Only a connection that failed before the body was sent may be retried, once, by any consumer.
 - **MCP session loss is one reconnect per call.** A stdio session that loses the core re-runs the spawn protocol on the next call; the failed call itself returns its error envelope to the agent. No buffering, no queue across a core restart.
 - **The app may spawn, never kill.** If the app exits while the core is serving another consumer, the core keeps serving until idle. If the core exits, the app respawns on its next call like anyone else.

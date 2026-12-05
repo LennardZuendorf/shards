@@ -22,13 +22,7 @@ updated: 2026-12-05
 
 ### Error kind registry
 
-The one list of envelope kinds. A feature that adds a kind adds its row here first. Exit is the
-CLI and stdio MCP code; HTTP is the status `shards-host` and `shards-server` return. A remote
-`tools/call` failure is an `isError` result inside HTTP 200; the HTTP column then applies only
-to transport-level refusals. **Delivered `shards-host` deviates:** every domain error is HTTP
-422 with body `{kind: "domain", message: <envelope JSON string>}`; the guard answers 401
-`unauthorized` and 403 `forbidden`; a host fault is 500 `unknown`. The per-kind HTTP column is
-the planned map (desktop-app gap).
+The one list of envelope kinds; a feature that adds a kind adds its row here first. Exit is the CLI and stdio MCP code; HTTP is the status `shards-host` and `shards-server` return, and a remote `tools/call` failure is an `isError` result inside HTTP 200 (the HTTP column then covers only transport refusals). **Delivered `shards-host` deviates:** every domain error is HTTP 422 with body `{kind: "domain", message: <envelope JSON string>}`; the guard answers 401 `unauthorized` / 403 `forbidden`; a host fault is 500 `unknown`. The per-kind HTTP column is the planned map (desktop-app gap).
 
 | Kind | Exit | HTTP | Owner |
 |---|---|---|---|
@@ -52,8 +46,10 @@ the planned map (desktop-app gap).
 | `cursor_expired`, `cursor_ahead` | — | 410 | sync |
 | `device_revoked` | — | 401 | sync |
 | `upgrade_required` | — | 426 | sync |
-| `core_unavailable`, `core_spawn`, `core_timeout` (no core, spawn failed, no reply before the call deadline) | 1 | 503 | core (client + host) |
+| `core_unavailable`, `core_spawn`, `core_timeout` (no core, spawn failed, or no reply before a **read** deadline or the 10 s read watchdog) | 1 | 503 | core (client + host) |
+| `outcome_unknown` (a **mutating** call passed its 30 s deadline or the 60 s watchdog: it may have landed; re-read, never assume "not written") | 1 | 504 | core (client + host), gateway (delivered) |
 | `core_version_mismatch`, `protocol_mismatch` (binary or wire version differs; not dispatched) | 1 | 409 | core (client + host) |
-| `core_busy`, `payload_too_large` (queue deadline passed, or body over 1 MiB) | — | 503 / 413 | host |
+| `core_busy` (queue deadline passed) | 1 | 503 | core (host) |
+| `payload_too_large` (body over 16 MiB; the linked writer's 4 MiB document limit stays `validation` exit 2, so both modes exit 2 for over-limit content) | 2 | 413 | core (host), gateway (16 MiB, delivered) |
 
 Parent: [Section index](README.md).

@@ -12,7 +12,7 @@ Demand-spawned: the first consumer that needs a verb starts `shards-host` as a s
 
 - **One core per (user, vault).** Key = first 16 hex of `sha256(canonical vault path)`; state dir `$XDG_RUNTIME_DIR/shards/<key>/` when set, else `~/.shards/run/<key>/`. Dir 0700, files 0600: `core.sock`, `core.lock`, `core.json` (pid, version, protocol, socket, listener, started_at, vault, in_flight), `core.token` (network bearer, persistent — see the threat model), `core.log`. A consumer derives the key from its own config, so "which core" is never a guess and a call can never address a second vault.
 - `core.lock` is held `flock(LOCK_EX|LOCK_NB)` for the process lifetime: the kernel releases it on death, so there is no stale-pid heuristic and no TTL that could reap a healthy core. Entity locks (`storage::lock`, O_EXCL + pid + TTL) are **not** reused for it.
-- A process that loses the flock never serves: it removes nothing it does not own (inode CAS), reads the owner's pid and version from the manifest, and becomes a client.
+- The flock has two kinds of loser, and neither serves: a **consumer** that loses the spawn race polls the readiness condition and proceeds as a client (step 2); a **`--service` invocation** that loses prints the owner pid from the manifest and exits 0 — it never turns into a client. Neither removes anything it does not own (inode CAS); neither trusts a pid heuristic.
 
 ## Spawn protocol, client side
 
@@ -29,7 +29,7 @@ Demand-spawned: the first consumer that needs a verb starts `shards-host` as a s
 
 ## Idle exit — what keeps invariant 1 honest
 
-- Default idle timeout **120 s** with no `/api/call`, no `/api/events` subscriber and `in_flight: 0`. An open but idle connection does **not** keep it alive: a client reconnects on its next call. `[core].idle_timeout_s` / `SHARDS_CORE_IDLE_TIMEOUT`; `0` means never (app-supervised, `shards watch`). On exit: stop accepting, drain, remove socket + manifest + token under the flock, exit 0. A connect that races the exit re-runs the spawn protocol once, so idle exit is never an error.
+- Default idle timeout **120 s** with no `/api/call`, no `/api/events` subscriber and `in_flight: 0`. An open but idle connection does **not** keep it alive: a client reconnects on its next call. `[core].idle_timeout_s` / `SHARDS_CORE_IDLE_TIMEOUT`; `0` means never (app-supervised, `shards watch`). On exit: stop accepting, drain, remove **socket + manifest only** under the flock, exit 0. `core.token` is **not removed**: it is the persistent network credential and must survive idle exit and `--shutdown`, or a remote tailnet consumer could not reconnect after the first idle window; only `shards-host --rotate-token` replaces it, and the per-launch loopback dev token dies with its listener. A connect that races the exit re-runs the spawn protocol once, so idle exit is never an error.
 - **Why this is not the daemon invariant 1 forbids.** That daemon was *installed*, *required* and *supervised independently of demand*: commands broke when it was down and state could diverge. This core caches nothing, is started by the consumer that needs it, stops itself when unused, and `shards init` still installs no process, no login item and no supervisor. With it down, the next call starts it inside the same command.
 
 ## Absent, wedged, killed

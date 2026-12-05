@@ -34,8 +34,8 @@ One API, three listeners. The router, tool dispatch and error envelopes are iden
 
 ## Client deadline
 
-- Reads: **5 s**. Mutating verbs: **30 s**, because a write may legitimately wait out the 15 s entity-lock budget; a 5 s client would abort a call the core is about to complete.
-- The deadline bounds the client, not the core. A timed-out call is reported as `core_timeout` with the socket, pid and `shards-host --shutdown`; the client never retries a write it has already sent, so a slow write cannot become two writes.
+- Reads: **5 s**. Mutating verbs: **30 s**, because a write may legitimately wait out the 15 s entity-lock budget; a 5 s client would abort a call the core is about to complete. Both sit below the core's watchdog (10 s / 60 s), so the client reports the first timeout.
+- The deadline bounds the client, not the core. A timed-out **read** is `core_timeout` (exit 1) with the socket, pid and `shards-host --shutdown`. A timed-out **mutation** is `outcome_unknown` (exit 1): the write may have landed, so the client re-reads to reconcile and never prints "not written"; it never retries a write it has already sent, so a slow write cannot become two writes.
 - Connection-establishment failures (refused, reset before send) are safe to retry once; that is the only automatic retry in the protocol.
 
 Parent: [Section index](README.md).
