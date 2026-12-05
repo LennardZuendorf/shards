@@ -18,8 +18,9 @@
 //! (`docs/spec/tech/architecture/tech-resident-core-lifecycle/binding-contract.md`). So a host
 //! started with `--service --config <tmp>/config.toml --vault <tmp vault> --port 0` must expose
 //! the per-vault socket the phase-0 client dials, and a plain start — no `--service` — must not
-//! create one. `a_plain_start_creates_no_core_socket` holds that second half; every other test
-//! holds the core half.
+//! create one while still answering on loopback TCP. `a_plain_start_creates_no_core_socket`
+//! holds that second half from both sides: no socket, and a real `GET /api/health` over TCP;
+//! every other test holds the core half.
 //!
 //! ## What these tests deliberately do not prove
 //!
@@ -31,7 +32,8 @@
 //! `expecting_uid`. That unit test is part of the implementation, not of this file.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpStream;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::CommandExt;
@@ -276,20 +278,71 @@ impl Host {
         read_reply(&mut stream)
     }
 
-    /// Block until a plain host has bound its loopback listener. It writes its TCP token only
-    /// after the port is ours, so "no socket" is then observed on a host that is demonstrably up.
+    /// Block until a plain host has bound its loopback listener. The listening URL is printed only
+    /// after the bind succeeds, so "no socket" is then observed on a host that is demonstrably up.
     fn wait_for_plain_ready(&mut self) {
         let deadline = Instant::now() + READY;
-        let tcp_token = self.dir.path().join("host.token");
         loop {
-            if std::fs::metadata(&tcp_token).is_ok() {
+            if self.tcp_url().is_some() {
                 return;
             }
-            self.assert_still_running("waiting for the plain host's TCP token");
+            self.assert_still_running("waiting for the plain host's loopback listener");
             assert!(
                 Instant::now() < deadline,
-                "the plain host never wrote {} after {READY:?}\n{}",
-                tcp_token.display(),
+                "the plain host never printed its listening URL after {READY:?}\n{}",
+                self.diagnostics()
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// The loopback URL the host printed once its TCP listener was bound, if it is printed yet.
+    /// A core host also prints its socket path, so only the `http://` line is the TCP surface.
+    fn tcp_url(&self) -> Option<String> {
+        self.log_text()
+            .lines()
+            .filter_map(|line| line.strip_prefix("shards-host listening on "))
+            .map(str::trim)
+            .find(|endpoint| endpoint.starts_with("http://"))
+            .map(str::to_string)
+    }
+
+    /// `GET /api/health` over the plain host's loopback listener, retried until the host has
+    /// printed its URL and answers.
+    ///
+    /// Health needs no client token on this route (`check` demands `x-shards-token` only for
+    /// `/api/call`, `/api/shutdown` and `/api/events`), so this is exactly the surface a browser
+    /// or the desktop app gets from a standalone host.
+    fn tcp_health(&mut self) -> (u16, serde_json::Value) {
+        let deadline = Instant::now() + READY;
+        loop {
+            if let Some(url) = self.tcp_url() {
+                let addr = url.trim_start_matches("http://").to_string();
+                if let Ok(mut stream) = TcpStream::connect(&addr) {
+                    let request = format!(
+                        "GET /api/health HTTP/1.1\r\n\
+                         host: {addr}\r\n\
+                         x-shards-protocol: {PROTOCOL}\r\n\
+                         connection: close\r\n\
+                         \r\n"
+                    );
+                    stream.write_all(request.as_bytes()).unwrap();
+                    let (status, body) = read_tcp_reply(&mut stream);
+                    let health = serde_json::from_slice(&body).unwrap_or_else(|error| {
+                        panic!(
+                            "the plain host's TCP health body is not JSON ({error}): {}",
+                            String::from_utf8_lossy(&body)
+                        )
+                    });
+                    return (status, health);
+                }
+            }
+            self.assert_still_running("asking GET /api/health over TCP");
+            assert!(
+                Instant::now() < deadline,
+                "the plain host never answered GET /api/health on its loopback listener after \
+                 {READY:?}; listening URL seen: {:?}\n{}",
+                self.tcp_url(),
                 self.diagnostics()
             );
             std::thread::sleep(Duration::from_millis(50));
@@ -384,12 +437,8 @@ fn write_config(dir: &Path, vault: &Path) -> PathBuf {
     config
 }
 
-/// The status line, headers and body of one HTTP/1.1 reply.
-fn read_reply(stream: &mut UnixStream) -> (u16, Vec<u8>) {
-    stream
-        .set_read_timeout(Some(Duration::from_secs(5)))
-        .unwrap();
-    let mut reader = BufReader::new(stream);
+/// The status line, headers and body of one HTTP/1.1 reply, read from any buffered stream.
+fn read_http_reply<R: BufRead>(reader: &mut R) -> (u16, Vec<u8>) {
     let mut status_line = String::new();
     reader
         .read_line(&mut status_line)
@@ -427,6 +476,22 @@ fn read_reply(stream: &mut UnixStream) -> (u16, Vec<u8>) {
             .expect("the core sent the body its content-length promised");
     }
     (status, body)
+}
+
+/// [`read_http_reply`] over the per-vault Unix socket.
+fn read_reply(stream: &mut UnixStream) -> (u16, Vec<u8>) {
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    read_http_reply(&mut BufReader::new(stream))
+}
+
+/// [`read_http_reply`] over the plain host's loopback TCP listener.
+fn read_tcp_reply(stream: &mut TcpStream) -> (u16, Vec<u8>) {
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    read_http_reply(&mut BufReader::new(stream))
 }
 
 /// The socket files the run directory holds for one vault digest.
@@ -649,7 +714,38 @@ fn a_plain_start_creates_no_core_socket() {
         plain.token.display()
     );
 
-    // It is still the standalone TCP host: it exits cleanly on SIGTERM.
+    // The other half of the contract, and the half the old assertion was missing: "no socket"
+    // must mean *the standalone TCP host*, not a host that quietly came up serving nothing.
+    // Ask the listener it advertised, over the transport a browser or the desktop app uses, and
+    // require the same health body the socket serves. If a plain start ever starts binding the
+    // core socket — or stops answering TCP after a transport change — one of these two halves
+    // fails, which is exactly how the two-worker divergence should have been caught.
+    let (status, health) = plain.tcp_health();
+    assert_eq!(
+        status, 200,
+        "a plain shards-host must answer GET /api/health over its loopback listener, got \
+         {status}: {health}"
+    );
+    assert_eq!(
+        health["status"], "ok",
+        "the plain host's TCP health must report status \"ok\", got {health}"
+    );
+    assert_eq!(
+        health["protocol"],
+        serde_json::json!(PROTOCOL),
+        "the plain host must state the same protocol integer as the core, got {health}"
+    );
+    assert_eq!(
+        health["vault"], plain.digest,
+        "the plain host must name the same vault digest the client computes, got {health}"
+    );
+    assert_eq!(
+        health["pid"],
+        serde_json::json!(plain.pid()),
+        "the health reply must come from the host this test started, got {health}"
+    );
+
+    // And it keeps the existing clean shutdown on SIGTERM.
     plain.terminate();
     let status = plain.wait_for_exit(Duration::from_secs(10));
     assert!(
