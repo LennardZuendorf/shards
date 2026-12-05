@@ -238,7 +238,9 @@ someone else from doing in the first place.
 
 A claim whose holder is gone is not a peer to route around. The claim moves `updated` and stamps
 `updated_by`, so that stamp is its age: once the file has not been touched for two days, a different actor or session
-recovers the work with `shards_task_claim {task_id, takeover:true}` (take it) or
+recovers the work with
+`shards_task_claim {task_id, strict:true, harness, session, takeover:true}` (take it) — on a hook
+host `harness` and `session` are required on every claim — or
 `shards_task_release {task_id, takeover:true}` (put it back in the open queue). Either way the
 previous holder and their last `updated` are recorded under `## Claim history` in the task body,
 and `task list` marks the row `claim_recoverable` while it is waiting. A fresher claim still fails
