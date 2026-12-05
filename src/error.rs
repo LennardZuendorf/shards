@@ -138,6 +138,27 @@ pub enum ShardsError {
         inner: Box<ShardsError>,
         detail: String,
     },
+    /// No resident core answers for this vault. Exit 1, HTTP 503.
+    #[error("{0}")]
+    CoreUnavailable(String),
+    /// A spawned core did not become ready inside the readiness budget. Exit 1, HTTP 503.
+    #[error("{0}")]
+    CoreSpawn(String),
+    /// A **read** got no reply before its deadline. Exit 1, HTTP 503.
+    #[error("{0}")]
+    CoreTimeout(String),
+    /// A **mutating** call overran its deadline: it may have landed. Exit 1, HTTP 504.
+    #[error("{0}")]
+    OutcomeUnknown(String),
+    /// The core binary is a different version from the client. Not dispatched. Exit 1, HTTP 409.
+    #[error(
+        "core is version {core}, client is version {client}; stop the old core with \
+         `shards-host --shutdown` (or let it exit when idle) and retry"
+    )]
+    CoreVersionMismatch { core: String, client: String },
+    /// The core speaks a different wire protocol. Not dispatched. Exit 1, HTTP 409.
+    #[error("core speaks protocol {core}, client {client}")]
+    ProtocolMismatch { core: u32, client: u32 },
 }
 
 impl ShardsError {
@@ -206,7 +227,14 @@ impl ShardsError {
     /// The process exit status for this failure.
     pub fn code(&self) -> i32 {
         match self.inner() {
-            ShardsError::Io(_) | ShardsError::Aborted => 1,
+            ShardsError::Io(_)
+            | ShardsError::Aborted
+            | ShardsError::CoreUnavailable(_)
+            | ShardsError::CoreSpawn(_)
+            | ShardsError::CoreTimeout(_)
+            | ShardsError::OutcomeUnknown(_)
+            | ShardsError::CoreVersionMismatch { .. }
+            | ShardsError::ProtocolMismatch { .. } => 1,
             ShardsError::IdentityMismatch
             | ShardsError::Validation(_)
             | ShardsError::Kinded { .. }
@@ -256,6 +284,12 @@ impl ShardsError {
             ShardsError::Blocked { .. } => "blocked",
             ShardsError::Io(_) => "io_error",
             ShardsError::Aborted => "error",
+            ShardsError::CoreUnavailable(_) => "core_unavailable",
+            ShardsError::CoreSpawn(_) => "core_spawn",
+            ShardsError::CoreTimeout(_) => "core_timeout",
+            ShardsError::OutcomeUnknown(_) => "outcome_unknown",
+            ShardsError::CoreVersionMismatch { .. } => "core_version_mismatch",
+            ShardsError::ProtocolMismatch { .. } => "protocol_mismatch",
             ShardsError::WithCandidates { .. } | ShardsError::Partial { .. } => "error",
         }
     }
@@ -284,6 +318,25 @@ impl ShardsError {
             "blocked" => "finish or cancel the blocking tasks, then retry",
             "todoist_no_token" => "save a token with `shards todoist token set`, then retry",
             "todoist_not_configured" => "add a [todoist] section to the config, then retry",
+            "core_unavailable" => {
+                "start one with `shards-host --service`, or set `SHARDS_CORE=off` to run the \
+                 verb in this process"
+            }
+            "core_spawn" => {
+                "read the core log the message names, then retry; `SHARDS_CORE=off` runs the \
+                 verb in this process"
+            }
+            "core_timeout" => {
+                "retry; if the core stays unresponsive, stop it with `shards-host --shutdown`"
+            }
+            "outcome_unknown" => {
+                "re-read the entity before retrying: the write may have landed, so never assume \
+                 it was not written"
+            }
+            "core_version_mismatch" | "protocol_mismatch" => {
+                "stop the old core with `shards-host --shutdown` (or let it exit when idle), \
+                 then retry"
+            }
             _ => "fix the input and retry",
         }
     }
@@ -338,6 +391,14 @@ impl ShardsError {
             }
             ShardsError::Malformed { path } => {
                 out.push(("path", path.display().to_string().into()));
+            }
+            ShardsError::CoreVersionMismatch { core, client } => {
+                out.push(("core_version", core.as_str().into()));
+                out.push(("client_version", client.as_str().into()));
+            }
+            ShardsError::ProtocolMismatch { core, client } => {
+                out.push(("core_protocol", (*core).into()));
+                out.push(("client_protocol", (*client).into()));
             }
             _ => {}
         }
@@ -487,6 +548,72 @@ mod tests {
             5
         );
         assert_eq!(ShardsError::Io(std::io::Error::other("boom")).code(), 1);
+    }
+
+    #[test]
+    fn core_service_kinds_exit_1_and_name_their_way_out() {
+        let cases = [
+            (
+                ShardsError::CoreUnavailable("no core".into()),
+                "core_unavailable",
+            ),
+            (ShardsError::CoreSpawn("spawn".into()), "core_spawn"),
+            (ShardsError::CoreTimeout("slow".into()), "core_timeout"),
+            (
+                ShardsError::OutcomeUnknown("late".into()),
+                "outcome_unknown",
+            ),
+            (
+                ShardsError::CoreVersionMismatch {
+                    core: "0.3.0".into(),
+                    client: "0.4.0".into(),
+                },
+                "core_version_mismatch",
+            ),
+            (
+                ShardsError::ProtocolMismatch { core: 1, client: 2 },
+                "protocol_mismatch",
+            ),
+        ];
+        for (err, kind) in cases {
+            assert_eq!(err.code(), 1, "{kind}");
+            assert_eq!(err.kind(), kind);
+            assert_ne!(err.next_action(), "fix the input and retry", "{kind}");
+        }
+        let unavailable = ShardsError::CoreUnavailable("x".into());
+        assert!(unavailable.next_action().contains("shards-host --service"));
+        assert!(unavailable.next_action().contains("SHARDS_CORE=off"));
+        assert!(ShardsError::OutcomeUnknown("x".into())
+            .next_action()
+            .contains("may have landed"));
+
+        let version = ShardsError::CoreVersionMismatch {
+            core: "0.3.0".into(),
+            client: "0.4.0".into(),
+        };
+        let text = version.to_string();
+        assert!(
+            text.contains("0.3.0")
+                && text.contains("0.4.0")
+                && text.contains("shards-host --shutdown"),
+            "{text}"
+        );
+        assert_eq!(
+            version.structured(),
+            vec![
+                ("core_version", serde_json::json!("0.3.0")),
+                ("client_version", serde_json::json!("0.4.0")),
+            ]
+        );
+        let protocol = ShardsError::ProtocolMismatch { core: 1, client: 2 };
+        assert_eq!(protocol.to_string(), "core speaks protocol 1, client 2");
+        assert_eq!(
+            protocol.structured(),
+            vec![
+                ("core_protocol", serde_json::json!(1)),
+                ("client_protocol", serde_json::json!(2)),
+            ]
+        );
     }
 
     #[test]
