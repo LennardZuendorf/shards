@@ -115,7 +115,10 @@ fn all_39_tools_have_positive_and_negative_scope_execution() {
         .filter(|n| {
             !matches!(
                 *n,
-                "shards_note_adopt" | "shards_memory_supersede" | "shards_memory_forget"
+                "shards_note_adopt"
+                    | "shards_memory_supersede"
+                    | "shards_memory_forget"
+                    | "shards_guide"
             )
         })
         .collect();
@@ -201,6 +204,7 @@ fn discovery_is_complete_and_guessed_forbidden_tools_fail_closed() {
         "shards_note_adopt",
         "shards_memory_supersede",
         "shards_memory_forget",
+        "shards_guide",
         "host_task_delete",
         "shards_note_delete",
         "shards_config_set",
@@ -1284,4 +1288,57 @@ fn new_local_memory_lifecycle_tools_remain_withheld_from_private_remote_calls() 
         local(&cfg, "shards_memory_forget", json!({"target":memory["id"]}))["deleted"],
         true
     );
+}
+
+#[test]
+fn remote_caller_session_args_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = cfg(dir.path());
+    let (_, t, _, _) = seed(&cfg);
+    for extra in [
+        json!({"harness":"codex","session":"s-1"}),
+        json!({"session":"s-1"}),
+        json!({"label":"x"}),
+        json!({"harness":"codex"}),
+    ] {
+        for tool in [
+            "shards_task_claim",
+            "shards_task_release",
+            "shards_task_next",
+        ] {
+            let mut args = json!({"task_id": t});
+            if tool == "shards_task_next" {
+                args = json!({"claim": true});
+            }
+            for (k, v) in extra.as_object().unwrap() {
+                args[k] = v.clone();
+            }
+            let err = remote(&cfg, "alice", &["tasks:write"], tool, args.clone());
+            let err = err.expect_err(&format!("{tool} {args}"));
+            assert_eq!(err.kind(), "validation", "{tool} {args}");
+            assert_eq!(err.to_string(), "remote access denied", "{tool} {args}");
+        }
+    }
+    // The plain remote claim still works.
+    assert!(remote(
+        &cfg,
+        "alice",
+        &["tasks:write"],
+        "shards_task_claim",
+        json!({"task_id": t})
+    )
+    .is_ok());
+}
+#[test]
+fn guide_is_not_exposed_remotely() {
+    let full = principal("alice", &all_scopes());
+    assert!(full.tools().iter().all(|t| t["name"] != "shards_guide"));
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = cfg(dir.path());
+    let err = remote(&cfg, "alice", &all_scopes(), "shards_guide", json!({})).unwrap_err();
+    assert_eq!(err.kind(), "validation");
+    assert_eq!(err.to_string(), "remote access denied");
+    // The same tool works for a local caller.
+    let local_guide = local(&cfg, "shards_guide", json!({}));
+    assert_eq!(local_guide["topic"], json!("claim"));
 }

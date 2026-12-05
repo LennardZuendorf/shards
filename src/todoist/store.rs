@@ -279,6 +279,7 @@ fn write_applied(
     } else if done {
         doc.meta.insert("status".into(), Value::str("done"));
         doc.meta.insert("claimed_by".into(), Value::Null);
+        tasks::clear_claim_session(&mut doc.meta);
         let at = current
             .task
             .completed
@@ -288,6 +289,7 @@ fn write_applied(
     } else if was_done {
         doc.meta.insert("status".into(), Value::str("open"));
         doc.meta.insert("claimed_by".into(), Value::Null);
+        tasks::clear_claim_session(&mut doc.meta);
         doc.meta.shift_remove("completed");
     }
     doc.body = desired.snapshot.body.clone();

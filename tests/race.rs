@@ -975,3 +975,41 @@ fn concurrent_add_and_remove_never_leave_a_sidecar_without_a_blob() {
         "a remove unlinked a blob whose sidecar survived: {report}"
     );
 }
+
+#[test]
+fn two_sessions_one_actor_exactly_one_wins() {
+    use shards::config::load_config;
+    use shards::domain::claim_session::ClaimSession;
+    use shards::domain::tasks;
+    use shards::ShardsError;
+
+    let f = VaultFixture::new();
+    let id = new_task(&f, "Contended by sessions");
+    let cfg = load_config(Some(&f.config), None).expect("config");
+    let barrier = std::sync::Barrier::new(8);
+    let results: Vec<bool> = std::thread::scope(|s| {
+        let handles: Vec<_> = (0..8)
+            .map(|n| {
+                let (cfg, id, barrier) = (&cfg, &id, &barrier);
+                s.spawn(move || {
+                    let session = ClaimSession::parse("claude-code", &format!("sess-{n}"), None)
+                        .expect("session");
+                    barrier.wait();
+                    match tasks::claim_session_with(cfg, id, "alice", false, false, Some(&session))
+                    {
+                        Ok(_) => true,
+                        Err(ShardsError::ClaimConflict { .. }) => false,
+                        Err(e) => panic!("unexpected error: {e:?}"),
+                    }
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().expect("join"))
+            .collect()
+    });
+    assert_eq!(results.iter().filter(|w| **w).count(), 1, "{results:?}");
+    let text = f.read(&task_path(&f, &id));
+    assert_eq!(text.matches("claim_session: sess-").count(), 1, "{text}");
+}

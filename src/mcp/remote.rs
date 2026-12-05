@@ -173,6 +173,16 @@ impl Principal {
                 }
             }
         }
+        // Session identity is a local, unverified claim; a remote caller's identity is its token.
+        if matches!(
+            name,
+            "shards_task_claim" | "shards_task_release" | "shards_task_next"
+        ) && ["harness", "session", "label"]
+            .iter()
+            .any(|k| args.get(k).is_some_and(|v| !v.is_null()))
+        {
+            return Err(denied());
+        }
         if args.get("force").and_then(Json::as_bool) == Some(true)
             && (name == "shards_note_release" || name == "shards_task_release")
             && self.kind != "human"
@@ -332,7 +342,10 @@ enum Policy {
 fn policy(name: &str) -> Option<Policy> {
     use Policy::{Corpus, Health, ReadAny, Space as S};
     Some(match name {
-        "shards_note_adopt" | "shards_memory_supersede" | "shards_memory_forget" => return None,
+        "shards_note_adopt"
+        | "shards_memory_supersede"
+        | "shards_memory_forget"
+        | "shards_guide" => return None,
         "shards_note_get" | "shards_note_list" => S(Space::Notes, false),
         "shards_note_new"
         | "shards_note_append"

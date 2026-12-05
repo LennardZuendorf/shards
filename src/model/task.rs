@@ -47,6 +47,10 @@ pub const TASK_FIELDS: FieldOrder = FieldOrder(&[
     "todoist_id",
     "todoist_project",
     "todoist_digest",
+    "claim_harness",
+    "claim_session",
+    "claim_label",
+    "claim_link",
 ]);
 
 /// The fourteen v1 keys a new task always carries. The nine task-model-v2 keys after them
@@ -57,7 +61,8 @@ pub const TASK_FIELDS: FieldOrder = FieldOrder(&[
 /// read can tell an editor's change from a hand-added key. The three `todoist_*` keys are the
 /// import link: the Todoist task id, the mirrored project name, and the digest of the state
 /// Todoist last supplied, which is what makes a re-pull an update instead of a duplicate and a
-/// local edit a divergence instead of an overwrite.
+/// local edit a divergence instead of an overwrite. The last four keys, `claim_harness`,
+/// `claim_session`, `claim_label` and `claim_link`, record the session that holds the claim.
 pub const TASK_V1_FIELD_COUNT: usize = 14;
 
 /// The sort rank of a priority label: urgent 0, high 1, normal 2, low 3, anything else 4.
@@ -112,11 +117,17 @@ pub struct Task {
     pub todoist_id: Option<String>,
     pub todoist_project: Option<String>,
     pub todoist_digest: Option<String>,
+    /// The claim session (harness slug, session id, display label, optional deep link). Read as
+    /// text; a wrong shape reads as absent.
+    pub claim_harness: Option<String>,
+    pub claim_session: Option<String>,
+    pub claim_label: Option<String>,
+    pub claim_link: Option<String>,
     pub meta: Meta,
 }
 
 /// A scalar read as text for a tolerant v2 field: `section: 2026` is the section "2026".
-fn scalar_text(meta: &Meta, key: &str) -> Option<String> {
+pub(crate) fn scalar_text(meta: &Meta, key: &str) -> Option<String> {
     meta.get(key)
         .and_then(Value::as_scalar_text)
         .filter(|s| !s.is_empty())
@@ -205,6 +216,10 @@ impl FromMeta for Task {
             todoist_id: scalar_text(meta, "todoist_id"),
             todoist_project: scalar_text(meta, "todoist_project"),
             todoist_digest: scalar_text(meta, "todoist_digest"),
+            claim_harness: scalar_text(meta, "claim_harness"),
+            claim_session: scalar_text(meta, "claim_session"),
+            claim_label: scalar_text(meta, "claim_label"),
+            claim_link: scalar_text(meta, "claim_link"),
             meta: meta.clone(),
         })
     }
@@ -368,10 +383,14 @@ mod tests {
                 "line_digest",
                 "todoist_id",
                 "todoist_project",
-                "todoist_digest"
+                "todoist_digest",
+                "claim_harness",
+                "claim_session",
+                "claim_label",
+                "claim_link"
             ]
         );
-        assert_eq!(TASK_FIELDS.fields().len(), TASK_V1_FIELD_COUNT + 14);
+        assert_eq!(TASK_FIELDS.fields().len(), TASK_V1_FIELD_COUNT + 18);
         assert!(!TASK_FIELDS.is_known("extra"));
     }
 

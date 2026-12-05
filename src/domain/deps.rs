@@ -746,6 +746,7 @@ pub fn next(
     claim: bool,
     strict: bool,
     claimer: Option<&str>,
+    session: Option<&crate::domain::claim_session::ClaimSession>,
 ) -> Result<Option<View<Task>>> {
     if !claim {
         return Ok(candidates(cfg, f)?.into_iter().find_map(hydrate(cfg, f)));
@@ -763,7 +764,7 @@ pub fn next(
             break;
         };
         tried.push(view.item.id.clone());
-        match tasks::claim_view(cfg, &view.item.id, claimer, strict, false) {
+        match tasks::claim_view(cfg, &view.item.id, claimer, strict, false, session) {
             Ok((view, _)) => return Ok(Some(view)),
             // A conflict means someone beat us to it: try the next candidate.
             Err(e) if e.code() == 4 => last = Some(e),
@@ -1208,17 +1209,21 @@ mod tests {
             sort: SortKey::Priority,
             ..Filter::unbounded()
         };
-        let picked = next(&cfg, &f, false, false, None).unwrap().unwrap();
+        let picked = next(&cfg, &f, false, false, None, None).unwrap().unwrap();
         assert_eq!(picked.item.id, high.id);
 
-        let claimed = next(&cfg, &f, true, false, Some("alice")).unwrap().unwrap();
+        let claimed = next(&cfg, &f, true, false, Some("alice"), None)
+            .unwrap()
+            .unwrap();
         assert_eq!(claimed.item.id, high.id);
         assert_eq!(claimed.item.status, "claimed");
         // The next call falls through to the low-priority task.
-        let claimed = next(&cfg, &f, true, false, Some("alice")).unwrap().unwrap();
+        let claimed = next(&cfg, &f, true, false, Some("alice"), None)
+            .unwrap()
+            .unwrap();
         assert_eq!(claimed.item.id, low.id);
         // Nothing left.
-        assert!(next(&cfg, &f, true, false, Some("alice"))
+        assert!(next(&cfg, &f, true, false, Some("alice"), None)
             .unwrap()
             .is_none());
     }
@@ -1241,10 +1246,14 @@ mod tests {
             sort: SortKey::Priority,
             ..Filter::unbounded()
         };
-        assert!(next(&cfg, &f, false, false, None).unwrap().is_none());
+        assert!(next(&cfg, &f, false, false, None, None).unwrap().is_none());
         crate::domain::tasks::terminate(&cfg, &a.id, Terminal::Finish, None, None).unwrap();
         assert_eq!(
-            next(&cfg, &f, false, false, None).unwrap().unwrap().item.id,
+            next(&cfg, &f, false, false, None, None)
+                .unwrap()
+                .unwrap()
+                .item
+                .id,
             b.id
         );
     }
@@ -1308,7 +1317,7 @@ mod tests {
         let (_d, cfg) = vault();
         crate::domain::tasks::create(&cfg, "A", NewTask::default()).unwrap();
         let f = Filter::unbounded();
-        let err = next(&cfg, &f, true, false, None).unwrap_err();
+        let err = next(&cfg, &f, true, false, None, None).unwrap_err();
         assert_eq!(err.code(), 2);
         assert_eq!(
             err.to_string(),
