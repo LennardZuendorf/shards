@@ -1,5 +1,6 @@
 /** Read-only reader for one file of the notes space (R22): rendered Markdown + "Open in" (R41). */
-import { FileTextIcon, TriangleAlertIcon, XIcon } from "lucide-react";
+import { TriangleAlertIcon, XIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { RelTime, useNow } from "@/components/agent/primitives";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { OpenInButton } from "@/components/shared/OpenIn";
@@ -29,7 +30,7 @@ export function NoteFileReader({ path, fallback, onClose }: { path: string; fall
     return (
       <EmptyState
         compact
-        icon={q.error ? TriangleAlertIcon : FileTextIcon}
+        icon={q.error ? TriangleAlertIcon : ShardsGlyph.note}
         tone="muted"
         title="File not found"
         description={`${path} may have been moved or deleted.`}

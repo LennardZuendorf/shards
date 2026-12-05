@@ -1,4 +1,5 @@
-import { ArchiveIcon, BookmarkIcon, ChevronRightIcon, EllipsisIcon, PlusIcon, SearchIcon, SettingsIcon, SlidersHorizontalIcon, TagIcon, TriangleAlertIcon } from "lucide-react";
+import { ArchiveIcon, BookmarkIcon, ChevronRightIcon, EllipsisIcon, SettingsIcon, SlidersHorizontalIcon, TriangleAlertIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useReducedMotion } from "motion/react";
 import { useMemo, useState, type ReactNode } from "react";
 import { Avatar } from "@/components/shared/Avatar";
@@ -433,7 +434,7 @@ export function AppSidebar() {
                   )}
                   <SidebarMenuItem>
                     <SidebarMenuButton onClick={() => openNewView()} className="text-muted-foreground">
-                      <PlusIcon />
+                      <ShardsGlyph.add />
                       <span>New view</span>
                     </SidebarMenuButton>
                   </SidebarMenuItem>
@@ -447,7 +448,7 @@ export function AppSidebar() {
           <SidebarGroup className="px-0 py-1">
             <SectionLabel open={projOpen}>Projects</SectionLabel>
             <SidebarGroupAction title="Add project" aria-label="Add project" onClick={() => setAddProject(true)} className="top-2.5">
-              <PlusIcon />
+              <ShardsGlyph.add />
             </SidebarGroupAction>
             <CollapsibleContent>
               <SidebarGroupContent>
@@ -488,7 +489,7 @@ export function AppSidebar() {
                     {projects.data && projects.data.length === 0 && (
                       <SidebarMenuItem>
                         <SidebarMenuButton onClick={() => setAddProject(true)} className="text-muted-foreground">
-                          <PlusIcon />
+                          <ShardsGlyph.add />
                           <span>Create your first project</span>
                         </SidebarMenuButton>
                       </SidebarMenuItem>
@@ -531,7 +532,7 @@ export function AppSidebar() {
                         <SidebarMenuItem key={l.name}>
                           <SidebarMenuButton asChild isActive={active} className={ACTIVE} size="sm">
                             <a href={`#${paths.label(l.name)}`} onMouseEnter={() => preloadRoute("label")}>
-                              <TagIcon className="text-muted-foreground" />
+                              <ShardsGlyph.label className="text-muted-foreground" />
                               <span>{l.name}</span>
                             </a>
                           </SidebarMenuButton>
@@ -572,13 +573,13 @@ export function AppSidebar() {
     <Sidebar collapsible="offcanvas" className="border-r-sidebar-border">
       <SidebarHeader className="gap-1 px-3 pt-3 pb-1">
         <div data-tauri-drag-region="deep" className="titlebar-drag titlebar-inset flex h-8 items-center gap-2 px-1">
-          <ShardsLogo className="size-[22px]" />
-          <span className="font-heading text-xl font-medium tracking-[-0.03em]">Shards</span>
+          <ShardsLogo size={20} variant="solid" />
+          <span className="font-heading text-xl font-medium tracking-[-0.045em]">shards</span>
           <div className="ml-auto flex items-center">
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button variant="ghost" size="icon-sm" aria-label="Search" onClick={openCommandPalette}>
-                  <SearchIcon />
+                  <ShardsGlyph.search />
                 </Button>
               </TooltipTrigger>
               <TooltipContent side="bottom">
@@ -608,7 +609,7 @@ export function AppSidebar() {
                     className="group/add font-medium text-foreground hover:bg-accent"
                   >
                     <span className="grid size-[18px] place-items-center rounded-full bg-primary text-primary-foreground transition-transform group-hover/add:scale-105">
-                      <PlusIcon className="size-3! stroke-3" />
+                      <ShardsGlyph.add className="size-3!" />
                     </span>
                     <span>Add task</span>
                     <Kbd keys="q" className="ml-auto opacity-0 transition-opacity group-hover/add:opacity-100" />

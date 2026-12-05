@@ -133,7 +133,7 @@ describe("deadline chip on a task row (P12)", () => {
     const due = chip(html, `title="${NEXT_WEEK}"`);
     const deadline = chip(html, `title="Deadline ${TODAY}"`);
 
-    expect(due).toContain("lucide-calendar");
+    expect(due).toContain('data-icon="due"');
     expect(deadline).toContain("lucide-target");
     // Visually distinct: the deadline chip is an outline (ring), the due chip is bare text.
     expect(deadline).toMatch(/ring-1/);
@@ -174,6 +174,6 @@ describe("deadline chip on a task row (P12)", () => {
   it("shows no deadline chip when the task has no deadline", () => {
     const html = rowHtml(task({ due: TODAY }));
     expect(html).not.toContain('title="Deadline');
-    expect(chip(html, `title="${TODAY}"`)).toContain("lucide-calendar");
+    expect(chip(html, `title="${TODAY}"`)).toContain('data-icon="due"');
   });
 });

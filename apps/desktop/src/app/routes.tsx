@@ -1,30 +1,16 @@
+import type { IconComponent } from "@/components/shared/ShardsIcon";
 /**
  * Route table: route name → title, icon and lazily loaded view. Views are named exports in
  * `src/views/<area>/<View>.tsx`, take no props, and read params via `useRouteParams()`.
  */
-import {
-  BookmarkIcon,
-  BotIcon,
-  BrainIcon,
-  CalendarDaysIcon,
-  CheckCircle2Icon,
-  FileTextIcon,
-  HashIcon,
-  HourglassIcon,
-  InboxIcon,
-  NotebookPenIcon,
-  SearchIcon,
-  SettingsIcon,
-  StarIcon,
-  TagIcon,
-  type LucideIcon,
-} from "lucide-react";
+import { BookmarkIcon, InboxIcon, SettingsIcon, StarIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { lazy, type ComponentType, type LazyExoticComponent } from "react";
 import type { RouteName } from "@/lib/router";
 
 export interface RouteDef {
   title: string;
-  icon: LucideIcon;
+  icon: IconComponent;
   /** Hotkey sequence to jump here (`g i`). */
   hotkey?: string;
   view: LazyExoticComponent<ComponentType> & { preload: () => Promise<unknown> };
@@ -51,29 +37,29 @@ export const ROUTES: Record<RouteName, RouteDef> = {
   },
   upcoming: {
     title: "Upcoming",
-    icon: CalendarDaysIcon,
+    icon: ShardsGlyph.upcoming,
     hotkey: "g u",
     view: named(() => import("@/views/tasks/UpcomingView"), "UpcomingView"),
   },
   waiting: {
     title: "Waiting on me",
-    icon: HourglassIcon,
+    icon: ShardsGlyph.waiting,
     hotkey: "g w",
     view: named(() => import("@/views/tasks/WaitingView"), "WaitingView"),
   },
   completed: {
     title: "Completed",
-    icon: CheckCircle2Icon,
+    icon: ShardsGlyph.done,
     view: named(() => import("@/views/tasks/CompletedView"), "CompletedView"),
   },
   project: {
     title: "Project",
-    icon: HashIcon,
+    icon: ShardsGlyph.project,
     view: named(() => import("@/views/tasks/ProjectView"), "ProjectView"),
   },
   label: {
     title: "Label",
-    icon: TagIcon,
+    icon: ShardsGlyph.label,
     view: named(() => import("@/views/tasks/LabelView"), "LabelView"),
   },
   view: {
@@ -83,31 +69,31 @@ export const ROUTES: Record<RouteName, RouteDef> = {
   },
   search: {
     title: "Search",
-    icon: SearchIcon,
+    icon: ShardsGlyph.search,
     hotkey: "/",
     view: named(() => import("@/views/tasks/SearchView"), "SearchView"),
   },
   agents: {
     title: "Agents",
-    icon: BotIcon,
+    icon: ShardsGlyph.agent,
     hotkey: "g a",
     view: named(() => import("@/views/agents/AgentsView"), "AgentsView"),
   },
   memories: {
     title: "Memories",
-    icon: BrainIcon,
+    icon: ShardsGlyph.memory,
     hotkey: "g m",
     view: named(() => import("@/views/memories/MemoriesView"), "MemoriesView"),
   },
   scratch: {
     title: "Scratchpads",
-    icon: NotebookPenIcon,
+    icon: ShardsGlyph.scratch,
     hotkey: "g s",
     view: named(() => import("@/views/scratch/ScratchView"), "ScratchView"),
   },
   notes: {
     title: "Notes",
-    icon: FileTextIcon,
+    icon: ShardsGlyph.note,
     hotkey: "g n",
     view: named(() => import("@/views/notes/NotesView"), "NotesView"),
   },

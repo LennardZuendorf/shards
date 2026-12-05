@@ -1,5 +1,6 @@
 /** Inline tag editor: chips with remove, a borderless input that adds on Enter/comma. */
-import { PlusIcon, XIcon } from "lucide-react";
+import { XIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useState } from "react";
 import { cn } from "@/lib/utils";
 
@@ -92,7 +93,7 @@ export function TagEditor({
             onClick={() => setEditing(true)}
             className="inline-flex h-5 items-center gap-0.5 rounded-md px-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
           >
-            <PlusIcon className="size-3" />
+            <ShardsGlyph.add className="size-3" />
             {value.length ? "" : placeholder}
           </button>
         ))}

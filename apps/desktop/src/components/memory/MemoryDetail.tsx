@@ -1,28 +1,6 @@
 /** Memory detail/editor panel: properties, body editor, supersession chain, forget. */
-import {
-  AlertTriangleIcon,
-  ArrowRightIcon,
-  BrainIcon,
-  CalendarClockIcon,
-  CheckCircle2Icon,
-  CircleSlashIcon,
-  ClockIcon,
-  CopyIcon,
-  FileIcon,
-  FolderIcon,
-  GaugeIcon,
-  HashIcon,
-  LinkIcon,
-  LockIcon,
-  MoreHorizontalIcon,
-  PencilIcon,
-  PlusIcon,
-  ReplaceIcon,
-  ShapesIcon,
-  Trash2Icon,
-  UserIcon,
-  XIcon,
-} from "lucide-react";
+import { AlertTriangleIcon, ArrowRightIcon, CalendarClockIcon, CircleSlashIcon, ClockIcon, CopyIcon, FileIcon, GaugeIcon, LinkIcon, LockIcon, MoreHorizontalIcon, PencilIcon, ReplaceIcon, ShapesIcon, Trash2Icon, XIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { copied } from "@/lib/copy";
@@ -102,7 +80,7 @@ export function MemoryDetail({ id, all = [], onClose, onNavigate, className }: M
             <Skeleton className="h-32 w-full" />
           </div>
         ) : (
-          <EmptyState compact icon={BrainIcon} tone="muted" title="Memory not found" description={`${id} may have been forgotten or replaced.`} />
+          <EmptyState compact icon={ShardsGlyph.memory} tone="muted" title="Memory not found" description={`${id} may have been forgotten or replaced.`} />
         )}
       </div>
     );
@@ -161,7 +139,7 @@ export function MemoryDetail({ id, all = [], onClose, onNavigate, className }: M
           <div className="flex flex-wrap items-center gap-2">
             {elig.ok ? (
               <span className="inline-flex h-5 items-center gap-1 rounded-full bg-success/10 px-2 text-xs font-medium text-success">
-                <CheckCircle2Icon className="size-3" /> Recalled
+                <ShardsGlyph.done className="size-3" /> Recalled
               </span>
             ) : (
               <span className="inline-flex h-5 items-center gap-1 rounded-full bg-muted px-2 text-xs font-medium text-muted-foreground">
@@ -259,10 +237,10 @@ export function MemoryDetail({ id, all = [], onClose, onNavigate, className }: M
                 ))}
               </div>
             </PropRow>
-            <PropRow label="Author" icon={UserIcon}>
+            <PropRow label="Author" icon={ShardsGlyph.human}>
               <OwnerValue owner={memory.owner} />
             </PropRow>
-            <PropRow label="Project" icon={FolderIcon}>
+            <PropRow label="Project" icon={ShardsGlyph.project}>
               <ProjectSelect value={memory.project} onChange={(project) => set({ project })} />
             </PropRow>
             <PropRow label="Expires" icon={CalendarClockIcon}>
@@ -271,7 +249,7 @@ export function MemoryDetail({ id, all = [], onClose, onNavigate, className }: M
             <PropRow label="Source" icon={LinkIcon}>
               <InlineInput value={memory.source ?? ""} placeholder="Where this came from" onSave={(v) => v.trim() && v !== memory.source && set({ source: v.trim() })} />
             </PropRow>
-            <PropRow label="Tags" icon={HashIcon}>
+            <PropRow label="Tags" icon={ShardsGlyph.label}>
               <TagEditor
                 value={memory.tags}
                 onChange={(next) => {
@@ -527,7 +505,7 @@ function BodySection({ memory, loading }: { memory: Memory; loading: boolean }) 
                 setMode("append");
               }}
             >
-              <PlusIcon /> Append
+              <ShardsGlyph.add /> Append
             </Button>
             <Button id="memory-edit-body" variant="ghost" size="xs" className="text-muted-foreground" onClick={startEdit}>
               <PencilIcon /> Edit

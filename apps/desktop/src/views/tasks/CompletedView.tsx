@@ -11,7 +11,7 @@
  *
  * The view only reads: the two listings are plain `shards_task_list` queries.
  */
-import { CheckCircle2Icon, Repeat2Icon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useMemo } from "react";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { completedDayGroups, completedLog } from "@/components/task/model";
@@ -74,7 +74,7 @@ export function CompletedView() {
         <TaskQueryError error={error} onRetry={() => void done.refetch()} />
       ) : entries.length === 0 ? (
         <EmptyState
-          icon={CheckCircle2Icon}
+          icon={ShardsGlyph.done}
           tone="muted"
           title="Nothing completed in the last 30 days"
           description="Finished tasks appear here for 30 days, across every project — including archived ones."
@@ -82,7 +82,7 @@ export function CompletedView() {
       ) : (
         <>
           <p className="mb-3 flex items-start gap-2 text-xs text-muted-foreground">
-            <Repeat2Icon className="mt-px size-3.5 shrink-0" />
+            <ShardsGlyph.recur className="mt-px size-3.5 shrink-0" />
             <span>
               A repeating task appears once, at its latest completion — its file keeps one completion time. Reopen
               puts a finished task back in its lists.

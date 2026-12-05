@@ -3,19 +3,8 @@
  * title, description preview, a chips row and hover actions. Completing animates the check, then
  * the row fades out; the Undo toast reopens it.
  */
-import {
-  CalendarIcon,
-  ChevronRightIcon,
-  ClockIcon,
-  CornerLeftUpIcon,
-  EllipsisIcon,
-  FlagIcon,
-  GitForkIcon,
-  GripVerticalIcon,
-  InboxIcon,
-  LockIcon,
-  MessageSquareTextIcon,
-} from "lucide-react";
+import { ChevronRightIcon, ClockIcon, CornerLeftUpIcon, EllipsisIcon, FlagIcon, GripVerticalIcon, InboxIcon, MessageSquareTextIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { memo, useEffect, useRef, useState, type HTMLAttributes, type ReactNode, type Ref } from "react";
 import { clockLabel, timestampLabel } from "@/lib/dates";
 import { useLocaleChanges } from "@/lib/locale";
@@ -272,14 +261,14 @@ function TaskRowImpl({
   if (subtaskCount > 0)
     chips.push(
       <Chip key="sub" title={`${subtaskCount} subtask${subtaskCount > 1 ? "s" : ""}`}>
-        <GitForkIcon className="size-3 rotate-180" />
+        <ShardsGlyph.graph className="size-3 rotate-180" />
         {subtaskCount}
       </Chip>,
     );
   if (blockedCount > 0)
     chips.push(
       <Chip key="blocked" title={`Blocked by ${blockedCount} open task${blockedCount > 1 ? "s" : ""}`} className="text-warning">
-        <LockIcon className="size-3" />
+        <ShardsGlyph.blocked className="size-3" />
         Blocked
       </Chip>,
     );
@@ -468,7 +457,7 @@ function TaskRowImpl({
               <Popover open={dateOpen} onOpenChange={setDateOpen}>
                 <HoverAction label="Set due date">
                   <PopoverTrigger className={iconBtn} aria-label="Set due date">
-                    <CalendarIcon className="size-4" />
+                    <ShardsGlyph.due className="size-4" />
                   </PopoverTrigger>
                 </HoverAction>
                 <PopoverContent align="end" className="w-auto p-0">

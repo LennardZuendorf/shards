@@ -3,7 +3,8 @@
  * `shards_memory_recall` and backs the score breakdown out of the documented formula.
  */
 import { useQuery } from "@tanstack/react-query";
-import { CircleSlashIcon, InfoIcon, SearchIcon, SparklesIcon, XIcon } from "lucide-react";
+import { CircleSlashIcon, InfoIcon, SparklesIcon, XIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useEffect, useMemo, useState } from "react";
 import { Avatar } from "@/components/shared/Avatar";
 import { EmptyState } from "@/components/shared/EmptyState";
@@ -130,7 +131,7 @@ export function RecallPlayground({ all, onOpen }: { all: Memory[]; onOpen: (id: 
   return (
     <div className="mx-auto w-full max-w-3xl px-6 py-5">
       <div className="relative">
-        <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+        <ShardsGlyph.search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
         <input
           autoFocus
           value={query}

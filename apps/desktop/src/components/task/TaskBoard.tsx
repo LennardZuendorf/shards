@@ -20,7 +20,8 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { ChevronDownIcon, ChevronRightIcon, CircleCheckIcon, CircleDashedIcon, CircleDotIcon, CircleSlashIcon, LockIcon, PlusIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, CircleDashedIcon, CircleDotIcon, CircleSlashIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
@@ -65,8 +66,8 @@ type Column = BoardColumn & { icon?: ReactNode };
 const STATUS_ICON: Record<BoardStatus, ReactNode> = {
   open: <CircleDashedIcon className="size-3.5 text-muted-foreground" />,
   progress: <CircleDotIcon className="size-3.5 text-status-working" />,
-  blocked: <LockIcon className="size-3.5 text-warning" />,
-  done: <CircleCheckIcon className="size-3.5 text-success" />,
+  blocked: <ShardsGlyph.blocked className="size-3.5 text-warning" />,
+  done: <ShardsGlyph.done className="size-3.5 text-success" />,
   cancelled: <CircleSlashIcon className="size-3.5 text-muted-foreground" />,
 };
 
@@ -290,7 +291,7 @@ function BoardColumnView({
         <span className="text-xs text-muted-foreground tabular-nums">{ids.length}</span>
         {column.addDefaults && (
           <Button variant="ghost" size="icon-xs" className="ml-auto text-muted-foreground" aria-label={`Add task to ${column.title}`} onClick={() => setAdding(true)}>
-            <PlusIcon />
+            <ShardsGlyph.add />
           </Button>
         )}
       </header>
@@ -366,7 +367,7 @@ function AddSectionColumn({ existing, onAdd }: { existing: string[]; onAdd: (nam
         onClick={() => setEditing(true)}
         className="flex h-12 w-[272px] shrink-0 items-center gap-2 rounded-(--radius-sheet) border border-dashed border-border px-4 text-[13px] font-medium text-muted-foreground transition-colors hover:border-ring hover:text-foreground"
       >
-        <PlusIcon className="size-4" /> Add section
+        <ShardsGlyph.add className="size-4" /> Add section
       </button>
     );
   }

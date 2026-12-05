@@ -1,5 +1,6 @@
 /** The Table layout's cells (ttv/15): one renderer per column, reusing the list row controls. */
-import { CheckIcon, ChevronRightIcon, CircleAlertIcon, CircleDashedIcon, CircleIcon, GitForkIcon, HandIcon, InboxIcon, LockIcon } from "lucide-react";
+import { CheckIcon, ChevronRightIcon, CircleAlertIcon, CircleDashedIcon, InboxIcon } from "lucide-react";
+import { ShardsGlyph, type IconComponent } from "@/components/shared/ShardsIcon";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { MemberAvatar } from "@/components/shared/Avatar";
 import { DeadlineChip, DueChip } from "@/components/shared/DueChip";
@@ -36,13 +37,13 @@ const Empty = () => (
   </span>
 );
 
-const STATE_STYLE: Record<RowState["kind"], { cls: string; Icon: typeof CheckIcon | null; dot?: string }> = {
-  needs: { cls: "rounded-full flint-needs-you px-2", Icon: HandIcon },
+const STATE_STYLE: Record<RowState["kind"], { cls: string; Icon: IconComponent | null; dot?: string }> = {
+  needs: { cls: "rounded-full flint-needs-you px-2", Icon: ShardsGlyph.waiting },
   error: { cls: "text-status-error", Icon: CircleAlertIcon },
   working: { cls: "text-foreground", Icon: null, dot: "bg-status-working" },
   queued: { cls: "text-muted-foreground", Icon: CircleDashedIcon },
-  blocked: { cls: "text-warning", Icon: LockIcon },
-  ready: { cls: "text-muted-foreground", Icon: CircleIcon },
+  blocked: { cls: "text-warning", Icon: ShardsGlyph.blocked },
+  ready: { cls: "text-muted-foreground", Icon: ShardsGlyph.ready },
   done: { cls: "text-muted-foreground", Icon: CheckIcon },
 };
 
@@ -50,7 +51,7 @@ export function StateCell({ state }: { state: RowState }) {
   const s = STATE_STYLE[state.kind];
   return (
     <span data-state-kind={state.kind} className={cn("inline-flex h-6 max-w-full items-center gap-1.5 text-[13px] whitespace-nowrap", s.cls)}>
-      {s.Icon ? <s.Icon aria-hidden className="size-3.5 shrink-0" strokeWidth={2.2} /> : <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", s.dot)} />}
+      {s.Icon ? <s.Icon aria-hidden className="size-3.5 shrink-0" /> : <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", s.dot)} />}
       <span className="truncate">{state.label}</span>
       {state.blockers > 0 && <span className="font-mono text-xs">·{state.blockers}</span>}
     </span>
@@ -143,7 +144,7 @@ export function TitleCell(c: CellContext) {
       )}
       {row.subtaskCount > 0 && (
         <span className="inline-flex shrink-0 items-center gap-0.5 text-xs text-muted-foreground" title={`${row.subtaskCount} subtask${row.subtaskCount > 1 ? "s" : ""}`}>
-          <GitForkIcon aria-hidden className="size-3 rotate-180" />
+          <ShardsGlyph.graph aria-hidden className="size-3 rotate-180" />
           {row.subtaskCount}
         </span>
       )}

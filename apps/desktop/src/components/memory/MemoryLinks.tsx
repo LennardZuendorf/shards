@@ -1,12 +1,6 @@
 /** Memory links panel: outgoing `[[wikilinks]]` and the entities that reference this memory. */
-import {
-  AlertTriangleIcon,
-  CheckSquareIcon,
-  ChevronRightIcon,
-  FileTextIcon,
-  HelpCircleIcon,
-  PaperclipIcon,
-} from "lucide-react";
+import { AlertTriangleIcon, CheckSquareIcon, ChevronRightIcon, HelpCircleIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useMemo } from "react";
 import { openTask } from "@/app/detail";
 import { Button } from "@/components/ui/button";
@@ -186,9 +180,9 @@ function LinkIcon({ target }: { target: LinkTarget }) {
     target.kind === "task"
       ? CheckSquareIcon
       : target.kind === "asset"
-        ? PaperclipIcon
+        ? ShardsGlyph.asset
         : target.kind === "note"
-          ? FileTextIcon
+          ? ShardsGlyph.note
           : HelpCircleIcon;
   return <Icon className="size-3.5 shrink-0 text-muted-foreground" />;
 }

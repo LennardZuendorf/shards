@@ -1,4 +1,5 @@
-import { CalendarIcon, CalendarClockIcon, RepeatIcon, TargetIcon } from "lucide-react";
+import { TargetIcon } from "lucide-react";
+import { ShardsGlyph } from "./ShardsIcon";
 import { differenceInCalendarDays } from "date-fns";
 import { cn } from "@/lib/utils";
 import { dueLabel, dueTone, dueToneClass, isOverdue, parseDue, relativeDayLabel } from "@/lib/dates";
@@ -27,7 +28,7 @@ export function DueChip({ due, recur, recurFrom, now, className, variant = "text
   if (!p) return null;
   const at = now ?? clock;
   const tone = dueTone(due, at) ?? "later";
-  const Icon = recur ? RepeatIcon : p.hasTime ? CalendarClockIcon : CalendarIcon;
+  const Icon = recur ? ShardsGlyph.recur : ShardsGlyph.due;
   const title = [p.hasTime ? due?.replace("T", " ") : due, recur ? describeRecur(recur, recurFrom) : null].filter(Boolean).join(" · ");
   return (
     <span
@@ -39,7 +40,7 @@ export function DueChip({ due, recur, recurFrom, now, className, variant = "text
         className,
       )}
     >
-      <Icon className="size-3 shrink-0" strokeWidth={2.2} />
+      <Icon className="size-3 shrink-0" />
       <span>{dueLabel(due, at)}</span>
     </span>
   );
@@ -68,7 +69,7 @@ export function DeadlineChip({ deadline, now, className }: { deadline: string | 
         className,
       )}
     >
-      <TargetIcon className="size-3 shrink-0" strokeWidth={2.2} />
+      <TargetIcon className="size-3 shrink-0" />
       <span>{relativeDayLabel(p.date, at)}</span>
     </span>
   );

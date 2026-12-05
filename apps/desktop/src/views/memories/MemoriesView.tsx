@@ -2,7 +2,8 @@
  * Memories: facet rail · memory list · detail/editor (master/detail on `/memories/:id`),
  * plus the Recall playground tab (`?tab=recall`).
  */
-import { ArrowDownWideNarrowIcon, BrainIcon, EyeIcon, FilterIcon, FilterXIcon, PlusIcon, SparklesIcon, TriangleAlertIcon } from "lucide-react";
+import { ArrowDownWideNarrowIcon, EyeIcon, FilterIcon, FilterXIcon, SparklesIcon, TriangleAlertIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { HeaderActions } from "@/app/header";
 import { useNow, ListSkeleton } from "@/components/agent/primitives";
@@ -115,7 +116,7 @@ export function MemoriesView() {
     <div className="flex h-full min-h-0">
       <HeaderActions>
         <Button size="sm" variant="ghost" className="text-muted-foreground" onClick={() => setNewOpen(true)}>
-          <PlusIcon /> Add memory <Kbd keys="n" className="ml-0.5" />
+          <ShardsGlyph.add /> Add memory <Kbd keys="n" className="ml-0.5" />
         </Button>
       </HeaderActions>
 
@@ -127,7 +128,7 @@ export function MemoriesView() {
             <div className="inline-flex h-7 rounded-lg bg-muted p-0.5 text-xs font-medium">
               {(
                 [
-                  ["list", "Memories", BrainIcon],
+                  ["list", "Memories", ShardsGlyph.memory],
                   ["recall", "Recall playground", SparklesIcon],
                 ] as const
               ).map(([key, label, Icon]) => (
@@ -189,13 +190,13 @@ export function MemoriesView() {
               <ListSkeleton rows={8} className="mx-auto max-w-3xl" />
             ) : memories.error ? (
               isSpaceDisabled(memories.error) ? (
-                <EmptyState icon={BrainIcon} tone="muted" title="Memories are turned off in this vault" description="Enable the memories space in your Shards config to use agent memory." />
+                <EmptyState icon={ShardsGlyph.memory} tone="muted" title="Memories are turned off in this vault" description="Enable the memories space in your Shards config to use agent memory." />
               ) : (
                 <EmptyState icon={TriangleAlertIcon} tone="muted" title="Couldn’t load memories" description={(memories.error as Error).message} />
               )
             ) : total === 0 ? (
               <EmptyState
-                icon={BrainIcon}
+                icon={ShardsGlyph.memory}
                 title="No memories yet"
                 description={
                   <>
@@ -204,7 +205,7 @@ export function MemoriesView() {
                 }
                 action={
                   <Button size="sm" onClick={() => setNewOpen(true)}>
-                    <PlusIcon /> Add memory
+                    <ShardsGlyph.add /> Add memory
                   </Button>
                 }
               />

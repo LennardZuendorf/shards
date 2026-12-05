@@ -15,7 +15,8 @@
  * body, where the stamped question and its exact time live.
  */
 import { useQueries } from "@tanstack/react-query";
-import { HourglassIcon, SendIcon } from "lucide-react";
+import { SendIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useMemo, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { useDetail } from "@/app/detail";
@@ -201,7 +202,7 @@ export function WaitingView() {
         <TaskQueryError error={error} onRetry={() => void active.refetch()} />
       ) : rows.length === 0 ? (
         <EmptyState
-          icon={HourglassIcon}
+          icon={ShardsGlyph.waiting}
           tone="muted"
           title="Nothing is waiting on you"
           description="Tasks whose agent asked a question, hit an error, or sit behind one of your own tasks appear here — across every project, longest wait first."

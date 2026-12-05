@@ -1,12 +1,13 @@
-import { CheckIcon, CircleAlertIcon, CircleDashedIcon, HandIcon, LoaderIcon, MoonIcon } from "lucide-react";
+import { CheckIcon, CircleAlertIcon, CircleDashedIcon, LoaderIcon, MoonIcon } from "lucide-react";
+import { ShardsGlyph, type IconComponent } from "./ShardsIcon";
 import { cn } from "@/lib/utils";
 import { SESSION_LABEL } from "@/lib/status";
 import type { AgentSessionState } from "@/lib/types";
 
-const STYLE: Record<AgentSessionState, { cls: string; dot: string; Icon: typeof CheckIcon }> = {
+const STYLE: Record<AgentSessionState, { cls: string; dot: string; Icon: IconComponent }> = {
   queued: { cls: "text-muted-foreground bg-muted ring-border", dot: "bg-muted-foreground/40", Icon: CircleDashedIcon },
   working: { cls: "text-status-working bg-status-working/10 ring-status-working/25", dot: "bg-status-working", Icon: LoaderIcon },
-  awaiting: { cls: "text-status-awaiting bg-status-awaiting/12 ring-status-awaiting/30", dot: "bg-status-awaiting", Icon: HandIcon },
+  awaiting: { cls: "text-status-awaiting bg-status-awaiting/12 ring-status-awaiting/30", dot: "bg-status-awaiting", Icon: ShardsGlyph.waiting },
   done: { cls: "text-status-done bg-status-done/10 ring-status-done/25", dot: "bg-status-done", Icon: CheckIcon },
   error: { cls: "text-status-error bg-status-error/10 ring-status-error/25", dot: "bg-status-error", Icon: CircleAlertIcon },
   idle: { cls: "text-muted-foreground bg-muted ring-border", dot: "bg-muted-foreground/50", Icon: MoonIcon },
@@ -39,7 +40,7 @@ export function StatusBadge({ state, className, compact, label }: StatusBadgePro
         className,
       )}
     >
-      <s.Icon className={cn("size-3", state === "working" && "animate-spin [animation-duration:2s]")} strokeWidth={2.4} />
+      <s.Icon className={cn("size-3", state === "working" && "animate-spin [animation-duration:2s]")} />
       {text}
     </span>
   );

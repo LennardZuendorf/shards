@@ -1,5 +1,6 @@
 import { startOfDay } from "date-fns";
-import { CalendarClockIcon, PartyPopperIcon } from "lucide-react";
+import { PartyPopperIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useMemo, useState } from "react";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { Button } from "@/components/ui/button";
@@ -139,7 +140,7 @@ function RescheduleOverdue({ tasks }: { tasks: Task[] }) {
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button variant="ghost" size="xs" className="text-foreground">
-          <CalendarClockIcon /> Reschedule
+          <ShardsGlyph.due /> Reschedule
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-auto p-0">

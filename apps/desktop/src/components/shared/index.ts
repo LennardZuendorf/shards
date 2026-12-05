@@ -8,3 +8,4 @@ export { EmptyState } from "./EmptyState";
 export { Kbd } from "./Kbd";
 export { ProjectDot } from "./ProjectDot";
 export { ShardsLogo } from "./ShardsLogo";
+export { ShardsIcon, ShardsGlyph, type GlyphComponent, type IconComponent, type ShardsIconSize } from "./ShardsIcon";

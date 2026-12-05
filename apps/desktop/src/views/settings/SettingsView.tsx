@@ -1,26 +1,7 @@
+import type { IconComponent } from "@/components/shared/ShardsIcon";
 /** Settings: vault & host info, identity, members, appearance, keyboard reference, about. */
-import {
-  BotIcon,
-  BrainIcon,
-  CheckIcon,
-  FileTextIcon,
-  FolderIcon,
-  InfoIcon,
-  KeyboardIcon,
-  LanguagesIcon,
-  ListChecksIcon,
-  MonitorIcon,
-  MoonIcon,
-  NotebookPenIcon,
-  PaletteIcon,
-  PaperclipIcon,
-  RefreshCwIcon,
-  ServerIcon,
-  SunIcon,
-  UserIcon,
-  UsersIcon,
-  type LucideIcon,
-} from "lucide-react";
+import { CheckIcon, InfoIcon, KeyboardIcon, LanguagesIcon, MonitorIcon, MoonIcon, PaletteIcon, ServerIcon, SunIcon, UsersIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useMemo } from "react";
 import { useTheme, type ThemeMode } from "@/app/theme";
 import { collectMembers } from "@/components/agent/agent-utils";
@@ -46,23 +27,23 @@ import { PAGE_WIDTH } from "@/components/shared/page-width";
 import { Row, Section } from "./parts";
 import { TodoistSettings } from "./TodoistSettings";
 
-const SECTIONS: [string, string, LucideIcon][] = [
-  ["vault", "Vault", FolderIcon],
-  ["identity", "Identity", UserIcon],
+const SECTIONS: [string, string, IconComponent][] = [
+  ["vault", "Vault", ShardsGlyph.vault],
+  ["identity", "Identity", ShardsGlyph.human],
   ["members", "Members", UsersIcon],
-  ["todoist", "Todoist", RefreshCwIcon],
+  ["todoist", "Todoist", ShardsGlyph.sync],
   ["appearance", "Appearance", PaletteIcon],
   ["locale", "Locale", LanguagesIcon],
   ["keyboard", "Keyboard", KeyboardIcon],
   ["about", "About", InfoIcon],
 ];
 
-const SPACE_META: Record<SpaceName, { label: string; icon: LucideIcon }> = {
-  tasks: { label: "Tasks", icon: ListChecksIcon },
-  notes: { label: "Notes", icon: FileTextIcon },
-  memories: { label: "Memories", icon: BrainIcon },
-  scratch: { label: "Scratch", icon: NotebookPenIcon },
-  assets: { label: "Assets", icon: PaperclipIcon },
+const SPACE_META: Record<SpaceName, { label: string; icon: IconComponent }> = {
+  tasks: { label: "Tasks", icon: ShardsGlyph.task },
+  notes: { label: "Notes", icon: ShardsGlyph.note },
+  memories: { label: "Memories", icon: ShardsGlyph.memory },
+  scratch: { label: "Scratch", icon: ShardsGlyph.scratch },
+  assets: { label: "Assets", icon: ShardsGlyph.asset },
 };
 
 /** Shortcuts views register only while mounted; this reference lists them all. */
@@ -264,7 +245,7 @@ export function SettingsView() {
       </nav>
 
       <div className="min-w-0 flex-1 space-y-10">
-        <Section id="vault" title="Vault" icon={FolderIcon} description="Shards reads and writes this Markdown folder. Nothing else is the source of truth.">
+        <Section id="vault" title="Vault" icon={ShardsGlyph.vault} description="Shards reads and writes this Markdown folder. Nothing else is the source of truth.">
           {status.isLoading ? (
             <div className="space-y-2 p-4">
               <Skeleton className="h-4 w-2/3" />
@@ -314,7 +295,7 @@ export function SettingsView() {
           </div>
         </Section>
 
-        <Section id="identity" title="Identity" icon={UserIcon} description="Who you act as. Set by [core].me in the config; agents use SHARDS_AGENT.">
+        <Section id="identity" title="Identity" icon={ShardsGlyph.human} description="Who you act as. Set by [core].me in the config; agents use SHARDS_AGENT.">
           <div className="flex items-center gap-3 px-4 py-4">
             <Avatar
               id={me ?? "you"}
@@ -363,7 +344,7 @@ export function SettingsView() {
                       m.kind === "agent" ? "bg-identity-agent/12 text-identity-agent" : "bg-identity-human/12 text-identity-human",
                     )}
                   >
-                    {m.kind === "agent" ? <BotIcon className="size-3" /> : <UserIcon className="size-3" />}
+                    {m.kind === "agent" ? <ShardsGlyph.agent className="size-3" /> : <ShardsGlyph.human className="size-3" />}
                     {m.kind}
                   </span>
                 </li>
@@ -381,7 +362,7 @@ export function SettingsView() {
                 ["system", "System", MonitorIcon],
                 ["light", "Light", SunIcon],
                 ["dark", "Dark", MoonIcon],
-              ] as [ThemeMode, string, LucideIcon][]
+              ] as [ThemeMode, string, IconComponent][]
             ).map(([mode, label, Icon]) => (
               <button
                 key={mode}
@@ -480,7 +461,7 @@ export function SettingsView() {
 
         <Section id="about" title="About" icon={InfoIcon}>
           <div className="flex items-center gap-4 px-4 py-5">
-            <ShardsLogo className="size-12" />
+            <ShardsLogo size={48} />
             <div>
               <div className="text-[15px] font-semibold tracking-tight">Shards{s?.version ? ` ${s.version}` : ""}</div>
               <div className="text-[13px] text-muted-foreground">The multiplayer task manager for humans and agents — backed by Markdown you own.</div>

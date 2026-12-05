@@ -2,7 +2,8 @@
  * Agent overview: needs-you tasks, compact crew rows, people and recent memories. Member detail
  * keeps the full queues and activity timeline.
  */
-import { ArrowLeftIcon, BotIcon, PlugIcon, TriangleAlertIcon, UserPlusIcon } from "lucide-react";
+import { ArrowLeftIcon, TriangleAlertIcon, UserPlusIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useMemo, useState } from "react";
 import { HeaderActions, useHeaderTitle } from "@/app/header";
 import { AgentCard } from "@/components/agent/AgentCard";
@@ -56,7 +57,7 @@ export function AgentsView() {
         ) : focused ? (
           <AgentCard card={focused} now={now} readyIds={readyIds} projectTitle={projectTitle} expanded isMe={focused.member.id === me} onAssign={setAssignTo} />
         ) : (
-          <EmptyState compact icon={BotIcon} tone="muted" title={`No one called “${id}”`} description="They may not own or have touched anything in this vault yet." />
+          <EmptyState compact icon={ShardsGlyph.agent} tone="muted" title={`No one called “${id}”`} description="They may not own or have touched anything in this vault yet." />
         )}
         <AssignTaskDialog member={assignTo} open={!!assignTo} onOpenChange={(o) => !o && setAssignTo(null)} />
       </div>
@@ -102,7 +103,7 @@ export function AgentsView() {
 
         <section aria-labelledby="agents-heading">
           <div className="mb-3 flex items-center gap-2">
-            <BotIcon className="size-4 text-muted-foreground" />
+            <ShardsGlyph.agent className="size-4 text-muted-foreground" />
             <h2 id="agents-heading" className="text-sm font-semibold">Crew</h2>
             <span className="font-mono text-xs text-muted-foreground tabular-nums">{board.agents.length}</span>
           </div>
@@ -114,7 +115,7 @@ export function AgentsView() {
           ) : board.agents.length === 0 ? (
             <div className="rounded-xl border border-dashed">
               <EmptyState
-                icon={PlugIcon}
+                icon={ShardsGlyph.mcp}
                 title="No agents yet"
                 description={<>Connect an agent through your Shards MCP configuration. Agents appear here when they own or claim work, write a memory or keep a scratchpad.</>}
               />

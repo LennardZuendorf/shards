@@ -1,4 +1,5 @@
-import { TagIcon, XIcon } from "lucide-react";
+import { XIcon } from "lucide-react";
+import { ShardsGlyph } from "./ShardsIcon";
 import type { MouseEvent } from "react";
 import { cn } from "@/lib/utils";
 import { navigate, paths } from "@/lib/router";
@@ -30,7 +31,7 @@ export function LabelChip({ name, className, link = true, onRemove, size = "sm" 
         className,
       )}
     >
-      <TagIcon className="size-3 shrink-0" strokeWidth={2.2} />
+      <ShardsGlyph.label className="size-3 shrink-0" />
       <span className="truncate">{name}</span>
       {onRemove && (
         <button

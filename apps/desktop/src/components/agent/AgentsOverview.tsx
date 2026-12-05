@@ -1,4 +1,5 @@
-import { ArrowUpRightIcon, BrainIcon, HandIcon, NotebookPenIcon } from "lucide-react";
+import { ArrowUpRightIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { openTask } from "@/app/detail";
 import { Avatar } from "@/components/shared/Avatar";
 import { Link } from "@/components/shared/Link";
@@ -15,7 +16,7 @@ export function NeedsYouSection({ agents }: { agents: IdentityCard[] }) {
   return (
     <section aria-labelledby="needs-you-heading" className="rounded-2xl border border-status-awaiting/30 bg-status-awaiting/8 p-4 sm:p-5">
       <div className="mb-3 flex items-center gap-2">
-        <HandIcon className="size-4 text-status-awaiting" />
+        <ShardsGlyph.waiting className="size-4 text-status-awaiting" />
         <h2 id="needs-you-heading" className="text-sm font-semibold">Needs you</h2>
         <span className="font-mono text-xs text-muted-foreground tabular-nums">{items.length}</span>
       </div>
@@ -78,10 +79,10 @@ export function AgentCrewRow({ card, isMe, onAssign }: { card: IdentityCard; isM
       </div>
       <div className="col-span-2 flex flex-wrap items-center gap-x-3 gap-y-2 pl-1 xl:col-span-1 xl:justify-end xl:pl-0">
         <Link to={`${paths.memories()}?owner=${encodeURIComponent(m.id)}`} className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
-          <BrainIcon className="size-3.5" /> {card.memories} memories
+          <ShardsGlyph.memory className="size-3.5" /> {card.memories} memories
         </Link>
         <Link to={paths.scratch(m.id)} className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
-          <NotebookPenIcon className="size-3.5" /> {card.scratch} scratchpads
+          <ShardsGlyph.scratch className="size-3.5" /> {card.scratch} scratchpads
         </Link>
         <Button variant="ghost" size="sm" onClick={() => onAssign(m)}>Assign</Button>
       </div>

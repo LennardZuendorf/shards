@@ -122,7 +122,7 @@ export const Markdown = memo(function Markdown({ children, className, onToggleTa
               onToggleTask && "cursor-pointer hover:border-primary",
             )}
           >
-            {checked && <CheckIcon className="size-3" strokeWidth={3} />}
+            {checked && <CheckIcon className="size-3" />}
           </span>
         );
       },

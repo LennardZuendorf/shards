@@ -1,5 +1,6 @@
 import { ProjectDot } from "@/components/shared/ProjectDot";
-import { CheckCircle2Icon, EllipsisIcon, FolderOpenIcon } from "lucide-react";
+import { EllipsisIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useEffect, useMemo, useState } from "react";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { Button } from "@/components/ui/button";
@@ -108,7 +109,7 @@ export function ProjectView() {
             onClick={() => setShowDone((v) => !v)}
             className={cn("text-muted-foreground", showDone && "bg-accent text-foreground")}
           >
-            <CheckCircle2Icon /> <span className="hidden @2xl/view:inline">Completed</span>
+            <ShardsGlyph.done /> <span className="hidden @2xl/view:inline">Completed</span>
           </Button>
         </TooltipTrigger>
         <TooltipContent side="bottom">{showDone ? "Hide" : "Show"} completed tasks (30 days)</TooltipContent>
@@ -166,7 +167,7 @@ export function ProjectView() {
         <TaskQueryError error={q.error} onRetry={() => void q.refetch()} />
       ) : !known && !projects.isLoading ? (
         <EmptyState
-          icon={FolderOpenIcon}
+          icon={ShardsGlyph.project}
           tone="muted"
           title="No such project"
           description={
@@ -195,7 +196,7 @@ export function ProjectView() {
           <SectionedList project={id} tasks={tasks} storageKey={`project.${id}`} options={vo.options} state={state} setState={vo.setState} ctx={vo.ctx} onFilters={vo.setFilters} />
           <EmptyState
             compact
-            icon={CheckCircle2Icon}
+            icon={ShardsGlyph.done}
             tone="success"
             title="All clear in this project"
             description="Add a task above, or press Q anywhere."

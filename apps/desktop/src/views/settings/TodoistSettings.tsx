@@ -5,7 +5,7 @@
  * token is the whole setup: the host stores it, creates the `[todoist]` defaults and runs one
  * sync, and this screen then shows what is in effect.
  */
-import { RefreshCwIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -60,7 +60,7 @@ export function TodoistSettings() {
 
   if (display === "loading") {
     return (
-      <Section id="todoist" title="Todoist" icon={RefreshCwIcon} description={desc}>
+      <Section id="todoist" title="Todoist" icon={ShardsGlyph.sync} description={desc}>
         <div className="space-y-2 p-4">
           <Skeleton className="h-4 w-2/3" />
           <Skeleton className="h-4 w-1/2" />
@@ -70,7 +70,7 @@ export function TodoistSettings() {
   }
   if (!data?.ok) {
     return (
-      <Section id="todoist" title="Todoist" icon={RefreshCwIcon} description={desc}>
+      <Section id="todoist" title="Todoist" icon={ShardsGlyph.sync} description={desc}>
         <Row label="Status">
           <StatusText display={display} status={null} now={now} />
           <Hint>{data && !data.ok ? data.error : ""} The status is read again every 10 seconds.</Hint>
@@ -111,7 +111,7 @@ export function TodoistSettings() {
   };
 
   return (
-    <Section id="todoist" title="Todoist" icon={RefreshCwIcon} description={desc}>
+    <Section id="todoist" title="Todoist" icon={ShardsGlyph.sync} description={desc}>
       <Row label="Status">
         <StatusText display={display} status={s} now={now} />
         {display === "not_configured" && (
@@ -184,7 +184,7 @@ export function TodoistSettings() {
       <Row label="Sync now">
         <div className="flex flex-wrap items-center gap-2">
           <Button type="button" variant="outline" size="sm" disabled={!configured || busy} aria-busy={busy || undefined} onClick={onSync}>
-            <RefreshCwIcon className={cn(busy && "motion-safe:animate-spin")} />
+            <ShardsGlyph.sync className={cn(busy && "motion-safe:animate-spin")} />
             Sync now
           </Button>
           {syncMsg && (

@@ -1,17 +1,7 @@
+import type { IconComponent } from "@/components/shared/ShardsIcon";
 /** Memory display atoms: kind icon/badge, scope badge, importance dots, expiry badge. */
-import {
-  CalendarClockIcon,
-  CalendarXIcon,
-  HistoryIcon,
-  InfoIcon,
-  LightbulbIcon,
-  ListOrderedIcon,
-  LockIcon,
-  SlidersHorizontalIcon,
-  SparklesIcon,
-  UsersIcon,
-  type LucideIcon,
-} from "lucide-react";
+import { CalendarClockIcon, CalendarXIcon, HistoryIcon, InfoIcon, ListOrderedIcon, LockIcon, SlidersHorizontalIcon, SparklesIcon, UsersIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useState } from "react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { monthDayYear, relativeTime } from "@/lib/dates";
@@ -22,7 +12,7 @@ import { DEFAULT_IMPORTANCE, expiryState } from "./memory-utils";
 
 export interface KindMeta {
   label: string;
-  icon: LucideIcon;
+  icon: IconComponent;
   /** Tile classes (icon square). */
   tile: string;
   text: string;
@@ -57,7 +47,7 @@ export const KIND_META: Record<MemoryKind, KindMeta> = {
   },
   insight: {
     label: "Insight",
-    icon: LightbulbIcon,
+    icon: ShardsGlyph.memory,
     tile: KIND_TILE,
     text: KIND_TEXT,
     description: "A learned pattern or conclusion",
@@ -87,7 +77,7 @@ export function KindIcon({ kind, size = "md", className }: { kind: string; size?
   const icon = { sm: "size-3", md: "size-3.5", lg: "size-4.5" }[size];
   return (
     <span className={cn("grid shrink-0 place-items-center", box, m.tile, className)} title={m.label}>
-      <m.icon className={icon} strokeWidth={2.2} />
+      <m.icon className={icon} />
     </span>
   );
 }
@@ -96,7 +86,7 @@ export function KindBadge({ kind, className }: { kind: string; className?: strin
   const m = kindMeta(kind);
   return (
     <span className={cn("inline-flex h-5 items-center gap-1 rounded-md px-1.5 text-xs font-medium", m.tile, className)}>
-      <m.icon className="size-3" strokeWidth={2.2} />
+      <m.icon className="size-3" />
       {m.label}
     </span>
   );
@@ -116,7 +106,7 @@ export function ScopeBadge({ scope, showShared = false, className }: { scope: st
             className,
           )}
         >
-          <Icon className="size-3" strokeWidth={2.2} />
+          <Icon className="size-3" />
           {priv ? "Private" : scope === "shared" ? "Shared" : scope}
         </span>
       </TooltipTrigger>

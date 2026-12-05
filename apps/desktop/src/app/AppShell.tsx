@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { CloudOffIcon, PlusIcon, RotateCwIcon, SearchIcon, TriangleAlertIcon } from "lucide-react";
+import { CloudOffIcon, RotateCwIcon, TriangleAlertIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { Component, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { DeleteTaskConfirm } from "@/components/task/DeleteTaskConfirm";
@@ -85,14 +86,14 @@ function Header() {
       <div className="ml-auto flex items-center gap-1">
         <div id={HEADER_ACTIONS_ID} ref={setHeaderActionsEl} className="flex items-center gap-1" />
         <Button variant="ghost" size="sm" className="hidden gap-2 text-muted-foreground md:inline-flex" onClick={openCommandPalette}>
-          <SearchIcon />
+          <ShardsGlyph.search />
           <span>Search</span>
           <Kbd keys="mod+k" />
         </Button>
         <Tooltip>
           <TooltipTrigger asChild>
             <Button size="icon-sm" aria-label="Add task" onClick={() => openQuickAdd()} className="rounded-full">
-              <PlusIcon className="stroke-[2.5]" />
+              <ShardsGlyph.add />
             </Button>
           </TooltipTrigger>
           <TooltipContent side="bottom">

@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import { BrainIcon, FileTextIcon, ListTodoIcon, SearchIcon, SearchXIcon, XIcon } from "lucide-react";
+import { SearchXIcon, XIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { Kbd } from "@/components/shared/Kbd";
@@ -107,7 +108,7 @@ export function SearchView() {
     <TaskView title="Search">
       <div className="sticky top-0 z-10 -mx-2 mb-4 bg-background px-2 pb-3">
         <div className="flex h-11 items-center gap-2.5 rounded-xl border bg-background px-3  focus-within:border-foreground/20 focus-within:ring-3 focus-within:ring-ring">
-          <SearchIcon className="size-4 text-muted-foreground" />
+          <ShardsGlyph.search className="size-4 text-muted-foreground" />
           <input
             ref={input}
             value={text}
@@ -148,7 +149,7 @@ export function SearchView() {
       </div>
 
       {panel.state === "idle" ? (
-        <EmptyState icon={SearchIcon} title="Search everything" description="Titles, labels, sections and ids match instantly; full text comes from the vault index." />
+        <EmptyState icon={ShardsGlyph.search} title="Search everything" description="Titles, labels, sections and ids match instantly; full text comes from the vault index." />
       ) : panel.state === "loading" ? (
         <div className="space-y-3">
           {Array.from({ length: 4 }, (_, i) => (
@@ -173,7 +174,7 @@ export function SearchView() {
         <>
           {panel.degraded && <TaskQueryError error={hits.error} onRetry={() => void hits.refetch()} />}
           {tasks.length > 0 && (
-            <ResultSection icon={<ListTodoIcon className="size-3.5" />} title="Tasks">
+            <ResultSection icon={<ShardsGlyph.task className="size-3.5" />} title="Tasks">
               <TaskList
                 static
                 storageKey="search"
@@ -186,7 +187,7 @@ export function SearchView() {
             </ResultSection>
           )}
           {others.length > 0 && (
-            <ResultSection icon={<FileTextIcon className="size-3.5" />} title="Notes & memories">
+            <ResultSection icon={<ShardsGlyph.note className="size-3.5" />} title="Notes & memories">
               <ul className="divide-y divide-border/70 border-y border-border/70">
                 {others.map((h) => (
                   <OtherHit key={`${h.space}-${h.id}`} hit={h} query={query} />
@@ -215,7 +216,7 @@ const KIND_OF_SPACE: Record<string, DetailKind> = { notes: "note", memories: "me
 
 function OtherHit({ hit, query }: { hit: SearchHit; query: string }) {
   const kind = KIND_OF_SPACE[hit.space ?? ""] ?? (hit.type === "memory" ? "memory" : "note");
-  const Icon = kind === "memory" ? BrainIcon : FileTextIcon;
+  const Icon = kind === "memory" ? ShardsGlyph.memory : ShardsGlyph.note;
   const snippet = plainSnippet(hit.snippet ?? "").slice(0, 220);
   return (
     <li>

@@ -1,5 +1,6 @@
 /** One memory in the list: kind tile, title, importance, provenance and state badges. */
-import { ArrowRightIcon, FolderIcon, LinkIcon } from "lucide-react";
+import { ArrowRightIcon, LinkIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { forwardRef } from "react";
 import { MemberAvatar } from "@/components/shared/Avatar";
 import { useMemberMap } from "@/lib/hooks";
@@ -56,7 +57,7 @@ export const MemoryRow = forwardRef<HTMLButtonElement, MemoryRowProps>(function 
           <ExpiryBadge expires={m.expires} now={now} hideFuture />
           {projectTitle && (
             <span className="inline-flex max-w-36 items-center gap-1 truncate">
-              <FolderIcon className="size-3 shrink-0" />
+              <ShardsGlyph.project className="size-3 shrink-0" />
               <span className="truncate">{projectTitle}</span>
             </span>
           )}

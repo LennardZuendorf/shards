@@ -1,5 +1,6 @@
 /** A Table group row (ttv/15): a sticky row header; level 1 is an inset pill with roll-ups. */
-import { ChevronRightIcon, HandIcon } from "lucide-react";
+import { ChevronRightIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import type { ReactNode } from "react";
 import type { GroupRow as PipelineGroupRow } from "@/lib/task-pipeline";
 import { cn } from "@/lib/utils";
@@ -74,7 +75,7 @@ export function GroupRow({ row, colSpan, level, top, aria, onToggle }: GroupRowP
               )}
               {r && r.needs > 0 && (
                 <span className="inline-flex items-center gap-1 text-status-awaiting">
-                  <HandIcon aria-hidden className="size-3" />
+                  <ShardsGlyph.waiting aria-hidden className="size-3" />
                   {r.needs} needs you
                 </span>
               )}

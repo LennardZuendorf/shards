@@ -3,7 +3,8 @@ import { ProjectDot } from "@/components/shared/ProjectDot";
  * Inline "Add task" row (Todoist-style): a plus row that opens an editor using the quick-add
  * grammar. Enter adds and keeps the editor open for the next task; Esc closes.
  */
-import { CornerDownLeftIcon, InboxIcon, PlusIcon } from "lucide-react";
+import { CornerDownLeftIcon, InboxIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { DeadlineChip, DueChip } from "@/components/shared/DueChip";
@@ -74,7 +75,7 @@ export function TaskComposer({ defaults = {}, label = "Add task", autoOpen, onCl
         )}
       >
         <span className="inline-flex size-[18px] items-center justify-center rounded-full text-foreground transition-colors group-hover/add:bg-primary group-hover/add:text-primary-foreground">
-          <PlusIcon className="size-4" strokeWidth={2.2} />
+          <ShardsGlyph.add className="size-4" />
         </span>
         {label}
       </button>

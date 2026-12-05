@@ -1,33 +1,12 @@
+import type { IconComponent } from "@/components/shared/ShardsIcon";
 /**
  * Task detail pane (registered for `?open=task:<id>`): editable title, Markdown description,
  * a fields grid, subtasks, blockers, activity with comments, and a metadata footer.
  */
 import { useQueryClient } from "@tanstack/react-query";
-import {
-  CalendarIcon,
-  CheckCircle2Icon,
-  ChevronRightIcon,
-  CopyIcon,
-  EllipsisIcon,
-  FileIcon,
-  FlagIcon,
-  GitForkIcon,
-  HandIcon,
-  HashIcon,
-  InboxIcon,
-  LinkIcon,
-  LockIcon,
-  PencilIcon,
-  PlusIcon,
-  RepeatIcon,
-  SendHorizontalIcon,
-  TagIcon,
-  TargetIcon,
-  UndoDotIcon,
-  UserRoundIcon,
-  XIcon,
-  type LucideIcon,
-} from "lucide-react";
+import { ChevronRightIcon, CopyIcon, EllipsisIcon, FileIcon, FlagIcon, InboxIcon, LinkIcon, PencilIcon, SendHorizontalIcon, XIcon } from "lucide-react";
+import { TargetIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { changedOnDisk, copied, refusedSave } from "@/lib/copy";
@@ -235,7 +214,7 @@ function ParentCrumb({ id }: { id: string }) {
       onClick={() => openTask(id)}
       className="mb-2 ml-[30px] inline-flex max-w-full items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
     >
-      <GitForkIcon className="size-3 rotate-180" />
+      <ShardsGlyph.graph className="size-3 rotate-180" />
       <span className="truncate">{p?.title ?? id}</span>
       <ChevronRightIcon className="size-3" />
     </button>
@@ -312,12 +291,12 @@ function StatusLine({ task, actions }: { task: Task; actions: TaskActions }) {
       {task.status === "done" || task.status === "cancelled" ? (
         <>
           <span className="inline-flex items-center gap-1 font-medium text-success">
-            <CheckCircle2Icon className="size-3.5" />
+            <ShardsGlyph.done className="size-3.5" />
             {task.status === "done" ? "Completed" : "Cancelled"}
             {task.completed && <span className="font-normal text-muted-foreground">· {relativeTime(task.completed)}</span>}
           </span>
           <Button variant="outline" size="xs" onClick={() => actions.reopen(task)}>
-            <UndoDotIcon /> Reopen
+            <ShardsGlyph.release /> Reopen
           </Button>
         </>
       ) : task.claimed_by ? (
@@ -326,7 +305,7 @@ function StatusLine({ task, actions }: { task: Task; actions: TaskActions }) {
             <StatusBadge state={state} label={`${statusLabel(task, members).replace("In progress", state === "working" ? "Working" : "In progress")}`} />
           ) : (
             <span className="inline-flex items-center gap-1.5 rounded-full bg-secondary px-2 py-0.5 font-medium text-foreground">
-              <HandIcon className="size-3" /> {statusLabel(task, members)}
+              <ShardsGlyph.claim className="size-3" /> {statusLabel(task, members)}
             </span>
           )}
           {task.owner && <span className="inline-flex items-center gap-1.5 font-mono text-muted-foreground"><MemberAvatar id={task.owner} size="xs" />{members.get(task.owner)?.name ?? task.owner}<span aria-hidden>→</span><MemberAvatar id={task.claimed_by} size="xs" />{members.get(task.claimed_by)?.name ?? task.claimed_by}</span>}
@@ -608,7 +587,7 @@ function Description({ task }: { task: Task }) {
 
 /* ------------------------------------------------------------ fields */
 
-function FieldRow({ icon: Icon, label, children }: { icon: LucideIcon; label: string; children: ReactNode }) {
+function FieldRow({ icon: Icon, label, children }: { icon: IconComponent; label: string; children: ReactNode }) {
   return (
     <div className="grid grid-cols-[112px_1fr] items-center gap-2">
       <div className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -637,7 +616,7 @@ function Fields({ task, actions }: { task: Task; actions: TaskActions }) {
 
   return (
     <div className="mx-3 space-y-0.5 rounded-xl border bg-muted/20 px-2 py-2">
-      <FieldRow icon={HashIcon} label="Project">
+      <FieldRow icon={ShardsGlyph.project} label="Project">
         <Popover {...pop("project")}>
           <PopoverTrigger className={fieldBtn}>
             {task.project ? (
@@ -661,7 +640,7 @@ function Fields({ task, actions }: { task: Task; actions: TaskActions }) {
         </Popover>
       </FieldRow>
 
-      <FieldRow icon={CalendarIcon} label="Due">
+      <FieldRow icon={ShardsGlyph.due} label="Due">
         <Popover {...pop("due")}>
           <PopoverTrigger className={fieldBtn}>
             {task.due ? <DueChip due={task.due} recur={task.recur} recurFrom={task.recur_from} className="text-[13px]" /> : <span className={placeholder}>No date</span>}
@@ -680,7 +659,7 @@ function Fields({ task, actions }: { task: Task; actions: TaskActions }) {
         {task.due && <ClearBtn label="Remove due date" onClick={() => actions.schedule(task, null)} />}
       </FieldRow>
 
-      <FieldRow icon={RepeatIcon} label="Repeat">
+      <FieldRow icon={ShardsGlyph.recur} label="Repeat">
         <Popover {...pop("recur")}>
           <PopoverTrigger className={fieldBtn}>
             {task.recur ? <span className="truncate text-due-today">{describeRecur(task.recur, task.recur_from)}</span> : <span className={placeholder}>Doesn’t repeat</span>}
@@ -740,13 +719,13 @@ function Fields({ task, actions }: { task: Task; actions: TaskActions }) {
         </DropdownMenu>
       </FieldRow>
 
-      <FieldRow icon={TagIcon} label="Labels">
+      <FieldRow icon={ShardsGlyph.label} label="Labels">
         {task.tags.map((l) => (
           <LabelChip key={l} name={l} size="md" onRemove={() => actions.setLabels(task, task.tags.filter((x) => x !== l))} />
         ))}
         <Popover {...pop("labels")}>
           <PopoverTrigger className={cn(fieldBtn, task.tags.length && "size-7 justify-center px-0")} aria-label="Edit labels">
-            {task.tags.length ? <PlusIcon className="size-3.5 text-muted-foreground" /> : <span className={placeholder}>Add labels</span>}
+            {task.tags.length ? <ShardsGlyph.add className="size-3.5 text-muted-foreground" /> : <span className={placeholder}>Add labels</span>}
           </PopoverTrigger>
           <PopoverContent align="start" className="w-auto p-0">
             <LabelPickerContent value={task.tags} onChange={(labels) => actions.setLabels(task, labels)} />
@@ -754,7 +733,7 @@ function Fields({ task, actions }: { task: Task; actions: TaskActions }) {
         </Popover>
       </FieldRow>
 
-      <FieldRow icon={UserRoundIcon} label="Assignee">
+      <FieldRow icon={ShardsGlyph.human} label="Assignee">
         <Popover {...pop("owner")}>
           <PopoverTrigger className={fieldBtn}>
             {task.owner ? (
@@ -778,7 +757,7 @@ function Fields({ task, actions }: { task: Task; actions: TaskActions }) {
         </Popover>
       </FieldRow>
 
-      <FieldRow icon={HandIcon} label="Working">
+      <FieldRow icon={ShardsGlyph.claim} label="Working">
         {task.claimed_by ? (
           <>
             <span className={cn(fieldBtn, "hover:bg-transparent")}>
@@ -900,7 +879,7 @@ function Dependencies({ task, actions }: { task: Task; actions: TaskActions }) {
     const isOpen = openIds.has(id);
     return (
       <div key={id} className="group/dep flex h-8 items-center gap-2 rounded-md px-1.5 hover:bg-accent/50">
-        {isOpen ? <LockIcon className="size-3.5 shrink-0 text-warning" /> : <CheckCircle2Icon className="size-3.5 shrink-0 text-success" />}
+        {isOpen ? <ShardsGlyph.blocked className="size-3.5 shrink-0 text-warning" /> : <ShardsGlyph.done className="size-3.5 shrink-0 text-success" />}
         <button type="button" onClick={() => openTask(id)} className={cn("min-w-0 flex-1 truncate text-left text-[13px] hover:underline", !isOpen && "text-muted-foreground line-through")}>
           {t?.title ?? id}
         </button>
@@ -945,7 +924,7 @@ function AddBlocker({ task, actions, open, setOpen }: { task: Task; actions: Tas
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button variant="ghost" size="xs" className="text-muted-foreground">
-          <PlusIcon /> Blocker
+          <ShardsGlyph.add /> Blocker
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-auto p-0">
@@ -1038,11 +1017,11 @@ export function Activity({ task }: { task: Task }) {
             <li key={`${e.kind}-${i}`} className="relative flex items-center gap-2.5 text-xs text-muted-foreground">
               <span className="relative z-[1] flex size-5 items-center justify-center rounded-full border bg-background">
                 {e.kind === "completed" ? (
-                  <CheckCircle2Icon className="size-3 text-success" />
+                  <ShardsGlyph.done className="size-3 text-success" />
                 ) : e.kind === "claimed" ? (
-                  <HandIcon className="size-3 text-foreground" />
+                  <ShardsGlyph.claim className="size-3 text-foreground" />
                 ) : e.kind === "created" ? (
-                  <PlusIcon className="size-3" />
+                  <ShardsGlyph.add className="size-3" />
                 ) : (
                   <PencilIcon className="size-3" />
                 )}

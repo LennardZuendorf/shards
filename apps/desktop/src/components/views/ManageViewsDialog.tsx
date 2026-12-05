@@ -1,5 +1,6 @@
 /** "Manage views": every saved view with its query and count, per-view actions, and JSON export and import. */
-import { ColumnsIcon, DownloadIcon, EllipsisIcon, ListIcon, PlusIcon, TableIcon, UploadIcon, type LucideIcon } from "lucide-react";
+import { ColumnsIcon, DownloadIcon, EllipsisIcon, ListIcon, TableIcon, UploadIcon, type LucideIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -98,7 +99,7 @@ export function ManageViewsDialog({ open, onOpenChange }: { open: boolean; onOpe
         </DialogHeader>
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" size="sm" onClick={() => { onOpenChange(false); openNewView(); }}>
-            <PlusIcon /> New view
+            <ShardsGlyph.add /> New view
           </Button>
           <Button variant="outline" size="sm" onClick={startImport} aria-pressed={transfer?.mode === "import"}>
             <UploadIcon /> Import JSON

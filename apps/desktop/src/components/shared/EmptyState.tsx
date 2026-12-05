@@ -1,9 +1,9 @@
-import type { LucideIcon } from "lucide-react";
+import type { IconComponent } from "./ShardsIcon";
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
 export interface EmptyStateProps {
-  icon: LucideIcon;
+  icon: IconComponent;
   title: string;
   description?: ReactNode;
   /** Buttons / links under the text. */
@@ -28,7 +28,7 @@ export function EmptyState({ icon: Icon, title, description, action, className, 
         <div className={cn("absolute inset-0 rotate-12 rounded-[30%] opacity-40 ring-1", TONE[tone])} />
         <div className={cn("absolute inset-[14%] -rotate-6 rounded-[30%] opacity-70 ring-1", TONE[tone])} />
         <div className={cn("relative grid place-items-center rounded-[30%] ring-1", TONE[tone], compact ? "size-9" : "size-14")}>
-          <Icon className={compact ? "size-4" : "size-6"} strokeWidth={1.8} />
+          <Icon className={compact ? "size-4" : "size-6"} />
         </div>
       </div>
       <div className={cn("font-semibold tracking-tight text-foreground", compact ? "text-sm" : "text-base")}>{title}</div>

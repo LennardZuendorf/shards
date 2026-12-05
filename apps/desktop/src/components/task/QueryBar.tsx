@@ -5,7 +5,8 @@
  * and, on a regular list, Save view. The applied query is always one that parses; text that does
  * not parse stays a local draft next to its error.
  */
-import { CircleAlertIcon, CodeIcon, ListFilterIcon, TagIcon, XIcon } from "lucide-react";
+import { CircleAlertIcon, CodeIcon, ListFilterIcon, XIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { useViewQueryContext } from "@/components/views/use-view-query";
@@ -306,7 +307,7 @@ export function QueryBar({ view, defaultMode = "chips", showSave = true }: { vie
                   mode === m ? "bg-background text-foreground ring-1 ring-border" : "text-muted-foreground hover:text-foreground",
                 )}
               >
-                {m === "chips" ? <TagIcon className="size-3" aria-hidden /> : <CodeIcon className="size-3" aria-hidden />}
+                {m === "chips" ? <ShardsGlyph.label className="size-3" aria-hidden /> : <CodeIcon className="size-3" aria-hidden />}
                 {m === "chips" ? "Chips" : "Query"}
               </button>
             ))}

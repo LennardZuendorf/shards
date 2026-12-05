@@ -1,18 +1,6 @@
 /** One identity on the delegation board: state, claimed work, waiting items, queue, activity. */
-import {
-  ArrowRightLeftIcon,
-  BrainIcon,
-  CheckCircle2Icon,
-  CircleDotIcon,
-  FileTextIcon,
-  HandIcon,
-  LockIcon,
-  MoreHorizontalIcon,
-  NotebookPenIcon,
-  PlusIcon,
-  UndoIcon,
-  UserPlusIcon,
-} from "lucide-react";
+import { ArrowRightLeftIcon, CircleDotIcon, MoreHorizontalIcon, UserPlusIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import type { ReactNode } from "react";
 import { openTask } from "@/app/detail";
 import { openQuickAdd } from "@/app/quickadd-store";
@@ -88,9 +76,9 @@ export function TaskMini({ task, variant, ready, projectTitle }: { task: Task; v
         {variant === "working" ? (
           <CircleDotIcon className="size-3.5 animate-pulse text-status-working" />
         ) : variant === "awaiting" ? (
-          <HandIcon className="size-3.5 text-status-awaiting" />
+          <ShardsGlyph.waiting className="size-3.5 text-status-awaiting" />
         ) : blocked ? (
-          <LockIcon className="size-3 text-muted-foreground" aria-label="Blocked" />
+          <ShardsGlyph.blocked className="size-3 text-muted-foreground" aria-label="Blocked" />
         ) : (
           <span className="size-1.5 rounded-full bg-status-done" title="Ready" />
         )}
@@ -108,7 +96,7 @@ export function TaskMini({ task, variant, ready, projectTitle }: { task: Task; v
           <Tooltip>
             <TooltipTrigger asChild>
               <Button variant="ghost" size="icon-xs" aria-label="Release claim" onClick={() => claim.mutate({ task, claimer: task.claimed_by ?? undefined, release: true })}>
-                <UndoIcon />
+                <ShardsGlyph.release />
               </Button>
             </TooltipTrigger>
             <TooltipContent>Release — back to the queue</TooltipContent>
@@ -122,11 +110,11 @@ export function TaskMini({ task, variant, ready, projectTitle }: { task: Task; v
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-48">
             <DropdownMenuItem onSelect={() => openTask(task.id)}>
-              <FileTextIcon /> Open task
+              <ShardsGlyph.note /> Open task
             </DropdownMenuItem>
             {task.status === "claimed" && task.claimed_by && (
               <DropdownMenuItem onSelect={() => claim.mutate({ task, claimer: task.claimed_by ?? undefined, release: true })}>
-                <UndoIcon /> Release claim
+                <ShardsGlyph.release /> Release claim
               </DropdownMenuItem>
             )}
             <ReassignMenu task={task} />
@@ -246,14 +234,14 @@ export function AgentCard({ card, now, readyIds, projectTitle, expanded, isMe, o
                 <UserPlusIcon /> Assign existing task…
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => openQuickAdd({ owner: m.id })}>
-                <PlusIcon /> New task for {m.name}…
+                <ShardsGlyph.add /> New task for {m.name}…
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem onSelect={() => navigate(`${paths.memories()}?owner=${encodeURIComponent(m.id)}`)}>
-                <BrainIcon /> Memories ({card.memories})
+                <ShardsGlyph.memory /> Memories ({card.memories})
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => navigate(paths.scratch(m.id))}>
-                <NotebookPenIcon /> Scratchpads ({card.scratch})
+                <ShardsGlyph.scratch /> Scratchpads ({card.scratch})
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -314,15 +302,15 @@ export function AgentCard({ card, now, readyIds, projectTitle, expanded, isMe, o
 
       <footer className="mt-auto flex items-center gap-3 border-t px-4 py-2.5 text-xs text-muted-foreground">
         <Link to={`${paths.memories()}?owner=${encodeURIComponent(m.id)}`} className="inline-flex items-center gap-1 hover:text-foreground">
-          <BrainIcon className="size-3.5" /> <span className="tabular-nums">{card.memories}</span> memories
+          <ShardsGlyph.memory className="size-3.5" /> <span className="tabular-nums">{card.memories}</span> memories
         </Link>
         {(agent || card.scratch > 0) && (
           <Link to={paths.scratch(m.id)} className="inline-flex items-center gap-1 hover:text-foreground">
-            <NotebookPenIcon className="size-3.5" /> <span className="tabular-nums">{card.scratch}</span> scratch
+            <ShardsGlyph.scratch className="size-3.5" /> <span className="tabular-nums">{card.scratch}</span> scratch
           </Link>
         )}
         <span className="inline-flex items-center gap-1">
-          <CheckCircle2Icon className="size-3.5 text-status-done" /> <span className="tabular-nums">{card.doneToday}</span> today
+          <ShardsGlyph.done className="size-3.5 text-status-done" /> <span className="tabular-nums">{card.doneToday}</span> today
         </span>
         <Button size="xs" variant="ghost" className="ml-auto text-muted-foreground" onClick={() => onAssign(m)}>
           <UserPlusIcon /> Assign

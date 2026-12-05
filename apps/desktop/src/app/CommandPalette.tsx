@@ -1,19 +1,5 @@
-import {
-  BookmarkIcon,
-  CircleIcon,
-  FolderPlusIcon,
-  HandIcon,
-  MaximizeIcon,
-  KeyboardIcon,
-  MonitorIcon,
-  MoonIcon,
-  PanelLeftIcon,
-  PlusIcon,
-  SearchIcon,
-  SlidersHorizontalIcon,
-  SunIcon,
-  TagIcon,
-} from "lucide-react";
+import { BookmarkIcon, FolderPlusIcon, KeyboardIcon, MonitorIcon, MoonIcon, PanelLeftIcon, SlidersHorizontalIcon, SunIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useMemo, useState } from "react";
 import { defaultFilter } from "cmdk";
 import { MemberAvatar } from "@/components/shared/Avatar";
@@ -124,7 +110,7 @@ export function CommandPalette() {
             <CommandGroup heading="Tasks">
               {taskHits.map((t) => (
                 <CommandItem key={t.id} value={`task ${t.title} ${t.id}`} onSelect={run(() => openTask(t.id))} className={ITEM}>
-                  <CircleIcon className="text-muted-foreground" />
+                  <ShardsGlyph.task className="text-muted-foreground" />
                   <span className="truncate">{t.title}</span>
                   <span className="ml-auto flex shrink-0 items-center gap-2">
                     <DueChip due={t.due} recur={t.recur} />
@@ -136,10 +122,10 @@ export function CommandPalette() {
           )}
 
           <CommandGroup heading="Actions">
-            {contextTask && handoff.canTakeBack && <CommandItem value="take back release handoff" onSelect={run(() => actions.release(contextTask))} className={ITEM}><HandIcon />Take back</CommandItem>}
-            {focusEligible && <CommandItem value="focus mode toggle" onSelect={run(() => focusModeStore.toggle())} className={ITEM}><MaximizeIcon />Toggle Focus<Kbd keys={"mod+\\"} className="ml-auto" /></CommandItem>}
+            {contextTask && handoff.canTakeBack && <CommandItem value="take back release handoff" onSelect={run(() => actions.release(contextTask))} className={ITEM}><ShardsGlyph.release />Take back</CommandItem>}
+            {focusEligible && <CommandItem value="focus mode toggle" onSelect={run(() => focusModeStore.toggle())} className={ITEM}><ShardsGlyph.focus />Toggle Focus<Kbd keys={"mod+\\"} className="ml-auto" /></CommandItem>}
             <CommandItem value="add task create new" onSelect={run(() => openQuickAdd())} className={ITEM}>
-              <PlusIcon />
+              <ShardsGlyph.add />
               Add task
               <Kbd keys="q" className="ml-auto" />
             </CommandItem>
@@ -157,7 +143,7 @@ export function CommandPalette() {
             </CommandItem>
             {needle && (
               <CommandItem value={`search everywhere ${q}`} onSelect={run(() => navigate(paths.search(q.trim())))} className={ITEM}>
-                <SearchIcon />
+                <ShardsGlyph.search />
                 Search everywhere for “{q.trim()}”
               </CommandItem>
             )}
@@ -219,7 +205,7 @@ export function CommandPalette() {
             <CommandGroup heading="Labels">
               {labels.map((l) => (
                 <CommandItem key={l.name} value={`label ${l.name}`} onSelect={run(() => navigate(paths.label(l.name)))} className={ITEM}>
-                  <TagIcon className="text-muted-foreground" />
+                  <ShardsGlyph.label className="text-muted-foreground" />
                   {l.name}
                   <span className="ml-auto text-xs text-muted-foreground tabular-nums">{l.count}</span>
                 </CommandItem>

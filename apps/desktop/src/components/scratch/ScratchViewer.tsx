@@ -2,19 +2,8 @@
  * One scratchpad: rendered/raw body that live-updates while the agent writes, an interactive
  * checklist, full edit (with a conflict check), append box and clear with undo.
  */
-import {
-  AlertTriangleIcon,
-  BrainIcon,
-  CodeIcon,
-  CopyIcon,
-  EyeIcon,
-  FileTextIcon,
-  MoreHorizontalIcon,
-  PencilIcon,
-  SendIcon,
-  Trash2Icon,
-  XIcon,
-} from "lucide-react";
+import { AlertTriangleIcon, CodeIcon, CopyIcon, EyeIcon, MoreHorizontalIcon, PencilIcon, SendIcon, Trash2Icon, XIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { copied } from "@/lib/copy";
@@ -106,7 +95,7 @@ export function ScratchViewer({ agent, name, onClose }: { agent: string; name: s
             <Skeleton className="h-40 w-full" />
           </div>
         ) : (
-          <EmptyState compact icon={FileTextIcon} tone="muted" title="Scratchpad not found" description="The agent may have cleared it." />
+          <EmptyState compact icon={ShardsGlyph.note} tone="muted" title="Scratchpad not found" description="The agent may have cleared it." />
         )}
       </div>
     );
@@ -199,14 +188,14 @@ export function ScratchViewer({ agent, name, onClose }: { agent: string; name: s
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-56">
               <DropdownMenuItem onSelect={() => setPromote(true)}>
-                <BrainIcon /> Promote to memory…
+                <ShardsGlyph.memory /> Promote to memory…
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => void navigator.clipboard?.writeText(body).then(() => toast.success(copied("body")))}>
                 <CopyIcon /> Copy body
               </DropdownMenuItem>
               {s.path && (
                 <DropdownMenuItem onSelect={() => void navigator.clipboard?.writeText(s.path ?? "").then(() => toast.success(copied("path")))}>
-                  <FileTextIcon /> Copy file path
+                  <ShardsGlyph.note /> Copy file path
                 </DropdownMenuItem>
               )}
               <DropdownMenuSeparator />

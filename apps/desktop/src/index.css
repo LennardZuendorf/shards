@@ -93,6 +93,10 @@
 }
 
 @layer base {
+  /* One stroke weight: lucide icons render at 1.5 (brand v3). */
+  .lucide {
+    stroke-width: 1.5;
+  }
   * {
     @apply border-border outline-ring;
   }

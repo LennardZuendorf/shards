@@ -1,25 +1,9 @@
+import type { IconComponent } from "@/components/shared/ShardsIcon";
 import { ProjectDot } from "@/components/shared/ProjectDot";
 import { addDays, nextSaturday, startOfDay } from "date-fns";
 import { useLocaleChanges, useLocalePrefs } from "@/lib/locale";
-import {
-  CalendarIcon,
-  CalendarOffIcon,
-  CalendarRangeIcon,
-  ChevronDownIcon,
-  CornerDownLeftIcon,
-  FlagIcon,
-  InboxIcon,
-  LayoutListIcon,
-  TagIcon,
-  RepeatIcon,
-  SofaIcon,
-  SunIcon,
-  SunriseIcon,
-  TextIcon,
-  TriangleAlertIcon,
-  UserXIcon,
-  XIcon,
-} from "lucide-react";
+import { CalendarOffIcon, CalendarRangeIcon, ChevronDownIcon, CornerDownLeftIcon, FlagIcon, InboxIcon, LayoutListIcon, SofaIcon, TextIcon, TriangleAlertIcon, UserXIcon, XIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Avatar } from "@/components/shared/Avatar";
@@ -95,9 +79,9 @@ function DatePicker({ due, onPick }: { due: string | null; onPick: (due: string 
     if (!d) return onPick(null);
     onPick(p?.hasTime ? formatDue(new Date(d.getFullYear(), d.getMonth(), d.getDate(), p.date.getHours(), p.date.getMinutes()), true) : toDateKey(d));
   };
-  const quick: [string, Date | null, typeof SunIcon, string][] = [
-    ["Today", today, SunIcon, "text-due-today"],
-    ["Tomorrow", addDays(today, 1), SunriseIcon, "text-due-tomorrow"],
+  const quick: [string, Date | null, IconComponent, string][] = [
+    ["Today", today, ShardsGlyph.today, "text-due-today"],
+    ["Tomorrow", addDays(today, 1), ShardsGlyph.upcoming, "text-due-tomorrow"],
     ["This weekend", nextSaturday(today), SofaIcon, "text-priority-normal"],
     ["Next week", addDays(startOfLocaleWeek(today), 7), CalendarRangeIcon, "text-due-week"],
     ["No date", null, CalendarOffIcon, "text-muted-foreground"],
@@ -108,7 +92,7 @@ function DatePicker({ due, onPick }: { due: string | null; onPick: (due: string 
         <Button variant="outline" size="sm" className={cn("h-7 gap-1.5 font-normal", !due && "text-muted-foreground")}>
           {due ? <DueChip due={due} /> : (
             <>
-              <CalendarIcon /> Date
+              <ShardsGlyph.due /> Date
             </>
           )}
         </Button>
@@ -487,7 +471,7 @@ export function QuickAddForm({ defaults, onDone }: { defaults: QuickAddDefaults;
         />
         {parsed.recur && (
           <Chip onRemove={() => removeToken(["recur"])} title={parsed.recur} className="text-due-today">
-            <RepeatIcon className="size-3" />
+            <ShardsGlyph.recur className="size-3" />
             {describeRecur(parsed.recur, parsed.recur_from)}
           </Chip>
         )}
@@ -616,7 +600,7 @@ function SuggestList({
           >
             {kind === "project" && <ProjectDot id={p?.id ?? c.key} className="size-3 shrink-0" />}
             {kind === "section" && <LayoutListIcon className="size-4 shrink-0 text-muted-foreground" />}
-            {kind === "label" && <TagIcon className="size-4 shrink-0 text-muted-foreground" />}
+            {kind === "label" && <ShardsGlyph.label className="size-4 shrink-0 text-muted-foreground" />}
             {kind === "owner" && <Avatar id={c.key} kind={m?.kind} name={m?.name} color={m?.color} size="xs" />}
             <span className="min-w-0 flex-1 truncate">{c.label}</span>
             {c.hint && <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{c.hint}</span>}
