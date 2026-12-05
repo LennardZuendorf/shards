@@ -1,6 +1,6 @@
 ---
 type: hub
-updated: 2026-11-30
+updated: 2026-12-05
 ---
 
 # Shards — Tech
@@ -8,6 +8,7 @@ updated: 2026-11-30
 Current tech contracts, decisions and navigation.
 
 - [architecture](tech/architecture/README.md).
+- [Resident core spec sets](decisions/resident-core-spec-sets.md): `tech-resident-core-*` is the one canonical set; `tech-core-service-*` was the folded draft.
 - [core](tech/core/README.md).
 - [surfaces](tech/surfaces/README.md).
 

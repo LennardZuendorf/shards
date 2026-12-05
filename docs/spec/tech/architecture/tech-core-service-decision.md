@@ -11,6 +11,9 @@ that can be deployed or called from anywhere within the tailscale network."
 
 This supersedes recommendations 2 and 4 of the 2026-12-02 decision; 1 and 3 stand. Evidence is
 unchanged: [the spike](tech-core-service-spike.md). Design: [resident core](tech-resident-core-design.md).
+**Canonical set: `tech-resident-core-*`, the only resident-core spec set, full stop.** It owns every
+row below; `tech-core-service-*` was a parallel draft (PR #172, closed unmerged) now folded in —
+[provenance](../../decisions/resident-core-spec-sets.md).
 
 ## Decision (2026-12-05)
 | # | Question | Chosen | Detail |
