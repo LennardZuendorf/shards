@@ -18,4 +18,7 @@ Empty-state hairline figures ([empty states](design-empty-states.md)) may answer
 intensity 0.35. They never autoplay or loop, and with reduced motion they are drawn at rest and
 ignore the pointer.
 
+Loading figures ([loading states](design-loading-states.md)) are the one allowed loop: they play
+only while a load is pending, after a 400 ms delay, and rest under reduced motion.
+
 Parent: [Section index](README.md).

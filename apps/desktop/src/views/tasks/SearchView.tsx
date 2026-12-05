@@ -1,3 +1,4 @@
+import { ViewLoading } from "@/components/shared/ViewLoading";
 import { useQuery } from "@tanstack/react-query";
 import { XIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
@@ -151,11 +152,18 @@ export function SearchView() {
       {panel.state === "idle" ? (
         <EmptyState art="search" title="Search everything" description="Titles, labels, sections and ids match instantly; full text comes from the vault index." />
       ) : panel.state === "loading" ? (
-        <div className="space-y-3">
-          {Array.from({ length: 4 }, (_, i) => (
-            <Skeleton key={i} className="h-10 w-full" />
-          ))}
-        </div>
+        <ViewLoading
+          figure="query"
+          label="Searching"
+          caption="searching vault"
+          fallback={
+            <div className="space-y-3">
+              {Array.from({ length: 4 }, (_, i) => (
+                <Skeleton key={i} className="h-10 w-full" />
+              ))}
+            </div>
+          }
+        />
       ) : panel.state === "error" ? (
         <TaskQueryError error={hits.error} onRetry={() => void hits.refetch()} />
       ) : panel.state === "empty" ? (

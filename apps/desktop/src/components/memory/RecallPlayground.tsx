@@ -2,6 +2,7 @@
  * Recall playground: "what would an agent recall for this query, and why?". Runs
  * `shards_memory_recall` and backs the score breakdown out of the documented formula.
  */
+import { ViewLoading } from "@/components/shared/ViewLoading";
 import { useQuery } from "@tanstack/react-query";
 import { CircleSlashIcon, InfoIcon, SparklesIcon, XIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
@@ -236,11 +237,18 @@ export function RecallPlayground({ all, onOpen }: { all: Memory[]; onOpen: (id: 
             )}
           </div>
         ) : recall.isLoading ? (
-          <div className="space-y-2">
-            {[0, 1, 2].map((i) => (
-              <Skeleton key={i} className="h-20 w-full rounded-xl" />
-            ))}
-          </div>
+          <ViewLoading
+            figure="loupe"
+            label="Recalling memories"
+            caption="recall: ranking memories/"
+            fallback={
+              <div className="space-y-2">
+                {[0, 1, 2].map((i) => (
+                  <Skeleton key={i} className="h-20 w-full rounded-xl" />
+                ))}
+              </div>
+            }
+          />
         ) : recall.error ? (
           <EmptyState compact icon={CircleSlashIcon} tone="muted" title="Recall failed" description={(recall.error as Error).message} />
         ) : rows.length === 0 ? (

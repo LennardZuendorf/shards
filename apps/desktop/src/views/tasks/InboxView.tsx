@@ -1,3 +1,4 @@
+import { ViewLoading } from "@/components/shared/ViewLoading";
 import { openQuickAdd } from "@/app/quickadd-store";
 import { Button } from "@/components/ui/button";
 import { useMemo } from "react";
@@ -52,7 +53,7 @@ export function InboxView() {
       subtitle={q.data ? <span>{n ? `${n} task${n > 1 ? "s" : ""}` : "Nothing waiting"}</span> : null}
     >
       {q.isLoading ? (
-        <TaskListSkeleton />
+        <ViewLoading figure="drawer" label="Loading the inbox" caption="reading tasks/" fallback={<TaskListSkeleton />} />
       ) : q.error && !q.data ? (
         <TaskQueryError error={q.error} onRetry={() => void q.refetch()} />
       ) : tasks.length === 0 && empty ? (

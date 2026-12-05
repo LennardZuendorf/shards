@@ -1,3 +1,4 @@
+import { LoadingFigure } from "@/components/shared/LoadingFigure";
 import { useQueryClient } from "@tanstack/react-query";
 import { CloudOffIcon, RotateCwIcon, TriangleAlertIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
@@ -134,6 +135,12 @@ class ViewBoundary extends Component<{ children: ReactNode; resetKey: string }, 
 }
 
 function ViewSkeleton() {
+  return (
+    <LoadingFigure figure="phosphor" label="Loading the view" caption="app: loading view" fallback={<ViewSkeletonRows />} />
+  );
+}
+
+function ViewSkeletonRows() {
   return (
     <div className="mx-auto w-full max-w-3xl space-y-3 px-6 py-8">
       <Skeleton className="h-7 w-40" />

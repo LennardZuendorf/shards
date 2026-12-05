@@ -1,3 +1,4 @@
+import { ViewLoading } from "@/components/shared/ViewLoading";
 import { startOfDay } from "date-fns";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useMemo, useState } from "react";
@@ -97,7 +98,7 @@ export function TodayView() {
       }
     >
       {q.isLoading ? (
-        <TaskListSkeleton groups={2} rows={4} />
+        <ViewLoading figure="slow" label="Loading tasks" caption="reading tasks/" fallback={<TaskListSkeleton groups={2} rows={4} />} />
       ) : q.error && !q.data ? (
         <TaskQueryError error={q.error} onRetry={() => void q.refetch()} />
       ) : total === 0 && !othersGroup ? (

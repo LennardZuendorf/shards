@@ -2,6 +2,7 @@
  * Agent overview: needs-you tasks, compact crew rows, people and recent memories. Member detail
  * keeps the full queues and activity timeline.
  */
+import { ViewLoading } from "@/components/shared/ViewLoading";
 import { ArrowLeftIcon, TriangleAlertIcon, UserPlusIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useMemo, useState } from "react";
@@ -108,10 +109,17 @@ export function AgentsView() {
             <span className="font-mono text-xs text-muted-foreground tabular-nums">{board.agents.length}</span>
           </div>
           {loading ? (
-            <div className="space-y-2 rounded-xl border bg-card p-3" aria-busy="true" aria-label="Loading agents">
-              <Skeleton className="h-16 rounded-lg" />
-              <Skeleton className="h-16 rounded-lg" />
-            </div>
+            <ViewLoading
+              figure="hub"
+              label="Loading agents"
+              caption="reading members + tasks/"
+              fallback={
+                <div className="space-y-2 rounded-xl border bg-card p-3" aria-busy="true" aria-label="Loading agents">
+                  <Skeleton className="h-16 rounded-lg" />
+                  <Skeleton className="h-16 rounded-lg" />
+                </div>
+              }
+            />
           ) : board.agents.length === 0 ? (
             <div className="rounded-xl border border-dashed">
               <EmptyState

@@ -11,6 +11,7 @@
  *
  * The view only reads: the two listings are plain `shards_task_list` queries.
  */
+import { ViewLoading } from "@/components/shared/ViewLoading";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useMemo } from "react";
 import { Button } from "@/components/ui/button";
@@ -71,7 +72,7 @@ export function CompletedView() {
       }
     >
       {loading ? (
-        <TaskListSkeleton groups={2} rows={4} />
+        <ViewLoading figure="plot" label="Loading completed tasks" caption="reading tasks/" fallback={<TaskListSkeleton groups={2} rows={4} />} />
       ) : error ? (
         <TaskQueryError error={error} onRetry={() => void done.refetch()} />
       ) : entries.length === 0 ? (

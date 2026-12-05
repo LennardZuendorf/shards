@@ -39,21 +39,25 @@ export interface HairlineFigureProps {
   intensity?: number;
   /** Hide the figure from assistive tech (ignored for focusable figures). */
   decorative?: boolean;
+  /** Loop the figure on its own. Only for a load that is pending (see design-loading-states); ignored under prefers-reduced-motion. */
+  play?: boolean;
   className?: string;
 }
 
 /**
  * One hairline figure in a 5:4 box that fills its parent's width (size it from the layout).
- * Pointer response only: `play` is never set, so the figure never moves on its own. With
- * prefers-reduced-motion it is drawn at rest and ignores the pointer and the keyboard.
+ * Pointer response only unless `play` is passed, which loading states do while a load is pending.
+ * With prefers-reduced-motion it is drawn at rest and ignores the pointer and the keyboard.
  */
-export function HairlineFigure({ name, label, intensity = 0.35, decorative = false, className }: HairlineFigureProps) {
+export function HairlineFigure({ name, label, intensity = 0.35, decorative = false, play, className }: HairlineFigureProps) {
   const host = useRef<HTMLDivElement>(null);
   const figure = useRef<Figure | null>(null);
   const reduced = usePrefersReducedMotion();
-  const options = useRef<HairlineOptions>({ intensity, label });
+  const playing = play === undefined ? undefined : play && !reduced;
+  const base = (): HairlineOptions => ({ intensity, label, ...(playing === undefined ? {} : { play: playing }) });
+  const options = useRef<HairlineOptions>(base());
   useEffect(() => {
-    options.current = { intensity, label };
+    options.current = base();
   });
 
   useEffect(() => {
@@ -69,8 +73,8 @@ export function HairlineFigure({ name, label, intensity = 0.35, decorative = fal
   }, [name, reduced]);
 
   useEffect(() => {
-    figure.current?.update({ intensity, label });
-  }, [intensity, label]);
+    figure.current?.update({ intensity, label, ...(playing === undefined ? {} : { play: playing }) });
+  }, [intensity, label, playing]);
 
   return (
     <div

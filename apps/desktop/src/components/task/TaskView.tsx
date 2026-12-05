@@ -2,12 +2,14 @@
  * Shared frame for task views: big title + subtitle, toolbar, loading skeleton, error and the
  * view-wide keyboard map (j/k, Enter, e/x, 1–4, t, r, ⌘⌫, ⌘⇧↑/↓, Tab/⇧Tab, v, s, l).
  */
-import { CloudOffIcon, RotateCwIcon, ShieldAlertIcon, TriangleAlertIcon } from "lucide-react";
+import { RotateCwIcon, ShieldAlertIcon, TriangleAlertIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, type ReactNode } from "react";
 import { useRoute } from "@/lib/router";
 import { canFocus, focusModeStore } from "@/app/focus-mode";
 import { FocusToggle } from "@/app/FocusControls";
 import { EmptyState } from "@/components/shared/EmptyState";
+import { LoadingFigure } from "@/components/shared/LoadingFigure";
+import { useConnection } from "@/lib/query";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -102,23 +104,32 @@ export function TaskListSkeleton({ rows = 7, groups = 1 }: { rows?: number; grou
 export function TaskQueryError({ error, onRetry }: { error: unknown; onRetry: () => void }) {
   const x = explainError(error, "tasks");
   return (
-    <EmptyState
-      icon={x.kind === "offline" ? CloudOffIcon : x.kind === "forbidden" ? ShieldAlertIcon : TriangleAlertIcon}
-      tone="muted"
-      title={x.title}
-      description={
-        <>
-          <span className="block">{x.hint}</span>
-          {x.raw !== x.hint && <code className="mt-2 block font-mono text-xs break-words text-muted-foreground">{x.raw}</code>}
-        </>
-      }
-      action={
-        <Button variant="outline" size="sm" onClick={onRetry}>
-          <RotateCwIcon /> Retry
-        </Button>
-      }
-    />
+    <>
+      {x.kind === "offline" && <OfflineFigure />}
+      <EmptyState
+        icon={x.kind === "offline" ? undefined : x.kind === "forbidden" ? ShieldAlertIcon : TriangleAlertIcon}
+        tone="muted"
+        title={x.title}
+        description={
+          <>
+            <span className="block">{x.hint}</span>
+            {x.raw !== x.hint && <code className="mt-2 block font-mono text-xs break-words text-muted-foreground">{x.raw}</code>}
+          </>
+        }
+        action={
+          <Button variant="outline" size="sm" onClick={onRetry}>
+            <RotateCwIcon /> Retry
+          </Button>
+        }
+      />
+    </>
   );
+}
+
+/** The plug while the host is unreachable: loops only while the change channel is still reconnecting, otherwise drawn at rest. */
+function OfflineFigure() {
+  const conn = useConnection();
+  return <LoadingFigure figure="plug" label="The host is unreachable" caption={conn === "connecting" ? "host: reconnecting" : "host: offline"} pending={conn === "connecting"} delay={0} className="mt-12" />;
 }
 
 /* ------------------------------------------------------------- keyboard */

@@ -47,6 +47,18 @@ describe("HairlineFigure", () => {
     expect(opts).not.toHaveProperty("play");
   });
 
+  it("loops only when asked, follows the prop, and rests under reduced motion", () => {
+    act(() => root.render(<HairlineFigure name="riffle" label="a" play />));
+    expect(riffle.mock.calls[0][1]).toMatchObject({ play: true });
+    act(() => root.render(<HairlineFigure name="riffle" label="a" play={false} />));
+    expect(update).toHaveBeenLastCalledWith({ intensity: 0.35, label: "a", play: false });
+    act(() => root.unmount());
+    reduce = true;
+    root = createRoot(box);
+    act(() => root.render(<HairlineFigure name="riffle" label="a" play />));
+    expect(riffle.mock.calls.at(-1)?.[1]).toMatchObject({ play: false });
+  });
+
   it("themes from Shards tokens only (no colour literals)", () => {
     act(() => root.render(<HairlineFigure name="riffle" label="x" />));
     const style = box.querySelector<HTMLElement>("[data-hairline-figure]")?.getAttribute("style") ?? "";
