@@ -70,6 +70,18 @@ export const DEFAULT_VIEW_OPTIONS: ViewOptions = {
 
 export type ViewId = "inbox" | "today" | "upcoming" | "waiting" | `project:${string}` | `label:${string}` | `view:${string}`;
 
+/** Runtime manifest of `ViewId`: the literal members and the prefix families. */
+export const VIEW_IDS = ["inbox", "today", "upcoming", "waiting"] as const satisfies readonly ViewId[];
+export const VIEW_ID_PREFIXES = ["project:", "label:", "view:"] as const;
+
+type ManifestViewId = (typeof VIEW_IDS)[number] | `${(typeof VIEW_ID_PREFIXES)[number]}${string}`;
+
+/**
+ * Compile-time completeness gate: `tsc` rejects this line when `ViewId` gains a member the
+ * manifest above does not cover. Exported so `noUnusedLocals` keeps it.
+ */
+export const VIEW_ID_MANIFEST_COMPLETE: [Exclude<ViewId, ManifestViewId>] extends [never] ? true : never = true;
+
 /** localStorage key for one view's options. */
 export function viewOptionsKey(view: ViewId): string {
   return `shards.view.${view}`;
