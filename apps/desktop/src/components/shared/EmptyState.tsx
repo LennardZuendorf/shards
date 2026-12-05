@@ -1,5 +1,6 @@
 import type { IconComponent } from "./ShardsIcon";
-import { useId, type ReactNode } from "react";
+import { lazy, Suspense, useId, type ReactNode } from "react";
+import { FIGURES } from "./empty-figures";
 import { cn } from "@/lib/utils";
 
 const EMPTY_ARTS = ["tasks", "inbox", "today", "waiting", "completed", "agents", "notes", "memories", "scratch", "search", "filters", "project"] as const;
@@ -21,6 +22,9 @@ export interface EmptyStateProps {
   /** Kept for existing callers: every tone is neutral. */
   tone?: "brand" | "success" | "muted";
 }
+
+/** Loaded on demand with the hairline engine, so the main bundle stays free of it. */
+const EmptyFigure = lazy(() => import("./EmptyFigure"));
 
 const GUIDE = "stroke-muted-foreground/45";
 const SOFT = "stroke-muted-foreground/70";
@@ -207,12 +211,25 @@ export function EmptyArtwork({ art, className }: { art: EmptyArt; className?: st
   );
 }
 
+/** The static art renders at once; a hairline figure replaces it where one fits, once its chunk has loaded. */
+function ArtOrFigure({ art, compact }: { art: EmptyArt; compact?: boolean }) {
+  const cls = compact ? "w-48 px-4 pt-3 pb-2" : undefined;
+  const figure = FIGURES[art];
+  const fallback = <EmptyArtwork art={art} className={cls} />;
+  if (!figure) return fallback;
+  return (
+    <Suspense fallback={fallback}>
+      <EmptyFigure figure={figure} caption={LABEL[art]} className={cls} />
+    </Suspense>
+  );
+}
+
 /** Empty state: one line illustration (or icon), one sentence of fact, one real action. */
 export function EmptyState({ icon: Icon, art, title, description, action, className, compact }: EmptyStateProps) {
   return (
     <div data-empty-state="" className={cn("flex flex-col items-center justify-center text-center", compact ? "gap-2 py-8" : "gap-3 py-16", className)}>
       {art ? (
-        <EmptyArtwork art={art} className={compact ? "w-48 px-4 pt-3 pb-2" : undefined} />
+        <ArtOrFigure art={art} compact={compact} />
       ) : Icon ? (
         <Icon aria-hidden className={cn("text-muted-foreground", compact ? "size-5" : "size-6")} />
       ) : null}
