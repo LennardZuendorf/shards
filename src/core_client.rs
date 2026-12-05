@@ -211,17 +211,14 @@ impl CoreClient {
     /// One bounded `GET /api/health` over the socket, returning the status and body bytes.
     fn exchange(&self, token: &str) -> Result<(u16, Vec<u8>), CoreClientError> {
         let started = Instant::now();
-        let mut stream =
-            UnixStream::connect(&self.socket).map_err(|source| CoreClientError::Unreachable {
-                path: self.socket.clone(),
-                source,
-            })?;
+        let mut stream = UnixStream::connect(&self.socket)
+            .map_err(|source| self.io_failure("connect", source))?;
         stream
             .set_write_timeout(Some(self.deadline))
-            .map_err(|source| self.io_failure(source))?;
+            .map_err(|source| self.io_failure("write timeout", source))?;
         let control = stream
             .try_clone()
-            .map_err(|source| self.io_failure(source))?;
+            .map_err(|source| self.io_failure("clone", source))?;
 
         let request = format!(
             "GET /api/health HTTP/1.1\r\n\
@@ -236,7 +233,7 @@ impl CoreClient {
         );
         stream
             .write_all(request.as_bytes())
-            .map_err(|source| self.io_failure(source))?;
+            .map_err(|source| self.io_failure("write", source))?;
         self.read_reply(&mut stream, &control, started)
     }
 
@@ -252,7 +249,7 @@ impl CoreClient {
         self.arm(control, started)?;
         reader
             .read_line(&mut status_line)
-            .map_err(|source| self.io_failure(source))?;
+            .map_err(|source| self.io_failure("read status", source))?;
         if status_line.is_empty() {
             return Err(CoreClientError::Protocol(
                 "core closed the connection without a reply".to_string(),
@@ -278,7 +275,7 @@ impl CoreClient {
             let mut header = String::new();
             if reader
                 .read_line(&mut header)
-                .map_err(|source| self.io_failure(source))?
+                .map_err(|source| self.io_failure("read header", source))?
                 == 0
             {
                 break;
@@ -315,7 +312,7 @@ impl CoreClient {
                 let mut body = vec![0u8; length];
                 reader
                     .read_exact(&mut body)
-                    .map_err(|source| self.io_failure(source))?;
+                    .map_err(|source| self.io_failure("read body", source))?;
                 body
             }
             None => {
@@ -323,7 +320,7 @@ impl CoreClient {
                 reader
                     .take(MAX_BODY as u64 + 1)
                     .read_to_end(&mut body)
-                    .map_err(|source| self.io_failure(source))?;
+                    .map_err(|source| self.io_failure("read body", source))?;
                 if body.len() > MAX_BODY {
                     return Err(CoreClientError::Protocol(format!(
                         "reply body is over the {MAX_BODY} byte cap"
@@ -365,11 +362,11 @@ impl CoreClient {
             })?;
         stream
             .set_read_timeout(Some(remaining))
-            .map_err(|source| self.io_failure(source))
+            .map_err(|source| self.io_failure("read timeout", source))
     }
 
     /// Map an IO failure onto the wall clock or an unreachable socket.
-    fn io_failure(&self, source: std::io::Error) -> CoreClientError {
+    fn io_failure(&self, stage: &'static str, source: std::io::Error) -> CoreClientError {
         match source.kind() {
             std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => {
                 CoreClientError::Timeout {
@@ -381,7 +378,7 @@ impl CoreClient {
             ),
             _ => CoreClientError::Unreachable {
                 path: self.socket.clone(),
-                source,
+                source: std::io::Error::new(source.kind(), format!("{stage}: {source}")),
             },
         }
     }
