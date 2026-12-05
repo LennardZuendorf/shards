@@ -262,7 +262,7 @@ function Editor({ defaults, onClose, className, indent }: { defaults: ComposerDe
       </div>
       <div className="flex items-center gap-2 border-t px-2.5 py-1.5">
         <span className="inline-flex min-w-0 items-center gap-1.5 px-1 text-xs text-muted-foreground">
-          {project ? <ProjectDot id={project.id} className="size-3" /> : <InboxIcon className="size-3.5 text-foreground" />}
+          {project ? <ProjectDot id={project.id} icon={project.icon ?? null} size={14} /> : <InboxIcon className="size-3.5 text-foreground" />}
           <span className="truncate">{project?.title ?? (projectId || "Inbox")}</span>
           {section && <span className="truncate text-muted-foreground">/ {section}</span>}
         </span>

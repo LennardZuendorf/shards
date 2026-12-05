@@ -158,7 +158,7 @@ export function TitleCell(c: CellContext) {
 function ProjectCell({ task, project }: { task: Task; project: Project | null }) {
   return (
     <span className="flex min-w-0 items-center gap-1.5 text-[13px]">
-      {task.project ? <ProjectDot id={task.project} className="size-3 shrink-0" /> : <InboxIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />}
+      {task.project ? <ProjectDot id={task.project} size={14} /> : <InboxIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />}
       <span className="truncate">{task.project ? (project?.title ?? task.project) : "Inbox"}</span>
     </span>
   );

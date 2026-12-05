@@ -3,7 +3,6 @@ import type { IconComponent } from "@/components/shared/ShardsIcon";
  * Route table: route name → title, icon and lazily loaded view. Views are named exports in
  * `src/views/<area>/<View>.tsx`, take no props, and read params via `useRouteParams()`.
  */
-import { BookmarkIcon, InboxIcon, SettingsIcon, StarIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { lazy, type ComponentType, type LazyExoticComponent } from "react";
 import type { RouteName } from "@/lib/router";
@@ -25,13 +24,13 @@ function named<M extends Record<string, unknown>>(load: () => Promise<M>, key: k
 export const ROUTES: Record<RouteName, RouteDef> = {
   inbox: {
     title: "Inbox",
-    icon: InboxIcon,
+    icon: ShardsGlyph.inbox,
     hotkey: "g i",
     view: named(() => import("@/views/tasks/InboxView"), "InboxView"),
   },
   today: {
     title: "Today",
-    icon: StarIcon,
+    icon: ShardsGlyph.today,
     hotkey: "g t",
     view: named(() => import("@/views/tasks/TodayView"), "TodayView"),
   },
@@ -64,7 +63,7 @@ export const ROUTES: Record<RouteName, RouteDef> = {
   },
   view: {
     title: "View",
-    icon: BookmarkIcon,
+    icon: ShardsGlyph.view,
     view: named(() => import("@/views/tasks/SavedViewPage"), "SavedViewPage"),
   },
   search: {
@@ -99,7 +98,7 @@ export const ROUTES: Record<RouteName, RouteDef> = {
   },
   settings: {
     title: "Settings",
-    icon: SettingsIcon,
+    icon: ShardsGlyph.settings,
     hotkey: "g ,",
     view: named(() => import("@/views/settings/SettingsView"), "SettingsView"),
   },

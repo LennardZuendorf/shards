@@ -141,13 +141,9 @@ export function ScratchView() {
               )
             ) : total === 0 ? (
               <EmptyState
-                icon={ShardsGlyph.scratch}
+                art="scratch"
                 title="Nothing in progress"
-                description={
-                  <>
-                    Where agents keep plans and checklists between sessions. It shows up live.
-                  </>
-                }
+                description={<>Agents keep plans and checklists here; they write with <code className="font-mono text-xs">shards scratch set</code>.</>}
                 action={
                   <Button size="sm" variant="outline" onClick={() => setNewOpen(true)}>
                     <ShardsGlyph.add /> Add scratchpad
@@ -155,7 +151,7 @@ export function ScratchView() {
                 }
               />
             ) : groups.length === 0 ? (
-              <EmptyState compact icon={ShardsGlyph.search} tone="muted" title="No scratchpads match" />
+              <EmptyState compact art="search" title="No scratchpads match" />
             ) : (
               <div className={cn("space-y-8 px-5 py-6", !viewing && "mx-auto w-full max-w-[1180px] sm:px-10")}>
                 {groups.map((g) => (

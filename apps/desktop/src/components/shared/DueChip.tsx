@@ -19,7 +19,7 @@ export interface DueChipProps {
 }
 
 /**
- * Due date chip: overdue carnelian, today/tomorrow neutral foreground, later dates muted.
+ * Due date chip: overdue, today and tomorrow neutral foreground beside the due icon, later dates muted (no carnelian).
  * A repeat icon replaces the calendar for recurring tasks (tooltip = rule description).
  */
 export function DueChip({ due, recur, recurFrom, now, className, variant = "text" }: DueChipProps) {
@@ -48,7 +48,7 @@ export function DueChip({ due, recur, recurFrom, now, className, variant = "text
 
 /**
  * Deadline chip (`{…}` in quick add): an outlined target glyph, so it reads as a second, harder
- * date beside the due chip. `semantic.danger` once past, `semantic.warning` within two days.
+ * date beside the due chip. Chalk once past or within two days; muted otherwise (no carnelian).
  */
 export function DeadlineChip({ deadline, now, className }: { deadline: string | null | undefined; now?: Date; className?: string }) {
   const clock = useNow();
@@ -56,9 +56,9 @@ export function DeadlineChip({ deadline, now, className }: { deadline: string | 
   if (!p) return null;
   const at = now ?? clock;
   const tone = isOverdue(deadline, at)
-    ? "text-due-overdue ring-due-overdue/40"
+    ? "text-foreground ring-(--sh-line-strong)"
     : differenceInCalendarDays(p.date, at) <= 2
-      ? "text-warning ring-warning/40"
+      ? "text-foreground ring-(--sh-line-strong)"
       : "text-muted-foreground ring-(--sh-line-strong)";
   return (
     <span

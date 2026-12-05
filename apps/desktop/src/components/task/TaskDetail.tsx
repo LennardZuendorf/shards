@@ -158,7 +158,7 @@ function Loaded({ task, onClose }: { task: Task; onClose: () => void }) {
         className="inline-flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-muted-foreground hover:bg-accent hover:text-foreground"
       >
         {task.project ? (
-          <ProjectDot id={task.project} className="mx-1 size-2.5" />
+          <ProjectDot id={task.project} />
         ) : (
           <InboxIcon className="size-3.5 shrink-0 text-foreground" />
         )}
@@ -620,7 +620,7 @@ function Fields({ task, actions }: { task: Task; actions: TaskActions }) {
         <Popover {...pop("project")}>
           <PopoverTrigger className={fieldBtn}>
             {task.project ? (
-              <ProjectDot id={task.project} className="size-3 shrink-0" />
+              <ProjectDot id={task.project} size={14} />
             ) : (
               <InboxIcon className="size-3.5 shrink-0 text-foreground" />
             )}

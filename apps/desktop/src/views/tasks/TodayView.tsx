@@ -89,7 +89,7 @@ export function TodayView() {
           {q.data && (
             <span className="inline-flex items-center gap-1">
               {total ? `${total} task${total > 1 ? "s" : ""}` : "No tasks"}
-              {overdue.length > 0 && <span className="text-due-overdue">({overdue.length} overdue)</span>}
+              {overdue.length > 0 && <span className="text-foreground">({overdue.length} overdue)</span>}
               {others.length > 0 && <span className="text-muted-foreground">· {others.length} delegated</span>}
             </span>
           )}
@@ -104,9 +104,9 @@ export function TodayView() {
         <>
           <TaskComposer defaults={{ due: todayKey }} />
           <EmptyState
-            art="tasks"
-            title="Nothing due today."
-            description={<>Press <kbd className="font-mono">q</kbd> to add a task, or let an agent run <code className="font-mono text-xs">shards task next</code>.</>}
+            art="today"
+            title="Nothing due today"
+            description={<>Tasks with today’s date show here; agents pick ready work with <code className="font-mono text-xs">shards task next</code>.</>}
             action={<Button size="sm" onClick={() => openQuickAdd({ due: todayKey })}>Add task</Button>}
           />
         </>

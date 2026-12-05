@@ -3,7 +3,9 @@
  * The query (the list's scope plus its filter) is always kept; layout, grouping, sort, columns and
  * density can each be left at their defaults. Saving never changes tasks or the list itself.
  */
-import { BookmarkIcon } from "lucide-react";
+import { ShardPicker } from "@/components/shared/ShardPicker";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
+import type { ProjectIcon } from "@/lib/shards-icons";
 import { useId, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -29,6 +31,7 @@ export function SaveViewPopover({ view, state }: { view: ViewId; state: ViewStat
   const projectTitle = (id: string) => projects.data?.find((p) => p.id === id)?.title;
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
+  const [icon, setIcon] = useState<ProjectIcon | null>(null);
   const [keep, setKeep] = useState<Record<SavedViewPart, boolean>>({ layout: true, grouping: true, sorting: true, columns: true, density: true });
   const ids = useId();
   const summary = summarizeViewState(state);
@@ -38,6 +41,7 @@ export function SaveViewPopover({ view, state }: { view: ViewId; state: ViewStat
   const onOpenChange = (next: boolean) => {
     if (next) {
       setName(defaultName(view, projectTitle));
+      setIcon(null);
       setKeep({ layout: true, grouping: true, sorting: true, columns: true, density: true });
     }
     setOpen(next);
@@ -45,7 +49,7 @@ export function SaveViewPopover({ view, state }: { view: ViewId; state: ViewStat
 
   const save = () => {
     if (!clean) return;
-    const id = savedViews.saveCurrentAsView(view, clean, keep);
+    const id = savedViews.saveCurrentAsView(view, clean, keep, icon);
     if (!id) {
       toast.error("You have too many saved views. Delete one first.");
       return;
@@ -59,7 +63,7 @@ export function SaveViewPopover({ view, state }: { view: ViewId; state: ViewStat
     <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger asChild>
         <Button variant="ghost" size="xs" className="text-muted-foreground" data-save-view="">
-          <BookmarkIcon /> Save view
+          <ShardsGlyph.view /> Save view
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-[min(26rem,calc(100vw-2rem))] rounded-(--radius-sheet) p-0" data-save-view-popover="">
@@ -73,6 +77,10 @@ export function SaveViewPopover({ view, state }: { view: ViewId; state: ViewStat
             <div className="grid gap-1.5">
               <Label htmlFor={`${ids}-name`}>View name</Label>
               <Input id={`${ids}-name`} autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Urgent this week" />
+            </div>
+            <div className="grid gap-1.5">
+              <Label>Icon</Label>
+              <ShardPicker value={icon} onChange={setIcon} label="View icon" />
             </div>
             <fieldset className="grid gap-1">
               <legend className="mb-1 text-xs font-medium tracking-wide text-muted-foreground uppercase">What will be stored</legend>

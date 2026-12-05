@@ -1,5 +1,5 @@
 import type { ComponentType } from "react";
-import { SHARDS_ICONS, type IconShape, type ShardsIconName } from "@/lib/shards-icons";
+import { PROJECT_SHARDS, SHARDS_ICONS, type IconShape, type ProjectIcon, type ShardsIconName } from "@/lib/shards-icons";
 import { cn } from "@/lib/utils";
 
 export type ShardsIconSize = 16 | 20 | 24;
@@ -47,6 +47,39 @@ export function ShardsIcon({
       {...(ariaLabel ? { role: "img", "aria-label": ariaLabel } : { "aria-hidden": true })}
     >
       {shapes.map((shape, i) => (
+        <Shape key={i} shape={shape} />
+      ))}
+    </svg>
+  );
+}
+
+/** One of the eight project shard icons (neutral, `currentColor`); decorative unless labelled. */
+export function ProjectShardIcon({
+  name,
+  size = 16,
+  className,
+  "aria-label": ariaLabel,
+}: {
+  name: ProjectIcon;
+  size?: 14 | 16 | 20 | 24;
+  className?: string;
+  "aria-label"?: string;
+}) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width={size}
+      height={size}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.5}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      data-shard={name}
+      className={cn("shrink-0", className)}
+      {...(ariaLabel ? { role: "img", "aria-label": ariaLabel } : { "aria-hidden": true })}
+    >
+      {PROJECT_SHARDS[name].map((shape, i) => (
         <Shape key={i} shape={shape} />
       ))}
     </svg>

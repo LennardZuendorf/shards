@@ -6,6 +6,7 @@
  * `serializeViewState` dual-writes the v1 mirror so a downgrade keeps its grouping and sort.
  */
 import { BUCKET_ORDER, type DueBucket } from "./dates";
+import { isProjectIcon, type ProjectIcon } from "./shards-icons";
 import { PRIORITIES, type Priority } from "./types";
 import type { SortKey as ColumnSortKey } from "./task-columns";
 import { DEFAULT_VIEW_OPTIONS, type Density, type GroupBy, type SortBy, type SortDir, type TaskFilters, type ViewId, type ViewOptions } from "./ui-contract";
@@ -438,6 +439,8 @@ export interface SavedView {
   id: string;
   name: string;
   state: ViewStateV2;
+  /** Optional shard icon (device-local); absent or invalid → the `view` glyph. */
+  icon?: ProjectIcon;
 }
 
 export interface SavedViewsDoc {
@@ -480,7 +483,9 @@ export function parseSavedViews(raw: unknown): SavedViewsDoc {
     if (!isObj(entry) || typeof entry.id !== "string" || !SAVED_ID.test(entry.id) || seen.has(entry.id)) continue;
     seen.add(entry.id);
     const name = typeof entry.name === "string" ? entry.name.trim() : "";
-    views.push({ id: entry.id, name: name || DEFAULT_VIEW_NAME, state: parseViewState(entry.state, savedViewId(entry.id)) });
+    const view: SavedView = { id: entry.id, name: name || DEFAULT_VIEW_NAME, state: parseViewState(entry.state, savedViewId(entry.id)) };
+    if (isProjectIcon(entry.icon)) view.icon = entry.icon;
+    views.push(view);
   }
   const order = [...new Set(strings(raw.order).filter((id) => seen.has(id)))];
   for (const v of views) if (!order.includes(v.id)) order.push(v.id);

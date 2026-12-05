@@ -13,6 +13,8 @@
  */
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useMemo } from "react";
+import { Button } from "@/components/ui/button";
+import { paths } from "@/lib/router";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { completedDayGroups, completedLog } from "@/components/task/model";
 import { TaskList, type TaskGroupSpec } from "@/components/task/TaskList";
@@ -74,10 +76,14 @@ export function CompletedView() {
         <TaskQueryError error={error} onRetry={() => void done.refetch()} />
       ) : entries.length === 0 ? (
         <EmptyState
-          icon={ShardsGlyph.done}
-          tone="muted"
-          title="Nothing completed in the last 30 days"
-          description="Finished tasks appear here for 30 days, across every project — including archived ones."
+          art="completed"
+          title="Nothing completed in 30 days"
+          description="Finished tasks stay here for 30 days across every project, archived ones included."
+          action={
+            <Button asChild variant="outline" size="sm">
+              <a href={`#${paths.today()}`}>Open Today</a>
+            </Button>
+          }
         />
       ) : (
         <>

@@ -1,6 +1,6 @@
 import { hashString } from "./color";
+import { PROJECT_ICONS, isProjectIcon, type ProjectIcon } from "./shards-icons";
 
-const SHAPES = ["diamond", "square", "ring", "triangle"] as const;
 /** The three line-shard glyph paths (24 grid, stroke 1.5): an agent gets one by a stable hash of its id. */
 export const AGENT_GLYPHS = [
   "M15 3.5 19.5 19 5 20.5 8 9.5Z",
@@ -9,4 +9,7 @@ export const AGENT_GLYPHS = [
 ] as const;
 export function agentGlyphIndex(id: string): number { return hashString(id) % AGENT_GLYPHS.length; }
 export function agentGlyph(id: string): string { return AGENT_GLYPHS[agentGlyphIndex(id)]; }
-export function projectShape(id: string) { return SHAPES[hashString(id) % SHAPES.length]; }
+/** The default project shard: a stable hash of the project id. */
+export function projectShard(id: string): ProjectIcon { return PROJECT_ICONS[hashString(id) % PROJECT_ICONS.length]; }
+/** The shard to draw: a valid stored `icon`, else the hash default. */
+export function resolveProjectIcon(id: string, icon?: unknown): ProjectIcon { return isProjectIcon(icon) ? icon : projectShard(id); }

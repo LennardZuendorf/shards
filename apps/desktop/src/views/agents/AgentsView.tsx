@@ -48,7 +48,7 @@ export function AgentsView() {
 
   if (id) {
     return (
-      <div className={PAGE_WIDTH.list}>
+      <div className={PAGE_WIDTH.task}>
         <Link to={paths.agents()} className="mb-4 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
           <ArrowLeftIcon className="size-3.5" /> All agents & people
         </Link>
@@ -65,7 +65,7 @@ export function AgentsView() {
   }
 
   return (
-    <div className={PAGE_WIDTH.wide}>
+    <div className={PAGE_WIDTH.task}>
       <PageHeader
         title="Agents"
         subtitle={
@@ -98,7 +98,7 @@ export function AgentsView() {
         )}
       </HeaderActions>
 
-      <div className="mx-auto max-w-5xl space-y-8 pb-8">
+      <div className="space-y-8 pb-8">
         {!loading && <NeedsYouSection agents={board.agents} />}
 
         <section aria-labelledby="agents-heading">
@@ -116,8 +116,8 @@ export function AgentsView() {
             <div className="rounded-xl border border-dashed">
               <EmptyState
                 art="agents"
-                title="No agents yet."
-                description={<>Agents appear here once they own or claim a task, write a memory or keep a scratchpad. Connect one through <code className="font-mono text-xs">shards-mcp</code>.</>}
+                title="No agents yet"
+                description={<>Agents appear once they own or claim a task, write a memory or keep a scratchpad; connect one through <code className="font-mono text-xs">shards-mcp</code>.</>}
                 action={
                   <Button asChild variant="outline" size="sm">
                     <a href={`#${paths.settings()}`}>Open Settings</a>
@@ -143,7 +143,7 @@ export function AgentsView() {
             </div>
             <div className="flex flex-wrap gap-2">
               {board.agents.map((card) => (
-                <Link key={card.member.id} to={paths.agents(card.member.id)} className="rounded-full border px-3 py-1.5 text-xs text-muted-foreground hover:bg-row-hover hover:text-foreground">
+                <Link key={card.member.id} to={paths.agents(card.member.id)} className="rounded-full border border-(--sh-line-strong) px-3 py-1.5 text-xs text-muted-foreground hover:bg-row-hover hover:text-foreground">
                   {card.member.name} <span className="font-mono">· {card.claimed.length} working · {card.queue.length} queued</span>
                 </Link>
               ))}

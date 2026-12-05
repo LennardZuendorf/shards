@@ -121,7 +121,7 @@ export function UpcomingView() {
               onClick={() => jump(d)}
               className={cn(
                 "flex flex-col items-center rounded-lg py-1.5 text-xs transition-colors",
-                past ? "cursor-default text-muted-foreground/40" : "hover:bg-accent",
+                past ? "cursor-default text-muted-foreground" : "text-foreground hover:bg-accent",
                 isActive && !past && "bg-accent text-foreground",
               )}
             >

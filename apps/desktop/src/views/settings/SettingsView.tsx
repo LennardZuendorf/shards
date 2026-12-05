@@ -130,7 +130,7 @@ function OpenInChoice({ obsidianVault }: { obsidianVault: string | null }) {
   ];
   return (
     <span className="flex flex-wrap items-center gap-2 font-sans">
-      <span className="inline-flex rounded-lg border p-0.5">
+      <span className="inline-flex rounded-full border p-0.5">
         {options.map(([t, label, enabled]) => (
           <button
             key={t}
@@ -139,7 +139,7 @@ function OpenInChoice({ obsidianVault }: { obsidianVault: string | null }) {
             aria-pressed={effective === t}
             onClick={() => setOpenPreference(t)}
             className={cn(
-              "rounded-md px-2.5 py-1 text-[12.5px] transition-colors disabled:cursor-not-allowed disabled:opacity-40",
+              "rounded-full px-2.5 py-1 text-[12.5px] transition-colors disabled:cursor-not-allowed disabled:opacity-40",
               effective === t ? "bg-accent font-medium text-foreground" : "text-muted-foreground hover:bg-muted",
             )}
           >
@@ -171,7 +171,7 @@ function Choice<T extends string | number>({
 }) {
   const all: [T | null, string][] = [[null, systemLabel], ...options];
   return (
-    <span className="inline-flex flex-wrap rounded-lg border p-0.5 font-sans" role="group" aria-label={name}>
+    <span className="inline-flex flex-wrap rounded-full border p-0.5 font-sans" role="group" aria-label={name}>
       {all.map(([v, label]) => (
         <button
           key={label}
@@ -179,7 +179,7 @@ function Choice<T extends string | number>({
           aria-pressed={value === v}
           onClick={() => onChange(v)}
           className={cn(
-            "rounded-md px-2.5 py-1 text-[12.5px] transition-colors",
+            "rounded-full px-2.5 py-1 text-[12.5px] transition-colors",
             value === v ? "bg-accent font-medium text-foreground" : "text-muted-foreground hover:bg-muted",
           )}
         >
@@ -335,13 +335,13 @@ export function SettingsView() {
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-[13px] font-medium">
                       {m.name}
-                      {m.id === me && <span className="ml-2 rounded-md bg-secondary px-1.5 text-xs font-semibold text-muted-foreground">You</span>}
+                      {m.id === me && <span className="ml-2 rounded-full bg-secondary px-1.5 text-xs font-semibold text-muted-foreground">You</span>}
                     </div>
                     {m.name !== m.id && <div className="truncate font-mono text-xs text-muted-foreground">{m.id}</div>}
                   </div>
                   <span
                     className={cn(
-                      "inline-flex h-5 items-center gap-1 rounded-md px-1.5 text-xs font-medium",
+                      "inline-flex h-5 items-center gap-1 rounded-full px-1.5 text-xs font-medium",
                       m.kind === "agent" ? "bg-identity-agent/12 text-identity-agent" : "bg-identity-human/12 text-identity-human",
                     )}
                   >
@@ -488,7 +488,7 @@ function ThemePreview({ mode }: { mode: ThemeMode }) {
       <div className="flex-1 space-y-1.5 pt-0.5">
         {[0, 1, 2].map((i) => (
           <div key={i} className="flex items-center gap-1">
-            <span className={cn("size-1.5 rounded-full border", i === 0 ? "border-priority-urgent" : "border-foreground/30")} />
+            <span className={cn("size-1.5 rounded-full border", i === 0 ? "border-foreground" : "border-foreground/30")} />
             <span className={cn("h-1 rounded-full bg-foreground/20", ["w-[70%]", "w-[55%]", "w-[40%]"][i])} />
           </div>
         ))}

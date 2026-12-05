@@ -106,7 +106,7 @@ function NotesTreePanel({ mode, folders, tags, expanded, onExpandedChange, selec
     }
   };
 
-  if (!items.length) return <p role="status" className="px-3 py-4 text-xs text-muted-foreground">No tags yet.</p>;
+  if (!items.length) return <p role="status" className="px-3 py-4 text-xs text-muted-foreground">No tags in notes</p>;
   return (
     <div ref={treeRef} role="tree" aria-label={mode === "folders" ? "Folders" : "Tags"} onKeyDown={onKeyDown} className="py-1 outline-none">
       {items.map((it) => {

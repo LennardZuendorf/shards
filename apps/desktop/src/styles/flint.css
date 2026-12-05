@@ -201,7 +201,7 @@
   --priority-high: var(--sh-fg);
   --priority-normal: var(--sh-muted);
   --priority-low: var(--sh-muted);
-  --due-overdue: var(--sh-carnelian);
+  --due-overdue: var(--sh-fg);
   --due-today: var(--sh-fg);
   --due-tomorrow: var(--sh-fg);
   --due-week: var(--sh-muted);
@@ -252,10 +252,6 @@
 .flint-needs-you { background: var(--sh-carnelian-bg); color: var(--sh-carnelian); outline: 1px solid var(--sh-carnelian); outline-offset: -1px; }
 .flint-focus { --task-row-height: max(48px, var(--task-row-h)); }
 .flint-article h1, .flint-article h2, .flint-article h3 { font-family: var(--font-display); font-weight: 500; letter-spacing: var(--tracking-title); }
-.project-mark[data-shape="diamond"] { transform: rotate(45deg); }
-.project-mark[data-shape="square"] { border-radius: 2px; }
-.project-mark[data-shape="ring"] { background: transparent; border: 1.5px solid currentColor; border-radius: 50%; }
-.project-mark[data-shape="triangle"] { clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 
 .flint-focus [data-task-row] { min-height: 48px; }
 .flint-focus [data-task-title] { font-size: var(--text-focus-row); line-height: var(--lh-focus-row); }

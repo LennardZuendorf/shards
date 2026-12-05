@@ -148,7 +148,7 @@ function ProjectPicker({ value, projects, onPick }: { value: Project | null; pro
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" size="sm" className="h-7 gap-1.5 px-2 font-medium">
-          {value ? <ProjectDot id={value.id} /> : <InboxIcon className="text-foreground" />}
+          {value ? <ProjectDot id={value.id} icon={value.icon ?? null} /> : <InboxIcon className="text-foreground" />}
           <span className="max-w-48 truncate">{value?.title ?? "Inbox"}</span>
           <ChevronDownIcon className="opacity-50" />
         </Button>
@@ -165,7 +165,7 @@ function ProjectPicker({ value, projects, onPick }: { value: Project | null; pro
         )}
         {projects.map((p) => (
           <DropdownMenuItem key={p.id} onSelect={() => onPick(p.id)} className="gap-2">
-            <ProjectDot id={p.id} />
+            <ProjectDot id={p.id} icon={p.icon ?? null} />
             <span className="truncate">{p.title}</span>
           </DropdownMenuItem>
         ))}
@@ -600,7 +600,7 @@ function SuggestList({
             }}
             className={cn("flex cursor-default items-center gap-2 rounded-md px-2 py-1.5", i === active && "bg-accent text-accent-foreground")}
           >
-            {kind === "project" && <ProjectDot id={p?.id ?? c.key} className="size-3 shrink-0" />}
+            {kind === "project" && <ProjectDot id={p?.id ?? c.key} icon={p ? (p.icon ?? null) : undefined} size={14} />}
             {kind === "section" && <LayoutListIcon className="size-4 shrink-0 text-muted-foreground" />}
             {kind === "label" && <ShardsGlyph.label className="size-4 shrink-0 text-muted-foreground" />}
             {kind === "owner" && <Avatar id={c.key} kind={m?.kind} name={m?.name} color={m?.color} avatar={m?.avatar} size="xs" />}

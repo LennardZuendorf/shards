@@ -223,7 +223,7 @@ function TaskRowImpl({
         {showProject && (
           <>
             {task.project ? (
-              <ProjectDot id={task.project} className="size-3 shrink-0" />
+              <ProjectDot id={task.project} size={14} />
             ) : (
               <InboxIcon className="size-3 shrink-0 text-muted-foreground" />
             )}

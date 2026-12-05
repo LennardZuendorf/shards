@@ -1,6 +1,7 @@
 import { EllipsisIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useMemo, useState } from "react";
+import { openQuickAdd } from "@/app/quickadd-store";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { LabelDialogs, LabelMenuItems, type LabelDialog } from "@/components/task/LabelMenu";
@@ -90,10 +91,10 @@ export function LabelView() {
         <>
           <TaskComposer defaults={{ labels: [name] }} />
           <EmptyState
-            icon={ShardsGlyph.label}
-            tone="muted"
+            art="tasks"
             title={`Nothing labelled @${name}`}
-            description="Tasks you add here get this label. In quick add, type @ to label anything."
+            description="Tasks you add here get this label."
+            action={<Button variant="outline" size="sm" onClick={() => openQuickAdd({ labels: [name] })}>Add task</Button>}
           />
         </>
       ) : layout === "table" ? (

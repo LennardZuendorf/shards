@@ -426,7 +426,7 @@ function ProjectOption({
   return (
     <>
       <CommandItem value={`${p.title} ${p.id}`} onSelect={() => onPick(p.id, null, p.title)} className="gap-2">
-        <ProjectDot id={p.id} className="size-3" />
+        <ProjectDot id={p.id} icon={p.icon ?? null} size={14} />
         <span className="truncate">{p.title}</span>
         {project === p.id && !section && <CheckIcon className="ml-auto size-3.5 text-foreground" />}
       </CommandItem>

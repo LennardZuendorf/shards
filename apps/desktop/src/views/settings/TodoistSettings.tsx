@@ -206,7 +206,7 @@ export function TodoistSettings() {
         {s.config.allow_list.length ? (
           <ul className="flex flex-wrap gap-1.5">
             {s.config.allow_list.map((p) => (
-              <li key={p} className="rounded-md bg-secondary px-1.5 py-0.5 text-xs font-medium">
+              <li key={p} className="rounded-full bg-secondary px-1.5 py-0.5 text-xs font-medium">
                 {p}
               </li>
             ))}

@@ -118,6 +118,54 @@ export const SHARDS_ICONS = {
   add: [
     { tag: "path", attrs: { d: "M12 5v14M5 12h14" } },
   ],
+  inbox: [
+    { tag: "path", attrs: { d: "M3.5 14l2-5.5h13l2 5.5v4.5a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1zM3.5 14H9a3 3 0 0 0 6 0h5.5" } },
+    { tag: "path", attrs: { d: "M12 3.5l2.2 1.8-.8 2.7h-2.8l-.8-2.7z" } },
+  ],
+  settings: [
+    { tag: "path", attrs: { d: "M10 3.5l8 3 2 8-6.5 6-8-3-1.5-8z" } },
+    { tag: "circle", attrs: { cx: "12", cy: "12", r: "2.5" } },
+  ],
+  view: [
+    { tag: "path", attrs: { d: "M12 3.5l7.5 5-1.5 9.5-6 2.5-6.5-4 .5-8z" } },
+    { tag: "path", attrs: { d: "M12 3.5l-1 8 7 6.5M11 11.5l-5.5 4" } },
+  ],
 } as const satisfies Record<string, readonly IconShape[]>;
 
 export type ShardsIconName = keyof typeof SHARDS_ICONS;
+
+/** The eight project shard icons, in picker order. */
+export const PROJECT_ICONS = ["whole", "scar", "split", "flake", "facet", "cluster", "edge", "chip"] as const;
+export type ProjectIcon = (typeof PROJECT_ICONS)[number];
+
+export function isProjectIcon(v: unknown): v is ProjectIcon {
+  return typeof v === "string" && (PROJECT_ICONS as readonly string[]).includes(v);
+}
+
+/**
+ * Project and saved-view markers: eight neutral line shards (24 grid, stroke 1.5), kept apart from
+ * SHARDS_ICONS (the 31 domain/UI set). None has an accent part.
+ */
+export const PROJECT_SHARDS = {
+  whole: [{ tag: "path", attrs: { d: "M14.5 3.5l.8 2.6q-1.2 2.8 1.6 4.6l2.6 6.8L5 20.5l1.3-8.5z" } }],
+  scar: [
+    { tag: "path", attrs: { d: "M12 3.5l7 5.5-2 10.5-10 1L4.5 11z" } },
+    { tag: "path", attrs: { d: "M12 3.5l-1.5 5 2 2.5-1.5 3" } },
+  ],
+  split: [
+    { tag: "path", attrs: { d: "M4 8l6-3.5-.8 15L4.5 17.5z" } },
+    { tag: "path", attrs: { d: "M13 5l6.5 4.5-1 9-5.7 1z" } },
+  ],
+  flake: [{ tag: "path", attrs: { d: "M12 4c3 3 5 7 4 12.5-.3 1.7-1.2 3-2 4-2.6-.8-5-4.5-5.5-8 0-3 1.5-6.5 3.5-8.5z" } }],
+  facet: [
+    { tag: "path", attrs: { d: "M10 3.5l8 4 1.5 9-8 4L4.5 14z" } },
+    { tag: "path", attrs: { d: "M10 3.5l1.5 7-7 3.5M11.5 10.5l8 6" } },
+  ],
+  cluster: [
+    { tag: "path", attrs: { d: "M6 4.5l4 1-1 4.5-4.5-.5z" } },
+    { tag: "path", attrs: { d: "M14.5 9.5l5 2-2 5-5-1z" } },
+    { tag: "path", attrs: { d: "M5.5 14.5l4.5 1-1 5-4.5-1.5z" } },
+  ],
+  edge: [{ tag: "path", attrs: { d: "M15 3.5l1.5 3.5-5.5 13.5L8.5 18z" } }],
+  chip: [{ tag: "path", attrs: { d: "M12 8.5l4 3-1.5 4-4.5.5-1-4z" } }],
+} as const satisfies Record<ProjectIcon, readonly IconShape[]>;

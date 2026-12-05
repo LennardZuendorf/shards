@@ -56,7 +56,7 @@ export function StatTile({
   const toneCls = {
     default: "text-muted-foreground bg-muted",
     working: "text-status-working bg-muted",
-    awaiting: "text-status-awaiting bg-muted",
+    awaiting: "text-foreground bg-muted",
     done: "text-status-done bg-muted",
     brand: "text-foreground bg-muted",
   }[tone];

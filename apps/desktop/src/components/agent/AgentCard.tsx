@@ -76,7 +76,7 @@ export function TaskMini({ task, variant, ready, projectTitle }: { task: Task; v
         {variant === "working" ? (
           <CircleDotIcon className="size-3.5 animate-pulse text-status-working" />
         ) : variant === "awaiting" ? (
-          <ShardsGlyph.waiting className="size-3.5 text-status-awaiting" />
+          <ShardsGlyph.waiting className="size-3.5 text-foreground" />
         ) : blocked ? (
           <ShardsGlyph.blocked className="size-3 text-muted-foreground" aria-label="Blocked" />
         ) : (
@@ -127,8 +127,8 @@ export function TaskMini({ task, variant, ready, projectTitle }: { task: Task; v
 
 function Block({ title, count, tone, children, more }: { title: string; count: number; tone?: "awaiting" | "working"; children: ReactNode; more?: ReactNode }) {
   return (
-    <div className={cn("rounded-lg", tone === "awaiting" && "bg-status-awaiting/8 ring-1 ring-status-awaiting/25 ring-inset")}>
-      <div className={cn("flex items-center gap-1.5 px-2 pt-1.5 pb-0.5 text-xs font-semibold tracking-wide uppercase", tone === "awaiting" ? "text-status-awaiting" : "text-muted-foreground")}>
+    <div className={cn("rounded-lg", tone === "awaiting" && "ring-1 ring-(--sh-line-strong) ring-inset")}>
+      <div className={cn("flex items-center gap-1.5 px-2 pt-1.5 pb-0.5 text-xs font-semibold tracking-wide uppercase", tone === "awaiting" ? "text-foreground" : "text-muted-foreground")}>
         {title}
         <span className="font-normal tabular-nums">{count}</span>
       </div>
@@ -195,8 +195,8 @@ export function AgentCard({ card, now, readyIds, projectTitle, expanded, isMe, o
       id={`agent-${m.id}`}
       className={cn(
         "flex flex-col rounded-xl border bg-card  ",
-        card.state === "awaiting" && "border-status-awaiting/40",
-        card.state === "error" && "border-status-error/40",
+        card.state === "awaiting" && "border-(--sh-line-strong)",
+        card.state === "error" && "border-(--sh-line-strong)",
       )}
     >
       <header className="flex items-start gap-3 px-4 pt-4 pb-3">
@@ -283,7 +283,7 @@ export function AgentCard({ card, now, readyIds, projectTitle, expanded, isMe, o
           card.claimed.length === 0 &&
           card.awaiting.length === 0 && (
             <div className="flex items-center gap-2 rounded-lg border border-dashed px-3 py-3 text-xs text-muted-foreground">
-              <span className="flex-1">{agent ? "Nothing queued. Hand it something to do." : "Nothing assigned."}</span>
+              <span className="flex-1">{agent ? "Nothing queued for this agent" : "Nothing assigned"}</span>
               <Button size="xs" variant="outline" onClick={() => onAssign(m)}>
                 <UserPlusIcon /> Assign
               </Button>

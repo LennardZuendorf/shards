@@ -1,4 +1,4 @@
-import { BookmarkIcon, FolderPlusIcon, KeyboardIcon, MonitorIcon, MoonIcon, PanelLeftIcon, SlidersHorizontalIcon, SunIcon } from "lucide-react";
+import { FolderPlusIcon, KeyboardIcon, MonitorIcon, MoonIcon, PanelLeftIcon, SlidersHorizontalIcon, SunIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useMemo, useState } from "react";
 import { defaultFilter } from "cmdk";
@@ -142,7 +142,7 @@ export function CommandPalette() {
               <Kbd keys="q" />
             </CommandItem>
             <CommandItem value="save current view as saved view" keywords={["save", "view", "filter", "query"]} onSelect={run(() => openNewView({ fromCurrent: true }))} className={ITEM}>
-              <BookmarkIcon />
+              <ShardsGlyph.view />
               Save current view
             </CommandItem>
             <CommandItem value="manage views saved views" keywords={["manage", "views", "import", "export"]} onSelect={run(openManageViews)} className={ITEM}>
@@ -195,7 +195,7 @@ export function CommandPalette() {
             <CommandGroup heading="Views">
               {savedViews.views.map((v, i) => (
                 <CommandItem key={v.id} value={`go view ${v.name} ${v.id}`} keywords={["view", "saved", v.name]} onSelect={run(() => navigate(paths.view(v.id)))} className={ITEM}>
-                  <BookmarkIcon className="text-muted-foreground" />
+                  <ShardsGlyph.view className="text-muted-foreground" />
                   Go to view: {v.name}
                   {i === 0 && <Kbd keys="g v" className="ml-auto" />}
                 </CommandItem>
@@ -207,7 +207,7 @@ export function CommandPalette() {
             <CommandGroup heading="Projects">
               {projects.map((p) => (
                 <CommandItem key={p.id} value={`project ${p.title} ${p.id}`} onSelect={run(() => navigate(paths.project(p.id)))} className={ITEM}>
-                  <ProjectDot id={p.id} />
+                  <ProjectDot id={p.id} icon={p.icon ?? null} />
                   {p.title}
                   <span className="ml-auto text-xs text-muted-foreground tabular-nums">{(counts ? counts.get(p.id) : p.open_count) || ""}</span>
                 </CommandItem>

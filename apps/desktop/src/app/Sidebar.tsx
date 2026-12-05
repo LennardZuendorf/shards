@@ -1,5 +1,5 @@
-import { ArchiveIcon, BookmarkIcon, ChevronRightIcon, EllipsisIcon, SettingsIcon, SlidersHorizontalIcon, TriangleAlertIcon } from "lucide-react";
-import { ShardsGlyph } from "@/components/shared/ShardsIcon";
+import { ArchiveIcon, ChevronRightIcon, EllipsisIcon, SlidersHorizontalIcon, TriangleAlertIcon } from "lucide-react";
+import { ProjectShardIcon, ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useReducedMotion } from "motion/react";
 import { useMemo, useState, type ReactNode } from "react";
 import { Avatar } from "@/components/shared/Avatar";
@@ -231,7 +231,7 @@ function ProjectRow({
               {p.archived ? (
                 <ArchiveIcon aria-label="Archived" />
               ) : (
-                <ProjectDot id={p.id} className="mx-1 size-2.5" />
+                <ProjectDot id={p.id} icon={p.icon ?? null} />
               )}
               <span>{p.title}</span>
             </a>
@@ -266,7 +266,7 @@ function ViewRow({ view, active, count, modified, onDialog }: { view: SavedView;
     <SidebarMenuItem data-view-row={view.id}>
       <SidebarMenuButton asChild isActive={active} className={ACTIVE} tooltip={view.name}>
         <a href={`#${paths.view(view.id)}`} onMouseEnter={() => preloadRoute("view")} onFocus={() => preloadRoute("view")}>
-          <BookmarkIcon className="text-muted-foreground" />
+          {view.icon ? <ProjectShardIcon name={view.icon} className="text-muted-foreground" /> : <ShardsGlyph.view className="text-muted-foreground" />}
           <span>{view.name}</span>
           {modified && (
             <>
@@ -671,7 +671,7 @@ export function AppSidebar() {
           <Tooltip>
             <TooltipTrigger asChild>
               <Button variant={is(SIDEBAR_FOOTER[0]) ? "secondary" : "ghost"} size="icon-sm" aria-label="Settings" onClick={() => navigate(paths.settings())}>
-                <SettingsIcon />
+                <ShardsGlyph.settings />
               </Button>
             </TooltipTrigger>
             <TooltipContent side="top">Settings</TooltipContent>

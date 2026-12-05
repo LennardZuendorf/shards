@@ -3,6 +3,7 @@ import { EllipsisIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useEffect, useMemo, useState } from "react";
 import { EmptyState } from "@/components/shared/EmptyState";
+import { openQuickAdd } from "@/app/quickadd-store";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { DisplayMenu } from "@/components/task/DisplayMenu";
@@ -167,12 +168,11 @@ export function ProjectView() {
         <TaskQueryError error={q.error} onRetry={() => void q.refetch()} />
       ) : !known && !projects.isLoading ? (
         <EmptyState
-          icon={ShardsGlyph.project}
-          tone="muted"
+          art="project"
           title="No such project"
           description={
             <>
-              Nothing in this vault points at <code className="font-mono text-xs">{id}</code> yet. Add a task to start it.
+              Nothing in this vault points at <code className="font-mono text-xs">{id}</code> yet; add a task to start it.
             </>
           }
           action={<TaskComposer defaults={{ project: id }} className="w-80" />}
@@ -196,9 +196,10 @@ export function ProjectView() {
           <SectionedList project={id} tasks={tasks} storageKey={`project.${id}`} options={vo.options} state={state} setState={vo.setState} ctx={vo.ctx} onFilters={vo.setFilters} />
           <EmptyState
             compact
-            art="tasks"
-            title="No open tasks in this project."
-            description={<>Add a task above, or press <kbd className="font-mono">q</kbd>.</>}
+            art="project"
+            title="No open tasks in this project"
+            description="Tasks you add here carry this project."
+            action={<Button variant="outline" size="sm" onClick={() => openQuickAdd({ project: id })}>Add task</Button>}
             className="-mt-4"
           />
         </>

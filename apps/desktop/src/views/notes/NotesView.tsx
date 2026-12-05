@@ -226,8 +226,8 @@ export function NotesView() {
               <EmptyState
                 compact
                 art="notes"
-                title="No Markdown files in the notes space."
-                description="Write a note in your editor and Shards shows it here."
+                title="No Markdown files in notes"
+                description="Notes you write in any editor appear here."
                 action={
                   <Button asChild variant="outline" size="sm">
                     <a href={`#${paths.settings()}`}>Open Settings</a>
@@ -237,8 +237,7 @@ export function NotesView() {
             ) : rows.length === 0 ? (
               <EmptyState
                 compact
-                icon={ShardsGlyph.search}
-                tone="muted"
+                art="search"
                 title="No files match"
                 action={
                   <Button variant="outline" size="sm" onClick={clearFilters}>

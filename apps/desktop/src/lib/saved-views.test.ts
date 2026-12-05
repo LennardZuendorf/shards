@@ -460,3 +460,44 @@ describe("ttv/13 helpers", () => {
     expect(bad.ok).toBe(false);
   });
 });
+
+describe("saved view icon", () => {
+  it("stores, clears and copies an optional shard icon, and round-trips through export/import", () => {
+    const kv = fakeKV();
+    const store = newStore(kv);
+    const id = store.create("Launch", DEFAULT_VIEW_STATE, "facet") as string;
+    expect(store.snapshot().byId.get(id)?.icon).toBe("facet");
+    const copy = store.duplicate(id) as string;
+    expect(store.snapshot().byId.get(copy)?.icon).toBe("facet");
+    expect(store.setIcon(id, "chip")).toBe(true);
+    expect(store.snapshot().byId.get(id)?.icon).toBe("chip");
+    const exported = store.exportJson();
+    expect(store.setIcon(id, null)).toBe(true);
+    expect("icon" in (store.snapshot().byId.get(id) ?? {})).toBe(false);
+    const other = newStore(fakeKV());
+    other.importJson(exported, "replace");
+    expect(other.snapshot().views.map((v) => v.icon)).toEqual(["chip", "facet"]);
+  });
+
+  it("keeps schema v1 readable: no icon, or an unknown or invalid one, is ignored", () => {
+    const kv = fakeKV({
+      [SAVED_VIEWS_KEY]: JSON.stringify({
+        v: 1,
+        order: ["a", "b", "c", "d"],
+        views: [
+          { id: "a", name: "Old", state: serializeViewState(DEFAULT_VIEW_STATE) },
+          { id: "b", name: "Bad", state: serializeViewState(DEFAULT_VIEW_STATE), icon: "diamond" },
+          { id: "c", name: "Proto", state: serializeViewState(DEFAULT_VIEW_STATE), icon: "constructor" },
+          { id: "d", name: "Good", state: serializeViewState(DEFAULT_VIEW_STATE), icon: "scar" },
+        ],
+      }),
+    });
+    expect(newStore(kv).snapshot().views.map((v) => v.icon)).toEqual([undefined, undefined, undefined, "scar"]);
+  });
+
+  it("saveCurrentAsView keeps the chosen icon", () => {
+    const store = newStore();
+    const id = store.saveCurrentAsView("inbox", "Inbox copy", {}, "cluster") as string;
+    expect(store.snapshot().byId.get(id)?.icon).toBe("cluster");
+  });
+});

@@ -7,7 +7,7 @@
  * - `@/lib/api` is the transport: `noteNew` / `hostProjectUpdate` are recorded, so every write is
  *   asserted as the arguments the host would receive;
  * - `@/components/ui/{dialog,input,button}` record the handler a keystroke or a click would run and
- *   still render the markup the assertions read. The ten swatches are plain `<button>`s in the
+ *   still render the markup the assertions read. The eight shard buttons (`ShardPicker`) are plain `<button>`s in the
  *   shipped JSX, so their `onClick` is taken from the element tree the dialog hands `DialogContent`;
  * - `@/lib/router` records `navigate`; `paths` is the shipped one.
  *
@@ -15,7 +15,7 @@
  * `useDetailDraftState`: a server render is a single pass with no event loop, so the form's own
  * `useState` could never re-render after a keystroke and `submit` would only ever see the empty
  * title. `react.useState` is therefore backed by a cell store — a setter writes a cell, the next
- * pass reads it. Nothing else is replaced: `onChange`, the swatch `onClick` and `submit` are the
+ * pass reads it. Nothing else is replaced: `onChange`, the shard `onClick` and `submit` are the
  * shipped closures, and the assertions read the markup and the transport arguments they produce.
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -100,6 +100,11 @@ const rec = vi.hoisted(() => ({
     const el = node as { type?: unknown; props?: Record<string, unknown> };
     const props = el.props;
     if (!props) return;
+    // `ShardPicker` is hook-free: expand it so its buttons are in the tree like the old inline row.
+    if (typeof el.type === "function" && (el.type as { name?: string }).name === "ShardPicker") {
+      this.collect((el.type as (p: unknown) => unknown)(props));
+      return;
+    }
     const label = props["aria-label"];
     if (el.type === "button" && typeof label === "string" && typeof props.onClick === "function") {
       this.swatches.set(label, props.onClick as () => void);
@@ -187,7 +192,7 @@ import { hostProjectUpdate, noteNew } from "@/lib/api";
 import { qk } from "@/lib/query";
 import { navigate, paths } from "@/lib/router";
 import { ORDER_STEP } from "@/components/task/model";
-import { PROJECT_COLORS } from "@/components/task/project-actions";
+import { PROJECT_ICONS } from "@/lib/shards-icons";
 import { toast } from "sonner";
 import { AddProjectDialog } from "./AddProjectDialog";
 
@@ -286,19 +291,19 @@ describe("Add project — the create path", () => {
     expect(vi.mocked(toast.success).mock.calls).toEqual([["Project “Garden” created"]]);
   });
 
-  it("writes the chosen colour onto the new note", async () => {
+  it("writes the chosen shard icon onto the new note", async () => {
     mount();
 
     draw();
-    swatch("green");
-    expect(swatches(draw()).filter((s) => s.pressed)).toEqual([{ label: "green", pressed: true }]);
+    swatch("split");
+    expect(swatches(draw()).filter((s) => s.pressed)).toEqual([{ label: "split", pressed: true }]);
 
     type("Garden");
     draw();
     press("Add project");
 
     await vi.waitFor(() => expect(updates()).toHaveLength(1));
-    expect(updates()).toEqual([[NEW_ID, { color: "green" }]]);
+    expect(updates()).toEqual([[NEW_ID, { icon: "split" }]]);
     expect(vi.mocked(navigate).mock.calls).toEqual([[paths.project(NEW_ID)]]);
   });
 
@@ -333,7 +338,7 @@ describe("Add project — the create path", () => {
 
   it("keeps the project when the metadata write fails: it still opens and closes", async () => {
     mount();
-    // The host that predates `host_project_update` refuses the colour write.
+    // The host that predates `host_project_update` refuses the icon write.
     let refusals = 0;
     vi.mocked(hostProjectUpdate).mockImplementationOnce(async () => {
       refusals++;
@@ -341,7 +346,7 @@ describe("Add project — the create path", () => {
     });
 
     draw();
-    swatch("green");
+    swatch("split");
     type("Garden");
     draw();
     press("Add project");
@@ -349,7 +354,7 @@ describe("Add project — the create path", () => {
     await vi.waitFor(() => expect(onOpenChange).toHaveBeenCalled());
     // The write was attempted and refused…
     expect(refusals).toBe(1);
-    expect(updates()).toEqual([[NEW_ID, { color: "green" }]]);
+    expect(updates()).toEqual([[NEW_ID, { icon: "split" }]]);
     // …and the project is not lost with it.
     expect(creates()).toEqual([[{ title: "Garden", note_type: "project" }]]);
     expect(vi.mocked(navigate).mock.calls).toEqual([[paths.project(NEW_ID)]]);
@@ -358,20 +363,20 @@ describe("Add project — the create path", () => {
   });
 });
 
-describe("Add project — the colour row", () => {
-  it("renders one labelled swatch per PROJECT_COLORS entry, and clicking the chosen one clears it", () => {
+describe("Add project — the shard row", () => {
+  it("renders one labelled button per project shard, and clicking the chosen one clears it", () => {
     mount();
 
     const before = swatches(draw());
-    expect(before.map((s) => s.label)).toEqual([...PROJECT_COLORS]);
-    expect(before).toHaveLength(10);
+    expect(before.map((s) => s.label)).toEqual([...PROJECT_ICONS]);
+    expect(before).toHaveLength(8);
     expect(before.some((s) => s.pressed)).toBe(false);
 
-    swatch("green");
-    expect(swatches(draw()).filter((s) => s.pressed)).toEqual([{ label: "green", pressed: true }]);
+    swatch("split");
+    expect(swatches(draw()).filter((s) => s.pressed)).toEqual([{ label: "split", pressed: true }]);
 
-    // The same swatch again is the "no colour" state's way back.
-    swatch("green");
+    // The same swatch again is the "no colour" state's way back to the default.
+    swatch("split");
     expect(swatches(draw()).some((s) => s.pressed)).toBe(false);
   });
 });
