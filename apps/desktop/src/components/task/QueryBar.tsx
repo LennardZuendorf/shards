@@ -11,7 +11,8 @@ import { Button } from "@/components/ui/button";
 import { useViewQueryContext } from "@/components/views/use-view-query";
 import { useListQuery } from "@/components/views/use-list-query";
 import { useMemberMap, useProjects, useTasks } from "@/lib/hooks";
-import { canSaveAsView, canonicalQuery, mergeQueries, scopeQueryFor, tasksForQuery } from "@/lib/saved-views";
+import { archivedProjectIds, inArchivedProject } from "@/lib/archive";
+import { canSaveAsView, canonicalQuery, mergeQueries, scopeQueryFor, tasksForQuery, viewDropsArchived } from "@/lib/saved-views";
 import { memberDirectory, parseQuery, queryToChips, suggest, tokenize, type QueryToken, type Suggestion } from "@/lib/task-query";
 import type { ViewId } from "@/lib/ui-contract";
 import { chipLabel } from "@/lib/view-options";
@@ -120,6 +121,7 @@ export function QueryBar({ view, defaultMode = "chips", showSave = true }: { vie
   const { query, setQuery, state } = useListQuery(view);
   const ctx = useViewQueryContext();
   const tasks = useTasks();
+  const projects = useProjects();
   const [pref, setPref] = usePersistentState<unknown>(MODE_KEY, null);
   const mode: QueryBarMode = isMode(pref) ? pref : defaultMode;
   const ids = useId();
@@ -158,14 +160,22 @@ export function QueryBar({ view, defaultMode = "chips", showSave = true }: { vie
     setScroll(el.scrollLeft);
   }, [text, mode]);
 
-  // The result count: the list's own scope narrowed by the query, out of that scope.
+  // The result count: the list's own scope narrowed by the query, out of that scope — and out
+  // of the archived projects a scoped list drops (R35), so the number is never larger than the
+  // rows. The archived set lives in the project metadata, so the count waits for it instead of
+  // counting work the list will take back a moment later.
+  const dropsArchived = viewDropsArchived(view);
+  const archivedLoaded = projects.data !== undefined;
+  const archived = useMemo(() => archivedProjectIds(projects.data), [projects.data]);
   const count = useMemo(() => {
     if (!tasks.data || !query.trim()) return null;
+    if (dropsArchived && !archivedLoaded) return null;
+    const pool = dropsArchived ? tasks.data.filter((t) => !inArchivedProject(t, archived)) : tasks.data;
     const scope = scopeQueryFor(view);
-    const all = tasksForQuery(tasks.data, scope, ctx.query);
-    const hit = tasksForQuery(tasks.data, mergeQueries(scope, query), ctx.query);
+    const all = tasksForQuery(pool, scope, ctx.query);
+    const hit = tasksForQuery(pool, mergeQueries(scope, query), ctx.query);
     return all.ok && hit.ok ? { n: hit.tasks.length, of: all.tasks.length } : null;
-  }, [tasks.data, view, query, ctx.query]);
+  }, [tasks.data, view, query, ctx.query, dropsArchived, archivedLoaded, archived]);
 
   const edit = (next: string, caret: number, arm = true) => {
     setCursor(caret);

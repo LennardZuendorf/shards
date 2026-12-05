@@ -27,6 +27,8 @@ struct AppState {
     config: Option<PathBuf>,
     host: RwLock<Host>,
     watcher: Mutex<Option<shards_host::Watcher>>,
+    /// The host's Todoist tick. Dropping it joins the thread.
+    scheduler: Mutex<Option<shards_host::Scheduler>>,
 }
 
 impl AppState {
@@ -120,7 +122,8 @@ async fn host_pick_vault(
     Ok(json!({ "vault": vault.display().to_string() }))
 }
 
-/// Swap the host, restart the watcher on the new roots, and tell the UI everything changed.
+/// Swap the host, restart the watcher and the Todoist tick on the new roots, and tell the UI
+/// everything changed.
 fn switch_vault(app: &AppHandle, state: &AppState, host: Host) {
     if let Ok(mut slot) = state.host.write() {
         *slot = host.clone();
@@ -128,6 +131,11 @@ fn switch_vault(app: &AppHandle, state: &AppState, host: Host) {
     let watcher = start_watcher(app, &host);
     if let Ok(mut slot) = state.watcher.lock() {
         *slot = watcher;
+    }
+    // Stop the old tick before starting the new one, so only one thread ever asks "is it due?".
+    if let Ok(mut slot) = state.scheduler.lock() {
+        *slot = None;
+        *slot = Some(shards_host::Scheduler::start(&host));
     }
     let spaces = host.roots().into_iter().map(|(name, _)| name).collect();
     let _ = app.emit(
@@ -206,10 +214,13 @@ pub fn run() {
             let vault = env_vault.or_else(|| load_vault_pref(&handle));
             let host = Host::new(config.clone(), vault);
             let watcher = start_watcher(&handle, &host);
+            // The app needs no terminal: this thread is what keeps Todoist fresh while it is open.
+            let scheduler = shards_host::Scheduler::start(&host);
             app.manage(AppState {
                 config,
                 host: RwLock::new(host),
                 watcher: Mutex::new(watcher),
+                scheduler: Mutex::new(Some(scheduler)),
             });
             Ok(())
         })

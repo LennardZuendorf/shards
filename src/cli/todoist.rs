@@ -25,6 +25,7 @@ pub fn run(ctx: &mut Ctx, sub: TodoistSub) -> Result<()> {
             out: flags,
         } => sync(ctx, dry_run, flags),
         TodoistSub::Token { sub } => token(ctx, sub),
+        TodoistSub::Connect { token, out: flags } => connect(ctx, token, flags),
         TodoistSub::Status { out: flags } => sync_status(ctx, flags),
     }
 }
@@ -95,7 +96,7 @@ fn token(ctx: &mut Ctx, sub: TodoistTokenSub) -> Result<()> {
                 ));
             }
             let (store, _) = token_store(ctx, &flags)?;
-            let secret = read_token_input()?;
+            let secret = read_token_input("todoist token set")?;
             let source = store.set(&secret)?;
             report_token(ctx, true, source);
             Ok(())
@@ -117,6 +118,47 @@ fn token(ctx: &mut Ctx, sub: TodoistTokenSub) -> Result<()> {
             Ok(())
         }
     }
+}
+
+/// `shards todoist connect [--token <t>]`: store, configure and run one sync.
+fn connect(ctx: &mut Ctx, token_flag: Option<String>, flags: crate::cli::OutFlags) -> Result<()> {
+    let (config_path, cfg) = setup(ctx, &flags)?;
+    let secret = match token_flag {
+        Some(token) => token,
+        None => read_token_input("todoist connect")?,
+    };
+    let outcome = overview::connect(&cfg, &config_path, &secret)?;
+    if ctx.g.json {
+        out::line(&out::json_line(&outcome.to_json()));
+        return Ok(());
+    }
+    out::line(&format!(
+        "todoist: connected (token source: {})",
+        outcome.token.source.as_str()
+    ));
+    let section = &outcome.config;
+    let state = if !section.background || section.interval_secs == 0 {
+        "off".to_string()
+    } else if section.interval_secs % 60 == 0 {
+        format!("on, every {} min", section.interval_secs / 60)
+    } else {
+        format!("on, every {} s", section.interval_secs)
+    };
+    out::line(&format!("background sync: {state}"));
+    if outcome.first_sync.busy {
+        out::line("first sync: not run, another sync is in progress; it will sync next time");
+    } else if let Some(error) = &outcome.first_sync.error {
+        out::line(&format!(
+            "first sync failed: {error} (the token and config are kept; the next run retries)"
+        ));
+    } else if let Some(report) = &outcome.first_sync.report {
+        let counts = report.counts();
+        out::line(&format!(
+            "first sync: pulled={} pushed={} conflicts={} failed={}",
+            counts.pulled, counts.pushed, counts.conflicts, counts.failed
+        ));
+    }
+    Ok(())
 }
 
 /// The token store for the loaded config (the `[todoist]` section is optional here).
@@ -142,26 +184,27 @@ fn report_token(ctx: &Ctx, present: bool, source: Source) {
     }
 }
 
-/// The token from stdin when piped, or a no-echo prompt on a terminal.
-fn read_token_input() -> Result<String> {
+/// The token from stdin when piped, or a no-echo prompt on a terminal. `verb` names the command
+/// in every message; the value itself is never echoed.
+fn read_token_input(verb: &str) -> Result<String> {
     use std::io::{IsTerminal, Read};
     let stdin = std::io::stdin();
     let raw = if stdin.is_terminal() {
-        prompt_hidden("Todoist API token (input hidden): ")?
+        prompt_hidden(&format!("{verb}: Todoist API token (input hidden): "))?
     } else {
         let mut buf = String::new();
         stdin
             .lock()
             .take(4096)
             .read_to_string(&mut buf)
-            .map_err(|_| ShardsError::Validation("todoist token set: stdin is not text".into()))?;
+            .map_err(|_| ShardsError::Validation(format!("{verb}: stdin is not text")))?;
         buf
     };
     let first = raw.lines().next().unwrap_or("").trim().to_string();
     if first.is_empty() {
-        return Err(ShardsError::Validation(
-            "todoist token set: the token is empty (pipe it on stdin)".to_string(),
-        ));
+        return Err(ShardsError::Validation(format!(
+            "{verb}: the token is empty (pipe it on stdin)"
+        )));
     }
     Ok(first)
 }
@@ -170,7 +213,7 @@ fn read_token_input() -> Result<String> {
 fn prompt_hidden(prompt: &str) -> Result<String> {
     use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
     use std::io::Write;
-    let fail = || ShardsError::Validation("todoist token set: could not read the terminal".into());
+    let fail = || ShardsError::Validation("todoist token: could not read the terminal".into());
     eprint!("{prompt}");
     let _ = std::io::stderr().flush();
     crossterm::terminal::enable_raw_mode().map_err(|_| fail())?;
@@ -184,7 +227,7 @@ fn prompt_hidden(prompt: &str) -> Result<String> {
                 }
                 KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                     break Err(ShardsError::Validation(
-                        "todoist token set: cancelled".to_string(),
+                        "todoist token: cancelled".to_string(),
                     ));
                 }
                 KeyCode::Char(c) => line.push(c),

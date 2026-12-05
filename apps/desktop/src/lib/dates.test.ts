@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeEach } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   clockLabel,
   dayHeader,
@@ -27,6 +27,15 @@ const NOW = new Date(2026, 9, 15, 10, 0); // Thu
 
 beforeEach(() => {
   resetLocalePrefs();
+  // Freeze the clock at NOW. Several labels append a relative suffix ("· Today", "· Tomorrow")
+  // by comparing against the wall clock when a caller omits `now`; without this the suite
+  // changes its result as the real date approaches the fixtures.
+  vi.useFakeTimers();
+  vi.setSystemTime(NOW);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe("dates", () => {
@@ -80,6 +89,15 @@ describe("dates", () => {
   it("groups by bucket in fixed order", () => {
     const g = groupByBucket(["2026-10-16", null, "2026-10-10", "2026-10-15"], (x) => x, NOW);
     expect(g.map((x) => x.bucket)).toEqual(["overdue", "today", "tomorrow", "none"]);
+  });
+});
+
+describe("clock fixture", () => {
+  it("pins the wall clock to NOW so relative labels do not drift with the calendar", () => {
+    // Fails if the beforeEach freeze is removed: both calls then resolve against the real
+    // calendar, so Date.now() differs from NOW and Oct 16 stops being "Tomorrow".
+    expect(Date.now()).toBe(NOW.getTime());
+    expect(relativeDayLabel(new Date(2026, 9, 16))).toBe("Tomorrow");
   });
 });
 
@@ -146,7 +164,7 @@ describe("locale preferences (R38)", () => {
     setDateOrder("mdy");
     expect(shortDate(dec3, NOW)).toBe("12/3");
     expect(dueLabel("2026-12-03", NOW)).toBe("12/3");
-    expect(dayHeader(dec3)).toBe("Thu 12/3");
+    expect(dayHeader(dec3, NOW)).toBe("Thu 12/3");
     expect(numericDate(dec3)).toBe("12/3/2026");
     expect(timestampLabel(new Date(2026, 11, 3, 14, 30))).toBe("12/3/2026, 2:30 PM");
     expect(weekdayMonthDay(dec3)).toBe("Thu Dec 3");
@@ -155,7 +173,7 @@ describe("locale preferences (R38)", () => {
     setDateOrder("dmy");
     expect(shortDate(dec3, NOW)).toBe("3/12");
     expect(dueLabel("2026-12-03", NOW)).toBe("3/12");
-    expect(dayHeader(dec3)).toBe("Thu 3/12");
+    expect(dayHeader(dec3, NOW)).toBe("Thu 3/12");
     expect(numericDate(dec3)).toBe("3/12/2026");
     expect(timestampLabel(new Date(2026, 11, 3, 14, 30))).toBe("3/12/2026, 2:30 PM");
     expect(weekdayMonthDay(dec3)).toBe("Thu 3 Dec");

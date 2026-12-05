@@ -25,7 +25,7 @@ use shards::text::slugify;
 use crate::members::{guess_kind, read_host_config, HostConfig, Member};
 
 /// Every host tool name, for discovery and tests.
-pub const HOST_TOOLS: [&str; 20] = [
+pub const HOST_TOOLS: [&str; 21] = [
     "host_status",
     "host_notes_browse",
     "host_note_read",
@@ -44,6 +44,7 @@ pub const HOST_TOOLS: [&str; 20] = [
     "host_memory_update_body",
     "host_todoist_status",
     "host_todoist_token_set",
+    "host_todoist_connect",
     "host_todoist_token_clear",
     "host_todoist_sync",
 ];
@@ -78,6 +79,7 @@ pub(crate) fn call(src: &Sources, tool: &str, args: &Json) -> Result<(Json, bool
         "host_dashboard" => dashboard(src).map(obj),
         "host_todoist_status" => todoist_status(src).map(obj),
         "host_todoist_token_set" => todoist_token_set(src, args).map(obj),
+        "host_todoist_connect" => todoist_connect(src, args).map(obj),
         "host_todoist_token_clear" => todoist_token_clear(src).map(obj),
         "host_todoist_sync" => todoist_sync(src).map(obj),
         "host_notes_browse" => {
@@ -465,6 +467,15 @@ fn todoist_token_set(src: &Sources, args: &Json) -> Result<Json> {
     let cfg = src.cfg()?;
     let info = shards::todoist::overview::set_token(&cfg, &src.config_path(), &token)?;
     Ok(info.to_json())
+}
+
+/// `{token}` -> `{token, config, first_sync}`. Thin adapter over the domain `connect`, which
+/// stores the token, writes the missing `[todoist]` defaults and runs one sync.
+fn todoist_connect(src: &Sources, args: &Json) -> Result<Json> {
+    let token = opt_str(args, "token")?.ok_or_else(|| errors::missing("token"))?;
+    let cfg = src.cfg()?;
+    let outcome = shards::todoist::overview::connect(&cfg, &src.config_path(), &token)?;
+    Ok(outcome.to_json())
 }
 
 /// `{}` -> `{present, source}` of whatever outlives the clear (an environment token does).
