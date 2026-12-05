@@ -3,7 +3,7 @@
  * (and invalidated by vault events) across the sidebar, palette and views.
  */
 import { withProjectColors } from "./color";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
 import {
   hostProjectUpdateSupported,
@@ -19,7 +19,7 @@ import {
   type NoteListArgs,
   type TaskListArgs,
 } from "./api";
-import { archivedProjectIds } from "./archive";
+import { archivedProjectIds, workingSetOf, type WorkingSet } from "./archive";
 import { todayBucket } from "./dates";
 import { useNow } from "./now";
 import { qk } from "./query";
@@ -27,6 +27,7 @@ import { labelCounts, projectCounts, useTaskScope } from "./scope";
 import { sidebarCounts } from "./task-counts";
 import type { TodoistStatusResult } from "./api";
 import type { HostStatus, Member, Project, Task } from "./types";
+import type { ViewId } from "./ui-contract";
 
 /** Open + claimed tasks: the working set most views filter client-side. */
 export const OPEN_ARGS: TaskListArgs = { status: "open,claimed" };
@@ -186,4 +187,21 @@ export function useTaskCounts() {
 export function useProjectCounts(): Map<string, number> | null {
   const { data } = useTasks();
   return useMemo(() => (data ? projectCounts(data) : null), [data]);
+}
+
+export interface ViewWorkingSet extends WorkingSet {
+  /** The underlying `OPEN_ARGS` query: isLoading, error and refetch, for the view's chrome. */
+  query: UseQueryResult<Task[]>;
+}
+
+/**
+ * The one React binding of the working set (R35): loads, memoizes and delegates to
+ * `workingSetOf`; it never filters on its own. `useProjects` shares the `useTasks` query key, so
+ * one fetch backs both.
+ */
+export function useWorkingSet(view: ViewId): ViewWorkingSet {
+  const query = useTasks();
+  const projects = useProjects();
+  const set = useMemo(() => workingSetOf(query.data, projects.data, view), [query.data, projects.data, view]);
+  return useMemo(() => ({ ...set, query }), [set, query]);
 }
