@@ -3,6 +3,7 @@
  * view-wide keyboard map (j/k, Enter, e/x, 1–4, t, r, ⌘⌫, ⌘⇧↑/↓, Tab/⇧Tab, v, s, l).
  */
 import { CloudOffIcon, RotateCwIcon, ShieldAlertIcon, TriangleAlertIcon } from "lucide-react";
+import type { UseQueryResult } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, type ReactNode } from "react";
 import { useRoute } from "@/lib/router";
 import { canFocus, focusModeStore } from "@/app/focus-mode";
@@ -119,6 +120,15 @@ export function TaskQueryError({ error, onRetry }: { error: unknown; onRetry: ()
       }
     />
   );
+}
+
+/**
+ * A drop view before its working set is ready (R35): the rows wait for project metadata, so this
+ * shows the projects query's error when it failed and the view's own skeleton while it loads.
+ */
+export function WorkingSetPending({ projects, children }: { projects: Pick<UseQueryResult<unknown>, "isError" | "error" | "refetch">; children: ReactNode }) {
+  if (projects.isError) return <TaskQueryError error={projects.error} onRetry={() => void projects.refetch()} />;
+  return <>{children}</>;
 }
 
 /* ------------------------------------------------------------- keyboard */

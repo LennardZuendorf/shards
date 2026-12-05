@@ -19,7 +19,7 @@ import {
   type NoteListArgs,
   type TaskListArgs,
 } from "./api";
-import { archivedProjectIds, workingSetOf, type WorkingSet } from "./archive";
+import { workingSetOf, type WorkingSet } from "./archive";
 import { todayBucket } from "./dates";
 import { useNow } from "./now";
 import { qk } from "./query";
@@ -142,20 +142,19 @@ export interface LabelInfo {
 }
 
 /**
- * Labels = distinct tags across open tasks, most used first. The archived filter is R35's: an
+ * Labels = distinct tags across open tasks, most used first, over the label working set (R35): an
  * archived project's task is in no label view, so it must not badge one (or offer the label in a
- * picker) — otherwise the sidebar reads "launch 3" over a view that says "No open tasks".
+ * picker) — otherwise the sidebar reads "launch 3" over a view that says "No open tasks". The
+ * bare `label:` prefix is the badge scope: the policy of every label view, with no name.
  */
 export function useLabels(): LabelInfo[] {
-  const { data } = useTasks();
-  const projects = useProjects();
-  const archived = useMemo(() => archivedProjectIds(projects.data), [projects.data]);
+  const ws = useWorkingSet("label:");
   return useMemo(() => {
-    const counts = labelCounts(data ?? [], archived);
+    const counts = labelCounts(ws.tasks);
     return [...counts.entries()]
       .map(([name, count]) => ({ name, count }))
       .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, "en"));
-  }, [data, archived]);
+  }, [ws.tasks]);
 }
 
 /** Today = due today, deadline today, or either already past (R3) — the view's own rule. */
@@ -167,20 +166,12 @@ export const isTodayTask = (t: Task, now = new Date()) => todayBucket(t.due, t.d
  * view's Mine/Everyone scope.
  */
 export function useTaskCounts() {
-  const { data } = useTasks();
-  const projects = useProjects();
+  // Today, Upcoming and Waiting on me share the drop policy, so one working set backs every badge.
+  const ws = useWorkingSet("today");
   const now = useNow();
   const me = useMe();
   const [scope] = useTaskScope("today");
-  // Archived projects never reach Today or Waiting on me (R35), so their rows never count either.
-  const archived = useMemo(
-    () => new Set((projects.data ?? []).filter((p) => p.archived).map((p) => p.id)),
-    [projects.data],
-  );
-  return useMemo(
-    () => sidebarCounts(data ?? [], now, me, scope, archived),
-    [data, now, me, scope, archived],
-  );
+  return useMemo(() => sidebarCounts(ws.tasks, now, me, scope), [ws.tasks, now, me, scope]);
 }
 
 /** Open top-level task count per project: one number for the sidebar, palette and headers. */
