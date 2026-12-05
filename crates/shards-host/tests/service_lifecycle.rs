@@ -2,245 +2,25 @@
 //! a manifest that names the live endpoint, the JSON health probe and the protocol header.
 //!
 //! Every test runs in its own temp dir with its own `$XDG_RUNTIME_DIR` and `$HOME`, an
-//! ephemeral port, and explicit `--config` / `--vault`, so it never touches `~/.shards` or 7878.
+//! ephemeral port when TCP is on, and explicit `--config` / `--vault`, so it never touches
+//! `~/.shards` or 7878.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::io::{Read, Write};
-use std::net::TcpStream;
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+mod support;
 
-use serde_json::Value;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::time::Duration;
 
-const DEADLINE: Duration = Duration::from_secs(5);
-const POLL: Duration = Duration::from_millis(20);
-
-struct Env {
-    _dir: tempfile::TempDir,
-    root: PathBuf,
-    vault: PathBuf,
-    config: PathBuf,
-    xdg: PathBuf,
-    home: PathBuf,
-}
-
-fn env() -> Env {
-    let dir = tempfile::tempdir().unwrap();
-    let root = std::fs::canonicalize(dir.path()).unwrap();
-    let vault = root.join("vault");
-    let xdg = root.join("xdg");
-    let home = root.join("home");
-    for d in [&vault, &xdg, &home] {
-        std::fs::create_dir_all(d).unwrap();
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&xdg, std::fs::Permissions::from_mode(0o700)).unwrap();
-    }
-    let config = root.join("config.toml");
-    std::fs::write(
-        &config,
-        format!(
-            "[core]\nvault_path = \"{}\"\nagent = \"tester\"\n\n[tasks]\ncollections = [\"tester\"]\n",
-            vault.display()
-        ),
-    )
-    .unwrap();
-    Env {
-        _dir: dir,
-        root,
-        vault,
-        config,
-        xdg,
-        home,
-    }
-}
-
-/// A child process killed on drop, with its stdout/stderr captured to files.
-struct Proc {
-    child: Child,
-    out: PathBuf,
-    err: PathBuf,
-}
-
-impl Proc {
-    fn pid(&self) -> u32 {
-        self.child.id()
-    }
-
-    fn output(&self) -> String {
-        format!(
-            "--- stdout ---\n{}\n--- stderr ---\n{}",
-            std::fs::read_to_string(&self.out).unwrap_or_default(),
-            std::fs::read_to_string(&self.err).unwrap_or_default()
-        )
-    }
-
-    /// Wait for exit within the deadline; panics with the captured output on timeout.
-    fn wait(&mut self) -> std::process::ExitStatus {
-        let until = Instant::now() + DEADLINE;
-        loop {
-            if let Some(status) = self.child.try_wait().unwrap() {
-                return status;
-            }
-            if Instant::now() > until {
-                let _ = self.child.kill();
-                panic!(
-                    "process did not exit within {DEADLINE:?}\n{}",
-                    self.output()
-                );
-            }
-            std::thread::sleep(POLL);
-        }
-    }
-}
-
-impl Drop for Proc {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-fn run(env: &Env, label: &str, args: &[&str]) -> Proc {
-    let out = env.root.join(format!("{label}.out"));
-    let err = env.root.join(format!("{label}.err"));
-    let child = Command::new(env!("CARGO_BIN_EXE_shards-host"))
-        .args(args)
-        .arg("--config")
-        .arg(&env.config)
-        .arg("--vault")
-        .arg(&env.vault)
-        .env("XDG_RUNTIME_DIR", &env.xdg)
-        .env("HOME", &env.home)
-        .env_remove("SHARDS_HOST_PORT")
-        .env_remove("SHARDS_HOST_TOKEN_FILE")
-        .env_remove("SHARDS_CONFIG_PATH")
-        .env_remove("SHARDS_VAULT")
-        .env_remove("SHARDS_AGENT")
-        .stdin(Stdio::null())
-        .stdout(std::fs::File::create(&out).unwrap())
-        .stderr(std::fs::File::create(&err).unwrap())
-        .spawn()
-        .unwrap();
-    Proc { child, out, err }
-}
-
-fn service(env: &Env, label: &str) -> Proc {
-    run(env, label, &["--service"])
-}
-
-/// `$XDG_RUNTIME_DIR/shards/<key>/`: the one key directory a service created.
-fn state_dir(env: &Env) -> PathBuf {
-    let base = env.xdg.join("shards");
-    let dirs: Vec<PathBuf> = std::fs::read_dir(&base)
-        .map(|it| it.flatten().map(|e| e.path()).collect())
-        .unwrap_or_default();
-    assert_eq!(dirs.len(), 1, "one state dir per vault: {dirs:?}");
-    dirs.into_iter().next().unwrap()
-}
-
-fn read_manifest(env: &Env) -> Option<Value> {
-    let base = env.xdg.join("shards");
-    let dir = std::fs::read_dir(&base).ok()?.flatten().next()?.path();
-    let text = std::fs::read_to_string(dir.join("core.json")).ok()?;
-    serde_json::from_str(&text).ok()
-}
-
-/// Wait until `core.json` names `proc`'s pid; panics with the captured output on timeout.
-fn wait_manifest(env: &Env, proc: &mut Proc, within: Duration) -> Value {
-    let until = Instant::now() + within;
-    loop {
-        if let Some(m) = read_manifest(env) {
-            if m["pid"].as_u64() == Some(u64::from(proc.pid())) {
-                return m;
-            }
-        }
-        if let Some(status) = proc.child.try_wait().unwrap() {
-            panic!("service exited early ({status})\n{}", proc.output());
-        }
-        if Instant::now() > until {
-            panic!(
-                "no manifest for pid {} within {within:?}\n{}",
-                proc.pid(),
-                proc.output()
-            );
-        }
-        std::thread::sleep(POLL);
-    }
-}
-
-/// The endpoint a client resolves from the manifest: `socket` when set (card 2), else the
-/// port of the loopback `listener`.
-fn endpoint_port(manifest: &Value) -> u16 {
-    assert!(
-        manifest["socket"].is_null(),
-        "no socket listener yet: {manifest}"
-    );
-    let listener = manifest["listener"].as_str().unwrap();
-    listener
-        .strip_prefix("http://127.0.0.1:")
-        .unwrap_or_else(|| panic!("listener is a loopback URL: {listener}"))
-        .parse()
-        .unwrap()
-}
-
-/// One raw HTTP/1.1 request; answers the status code and the body parsed as JSON.
-fn http(port: u16, method: &str, path: &str, headers: &[(&str, &str)], body: &str) -> (u16, Value) {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
-    stream.set_read_timeout(Some(DEADLINE)).unwrap();
-    let mut req = format!(
-        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\
-         Content-Type: application/json\r\nContent-Length: {}\r\n",
-        body.len()
-    );
-    for (k, v) in headers {
-        req.push_str(&format!("{k}: {v}\r\n"));
-    }
-    req.push_str("\r\n");
-    req.push_str(body);
-    stream.write_all(req.as_bytes()).unwrap();
-    let mut raw = String::new();
-    stream.read_to_string(&mut raw).unwrap();
-    let (head, body) = raw.split_once("\r\n\r\n").unwrap_or((raw.as_str(), ""));
-    let status = head
-        .split_whitespace()
-        .nth(1)
-        .and_then(|s| s.parse().ok())
-        .unwrap_or_else(|| panic!("no status line: {raw}"));
-    let json = serde_json::from_str(body).unwrap_or_else(|_| Value::String(body.to_string()));
-    (status, json)
-}
-
-fn health(port: u16) -> (u16, Value) {
-    http(port, "GET", "/api/health", &[], "")
-}
-
-fn task_files(env: &Env) -> Vec<PathBuf> {
-    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                walk(&p, out);
-            } else if p.extension().is_some_and(|x| x == "md") {
-                out.push(p);
-            }
-        }
-    }
-    let mut out = Vec::new();
-    walk(&env.vault.join("tasks"), &mut out);
-    out
-}
+use support::*;
 
 #[test]
 fn a_second_service_on_the_same_vault_names_the_owner_and_exits_0() {
     let env = env();
     let mut a = service(&env, "a");
     let manifest = wait_manifest(&env, &mut a, DEADLINE);
-    let port = endpoint_port(&manifest);
-    assert_eq!(health(port).0, 200);
+    let ep = endpoint(&manifest);
+    assert_eq!(health(&ep).0, 200);
 
     let mut b = service(&env, "b");
     let status = b.wait();
@@ -258,7 +38,7 @@ fn a_second_service_on_the_same_vault_names_the_owner_and_exits_0() {
         a.child.try_wait().unwrap().is_none(),
         "the owner keeps running"
     );
-    assert_eq!(health(port).0, 200, "the owner still answers");
+    assert_eq!(health(&ep).0, 200, "the owner still answers");
     assert_eq!(
         read_manifest(&env).unwrap()["pid"].as_u64(),
         Some(u64::from(a.pid())),
@@ -278,7 +58,7 @@ fn a_sigkilled_core_is_replaced_without_a_ttl_wait() {
     let mut c = service(&env, "c");
     let manifest = wait_manifest(&env, &mut c, Duration::from_secs(1));
     assert_ne!(manifest["pid"].as_u64(), Some(u64::from(old)));
-    assert_eq!(health(endpoint_port(&manifest)).0, 200);
+    assert_eq!(health(&endpoint(&manifest)).0, 200);
 }
 
 #[test]
@@ -286,7 +66,7 @@ fn health_is_json_naming_the_core() {
     let env = env();
     let mut a = service(&env, "a");
     let manifest = wait_manifest(&env, &mut a, DEADLINE);
-    let (status, h) = health(endpoint_port(&manifest));
+    let (status, h) = health(&endpoint(&manifest));
     assert_eq!(status, 200, "{h}");
     assert_eq!(h["ok"], true, "{h}");
     assert_eq!(h["version"], env!("CARGO_PKG_VERSION"), "{h}");
@@ -328,17 +108,16 @@ fn health_is_json_naming_the_core() {
     assert_eq!(manifest["vault"], h["vault"]);
     assert_eq!(manifest["started_at"], h["started_at"]);
 
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = state_dir(&env);
-        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode(&dir), 0o700);
-        for f in ["core.lock", "core.json", "core.http-token"] {
-            assert_eq!(mode(&dir.join(f)), 0o600, "{f}");
-        }
-        assert!(!dir.join("core.token").exists(), "no network bearer yet");
+    let dir = state_dir(&env);
+    assert_eq!(mode(&dir), 0o700);
+    for f in ["core.lock", "core.json", "core.sock"] {
+        assert_eq!(mode(&dir.join(f)), 0o600, "{f}");
     }
+    assert!(
+        !dir.join("core.http-token").exists(),
+        "a socket-only core has no loopback token"
+    );
+    assert!(!dir.join("core.token").exists(), "no network bearer yet");
 }
 
 #[test]
@@ -346,19 +125,14 @@ fn a_foreign_protocol_is_refused_before_dispatch() {
     let env = env();
     let mut a = service(&env, "a");
     let manifest = wait_manifest(&env, &mut a, DEADLINE);
-    let port = endpoint_port(&manifest);
-    let token = std::fs::read_to_string(state_dir(&env).join("core.http-token")).unwrap();
+    let ep = endpoint(&manifest);
     let body = r#"{"title":"Never written"}"#;
     let call = |protocol: &str| {
         http(
-            port,
+            &ep,
             "POST",
             "/api/call/shards_task_new",
-            &[
-                ("x-shards-client", "1"),
-                ("x-shards-token", token.trim()),
-                ("x-shards-protocol", protocol),
-            ],
+            &[("x-shards-client", "1"), ("x-shards-protocol", protocol)],
             body,
         )
     };
@@ -392,7 +166,7 @@ fn shutdown_stops_the_core_and_leaves_nothing_behind() {
     let mut ep = run(&env, "endpoint", &["--print-endpoint"]);
     assert!(ep.wait().success(), "{}", ep.output());
     let printed = std::fs::read_to_string(&ep.out).unwrap();
-    assert_eq!(printed.trim(), manifest["listener"].as_str().unwrap());
+    assert_eq!(printed.trim(), manifest["socket"].as_str().unwrap());
 
     let mut stop = run(&env, "stop", &["--shutdown"]);
     assert!(stop.wait().success(), "{}", stop.output());
@@ -400,6 +174,7 @@ fn shutdown_stops_the_core_and_leaves_nothing_behind() {
     assert!(status.success(), "a clean exit: {status}\n{}", a.output());
     assert!(!dir.join("core.json").exists(), "manifest removed");
     assert!(!dir.join("core.http-token").exists(), "token removed");
+    assert!(!dir.join("core.sock").exists(), "socket removed");
 
     // Idempotent: no core, nothing to stop.
     let mut again = run(&env, "again", &["--shutdown"]);
@@ -422,23 +197,24 @@ fn shutdown_stops_the_core_and_leaves_nothing_behind() {
 #[test]
 fn sigterm_exits_cleanly_and_releases_everything() {
     let env = env();
-    let mut a = service(&env, "a");
+    // --port turns the loopback TCP listener on, so its guard is live.
+    let mut a = run(&env, "a", &["--service", "--port", "0"]);
     let manifest = wait_manifest(&env, &mut a, DEADLINE);
-    let port = endpoint_port(&manifest);
+    let tcp = Endpoint::Tcp(listener_port(&manifest));
     let dir = state_dir(&env);
 
     // Shutdown is guarded like a call: no client header or token, no shutdown.
-    let (status, _) = http(port, "POST", "/api/shutdown", &[], "");
+    let (status, _) = http(&tcp, "POST", "/api/shutdown", &[], "");
     assert_eq!(status, 403);
     let (status, _) = http(
-        port,
+        &tcp,
         "POST",
         "/api/shutdown",
         &[("x-shards-client", "1")],
         "",
     );
     assert_eq!(status, 401);
-    assert_eq!(health(port).0, 200, "still serving");
+    assert_eq!(health(&tcp).0, 200, "still serving");
 
     let term = Command::new("kill")
         .args(["-TERM", &a.pid().to_string()])
@@ -449,6 +225,7 @@ fn sigterm_exits_cleanly_and_releases_everything() {
     assert!(status.success(), "a clean exit: {status}\n{}", a.output());
     assert!(!dir.join("core.json").exists(), "manifest removed");
     assert!(!dir.join("core.http-token").exists(), "token removed");
+    assert!(!dir.join("core.sock").exists(), "socket removed");
 
     let mut next = service(&env, "next");
     wait_manifest(&env, &mut next, Duration::from_secs(1));
@@ -466,6 +243,10 @@ fn shutdown_clears_a_sigkilled_cores_manifest() {
         dir.join("core.json").exists(),
         "SIGKILL leaves the manifest"
     );
+    assert!(
+        std::fs::symlink_metadata(dir.join("core.sock")).is_ok(),
+        "SIGKILL leaves the socket"
+    );
 
     let mut stop = run(&env, "stop", &["--shutdown"]);
     assert!(stop.wait().success(), "{}", stop.output());
@@ -476,6 +257,10 @@ fn shutdown_clears_a_sigkilled_cores_manifest() {
     );
     assert!(!dir.join("core.json").exists());
     assert!(!dir.join("core.http-token").exists());
+    assert!(
+        std::fs::symlink_metadata(dir.join("core.sock")).is_err(),
+        "the stale socket is removed"
+    );
 }
 
 #[test]

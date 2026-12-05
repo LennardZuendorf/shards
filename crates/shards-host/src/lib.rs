@@ -13,6 +13,7 @@ pub mod core_service;
 pub mod members;
 mod schedule;
 mod tools;
+pub mod uds;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

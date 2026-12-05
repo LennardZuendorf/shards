@@ -2,11 +2,14 @@
 //! `GET /api/health` (JSON) and `POST /api/shutdown`, on 127.0.0.1 only.
 //!
 //! `--service` runs the same API as the vault's resident core: one process per vault, held by a
-//! `flock` on `<state-dir>/core.lock`, on an ephemeral loopback port that `core.json` names.
+//! `flock` on `<state-dir>/core.lock`, on the Unix socket `<state-dir>/core.sock` that
+//! `core.json` names. The socket serves the same router with no guard: its authenticator is the
+//! peer uid, checked per connection before any request is read (`shards_host::uds`). Loopback
+//! TCP joins it only for `--port` (browser dev) or when the socket path overflows `sun_path`.
 //! `--print-endpoint` and `--shutdown` find that core through the same state dir.
 //!
 //! Any web page can make the browser send requests to localhost, and any local process can
-//! connect to a loopback port, so four checks guard the API:
+//! connect to a loopback port, so four checks guard the loopback TCP API:
 //! * the `Host` header must name a loopback host (defeats DNS rebinding, where the attacker's
 //!   page becomes "same-origin" with this server);
 //! * an `Origin` header, when present, must be a loopback `http://` origin on any port (each
@@ -45,8 +48,9 @@ use serde_json::{json, Value};
 use shards::spaces::Space;
 use shards::ShardsError;
 use shards_host::core_service::{self, CoreLock, Manifest, HTTP_TOKEN_FILE, PROTOCOL, VERSION};
+use shards_host::uds::{self, PeerListener};
 use shards_host::{Host, VaultChange};
-use tokio::sync::{broadcast, Notify};
+use tokio::sync::{broadcast, watch, Notify};
 use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::StreamExt;
@@ -77,11 +81,12 @@ Usage: shards-host [--port <PORT>] [--config <PATH>] [--vault <PATH>]
 
 Options:
   --port <PORT>      Port to bind on 127.0.0.1 [default: 7878, or $SHARDS_HOST_PORT;
-                     with --service: an ephemeral port]
+                     with --service: no TCP unless given, 0 for an ephemeral port]
   --config <PATH>    Config file (above $SHARDS_CONFIG_PATH and ~/.shards/config.toml)
   --vault <PATH>     Vault folder (above $SHARDS_VAULT and [core].vault_path)
   --service          Run as the vault's resident core: one per vault, state in
-                     $XDG_RUNTIME_DIR/shards/<key>/ (else ~/.shards/run/<key>/)
+                     $XDG_RUNTIME_DIR/shards/<key>/ (else ~/.shards/run/<key>/),
+                     serving its Unix socket core.sock (or $SHARDS_CORE_SOCKET)
   --print-endpoint   Print the running core's endpoint from its core.json
   --shutdown         Ask the running core to exit, or clear a dead core's manifest
   -h, --help         Print this help
@@ -89,7 +94,9 @@ Options:
 Every /api/call and /api/events request must carry `x-shards-token: <token>`. The token is
 new on every launch and is written (mode 0600) to $SHARDS_HOST_TOKEN_FILE, else to
 ~/.shards/run/host-<PORT>.token. The Vite dev proxy reads that file and adds the header.
-A --service core writes its token to core.http-token in its state dir instead.
+A --service core needs no token on its Unix socket: only the same user can connect. It writes
+core.http-token in its state dir only while it also serves loopback TCP: with --port, or when
+the socket path is too long for the platform.
 ";
 
 #[derive(Clone)]
@@ -506,19 +513,24 @@ async fn events(State(st): State<AppState>) -> Sse<impl Stream<Item = Result<Eve
     Sse::new(stream).keep_alive(KeepAlive::default())
 }
 
+/// The routes every listener serves, with no middleware. The Unix socket serves this as is.
+fn router(host: Host, tx: broadcast::Sender<VaultChange>, core: Arc<Core>) -> Router {
+    Router::new()
+        .route("/api/call/{tool}", post(call))
+        .route("/api/events", get(events))
+        .route("/api/health", get(health))
+        .route("/api/shutdown", post(shutdown))
+        .with_state(AppState { host, tx, core })
+}
+
+/// [`router`] behind the loopback guard: what loopback TCP serves.
 fn app(
     host: Host,
     tx: broadcast::Sender<VaultChange>,
     core: Arc<Core>,
     guard_state: Arc<Guard>,
 ) -> Router {
-    Router::new()
-        .route("/api/call/{tool}", post(call))
-        .route("/api/events", get(events))
-        .route("/api/health", get(health))
-        .route("/api/shutdown", post(shutdown))
-        .layer(middleware::from_fn_with_state(guard_state, guard))
-        .with_state(AppState { host, tx, core })
+    router(host, tx, core).layer(middleware::from_fn_with_state(guard_state, guard))
 }
 
 /// `$SHARDS_HOST_TOKEN_FILE`, else `~/.shards/run/host-<port>.token`: keyed by port so
@@ -701,16 +713,17 @@ fn main() {
         None
     };
     let port = match &service {
-        // A service is found through its manifest, so any free port will do.
-        Some(_) => cli.port.unwrap_or(0),
-        None => cli
-            .port
-            .or_else(|| {
-                std::env::var("SHARDS_HOST_PORT")
-                    .ok()
-                    .and_then(|p| p.parse().ok())
-            })
-            .unwrap_or(DEFAULT_PORT),
+        // A service serves TCP only when asked to; it is found through its manifest.
+        Some(_) => cli.port,
+        None => Some(
+            cli.port
+                .or_else(|| {
+                    std::env::var("SHARDS_HOST_PORT")
+                        .ok()
+                        .and_then(|p| p.parse().ok())
+                })
+                .unwrap_or(DEFAULT_PORT),
+        ),
     };
 
     // Before any thread exists: it sets $SHARDS_AGENT for the whole process.
@@ -849,17 +862,27 @@ fn shutdown_core(config: Option<&FsPath>, vault: Option<&FsPath>) -> i32 {
         println!("{}", no_core(&vault));
         return 0;
     };
-    let listener = manifest.listener.clone().unwrap_or_default();
-    let Some(port) = listener_port(&listener) else {
-        return report(&ShardsError::CoreUnavailable(format!(
-            "core pid {} for {} names no loopback listener; see {}",
-            manifest.pid,
-            vault.display(),
-            dir.display()
-        )));
+    // The socket needs no token and no client header; the token never crosses it.
+    let (endpoint, answer) = match manifest.socket.clone() {
+        Some(socket) => {
+            let answer = post_shutdown_unix(FsPath::new(&socket));
+            (socket, answer)
+        }
+        None => {
+            let listener = manifest.listener.clone().unwrap_or_default();
+            let Some(port) = listener_port(&listener) else {
+                return report(&ShardsError::CoreUnavailable(format!(
+                    "core pid {} for {} names no listener; see {}",
+                    manifest.pid,
+                    vault.display(),
+                    dir.display()
+                )));
+            };
+            let token = std::fs::read_to_string(dir.join(HTTP_TOKEN_FILE)).unwrap_or_default();
+            (listener, post_shutdown_tcp(port, token.trim()))
+        }
     };
-    let token = std::fs::read_to_string(dir.join(HTTP_TOKEN_FILE)).unwrap_or_default();
-    match post_shutdown(port, token.trim()) {
+    match answer {
         Ok((200, _)) => wait_released(&dir, &manifest),
         Ok((status, body)) => {
             let message = serde_json::from_str::<Value>(&body)
@@ -869,7 +892,14 @@ fn shutdown_core(config: Option<&FsPath>, vault: Option<&FsPath>) -> i32 {
             eprintln!("shards-host: the core refused the shutdown (HTTP {status}): {message}");
             1
         }
-        Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => {
+        // A dead core's socket refuses; a missing one is gone. Either way only a free lock
+        // proves the core is dead.
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound
+            ) =>
+        {
             clear_stale(&vault, &dir, &manifest)
         }
         Err(e)
@@ -879,19 +909,19 @@ fn shutdown_core(config: Option<&FsPath>, vault: Option<&FsPath>) -> i32 {
             ) =>
         {
             report(&ShardsError::CoreTimeout(format!(
-                "core pid {} at {listener} did not answer the shutdown; see {}",
+                "core pid {} at {endpoint} did not answer the shutdown; see {}",
                 manifest.pid,
                 dir.display()
             )))
         }
         Err(e) => report(&ShardsError::CoreUnavailable(format!(
-            "cannot reach the core at {listener}: {e}"
+            "cannot reach the core at {endpoint}: {e}"
         ))),
     }
 }
 
 /// Nothing listens where the manifest points. Only a free lock proves the core is gone; then
-/// the manifest and token are ours to remove (dropping the lock removes them).
+/// the manifest, token and socket are ours to remove (dropping the lock removes them).
 fn clear_stale(vault: &FsPath, dir: &FsPath, manifest: &Manifest) -> i32 {
     match CoreLock::try_acquire(dir) {
         Ok(Some(lock)) => {
@@ -939,8 +969,8 @@ fn wait_released(dir: &FsPath, manifest: &Manifest) -> i32 {
     }
 }
 
-/// `POST /api/shutdown` over a plain loopback TCP connection; answers status and body.
-fn post_shutdown(port: u16, token: &str) -> std::io::Result<(u16, String)> {
+/// `POST /api/shutdown` over a plain loopback TCP connection, with the client header and token.
+fn post_shutdown_tcp(port: u16, token: &str) -> std::io::Result<(u16, String)> {
     // Only ever our own hex token goes into a header line.
     let token = if token.bytes().all(|b| b.is_ascii_hexdigit()) {
         token
@@ -948,13 +978,28 @@ fn post_shutdown(port: u16, token: &str) -> std::io::Result<(u16, String)> {
         ""
     };
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-    let mut stream = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(1))?;
+    let stream = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(1))?;
     stream.set_read_timeout(Some(SHUTDOWN_WAIT))?;
     stream.set_write_timeout(Some(SHUTDOWN_WAIT))?;
+    let headers =
+        format!("Host: 127.0.0.1:{port}\r\n{CLIENT_HEADER}: 1\r\n{TOKEN_HEADER}: {token}\r\n");
+    post_shutdown(stream, &headers)
+}
+
+/// `POST /api/shutdown` over the core's Unix socket: no token, no client header.
+fn post_shutdown_unix(socket: &FsPath) -> std::io::Result<(u16, String)> {
+    let stream = std::os::unix::net::UnixStream::connect(socket)?;
+    stream.set_read_timeout(Some(SHUTDOWN_WAIT))?;
+    stream.set_write_timeout(Some(SHUTDOWN_WAIT))?;
+    post_shutdown(stream, "Host: localhost\r\n")
+}
+
+/// Send the shutdown request with `headers` (each line CRLF-terminated); answers status and
+/// body.
+fn post_shutdown<S: Read + Write>(mut stream: S, headers: &str) -> std::io::Result<(u16, String)> {
     let body = r#"{"mode":"idle"}"#;
     let request = format!(
-        "POST /api/shutdown HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{CLIENT_HEADER}: 1\r\n\
-         {TOKEN_HEADER}: {token}\r\nContent-Type: application/json\r\n\
+        "POST /api/shutdown HTTP/1.1\r\n{headers}Content-Type: application/json\r\n\
          Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
@@ -970,56 +1015,38 @@ fn post_shutdown(port: u16, token: &str) -> std::io::Result<(u16, String)> {
     Ok((status, body.to_string()))
 }
 
-async fn serve(
-    port: u16,
-    config: Option<PathBuf>,
-    vault: Option<PathBuf>,
-    me: Option<String>,
-    service: Option<Service>,
-) -> i32 {
-    let host = Host::new(config, vault);
-    // The same tick the desktop runs: keeping this process up is enough to keep Todoist fresh.
-    let _scheduler = shards_host::Scheduler::start(&host);
+/// A bound loopback TCP listener, its guard and the token file that guard checks.
+struct Tcp {
+    listener: tokio::net::TcpListener,
+    url: String,
+    guard: Arc<Guard>,
+    token: TokenFile,
+}
 
+/// Bind 127.0.0.1:`port` and write its launch token: `core.http-token` for a service, else
+/// `host-<port>.token`.
+async fn bind_tcp(port: u16, service: Option<&Service>) -> Result<Tcp, String> {
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-    let listener = match tokio::net::TcpListener::bind(addr).await {
-        Ok(l) => l,
-        Err(e) => {
-            eprintln!("shards-host: bind {addr}: {e}");
-            return 1;
-        }
-    };
+    let listener = tokio::net::TcpListener::bind(addr)
+        .await
+        .map_err(|e| format!("bind {addr}: {e}"))?;
     // Port 0 asks the OS for one; the URL must name the real port.
-    let addr = match listener.local_addr() {
-        Ok(a) => a,
-        Err(e) => {
-            eprintln!("shards-host: bind {addr}: {e}");
-            return 1;
-        }
-    };
+    let addr = listener
+        .local_addr()
+        .map_err(|e| format!("bind {addr}: {e}"))?;
 
     // The token file is written only after the port is ours, so a second host that failed
     // to bind never replaces the running host's token.
-    let token_file = match &service {
+    let token_file = match service {
         Some(s) => Some(s.lock.dir().join(HTTP_TOKEN_FILE)),
         None => token_path(port),
-    };
-    let Some(token_file) = token_file else {
-        eprintln!("shards-host: no home directory for the token file; set {TOKEN_FILE_ENV}");
-        return 1;
-    };
-    let token = match new_token().and_then(|t| write_token(&token_file, &t).map(|()| t)) {
-        Ok(t) => t,
-        Err(e) => {
-            eprintln!(
-                "shards-host: cannot write the token file {}: {e}",
-                token_file.display()
-            );
-            return 1;
-        }
-    };
+    }
+    .ok_or_else(|| format!("no home directory for the token file; set {TOKEN_FILE_ENV}"))?;
+    let token = new_token()
+        .and_then(|t| write_token(&token_file, &t).map(|()| t))
+        .map_err(|e| format!("cannot write the token file {}: {e}", token_file.display()))?;
     // From here every return path removes the token file.
-    let _token_guard = TokenFile {
+    let token_guard = TokenFile {
         path: token_file.clone(),
         token: token.clone(),
     };
@@ -1032,10 +1059,69 @@ async fn serve(
             }
         }
     }
-    let guard_state = Arc::new(Guard {
-        token,
-        token_file: token_file.display().to_string(),
-    });
+    Ok(Tcp {
+        listener,
+        url: format!("http://{addr}"),
+        guard: Arc::new(Guard {
+            token,
+            token_file: token_file.display().to_string(),
+        }),
+        token: token_guard,
+    })
+}
+
+async fn serve(
+    port: Option<u16>,
+    config: Option<PathBuf>,
+    vault: Option<PathBuf>,
+    me: Option<String>,
+    mut service: Option<Service>,
+) -> i32 {
+    let host = Host::new(config, vault);
+    // The same tick the desktop runs: keeping this process up is enough to keep Todoist fresh.
+    let _scheduler = shards_host::Scheduler::start(&host);
+
+    // A service serves its socket, plus TCP when asked for; a socket path that cannot be
+    // bound for length falls back to an ephemeral loopback port and its token.
+    let (socket, port) = match &service {
+        Some(s) => {
+            let path = uds::socket_path(s.lock.dir());
+            if uds::fits(&path) {
+                (Some(path), port)
+            } else {
+                eprintln!(
+                    "shards-host: socket path {} does not fit sun_path ({} bytes); serving loopback TCP instead",
+                    path.display(),
+                    uds::SUN_PATH_LEN
+                );
+                (None, Some(port.unwrap_or(0)))
+            }
+        }
+        None => (None, port),
+    };
+    let unix = match (&socket, service.as_mut()) {
+        (Some(path), Some(s)) => match uds::bind(path) {
+            Ok((listener, id)) => {
+                s.lock.record_socket(path.clone(), id);
+                Some(listener)
+            }
+            Err(e) => {
+                eprintln!("shards-host: bind {}: {e}", path.display());
+                return 1;
+            }
+        },
+        _ => None,
+    };
+    let tcp = match port {
+        Some(port) => match bind_tcp(port, service.as_ref()).await {
+            Ok(t) => Some(t),
+            Err(e) => {
+                eprintln!("shards-host: {e}");
+                return 1;
+            }
+        },
+        None => None,
+    };
 
     let (tx, _) = broadcast::channel::<VaultChange>(EVENT_BUFFER);
     let tx2 = tx.clone();
@@ -1059,9 +1145,12 @@ async fn serve(
         Some(me) => eprintln!("shards-host acting as {me} ([core].me)"),
         None => eprintln!("shards-host acting as the agent identity ([core].me is not set)"),
     }
-    eprintln!("shards-host token  {}", token_file.display());
+    if let Some(t) = &tcp {
+        eprintln!("shards-host token  {}", t.token.path.display());
+    }
 
-    let listener_url = format!("http://{addr}");
+    let socket_text = socket.as_ref().map(|p| p.display().to_string());
+    let listener_url = tcp.as_ref().map(|t| t.url.clone());
     let core = match &service {
         Some(s) => {
             let vault = s.vault.display().to_string();
@@ -1069,8 +1158,8 @@ async fn serve(
                 pid: std::process::id(),
                 version: VERSION.to_string(),
                 protocol: PROTOCOL,
-                socket: None,
-                listener: Some(listener_url.clone()),
+                socket: socket_text.clone(),
+                listener: listener_url.clone(),
                 started_at: String::new(),
                 vault: vault.clone(),
                 in_flight: 0,
@@ -1080,7 +1169,7 @@ async fn serve(
         None => Core::new(host.vault_root().map(|v| v.display().to_string()), None),
     };
     let core = Arc::new(core);
-    // Published after the listener is bound and before it serves: a client that reads the
+    // Published after the listeners are bound and before they serve: a client that reads the
     // manifest can connect at once.
     if let Err(e) = core.write_manifest() {
         eprintln!("shards-host: cannot write the core manifest: {e}");
@@ -1089,14 +1178,51 @@ async fn serve(
     if let Some(s) = &service {
         eprintln!("shards-host state  {}", s.lock.dir().display());
     }
-    println!("shards-host listening on {listener_url}");
-    let stop = Arc::new(tokio::sync::Notify::new());
-    let stop_serve = stop.clone();
+    for endpoint in socket_text.iter().chain(listener_url.iter()) {
+        println!("shards-host listening on {endpoint}");
+    }
+
+    // A watch channel, not a Notify: every server sees the stop, whenever it starts waiting.
+    let (stop, stopped) = watch::channel(false);
+    let until_stopped = |mut rx: watch::Receiver<bool>| async move {
+        let _ = rx.wait_for(|s| *s).await;
+    };
+    let unix_server = unix.map(|l| {
+        axum::serve(
+            PeerListener::new(l),
+            router(host.clone(), tx.clone(), core.clone()),
+        )
+        .with_graceful_shutdown(until_stopped(stopped.clone()))
+    });
+    // The token file lives until the TCP listener is gone.
+    let (tcp_server, _token_guard) = match tcp {
+        Some(t) => (
+            Some(
+                axum::serve(t.listener, app(host, tx, core.clone(), t.guard))
+                    .with_graceful_shutdown(until_stopped(stopped.clone())),
+            ),
+            Some(t.token),
+        ),
+        None => (None, None),
+    };
+    let servers = async {
+        let unix = async {
+            match unix_server {
+                Some(s) => s.await,
+                None => Ok(()),
+            }
+        };
+        let tcp = async {
+            match tcp_server {
+                Some(s) => s.await,
+                None => Ok(()),
+            }
+        };
+        tokio::try_join!(unix, tcp).map(|_| ())
+    };
     let quit = core.clone();
-    let server = axum::serve(listener, app(host, tx, core.clone(), guard_state))
-        .with_graceful_shutdown(async move { stop_serve.notified().await });
     let code = tokio::select! {
-        res = server => match res {
+        res = servers => match res {
             Ok(()) => 0,
             Err(e) => {
                 eprintln!("shards-host: serve: {e}");
@@ -1109,14 +1235,14 @@ async fn serve(
                 () = quit.quit.notified() => {}
             }
             eprintln!("shards-host: shutting down");
-            stop.notify_one();
+            stop.send_replace(true);
             // Graceful shutdown waits for open connections; an SSE stream never closes on
             // its own, so cap the wait.
             tokio::time::sleep(SHUTDOWN_GRACE).await;
         } => 0,
     };
     // `service` drops after this returns: the token guard first, then the lock, which removes
-    // the manifest before it releases the flock.
+    // the manifest and the socket it bound before it releases the flock.
     core.close_manifest();
     code
 }

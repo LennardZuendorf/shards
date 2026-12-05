@@ -15,6 +15,8 @@ use rustix::fs::{flock, FlockOperation};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::uds::{self, SocketId};
+
 /// The wire protocol this core speaks; `x-shards-protocol` must match it.
 pub const PROTOCOL: u32 = 1;
 /// The binary version the manifest and health report.
@@ -22,8 +24,8 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub const LOCK_FILE: &str = "core.lock";
 pub const MANIFEST_FILE: &str = "core.json";
-/// The per-launch loopback token of a `--service` HTTP listener. Transitional: it goes away
-/// once the Unix socket is the default local transport.
+/// The per-launch loopback token of a `--service` HTTP listener. It exists only while that
+/// listener serves (browser dev, or the `sun_path` fallback); a socket-only core has none.
 pub const HTTP_TOKEN_FILE: &str = "core.http-token";
 
 const DIR_MODE: u32 = 0o700;
@@ -110,11 +112,14 @@ pub fn write_private_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 
 /// `core.lock`, held `flock(LOCK_EX)` for as long as this value lives.
 ///
-/// Dropping it removes the state the holder owns (manifest and per-launch token) and only then
-/// closes the descriptor, which releases the lock: nothing is left pointing at a dead pid.
+/// Dropping it removes the state the holder owns (manifest, per-launch token and socket) and
+/// only then closes the descriptor, which releases the lock: nothing is left pointing at a dead
+/// pid.
 #[derive(Debug)]
 pub struct CoreLock {
     dir: PathBuf,
+    /// The socket this holder bound, with the identity it had at bind time.
+    socket: Option<(PathBuf, SocketId)>,
     _file: File,
 }
 
@@ -133,6 +138,7 @@ impl CoreLock {
         match flock(&file, FlockOperation::NonBlockingLockExclusive) {
             Ok(()) => Ok(Some(CoreLock {
                 dir: dir.to_path_buf(),
+                socket: None,
                 _file: file,
             })),
             Err(e) if e == rustix::io::Errno::WOULDBLOCK => Ok(None),
@@ -145,11 +151,23 @@ impl CoreLock {
         &self.dir
     }
 
-    /// Remove the state a previous holder left (a SIGKILLed core cannot clean up).
+    /// Record the socket this holder bound, so clearing removes only that inode.
+    pub fn record_socket(&mut self, path: PathBuf, id: SocketId) {
+        self.socket = Some((path, id));
+    }
+
+    /// Remove the state a previous holder left (a SIGKILLed core cannot clean up), or this
+    /// holder's own on drop. The socket goes only while it is still the one bound here, or,
+    /// before this holder bound one, the socket observed at [`uds::socket_path`]; a file of
+    /// another type there is left in place.
     pub fn clear_state(&self) {
         for name in [MANIFEST_FILE, HTTP_TOKEN_FILE] {
             let _ = std::fs::remove_file(self.dir.join(name));
         }
+        let _ = match &self.socket {
+            Some((path, id)) => uds::remove_socket(path, Some(*id)),
+            None => uds::remove_socket(&uds::socket_path(&self.dir), None),
+        };
     }
 }
 
@@ -165,7 +183,7 @@ pub struct Manifest {
     pub pid: u32,
     pub version: String,
     pub protocol: u32,
-    /// The Unix socket path; `null` until the socket listener exists.
+    /// The Unix socket path; `null` when the path would overflow `sun_path`.
     pub socket: Option<String>,
     /// The loopback HTTP URL (`http://127.0.0.1:<port>`); `null` for a socket-only core.
     pub listener: Option<String>,
@@ -331,5 +349,44 @@ mod tests {
             CoreLock::try_acquire(tmp.path()).unwrap().is_some(),
             "released"
         );
+    }
+
+    #[test]
+    fn the_lock_removes_a_stale_socket_and_only_its_own_bound_one() {
+        let _env = crate::uds::SOCKET_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let tmp = tempfile::tempdir().unwrap();
+        let sock = tmp.path().join(uds::SOCKET_FILE);
+        // A dead core's socket goes when the lock is taken.
+        drop(std::os::unix::net::UnixListener::bind(&sock).unwrap());
+        let lock = CoreLock::try_acquire(tmp.path()).unwrap().unwrap();
+        lock.clear_state();
+        assert!(
+            std::fs::symlink_metadata(&sock).is_err(),
+            "stale socket removed"
+        );
+
+        // The holder's own socket goes on drop; a replacement inode does not.
+        let mut lock = lock;
+        let first = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let id = uds::socket_id(&sock).unwrap().unwrap();
+        lock.record_socket(sock.clone(), id);
+        drop(first);
+        std::fs::remove_file(&sock).unwrap();
+        let _other = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let replaced = uds::socket_id(&sock).unwrap().unwrap() != id;
+        drop(lock);
+        assert_eq!(
+            std::fs::symlink_metadata(&sock).is_ok(),
+            replaced,
+            "only the recorded inode is unlinked"
+        );
+
+        // A non-socket at the path is never unlinked.
+        let _ = std::fs::remove_file(&sock);
+        std::fs::write(&sock, "keep").unwrap();
+        drop(CoreLock::try_acquire(tmp.path()).unwrap().unwrap());
+        assert_eq!(std::fs::read_to_string(&sock).unwrap(), "keep");
     }
 }
