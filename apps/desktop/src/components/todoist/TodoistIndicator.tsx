@@ -62,7 +62,7 @@ export function TodoistIndicator() {
     >
       <span aria-hidden data-todoist-dot className={cn("size-1.5 shrink-0 rounded-full", DOT[display])} />
       <span className="min-w-0 flex-1 truncate text-left">{text}</span>
-      <ShardsGlyph.sync aria-hidden className={cn("size-3 shrink-0 opacity-60 group-hover/todoist:opacity-100")} />
+      <ShardsGlyph.sync aria-hidden className={cn("size-3 shrink-0 opacity-60 group-hover/todoist:opacity-100", running && "motion-safe:animate-spin")} />
     </button>
   );
 }

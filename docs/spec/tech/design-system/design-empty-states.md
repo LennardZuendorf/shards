@@ -10,8 +10,7 @@ updated: 2026-12-05
 
 Every empty state is one line illustration, one factual sentence and one real action. Error
 states are not empty states: they keep a plain line icon, no art, explicit wording and the next
-action ([components](design-components.md)). The one exception is a host that is unreachable:
-it is a wait, so it shows the `plug` figure ([loading](design-loading-states.md)).
+action ([components](design-components.md)).
 
 **Illustration rules.**
 - Chalk objects at 1.25px; muted guides at 1px; depth comes from contour lines or hatching, never

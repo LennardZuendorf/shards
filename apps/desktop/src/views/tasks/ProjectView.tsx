@@ -1,4 +1,3 @@
-import { ViewLoading } from "@/components/shared/ViewLoading";
 import { ProjectDot } from "@/components/shared/ProjectDot";
 import { EllipsisIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
@@ -164,7 +163,7 @@ export function ProjectView() {
       below={<FilterChips filters={vo.options.filters} onChange={vo.setFilters} />}
     >
       {q.isLoading ? (
-        <ViewLoading figure="rebuild" label="Loading the project" caption="reading tasks/" fallback={<TaskListSkeleton groups={2} rows={3} />} />
+        <TaskListSkeleton groups={2} rows={3} />
       ) : q.error && !q.data ? (
         <TaskQueryError error={q.error} onRetry={() => void q.refetch()} />
       ) : !known && !projects.isLoading ? (

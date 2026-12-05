@@ -1,4 +1,3 @@
-import { ViewLoading } from "@/components/shared/ViewLoading";
 import { addDays, addWeeks, format, isSameDay, isSameMonth, startOfDay } from "date-fns";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -150,7 +149,7 @@ export function UpcomingView() {
     >
       {strip}
       {q.isLoading ? (
-        <ViewLoading figure="elevator" label="Loading upcoming tasks" caption="reading tasks/" fallback={<TaskListSkeleton groups={3} rows={2} />} />
+        <TaskListSkeleton groups={3} rows={2} />
       ) : q.error && !q.data ? (
         <TaskQueryError error={q.error} onRetry={() => void q.refetch()} />
       ) : (

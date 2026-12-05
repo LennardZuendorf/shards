@@ -2,7 +2,6 @@
  * Scratchpads: every agent's working state, grouped by agent (board of cards), with a live
  * viewer on `/scratch/:agent/:name`.
  */
-import { ViewLoading } from "@/components/shared/ViewLoading";
 import { ArrowLeftIcon, TriangleAlertIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
@@ -129,19 +128,11 @@ export function ScratchView() {
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto">
             {list.isLoading ? (
-              <ViewLoading
-                figure="terminal"
-                label="Loading scratchpads"
-                caption="reading scratch/"
-                className="my-6"
-                fallback={
-                  <div className="grid grid-cols-[repeat(auto-fill,minmax(230px,1fr))] gap-3 p-5">
-                    {Array.from({ length: 6 }, (_, i) => (
-                      <Skeleton key={i} className="h-28 rounded-xl" />
-                    ))}
-                  </div>
-                }
-              />
+              <div className="grid grid-cols-[repeat(auto-fill,minmax(230px,1fr))] gap-3 p-5">
+                {Array.from({ length: 6 }, (_, i) => (
+                  <Skeleton key={i} className="h-28 rounded-xl" />
+                ))}
+              </div>
             ) : list.error ? (
               isSpaceDisabled(list.error) ? (
                 <EmptyState icon={ShardsGlyph.scratch} tone="muted" title="Scratch is turned off in this vault" />

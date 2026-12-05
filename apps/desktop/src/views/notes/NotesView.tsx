@@ -2,7 +2,6 @@
  * Read-only notes browser (R22): every Markdown file in the notes space, Shards notes and files
  * other editors wrote alike. Writing happens in the operator's editor ("Open in", R41).
  */
-import { ViewLoading } from "@/components/shared/ViewLoading";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { PanelLeftCloseIcon, PanelLeftOpenIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
@@ -215,7 +214,7 @@ export function NotesView() {
           <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto">
             {files.isLoading ? (
               <div className="p-1.5">
-                <ViewLoading figure="cabinet" label="Loading notes" caption="reading notes/" fallback={<ListSkeleton rows={8} />} />
+                <ListSkeleton rows={8} />
               </div>
             ) : files.error ? (
               isSpaceDisabled(files.error) ? (

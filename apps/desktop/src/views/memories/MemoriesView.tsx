@@ -2,7 +2,6 @@
  * Memories: facet rail · memory list · detail/editor (master/detail on `/memories/:id`),
  * plus the Recall playground tab (`?tab=recall`).
  */
-import { ViewLoading } from "@/components/shared/ViewLoading";
 import { ArrowDownWideNarrowIcon, FilterIcon, SparklesIcon, TriangleAlertIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -188,7 +187,7 @@ export function MemoriesView() {
             {tab === "recall" ? (
               <RecallPlayground all={all} onOpen={(mid) => goMemory(mid, new URLSearchParams())} />
             ) : memories.isLoading ? (
-              <ViewLoading figure="stack" label="Loading memories" caption="reading memories/" fallback={<ListSkeleton rows={8} className="mx-auto max-w-3xl" />} />
+              <ListSkeleton rows={8} className="mx-auto max-w-3xl" />
             ) : memories.error ? (
               isSpaceDisabled(memories.error) ? (
                 <EmptyState icon={ShardsGlyph.memory} tone="muted" title="Memories are turned off in this vault" description="Enable the memories space in your Shards config to use agent memory." />

@@ -184,7 +184,7 @@ export function TodoistSettings() {
       <Row label="Sync now">
         <div className="flex flex-wrap items-center gap-2">
           <Button type="button" variant="outline" size="sm" disabled={!configured || busy} aria-busy={busy || undefined} onClick={onSync}>
-            <ShardsGlyph.sync />
+            <ShardsGlyph.sync className={cn(busy && "motion-safe:animate-spin")} />
             Sync now
           </Button>
           {syncMsg && (

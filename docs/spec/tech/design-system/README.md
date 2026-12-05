@@ -19,7 +19,6 @@ Current contracts and decisions for design.
 - [Icons](design-icons.md).
 - [Components](design-components.md).
 - [Empty states](design-empty-states.md).
-- [Loading states](design-loading-states.md).
 - [Motion](design-motion.md).
 - [Interaction conventions](design-interaction-conventions.md).
 - [Agent tone & copy](design-agent-tone-copy.md).
