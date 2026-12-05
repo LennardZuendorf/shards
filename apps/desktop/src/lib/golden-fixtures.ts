@@ -7,7 +7,8 @@
 import { toDateKey } from "@/lib/dates";
 import type { GroupBy, TaskFilters } from "@/lib/ui-contract";
 import type { Task } from "@/lib/types";
-import { archivedProjectIds, inboxTasks, labelGroups, labelViewTasks, sectionGroups, todayGroups, todaySets, upcomingGroups, upcomingRange } from "@/components/task/group-specs";
+import { inboxTasks, labelGroups, labelViewTasks, sectionGroups, todayGroups, todaySets, upcomingGroups, upcomingRange } from "@/components/task/group-specs";
+import { workingSetOf } from "@/lib/archive";
 import type { TaskGroupSpec } from "@/components/task/TaskList";
 import { compareByDue, type TaskNode } from "@/components/task/model";
 import type { GroupContext } from "./view-options";
@@ -148,7 +149,8 @@ function othersGroup(others: Task[]): TaskGroupSpec[] {
   return [{ key: "others", title: "Agents & others", label: "Delegated to agents and others", tasks: others, compare: compareByDue, defaultCollapsed: true, dropArgs: () => null, fixed: true }];
 }
 
-const archived = archivedProjectIds(SIDEBAR_PROJECTS);
+/** Each drop view's rows, as `useWorkingSet` hands them to the view. */
+const workingSet = (view: "today" | "upcoming" | "label:admin") => workingSetOf(POOL, SIDEBAR_PROJECTS, view).tasks;
 
 export function buildViewFixtures(): ViewFixture[] {
   const inbox: ViewFixture = {
@@ -158,7 +160,7 @@ export function buildViewFixtures(): ViewFixture[] {
     groups: noSection,
   };
 
-  const sets = todaySets(POOL, NOW, "mine", ME, archived);
+  const sets = todaySets(workingSet("today"), NOW, "mine", ME);
   const today: ViewFixture = {
     id: "today",
     delivered: [...todayGroups(sets, NOW), ...othersGroup(sets.others)],
@@ -167,7 +169,7 @@ export function buildViewFixtures(): ViewFixture[] {
   };
 
   const days = upcomingRange(TODAY_KEY, 0, 1);
-  const up = upcomingGroups(POOL, days, "mine", ME, archived);
+  const up = upcomingGroups(workingSet("upcoming"), days, "mine", ME);
   const upcoming: ViewFixture = {
     id: "upcoming",
     delivered: [...up.groups, ...othersGroup(up.others)],
@@ -175,10 +177,7 @@ export function buildViewFixtures(): ViewFixture[] {
     groups: noSection,
   };
 
-  const labelTasks = labelViewTasks(
-    POOL.filter((t) => (t.status === "open" || t.status === "claimed") && t.tags.includes("admin")),
-    archived,
-  );
+  const labelTasks = labelViewTasks(workingSet("label:admin"), "admin");
   const title = (id: string | null) => (id ? (SIDEBAR_PROJECTS.find((p) => p.id === id)?.title ?? id) : "Inbox");
   const label: ViewFixture = {
     id: "label",
@@ -187,7 +186,6 @@ export function buildViewFixtures(): ViewFixture[] {
       SIDEBAR_PROJECTS.map((p) => p.id),
       title,
       "admin",
-      archived,
     ),
     ctx: baseCtx(),
     groups: noSection,

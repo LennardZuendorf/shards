@@ -5,13 +5,13 @@ import { Button } from "@/components/ui/button";
 import { DisplayMenu } from "@/components/task/DisplayMenu";
 import { FilterChips } from "@/components/task/FilterChips";
 import { FilterMenu } from "@/components/task/FilterMenu";
-import { archivedProjectIds, upcomingGroups, upcomingRange } from "@/components/task/group-specs";
+import { upcomingGroups, upcomingRange } from "@/components/task/group-specs";
 import { useViewOptions } from "@/components/task/hooks";
 import { TaskList, type TaskGroupSpec } from "@/components/task/TaskList";
 import { useTaskViewModel } from "@/components/task/useTaskTable";
-import { TaskListSkeleton, TaskQueryError, TaskView } from "@/components/task/TaskView";
+import { TaskListSkeleton, TaskQueryError, TaskView, WorkingSetPending } from "@/components/task/TaskView";
 import { startOfLocaleWeek, toDateKey } from "@/lib/dates";
-import { useMe, useProjects, useTasks } from "@/lib/hooks";
+import { useMe, useWorkingSet } from "@/lib/hooks";
 import { useLocalePrefs } from "@/lib/locale";
 import { useTaskScope } from "@/lib/scope";
 import { useOthersGroup } from "@/components/task/others-group";
@@ -21,9 +21,9 @@ import { useTodayKey } from "@/lib/now";
 
 /** Upcoming: a week strip to jump around, then one group per day (empty days included). */
 export function UpcomingView() {
-  const q = useTasks();
+  const ws = useWorkingSet("upcoming");
+  const q = ws.query;
   const me = useMe();
-  const projects = useProjects();
   const [scope, setScope] = useTaskScope("upcoming");
   const todayKey = useTodayKey();
   const today = startOfDay(new Date(`${todayKey}T00:00`));
@@ -35,8 +35,7 @@ export function UpcomingView() {
   const lastStrip = stripDays[6];
   const vo = useViewOptions("upcoming");
   const days = useMemo(() => upcomingRange(todayKey, week, firstDay), [todayKey, week, firstDay]);
-  const archived = useMemo(() => archivedProjectIds(projects.data), [projects.data]);
-  const built = useMemo(() => upcomingGroups(q.data ?? [], days, scope, me, archived), [q.data, days, scope, me, archived]);
+  const built = useMemo(() => upcomingGroups(ws.tasks, days, scope, me), [ws.tasks, days, scope, me]);
   const { byDay, others } = built;
   const othersGroup = useOthersGroup(others);
 
@@ -152,6 +151,10 @@ export function UpcomingView() {
         <TaskListSkeleton groups={3} rows={2} />
       ) : q.error && !q.data ? (
         <TaskQueryError error={q.error} onRetry={() => void q.refetch()} />
+      ) : !ws.ready ? (
+        <WorkingSetPending projects={ws.projects}>
+          <TaskListSkeleton groups={3} rows={2} />
+        </WorkingSetPending>
       ) : (
         <TaskList
           groups={delivered}

@@ -1,10 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_VIEW_OPTIONS } from "@/lib/ui-contract";
+import { workingSetOf } from "@/lib/archive";
+import { DEFAULT_VIEW_OPTIONS, type ViewId } from "@/lib/ui-contract";
 import type { Task } from "@/lib/types";
 import { applyViewOptions } from "@/lib/view-options";
 import {
-  archivedProjectIds,
-  inArchivedProject,
   labelGroups,
   labelViewTasks,
   sectionGroups,
@@ -120,24 +119,15 @@ describe("delivered groupings (snapshot of group keys per view)", () => {
   });
 });
 
-describe("archived projects (R35)", () => {
-  const ids = archivedProjectIds([
+// The archive contract itself is `lib/archive.test.ts`; here the builders run over the set
+// `useWorkingSet` hands the view, and filter nothing on their own.
+describe("builders over the working set (R35)", () => {
+  const projects = [
     { id: "old", archived: true },
     { id: "live", archived: false },
     { id: "plain" },
-  ]);
-
-  it("collects archived ids and tolerates unloaded projects", () => {
-    expect([...ids]).toEqual(["old"]);
-    expect(archivedProjectIds(undefined).size).toBe(0);
-    expect(archivedProjectIds([]).size).toBe(0);
-  });
-
-  it("identifies archived-project tasks but never projectless ones", () => {
-    expect(inArchivedProject(task("a", { project: "old" }), ids)).toBe(true);
-    expect(inArchivedProject(task("b", { project: "live" }), ids)).toBe(false);
-    expect(inArchivedProject(task("c"), ids)).toBe(false);
-  });
+  ];
+  const ws = (tasks: Task[], view: ViewId) => workingSetOf(tasks, projects, view).tasks;
 
   const due = [
     task("arch", { due: "2026-10-15", project: "old" }),
@@ -145,17 +135,17 @@ describe("archived projects (R35)", () => {
     task("none", { due: "2026-10-15" }),
   ];
 
-  it("Today drops archived projects' tasks, keeps the rest", () => {
-    expect(todaySets(due, NOW, "everyone", null, ids).today.map((t) => t.id)).toEqual(["live", "none"]);
+  it("Today shows its working set: archived projects' tasks never reach it", () => {
+    expect(todaySets(ws(due, "today"), NOW, "everyone", null).today.map((t) => t.id)).toEqual(["live", "none"]);
+    // The builder filters nothing: the caller's set decides.
     expect(todaySets(due, NOW, "everyone", null).today.map((t) => t.id)).toEqual(["arch", "live", "none"]);
   });
 
-  it("Upcoming drops archived projects' tasks, keeps the rest", () => {
+  it("Upcoming shows its working set: archived projects' tasks never reach it", () => {
     const days = upcomingRange("2026-10-15", 0);
-    const shown = (set: ReadonlySet<string>) =>
-      upcomingGroups(due, days, "everyone", null, set).groups.flatMap((g) => g.tasks.map((t) => t.id));
-    expect(shown(ids)).toEqual(["live", "none"]);
-    expect(shown(new Set())).toEqual(["arch", "live", "none"]);
+    const shown = (tasks: Task[]) => upcomingGroups(tasks, days, "everyone", null).groups.flatMap((g) => g.tasks.map((t) => t.id));
+    expect(shown(ws(due, "upcoming"))).toEqual(["live", "none"]);
+    expect(shown(due)).toEqual(["arch", "live", "none"]);
   });
 
   const tagged = [
@@ -164,10 +154,10 @@ describe("archived projects (R35)", () => {
     task("none", { tags: ["admin"] }),
   ];
 
-  it("Label drops archived projects' groups, keeps the rest", () => {
+  it("Label groups its working set: an archived project gets no group", () => {
     const order = ["old", "live"];
     const title = (id: string | null) => id ?? "Inbox";
-    expect(shape(labelGroups(tagged, order, title, "admin", ids))).toEqual([
+    expect(shape(labelGroups(ws(tagged, "label:admin"), order, title, "admin"))).toEqual([
       ["p:", ["none"]],
       ["p:live", ["live"]],
     ]);
@@ -178,13 +168,9 @@ describe("archived projects (R35)", () => {
     ]);
   });
 
-  it("Label view's list drops archived projects' tasks, so count, empty state and groups agree", () => {
-    expect(labelViewTasks(tagged, ids).map((t) => t.id)).toEqual(["live", "none"]);
-    // Every task archived: the view reads zero, so it shows its composer + empty state instead of
-    // "1 open task" over the blank body an empty labelGroups would build.
-    const onlyArchived = [task("arch", { tags: ["admin"], project: "old" })];
-    expect(labelViewTasks(onlyArchived, ids)).toEqual([]);
-    expect(labelGroups(labelViewTasks(onlyArchived, ids), ["old"], (id) => id ?? "Inbox", "admin", ids)).toEqual([]);
-    expect(labelViewTasks(tagged, new Set()).map((t) => t.id)).toEqual(["arch", "live", "none"]);
+  it("Label view's list is the label's open tasks in the set it is given", () => {
+    const pool = [...tagged, task("other", { tags: ["ops"] }), task("done", { tags: ["admin"], status: "done" })];
+    expect(labelViewTasks(ws(pool, "label:admin"), "admin").map((t) => t.id)).toEqual(["live", "none"]);
+    expect(labelViewTasks(pool, "admin").map((t) => t.id)).toEqual(["arch", "live", "none"]);
   });
 });

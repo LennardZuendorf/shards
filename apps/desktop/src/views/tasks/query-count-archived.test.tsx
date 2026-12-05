@@ -21,9 +21,11 @@ const mk = (id: string, over: Partial<Task>): Task =>
 
 const env = vi.hoisted(() => ({ tasks: [] as unknown[], projects: undefined as unknown[] | undefined }));
 
-vi.mock("@/lib/hooks", () => ({
-  useTasks: () => ({ data: env.tasks, isLoading: false, error: null }),
-  useProjects: () => ({ data: env.projects }),
+vi.mock("@/lib/hooks", async () => ({
+  ...(await import("@/lib/working-set-hooks")).workingSetHooks(
+    () => ({ data: env.tasks, isLoading: false, error: null }),
+    () => ({ data: env.projects }),
+  ),
   useMemberMap: () => new Map([["lennard", { id: "lennard", name: "Lennard" }]]),
   useMembers: () => ({ data: [{ id: "lennard", name: "Lennard" }] }),
   useLabels: () => [{ name: "ops", count: 2 }],

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { workingSetOf } from "./archive";
 import { countTopLevel, isMine, labelCounts, projectCounts, splitMine } from "./scope";
 import type { Task } from "./types";
 
@@ -44,15 +45,15 @@ describe("counts", () => {
   it("counts a label the way its view does — an archived project's task carries nothing (R35)", () => {
     // @launch: one live, one in the archived project, one in the Inbox. @q3 exists only on
     // archived and done tasks, so the sidebar must not list it at all (R7, R35).
-    const m = labelCounts(
-      [
-        task("a", { project: "p-live", tags: ["launch"] }),
-        task("b", { project: "p-old", tags: ["launch", "q3"] }),
-        task("c", { project: "p-old", tags: ["q3"], status: "done" }),
-        task("d", { tags: ["launch"] }),
-      ],
-      new Set(["p-old"]),
-    );
-    expect([...m]).toEqual([["launch", 2]]);
+    const open = [
+      task("a", { project: "p-live", tags: ["launch"] }),
+      task("b", { project: "p-old", tags: ["launch", "q3"] }),
+      task("c", { project: "p-old", tags: ["q3"], status: "done" }),
+      task("d", { tags: ["launch"] }),
+    ];
+    const projects = [{ id: "p-live" }, { id: "p-old", archived: true }];
+    expect([...labelCounts(workingSetOf(open, projects, "label:").tasks)]).toEqual([["launch", 2]]);
+    // The counter filters nothing on its own: the caller's set decides.
+    expect([...labelCounts(open)]).toEqual([["launch", 3], ["q3", 1]]);
   });
 });
