@@ -858,11 +858,19 @@ fn the_indexed_search_argv_is_byte_exact() {
 #[test]
 fn recall_sends_its_own_floor_to_indexed() {
     let f = seeded_with(&hybrid_config());
-    f.fake_indexed(&envelope_for(&f, &[("memories/m-FFFF.md", 0.3, None)]));
+    // Recall re-reads every hit as a memory, and a memory needs `created`, which the shared
+    // seed's m-FFFF lacks; this one is a complete record.
+    f.write(
+        "memories/m-RECL.md",
+        "---\nid: m-RECL\ntype: memory\ntitle: Recall Floor\nkind: fact\nscope: shared\n\
+         created: 2026-07-01T00:00:00Z\nupdated: 2026-07-01T00:00:00Z\n---\n\n\
+         The operator prefers zebra stripes.\n",
+    );
+    f.fake_indexed(&envelope_for(&f, &[("memories/m-RECL.md", 0.3, None)]));
     let out = run(&f, &["memory", "recall", "zebra stripes"]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr_of(&out));
     // Recall's 0.15 floor, not `indexed`'s 0.45: the 0.3 hit is kept.
-    assert!(stdout_of(&out).contains("m-FFFF"), "{}", stdout_of(&out));
+    assert!(stdout_of(&out).contains("m-RECL"), "{}", stdout_of(&out));
     assert_eq!(
         f.indexed_argv(),
         ["index search zebra stripes --collection test-vault --limit 1000 --min-relevance 0.1500"]
