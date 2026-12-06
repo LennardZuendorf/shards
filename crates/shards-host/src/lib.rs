@@ -37,6 +37,24 @@ pub enum CallError {
     Unknown { message: String },
 }
 
+/// A forwarded CLI verb that failed: the envelope the linked verb renders, as its JSON text, and
+/// the exit status it maps to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CliFailure {
+    pub envelope: String,
+    pub code: i32,
+}
+
+impl CliFailure {
+    fn of(error: &shards::ShardsError) -> CliFailure {
+        let line = shards::cli::out::json_line(&shards::cli::out::error_envelope(error));
+        CliFailure {
+            envelope: line.trim_end().to_string(),
+            code: error.code(),
+        }
+    }
+}
+
 /// Make the configured human `[core].me` the acting identity of every core verb this process
 /// runs, and return it. `None` (and no change) when the config names no `me`.
 ///
@@ -105,6 +123,41 @@ impl Host {
                 message: shards::mcp::tool_error(&e),
             }),
         }
+    }
+
+    /// Blocking. One forwarded CLI verb (`shape=cli`): decode the tool arguments back into the
+    /// parsed command, run the linked verb as `actor` with its output captured, and answer the
+    /// bytes the linked CLI would have printed. This path never annotates: `source` and
+    /// `sync_state` are desktop fields, and the CLI's `--json` carries neither.
+    ///
+    /// `actor` replaces the identity this process resolved (the spawner's `$SHARDS_AGENT`, or
+    /// `[core].me`): a forwarded write acts as the client that sent it. `None` means the client
+    /// has no identity, and the verb runs without one.
+    pub fn call_cli(
+        &self,
+        tool: &str,
+        args: &Value,
+        actor: Option<&str>,
+    ) -> Result<Value, CliFailure> {
+        let (globals, command) =
+            shards::cli::forward::decode(tool, args).map_err(|e| CliFailure::of(&e))?;
+        let mut cfg = load_config(self.config.as_deref(), self.vault.as_deref())
+            .map_err(|e| CliFailure::of(&e))?;
+        cfg.core.agent = actor.map(str::to_string);
+        let mut ctx = shards::ctx::Ctx::with_config(globals, cfg, false);
+        let (result, captured) =
+            shards::cli::out::capture(|| shards::cli::dispatch(&mut ctx, command));
+        let exit = result.map_err(|e| CliFailure::of(&e))?;
+        let value =
+            serde_json::from_str::<Value>(captured.stdout.trim_end()).unwrap_or(Value::Null);
+        Ok(json!({
+            "value": value,
+            "list": value.is_array(),
+            "shape": "cli",
+            "stdout": captured.stdout,
+            "stderr": captured.stderr,
+            "exit": exit,
+        }))
     }
 
     /// The canonical path of a regular file inside one of this vault's enabled space roots, for

@@ -51,7 +51,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures_util::stream::Stream;
 use serde_json::{json, Value};
-use shards::core_client::vault_digest;
+use shards::core_client::{decode_actor, vault_digest, ACTOR_HEADER};
 use shards::spaces::Space;
 use shards::ShardsError;
 use shards_host::core_service::{self, CoreLock, Manifest, HTTP_TOKEN_FILE, PROTOCOL, VERSION};
@@ -497,9 +497,29 @@ fn version_refusal(headers: &HeaderMap) -> Option<Response> {
     )
 }
 
+/// The `shape` query parameter of `/api/call`: `Ok(true)` for `shape=cli`, `Ok(false)` when
+/// absent (the agent-MCP shape the desktop reads), and the offending pair for anything else.
+fn cli_shape(uri: &axum::http::Uri) -> Result<bool, String> {
+    let mut cli = false;
+    for pair in uri
+        .query()
+        .unwrap_or("")
+        .split('&')
+        .filter(|p| !p.is_empty())
+    {
+        match pair.split_once('=') {
+            Some(("shape", "cli")) => cli = true,
+            Some(("shape", "mcp")) => cli = false,
+            _ => return Err(pair.to_string()),
+        }
+    }
+    Ok(cli)
+}
+
 async fn call(
     State(st): State<AppState>,
     Path(tool): Path<String>,
+    uri: axum::http::Uri,
     headers: HeaderMap,
     body: Option<Json<Value>>,
 ) -> Response {
@@ -507,10 +527,58 @@ async fn call(
     if let Some(refusal) = protocol_refusal(&headers) {
         return refusal;
     }
+    let cli = match cli_shape(&uri) {
+        Ok(cli) => cli,
+        Err(pair) => {
+            return envelope(
+                StatusCode::BAD_REQUEST,
+                "bad_request",
+                2,
+                format!("unknown /api/call query '{pair}'; only shape=cli is defined"),
+            )
+        }
+    };
     let args = body
         .map(|Json(v)| v)
         .unwrap_or_else(|| Value::Object(Default::default()));
     let host = st.host.clone();
+    if cli {
+        let actor = match headers.get(ACTOR_HEADER) {
+            None => None,
+            Some(raw) => match raw.to_str().ok().and_then(decode_actor) {
+                Some(actor) => Some(actor),
+                None => {
+                    return envelope(
+                        StatusCode::BAD_REQUEST,
+                        "bad_request",
+                        2,
+                        format!("{ACTOR_HEADER} is not a percent-encoded UTF-8 identity"),
+                    )
+                }
+            },
+        };
+        let in_flight = st.core.enter();
+        let work = move || {
+            in_flight.announce();
+            let result = host.call_cli(&tool, &args, actor.as_deref());
+            drop(in_flight);
+            result
+        };
+        return match tokio::task::spawn_blocking(work).await {
+            Ok(Ok(v)) => (StatusCode::OK, Json(v)).into_response(),
+            // The same 422 `domain` body the MCP shape sends, plus the exit status.
+            Ok(Err(failure)) => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(json!({"kind": "domain", "message": failure.envelope, "code": failure.code})),
+            )
+                .into_response(),
+            Err(e) => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"kind": "unknown", "message": e.to_string()})),
+            )
+                .into_response(),
+        };
+    }
     let in_flight = st.core.enter();
     // The counter is released when the blocking call returns, even if this request was
     // dropped: the call is still running until then.
@@ -1366,6 +1434,22 @@ mod tests {
     use axum::http::HeaderValue;
 
     const TOKEN: &str = "0123456789abcdef";
+
+    #[test]
+    fn only_shape_cli_selects_the_cli_rendering() {
+        let shape = |uri: &str| cli_shape(&uri.parse::<axum::http::Uri>().unwrap());
+        assert_eq!(shape("/api/call/shards_task_list"), Ok(false));
+        assert_eq!(shape("/api/call/shards_task_list?shape=cli"), Ok(true));
+        assert_eq!(shape("/api/call/shards_task_list?shape=mcp"), Ok(false));
+        assert_eq!(
+            shape("/api/call/shards_task_list?shape=html"),
+            Err("shape=html".to_string())
+        );
+        assert_eq!(
+            shape("/api/call/shards_task_list?annotate=0"),
+            Err("annotate=0".to_string())
+        );
+    }
 
     fn guard() -> Guard {
         Guard {

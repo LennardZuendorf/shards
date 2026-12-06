@@ -159,6 +159,76 @@ pub enum ShardsError {
     /// The core speaks a different wire protocol. Not dispatched. Exit 1, HTTP 409.
     #[error("core speaks protocol {core}, client {client}")]
     ProtocolMismatch { core: u32, client: u32 },
+    /// A failure the resident core reported for a forwarded call, carried verbatim: the
+    /// envelope it rendered with the linked CLI's own serializer, and the exit status it named.
+    /// The client reproduces both instead of re-deriving them, so a forwarded failure prints
+    /// the bytes and exits with the code the linked core would have.
+    #[error("{message}")]
+    Remote {
+        message: String,
+        code: i32,
+        envelope: serde_json::Value,
+    },
+}
+
+/// Every envelope `kind` a core or the linked CLI emits, so a [`ShardsError::Remote`] can
+/// answer [`ShardsError::kind`] with a static token.
+const REMOTE_KINDS: [&str; 30] = [
+    "identity_mismatch",
+    "config_missing",
+    "claim_conflict",
+    "lock_conflict",
+    "conflict",
+    "malformed",
+    "ambiguous_slug",
+    "not_found",
+    "validation",
+    "blocked",
+    "io_error",
+    "error",
+    "core_unavailable",
+    "core_spawn",
+    "core_timeout",
+    "outcome_unknown",
+    "core_version_mismatch",
+    "protocol_mismatch",
+    "todoist_no_token",
+    "todoist_not_configured",
+    "core_busy",
+    "payload_too_large",
+    "bad_request",
+    "unauthorized",
+    "forbidden",
+    "scope_denied",
+    "host_tool_refused",
+    "unknown_tool",
+    "rate_limited",
+    "internal",
+];
+
+/// The exit status a core-reported `kind` maps to, for a reply that names no `code`.
+///
+/// It mirrors [`ShardsError::code`]: input errors 2, nothing found 3, conflicts 4, an
+/// unsatisfied blocker 5, and every environment or transport failure 1. The two transport
+/// refusals with no linked analogue keep the code the spec gives them: `payload_too_large` is
+/// 2 (the caller fixes the input) and `core_busy` is 1.
+pub fn exit_code_for_kind(kind: &str) -> i32 {
+    match kind {
+        "validation"
+        | "identity_mismatch"
+        | "ambiguous_slug"
+        | "config_missing"
+        | "todoist_no_token"
+        | "todoist_not_configured"
+        | "payload_too_large"
+        | "scope_denied"
+        | "unknown_tool"
+        | "bad_request" => 2,
+        "not_found" | "malformed" => 3,
+        "claim_conflict" | "lock_conflict" | "conflict" => 4,
+        "blocked" => 5,
+        _ => 1,
+    }
 }
 
 impl ShardsError {
@@ -235,6 +305,7 @@ impl ShardsError {
             | ShardsError::OutcomeUnknown(_)
             | ShardsError::CoreVersionMismatch { .. }
             | ShardsError::ProtocolMismatch { .. } => 1,
+            ShardsError::Remote { code, .. } => *code,
             ShardsError::IdentityMismatch
             | ShardsError::Validation(_)
             | ShardsError::Kinded { .. }
@@ -290,6 +361,12 @@ impl ShardsError {
             ShardsError::OutcomeUnknown(_) => "outcome_unknown",
             ShardsError::CoreVersionMismatch { .. } => "core_version_mismatch",
             ShardsError::ProtocolMismatch { .. } => "protocol_mismatch",
+            ShardsError::Remote { envelope, .. } => envelope
+                .get("kind")
+                .and_then(serde_json::Value::as_str)
+                .and_then(|kind| REMOTE_KINDS.iter().find(|known| **known == kind))
+                .copied()
+                .unwrap_or("error"),
             ShardsError::WithCandidates { .. } | ShardsError::Partial { .. } => "error",
         }
     }
