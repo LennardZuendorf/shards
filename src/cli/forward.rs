@@ -570,6 +570,11 @@ fn plan_task(ctx: &Ctx, sub: &TaskSub, machine: impl Fn(&OutFlags) -> bool) -> O
             no_strict,
             takeover,
             out,
+            // `harness`, `session` and `label` describe the claim on this side only; no MCP
+            // argument carries them, so a forwarded claim records none of them (linked keeps them).
+            harness: _,
+            session: _,
+            label: _,
         } => {
             if !machine(out) {
                 return None;
@@ -588,6 +593,9 @@ fn plan_task(ctx: &Ctx, sub: &TaskSub, machine: impl Fn(&OutFlags) -> bool) -> O
             takeover,
             note,
             out,
+            // Recorded only on the linked path; no MCP argument carries them.
+            harness: _,
+            session: _,
         } => {
             // `--force` has no MCP analogue (the tool carries no force override), and `--note`
             // is a second write the tool does not make: both stay linked.
@@ -909,6 +917,9 @@ pub fn decode(tool: &str, args: &Json) -> Result<(GlobalOpts, Command)> {
                 strict,
                 no_strict: !strict,
                 takeover: a.flag("takeover")?,
+                harness: None,
+                session: None,
+                label: None,
                 out,
             })
         }
@@ -920,6 +931,8 @@ pub fn decode(tool: &str, args: &Json) -> Result<(GlobalOpts, Command)> {
                 force: false,
                 takeover: a.flag("takeover")?,
                 note: None,
+                harness: None,
+                session: None,
                 out,
             })
         }

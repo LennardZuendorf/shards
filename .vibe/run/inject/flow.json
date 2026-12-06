@@ -1,0 +1,9 @@
+{
+  "v": 1,
+  "provider": "flow",
+  "seq": 2,
+  "level": "flow: feature.plan · resident-core · next: feature.impl (gate), feature.design, idle",
+  "edge": "skill=vibe · delegate superpowers:writing-plans (sonnet) · write docs/superpowers/plans/*-resident-core.md (Spec: → design doc) · verify each task · human gate · approval → vibe-flow state set feature.impl --confirm\n\nspec: /home/agent/projects/shards/docs/spec",
+  "session": ["vibe flow — working model. The sessions are ephemeral. Read `lessons.md` and `plan.md`, then active design and plan. Missing `.vibe/run/flow/state.json` means idle.","Orders own sequencing and paths; delegates own method. Never edit `.vibe/run/flow/state.json` by hand; use `vibe-flow state set`.","At non-gated edges, run `vibe-flow state set <next>` yourself. Gates: `feature.plan>feature.impl` and `feature.verify>feature.compound` require human approval and `--confirm`.","Output: brief technical English; answer first, one idea per sentence. Keep security and irreversible warnings in full; keep code, paths, commands byte-exact. Check policy with `vibe-flow policy decide`."],
+  "events": []
+}

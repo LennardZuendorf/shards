@@ -1,0 +1,2 @@
+{"ts":"2026-12-05T10:58:15Z","kind":"transition","from":"idle","to":"feature.design","feature":"resident-core"}
+{"ts":"2026-12-05T11:00:28Z","kind":"transition","from":"feature.design","to":"feature.plan","feature":"resident-core"}
