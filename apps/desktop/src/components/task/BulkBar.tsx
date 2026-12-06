@@ -30,7 +30,49 @@ function Pop({ icon, label, children }: { icon: ReactNode; label: string; childr
 export function BulkBar() {
   const count = useMultiCount();
   const bulk = useBulkActions();
+  const [confirming, setConfirming] = useState(false);
   if (count < 2) return null;
+
+  // R36: bulk delete of two or more confirms with the count; nothing is written until Delete.
+  // The bar itself is the anchor (design.md: a confirm popover, never a full-screen modal), so
+  // the question replaces the controls in place and Cancel is the default focus — a destructive
+  // action is never the Enter key.
+  if (confirming) {
+    return (
+      <div
+        role="alertdialog"
+        aria-label={`Confirm deleting ${count} tasks`}
+        data-bulk-bar=""
+        data-bulk-confirm=""
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.stopPropagation();
+            setConfirming(false);
+          }
+        }}
+        className="sticky bottom-6 z-40 mx-auto mt-2 flex w-fit max-w-full items-center gap-2 overflow-x-auto rounded-(--radius-sheet) bg-popover px-3 py-2 whitespace-nowrap text-popover-foreground shadow-(--sh-shadow-lift)"
+      >
+        <span className="pl-2 text-[13px]">
+          Delete {count} tasks? They move to the Trash. Undo for 10 s.
+        </span>
+        <Button variant="ghost" size="sm" autoFocus data-bulk-confirm-cancel="" onClick={() => setConfirming(false)}>
+          Cancel
+        </Button>
+        <Button
+          variant="destructive"
+          size="sm"
+          data-bulk-confirm-delete=""
+          onClick={() => {
+            setConfirming(false);
+            bulk.remove();
+          }}
+        >
+          Delete
+        </Button>
+      </div>
+    );
+  }
+
   return (
     <div
       role="toolbar"
@@ -66,7 +108,7 @@ export function BulkBar() {
         <CheckIcon />
         <span className="hidden @3xl/view:inline">Complete</span>
       </Button>
-      <Button variant="ghost" size="sm" className="gap-1.5 text-destructive hover:text-destructive" onClick={bulk.remove} aria-label="Delete" title="Delete">
+      <Button variant="ghost" size="sm" className="gap-1.5 text-destructive hover:text-destructive" onClick={() => setConfirming(true)} aria-label="Delete" title="Delete">
         <Trash2Icon />
         <span className="hidden @3xl/view:inline">Delete</span>
       </Button>
