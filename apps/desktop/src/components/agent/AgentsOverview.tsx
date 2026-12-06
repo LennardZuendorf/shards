@@ -1,4 +1,4 @@
-import { ArrowUpRightIcon, BrainIcon, HandIcon, NotebookPenIcon } from "lucide-react";
+import { ArrowUpRightIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { HarnessChip } from "./HarnessChip";
 import { openTask } from "@/app/detail";
