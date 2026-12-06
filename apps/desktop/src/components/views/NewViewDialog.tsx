@@ -1,6 +1,8 @@
 /** "New view": a name, a filter query with live validation, and an option to start from the list on screen. */
 import { useState } from "react";
 import { toast } from "sonner";
+import { ShardPicker } from "@/components/shared/ShardPicker";
+import type { ProjectIcon } from "@/lib/shards-icons";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -23,6 +25,7 @@ export function NewViewDialog({ open, onOpenChange, fromCurrent = false }: { ope
     return mergeQueries(scopeQueryFor(source), state.query);
   };
   const [name, setName] = useState("");
+  const [icon, setIcon] = useState<ProjectIcon | null>(null);
   const [useCurrent, setUseCurrent] = useState(fromCurrent && !!source);
   const [query, setQuery] = useState(() => (fromCurrent && source ? listQuery() : ""));
   const valid = parseQuery(query).ok;
@@ -38,7 +41,7 @@ export function NewViewDialog({ open, onOpenChange, fromCurrent = false }: { ope
     const clean = cleanViewName(name);
     if (!clean || !valid) return;
     const base = useCurrent && source ? foldFilters(savedViews.listState(source)) : DEFAULT_VIEW_STATE;
-    const id = savedViews.create(clean, { ...base, query: canonicalQuery(query) });
+    const id = savedViews.create(clean, { ...base, query: canonicalQuery(query) }, icon);
     if (!id) {
       toast.error("You have too many saved views. Delete one first.");
       return;
@@ -64,6 +67,10 @@ export function NewViewDialog({ open, onOpenChange, fromCurrent = false }: { ope
             <div className="grid gap-1.5">
               <Label htmlFor="new-view-name">View name</Label>
               <Input id="new-view-name" autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Urgent this week" />
+            </div>
+            <div className="grid gap-1.5">
+              <Label>Icon</Label>
+              <ShardPicker value={icon} onChange={setIcon} label="View icon" />
             </div>
             {source && (
               <div className="flex items-center gap-2">

@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent, type MouseEvent } from "react";
+import { type KeyboardEvent, type MouseEvent } from "react";
 import { cn } from "@/lib/utils";
 import { priorityMeta } from "@/lib/priority";
 
@@ -15,8 +15,8 @@ export interface PriorityCheckboxProps {
 }
 
 /**
- * Round checkbox: a neutral priority ring, a check preview on hover,
- * and a pop + stroke-draw animation when checked. Unset priority → neutral ring.
+ * Round checkbox: a neutral priority ring, a check preview on hover, and a plain 120ms state
+ * change when checked (no overshoot, no celebration). Unset priority → neutral ring.
  */
 export function PriorityCheckbox({
   priority,
@@ -28,13 +28,11 @@ export function PriorityCheckbox({
   recurring,
   ...rest
 }: PriorityCheckboxProps) {
-  const [anim, setAnim] = useState(0);
   const m = priority ? priorityMeta(priority) : null;
   const tinted = m && m.value !== "low";
   const toggle = (e: MouseEvent | KeyboardEvent) => {
     e.stopPropagation();
     if (disabled) return;
-    if (!checked) setAnim((n) => n + 1);
     onCheckedChange?.(!checked);
   };
   return (
@@ -52,18 +50,17 @@ export function PriorityCheckbox({
         }
       }}
       className={cn(
-        "group/check relative inline-flex shrink-0 items-center justify-center rounded-full border-[1.5px] transition-[background-color,border-color,transform] duration-150 outline-none",
+        "group/check relative inline-flex shrink-0 items-center justify-center rounded-full border-[1.5px] transition-[background-color,border-color] duration-(--dur-quick) outline-none",
         "focus-visible:ring-3 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
         size === "sm" ? "size-4" : "size-[18px]",
-        tinted ? cn(m.border, m.bg) : "border-input",
+        // Open = hollow circle (priority only changes the neutral ring weight); done = chalk fill, ink check.
+        tinted ? m.border : "border-input",
         recurring && !checked && "border-dashed",
-        checked && (tinted ? cn(m.fill, m.border) : "border-primary bg-primary"),
-        anim > 0 && checked && "animate-check-pop",
+        checked && "border-foreground bg-foreground",
         className,
       )}
     >
       <svg
-        key={anim}
         viewBox="0 0 24 24"
         aria-hidden
         className={cn(
@@ -71,8 +68,7 @@ export function PriorityCheckbox({
           checked
             ? "stroke-primary-foreground opacity-100"
             : cn("opacity-0 group-hover/check:opacity-100", tinted ? m.stroke : "stroke-muted-foreground"),
-          "transition-opacity duration-100",
-          checked && anim > 0 && "animate-check-draw [stroke-dasharray:24] [stroke-dashoffset:24]",
+          "transition-opacity duration-(--dur-quick)",
         )}
       >
         <path d="M5 12.5l4.5 4.5L19 7.5" />

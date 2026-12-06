@@ -1,18 +1,6 @@
 /** One identity on the delegation board: state, claimed work, waiting items, queue, activity. */
-import {
-  ArrowRightLeftIcon,
-  BrainIcon,
-  CheckCircle2Icon,
-  CircleDotIcon,
-  FileTextIcon,
-  HandIcon,
-  LockIcon,
-  MoreHorizontalIcon,
-  NotebookPenIcon,
-  PlusIcon,
-  UndoIcon,
-  UserPlusIcon,
-} from "lucide-react";
+import { ArrowRightLeftIcon, CircleDotIcon, MoreHorizontalIcon, UserPlusIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import type { ReactNode } from "react";
 import { openTask } from "@/app/detail";
 import { openQuickAdd } from "@/app/quickadd-store";
@@ -71,7 +59,7 @@ function ReassignMenu({ task }: { task: Task }) {
           .filter((m) => m.id !== task.owner)
           .map((m) => (
             <DropdownMenuItem key={m.id} onSelect={() => void reassign(m.id)}>
-              <Avatar id={m.id} kind={m.kind} name={m.name} color={m.color} size="xs" /> {m.name}
+              <Avatar id={m.id} kind={m.kind} name={m.name} color={m.color} avatar={m.avatar} size="xs" /> {m.name}
               {m.kind === "agent" && <span className="ml-auto text-xs text-muted-foreground">agent</span>}
             </DropdownMenuItem>
           ))}
@@ -89,9 +77,9 @@ export function TaskMini({ task, variant, ready, projectTitle }: { task: Task; v
         {variant === "working" ? (
           <CircleDotIcon className="size-3.5 animate-pulse text-status-working" />
         ) : variant === "awaiting" ? (
-          <HandIcon className="size-3.5 text-status-awaiting" />
+          <ShardsGlyph.waiting className="size-3.5 text-foreground" />
         ) : blocked ? (
-          <LockIcon className="size-3 text-muted-foreground" aria-label="Blocked" />
+          <ShardsGlyph.blocked className="size-3 text-muted-foreground" aria-label="Blocked" />
         ) : (
           <span className="size-1.5 rounded-full bg-status-done" title="Ready" />
         )}
@@ -110,7 +98,7 @@ export function TaskMini({ task, variant, ready, projectTitle }: { task: Task; v
           <Tooltip>
             <TooltipTrigger asChild>
               <Button variant="ghost" size="icon-xs" aria-label="Release claim" onClick={() => claim.mutate({ task, claimer: task.claimed_by ?? undefined, release: true })}>
-                <UndoIcon />
+                <ShardsGlyph.release />
               </Button>
             </TooltipTrigger>
             <TooltipContent>Release — back to the queue</TooltipContent>
@@ -124,11 +112,11 @@ export function TaskMini({ task, variant, ready, projectTitle }: { task: Task; v
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-48">
             <DropdownMenuItem onSelect={() => openTask(task.id)}>
-              <FileTextIcon /> Open task
+              <ShardsGlyph.note /> Open task
             </DropdownMenuItem>
             {task.status === "claimed" && task.claimed_by && (
               <DropdownMenuItem onSelect={() => claim.mutate({ task, claimer: task.claimed_by ?? undefined, release: true })}>
-                <UndoIcon /> Release claim
+                <ShardsGlyph.release /> Release claim
               </DropdownMenuItem>
             )}
             <ReassignMenu task={task} />
@@ -141,8 +129,8 @@ export function TaskMini({ task, variant, ready, projectTitle }: { task: Task; v
 
 function Block({ title, count, tone, children, more }: { title: string; count: number; tone?: "awaiting" | "working"; children: ReactNode; more?: ReactNode }) {
   return (
-    <div className={cn("rounded-lg", tone === "awaiting" && "bg-status-awaiting/8 ring-1 ring-status-awaiting/25 ring-inset")}>
-      <div className={cn("flex items-center gap-1.5 px-2 pt-1.5 pb-0.5 text-xs font-semibold tracking-wide uppercase", tone === "awaiting" ? "text-status-awaiting" : "text-muted-foreground")}>
+    <div className={cn("rounded-lg", tone === "awaiting" && "ring-1 ring-(--sh-line-strong) ring-inset")}>
+      <div className={cn("flex items-center gap-1.5 px-2 pt-1.5 pb-0.5 text-xs font-semibold tracking-wide uppercase", tone === "awaiting" ? "text-foreground" : "text-muted-foreground")}>
         {title}
         <span className="font-normal tabular-nums">{count}</span>
       </div>
@@ -208,13 +196,13 @@ export function AgentCard({ card, now, readyIds, projectTitle, expanded, isMe, o
     <article
       id={`agent-${m.id}`}
       className={cn(
-        "flex flex-col rounded-xl border bg-card shadow-xs transition-shadow hover:shadow-sm",
-        card.state === "awaiting" && "border-status-awaiting/40",
-        card.state === "error" && "border-status-error/40",
+        "flex flex-col rounded-xl border bg-card  ",
+        card.state === "awaiting" && "border-(--sh-line-strong)",
+        card.state === "error" && "border-(--sh-line-strong)",
       )}
     >
       <header className="flex items-start gap-3 px-4 pt-4 pb-3">
-        <Avatar id={m.id} kind={m.kind} name={m.name} color={m.color} size="lg" active={card.state === "working"} />
+        <Avatar id={m.id} kind={m.kind} name={m.name} color={m.color} avatar={m.avatar} size="lg" active={card.state === "working"} />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             <Link to={paths.agents(m.id)} className="truncate text-[15px] font-semibold tracking-tight hover:underline">
@@ -248,14 +236,14 @@ export function AgentCard({ card, now, readyIds, projectTitle, expanded, isMe, o
                 <UserPlusIcon /> Assign existing task…
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => openQuickAdd({ owner: m.id })}>
-                <PlusIcon /> New task for {m.name}…
+                <ShardsGlyph.add /> New task for {m.name}…
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem onSelect={() => navigate(`${paths.memories()}?owner=${encodeURIComponent(m.id)}`)}>
-                <BrainIcon /> Memories ({card.memories})
+                <ShardsGlyph.memory /> Memories ({card.memories})
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => navigate(paths.scratch(m.id))}>
-                <NotebookPenIcon /> Scratchpads ({card.scratch})
+                <ShardsGlyph.scratch /> Scratchpads ({card.scratch})
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -297,7 +285,7 @@ export function AgentCard({ card, now, readyIds, projectTitle, expanded, isMe, o
           card.claimed.length === 0 &&
           card.awaiting.length === 0 && (
             <div className="flex items-center gap-2 rounded-lg border border-dashed px-3 py-3 text-xs text-muted-foreground">
-              <span className="flex-1">{agent ? "Nothing queued. Hand it something to do." : "Nothing assigned."}</span>
+              <span className="flex-1">{agent ? "Nothing queued for this agent" : "Nothing assigned"}</span>
               <Button size="xs" variant="outline" onClick={() => onAssign(m)}>
                 <UserPlusIcon /> Assign
               </Button>
@@ -316,15 +304,15 @@ export function AgentCard({ card, now, readyIds, projectTitle, expanded, isMe, o
 
       <footer className="mt-auto flex items-center gap-3 border-t px-4 py-2.5 text-xs text-muted-foreground">
         <Link to={`${paths.memories()}?owner=${encodeURIComponent(m.id)}`} className="inline-flex items-center gap-1 hover:text-foreground">
-          <BrainIcon className="size-3.5" /> <span className="tabular-nums">{card.memories}</span> memories
+          <ShardsGlyph.memory className="size-3.5" /> <span className="tabular-nums">{card.memories}</span> memories
         </Link>
         {(agent || card.scratch > 0) && (
           <Link to={paths.scratch(m.id)} className="inline-flex items-center gap-1 hover:text-foreground">
-            <NotebookPenIcon className="size-3.5" /> <span className="tabular-nums">{card.scratch}</span> scratch
+            <ShardsGlyph.scratch className="size-3.5" /> <span className="tabular-nums">{card.scratch}</span> scratch
           </Link>
         )}
         <span className="inline-flex items-center gap-1">
-          <CheckCircle2Icon className="size-3.5 text-status-done" /> <span className="tabular-nums">{card.doneToday}</span> today
+          <ShardsGlyph.done className="size-3.5 text-status-done" /> <span className="tabular-nums">{card.doneToday}</span> today
         </span>
         <Button size="xs" variant="ghost" className="ml-auto text-muted-foreground" onClick={() => onAssign(m)}>
           <UserPlusIcon /> Assign

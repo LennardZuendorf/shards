@@ -1,4 +1,5 @@
-import { InboxIcon } from "lucide-react";
+import { openQuickAdd } from "@/app/quickadd-store";
+import { Button } from "@/components/ui/button";
 import { useMemo } from "react";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { DisplayMenu } from "@/components/task/DisplayMenu";
@@ -60,10 +61,10 @@ export function InboxView() {
         <>
           <TaskComposer defaults={{ project: null }} />
           <EmptyState
-            icon={InboxIcon}
-            tone="success"
-            title="Inbox zero"
-            description="Everything is filed. Capture anything with Q, or type above — try “Call Sam tomorrow 3pm p2”."
+            art="inbox"
+            title="Nothing to file"
+            description={<>Tasks without a project wait here. Agents add them with <code className="font-mono text-xs">shards task new</code>.</>}
+            action={<Button size="sm" onClick={() => openQuickAdd()}>Add task</Button>}
           />
         </>
       ) : layout === "table" ? (

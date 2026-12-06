@@ -1,20 +1,24 @@
 <div align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/img/logo-dark.svg">
-  <img src="docs/img/logo.svg" alt="Shards" width="320">
+  <img src="docs/img/header.png" alt="shards: a line drawing of a task moving from open to claimed to done. Tasks for humans and agents, in Markdown you own." width="100%">
 </picture>
 
-### The multiplayer task manager for humans and agents, backed by Markdown you own
+### Tasks for humans and agents, in Markdown you own
 
 [![release](https://img.shields.io/github/v/release/LennardZuendorf/shards?include_prereleases&sort=semver)](https://github.com/LennardZuendorf/shards/releases)
-[![license: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![license: Sustainable Use](https://img.shields.io/badge/license-Sustainable%20Use-blue)](LICENSE)
 [![rust 1.94](https://img.shields.io/badge/rust-1.94-000000?logo=rust&logoColor=white)](rust-toolchain.toml)
 [![CI](https://github.com/LennardZuendorf/shards/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/LennardZuendorf/shards/actions/workflows/ci.yml)
 
 [Install](#install) · [First run](#first-run) · [CLI reference](docs/cli-reference.md) · [MCP reference](docs/mcp-reference.md) · [Roadmap](#roadmap) · [Docs](#docs)
 
 </div>
+
+> [!NOTE]
+> **Public preview, v0.3.0.** The `shards` CLI, the `shards-mcp` stdio server and a macOS 13.3+
+> desktop app (ad-hoc signed, not notarized). Sync, hosted MCP and teams are planned, not shipped.
+> Claims are a cooperation signal between agents you trust, not a security boundary.
 
 ---
 
@@ -179,9 +183,6 @@ Shards is pre-1.0. Milestones and every open item live in the
 - **Vault interop** — [#111](https://github.com/LennardZuendorf/shards/issues/111) managed tasks editable in any Markdown editor and Obsidian Tasks · [#109](https://github.com/LennardZuendorf/shards/issues/109) full-vault indexed search and memory recall · [#94](https://github.com/LennardZuendorf/shards/issues/94) AGENTS.md for main and the 42-tool surface.
 - **Product shape** — [#146](https://github.com/LennardZuendorf/shards/issues/146) a core server per vault, with the UI, CLI and MCP as consumers · [#114](https://github.com/LennardZuendorf/shards/issues/114) replace Todoist with two-way project sync · [#110](https://github.com/LennardZuendorf/shards/issues/110) prove the shared human + agent kanban workflow · [#100](https://github.com/LennardZuendorf/shards/issues/100) recover the v0.2.0 Apple Silicon Homebrew release.
 
-Pricing intent: **Local** free forever (MIT core, no account). **Personal Sync** planned at $5/mo
-with a hosted MCP endpoint. **Team** at $8 per human seat, with agents free.
-
 ## What Shards does not do (yet)
 
 Six things to know before you point it at a folder you care about.
@@ -239,5 +240,4 @@ Six things to know before you point it at a folder you care about.
 - [`docs/spec/`](docs/spec) — the product and technical contract; the source of truth.
 - [`AGENTS.md`](AGENTS.md) — how to work in this repo.
 
-MIT — see [LICENSE](LICENSE). The desktop app vendors animate-ui under its own MIT + Commons
-Clause licence.
+Sustainable Use License — see [LICENSE](LICENSE). The desktop app vendors animate-ui under its own MIT + Commons Clause licence.

@@ -1,5 +1,5 @@
+import type { IconComponent } from "@/components/shared/ShardsIcon";
 /** Small layout/meta primitives shared by the agent, memory, scratch, note and settings views. */
-import type { LucideIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -45,7 +45,7 @@ export function StatTile({
   onClick,
   loading,
 }: {
-  icon: LucideIcon;
+  icon: IconComponent;
   label: string;
   value: number | string;
   tone?: "default" | "working" | "awaiting" | "done" | "brand";
@@ -56,7 +56,7 @@ export function StatTile({
   const toneCls = {
     default: "text-muted-foreground bg-muted",
     working: "text-status-working bg-muted",
-    awaiting: "text-status-awaiting bg-muted",
+    awaiting: "text-foreground bg-muted",
     done: "text-status-done bg-muted",
     brand: "text-foreground bg-muted",
   }[tone];
@@ -71,7 +71,7 @@ export function StatTile({
       )}
     >
       <span className={cn("grid size-8 shrink-0 place-items-center rounded-lg", toneCls)}>
-        <Icon className="size-4" strokeWidth={2.2} />
+        <Icon className="size-4" />
       </span>
       <span className="min-w-0">
         {loading ? (
@@ -98,7 +98,7 @@ export function SectionHeader({ title, count, action, className }: { title: Reac
 }
 
 /** Label/value row in property panels. */
-export function PropRow({ label, icon: Icon, children, className }: { label: string; icon?: LucideIcon; children: ReactNode; className?: string }) {
+export function PropRow({ label, icon: Icon, children, className }: { label: string; icon?: IconComponent; children: ReactNode; className?: string }) {
   return (
     <div className={cn("grid min-h-8 grid-cols-[112px_1fr] items-center gap-2 text-[13px]", className)}>
       <div className="flex items-center gap-1.5 text-muted-foreground">
@@ -146,15 +146,15 @@ export function Banner({
   className,
 }: {
   tone?: "info" | "warning" | "danger" | "muted";
-  icon?: LucideIcon;
+  icon?: IconComponent;
   children: ReactNode;
   action?: ReactNode;
   className?: string;
 }) {
   const cls = {
     info: "border-border bg-muted/50 text-foreground",
-    warning: "border-warning/30 bg-warning/10 text-foreground",
-    danger: "border-destructive/25 bg-destructive/8 text-foreground",
+    warning: "border-warning/40 bg-transparent text-foreground",
+    danger: "border-destructive/40 bg-transparent text-foreground",
     muted: "border-border bg-muted/50 text-muted-foreground",
   }[tone];
   const iconCls = { info: "text-muted-foreground", warning: "text-warning", danger: "text-destructive", muted: "text-muted-foreground" }[tone];

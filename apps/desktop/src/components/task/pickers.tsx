@@ -1,3 +1,4 @@
+import type { IconComponent } from "@/components/shared/ShardsIcon";
 import { ProjectDot } from "@/components/shared/ProjectDot";
 /**
  * Field pickers shared by rows, cards and the detail pane: schedule (quick picks, natural
@@ -5,20 +6,8 @@ import { ProjectDot } from "@/components/shared/ProjectDot";
  * Each is popover *content*; callers own the trigger.
  */
 import { addDays, format, nextSaturday, startOfDay } from "date-fns";
-import {
-  ArmchairIcon,
-  CalendarArrowUpIcon,
-  CalendarOffIcon,
-  CheckIcon,
-  ClockIcon,
-  InboxIcon,
-  PlusIcon,
-  RepeatIcon,
-  SunIcon,
-  SunriseIcon,
-  TagIcon,
-  XIcon,
-} from "lucide-react";
+import { ArmchairIcon, CalendarArrowUpIcon, CalendarOffIcon, CheckIcon, ClockIcon, InboxIcon, XIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useMemo, useState, type ReactNode } from "react";
 import { Avatar } from "@/components/shared/Avatar";
 import { DueChip } from "@/components/shared/DueChip";
@@ -42,7 +31,7 @@ import { useNow } from "@/lib/now";
 export interface QuickDate {
   label: string;
   date: Date | null;
-  icon: typeof SunIcon;
+  icon: IconComponent;
   tone: string;
 }
 
@@ -50,8 +39,8 @@ export function quickDates(now: Date = new Date()): QuickDate[] {
   const today = startOfDay(now);
   const sat = now.getDay() === 6 || now.getDay() === 0 ? today : nextSaturday(today);
   return [
-    { label: "Today", date: today, icon: SunIcon, tone: "text-due-today" },
-    { label: "Tomorrow", date: addDays(today, 1), icon: SunriseIcon, tone: "text-due-tomorrow" },
+    { label: "Today", date: today, icon: ShardsGlyph.today, tone: "text-due-today" },
+    { label: "Tomorrow", date: addDays(today, 1), icon: ShardsGlyph.upcoming, tone: "text-due-tomorrow" },
     { label: "This weekend", date: sat, icon: ArmchairIcon, tone: "text-priority-normal" },
     { label: "Next week", date: addDays(startOfLocaleWeek(today), 7), icon: CalendarArrowUpIcon, tone: "text-due-week" },
     { label: "No date", date: null, icon: CalendarOffIcon, tone: "text-muted-foreground" },
@@ -216,11 +205,11 @@ function RecurInline({ recur, recurFrom, onPick }: { recur: string | null; recur
           recur ? "text-due-today" : "text-muted-foreground hover:text-foreground",
         )}
       >
-        <RepeatIcon className="size-3.5" />
+        <ShardsGlyph.recur className="size-3.5" />
         {recur ? "Repeats" : "Repeat"}
       </button>
       {open && (
-        <div className="absolute right-0 bottom-8 z-10 w-52 rounded-lg border bg-popover p-1 shadow-md">
+        <div className="absolute right-0 bottom-8 z-10 w-52 rounded-lg border bg-popover p-1 ">
           <RecurList recur={recur} recurFrom={recurFrom} onPick={(r, f) => (onPick(r, f), setOpen(false))} />
         </div>
       )}
@@ -281,7 +270,7 @@ export function RecurList({ recur, recurFrom, onPick }: { recur: string | null; 
           <button
             type="button"
             onClick={() => onPick(null, null)}
-            className="flex h-7 items-center gap-2 rounded-md px-2 text-left text-xs text-destructive hover:bg-destructive/10"
+            className="flex h-7 items-center gap-2 rounded-md px-2 text-left text-xs text-destructive hover:bg-muted"
           >
             <XIcon className="size-3.5" /> Don’t repeat
           </button>
@@ -340,7 +329,7 @@ export function LabelPickerContent({ value, onChange }: { value: string[]; onCha
         {canCreate && (
           <CommandGroup forceMount>
             <CommandItem value={`__create ${clean}`} onSelect={() => (toggle(clean), setQ(""))} className="gap-2">
-              <PlusIcon className="size-3.5" /> Create “{clean}”
+              <ShardsGlyph.add className="size-3.5" /> Create “{clean}”
             </CommandItem>
           </CommandGroup>
         )}
@@ -365,7 +354,7 @@ export function MemberPickerContent({ value, onPick, label = "Assign to" }: { va
   const agents = members.filter((m) => m.kind === "agent");
   const row = (m: (typeof members)[number]) => (
     <CommandItem key={m.id} value={`${m.name} ${m.id}`} onSelect={() => onPick(m.id)} className="gap-2">
-      <Avatar id={m.id} name={m.name} kind={m.kind} color={m.color} size="sm" />
+      <Avatar id={m.id} name={m.name} kind={m.kind} color={m.color} avatar={m.avatar} size="sm" />
       <span className="truncate">{m.name}</span>
       {m.name !== m.id && <span className="truncate text-xs text-muted-foreground">{m.id}</span>}
       {value === m.id && <CheckIcon className="ml-auto size-3.5 text-foreground" />}
@@ -437,7 +426,7 @@ function ProjectOption({
   return (
     <>
       <CommandItem value={`${p.title} ${p.id}`} onSelect={() => onPick(p.id, null, p.title)} className="gap-2">
-        <ProjectDot id={p.id} className="size-3" />
+        <ProjectDot id={p.id} icon={p.icon ?? null} size={14} />
         <span className="truncate">{p.title}</span>
         {project === p.id && !section && <CheckIcon className="ml-auto size-3.5 text-foreground" />}
       </CommandItem>
@@ -480,7 +469,7 @@ export function TaskPickerContent({ exclude = [], onPick, placeholder = "Find a 
 /* ------------------------------------------------------------------ misc */
 
 /** A label + icon row used in field grids and menus. */
-export function FieldIcon({ icon: Icon, children, className }: { icon: typeof TagIcon; children?: ReactNode; className?: string }) {
+export function FieldIcon({ icon: Icon, children, className }: { icon: IconComponent; children?: ReactNode; className?: string }) {
   return (
     <span className={cn("inline-flex items-center gap-1.5", className)}>
       <Icon className="size-3.5 shrink-0" />

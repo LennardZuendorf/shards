@@ -3,7 +3,6 @@
  * persisted in localStorage (`shards-theme`). index.html applies the class before first paint.
  */
 import { useSyncExternalStore } from "react";
-import { parseStone, STONE_STORAGE_KEY, type Stone } from "@/lib/appearance";
 
 export const THEME_STORAGE_KEY = "shards-theme";
 
@@ -22,10 +21,6 @@ function readMode(): ThemeMode {
 }
 
 let mode: ThemeMode = typeof window !== "undefined" ? readMode() : "system";
-function readStone(): Stone {
-  try { return parseStone(localStorage.getItem(STONE_STORAGE_KEY)); } catch { return "flint"; }
-}
-let stone: Stone = typeof window !== "undefined" ? readStone() : "flint";
 let systemDark = media?.matches ?? false;
 const listeners = new Set<() => void>();
 
@@ -35,7 +30,6 @@ function apply() {
   // Suppress transitions while swapping palettes.
   root.classList.add("theme-switching");
   root.classList.toggle("dark", dark);
-  root.setAttribute("data-stone", stone);
   root.style.colorScheme = dark ? "dark" : "light";
   requestAnimationFrame(() => root.classList.remove("theme-switching"));
   listeners.forEach((l) => l());
@@ -52,12 +46,6 @@ export function setTheme(next: ThemeMode) {
   apply();
 }
 
-export function setStone(next: Stone) {
-  stone = parseStone(next);
-  try { localStorage.setItem(STONE_STORAGE_KEY, stone); } catch { /* Session preference still works. */ }
-  apply();
-}
-
 function subscribe(cb: () => void) {
   listeners.add(cb);
   return () => listeners.delete(cb);
@@ -66,9 +54,8 @@ function subscribe(cb: () => void) {
 /** `{ theme, resolvedTheme, setTheme }` — same shape as next-themes for drop-in use. */
 export function useTheme() {
   const theme = useSyncExternalStore(subscribe, () => mode);
-  const activeStone = useSyncExternalStore(subscribe, () => stone);
   const resolvedTheme = useSyncExternalStore(subscribe, () => (mode === "dark" || (mode === "system" && systemDark) ? "dark" : "light"));
-  return { theme, resolvedTheme, setTheme, stone: activeStone, setStone };
+  return { theme, resolvedTheme, setTheme };
 }
 
 /** Cycle system → light → dark (sidebar button, palette). */
@@ -89,9 +76,8 @@ export function startThemeSync() {
   media.addEventListener("change", on);
   // Other windows (Tauri multi-window, other tabs) changing the preference.
   const onStorage = (e: StorageEvent) => {
-    if (e.key === THEME_STORAGE_KEY || e.key === STONE_STORAGE_KEY || e.key === null) {
+    if (e.key === THEME_STORAGE_KEY || e.key === null) {
       mode = readMode();
-      stone = readStone();
       apply();
     }
   };

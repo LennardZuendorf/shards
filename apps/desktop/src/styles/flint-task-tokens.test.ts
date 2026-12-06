@@ -7,7 +7,7 @@ const token = (name: string) => new RegExp(`${name}:\\s*([^;]+);`).exec(css)?.[1
 
 describe("ttv/17 task surface tokens", () => {
   it("pins the v2 mock rhythm", () => {
-    expect(token("--task-row-h")).toBe("52px");
+    expect(token("--task-row-h")).toBe("48px");
     expect(token("--task-row-h-compact")).toBe("36px");
     expect(token("--task-row-inset")).toBe("24px");
     expect(token("--task-cell-px")).toBe("12px");

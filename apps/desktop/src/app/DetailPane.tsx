@@ -201,7 +201,7 @@ function ResponsiveDetailPane() {
       data-detail-root=""
       aria-hidden={!target}
       className={cn(
-        "relative my-3 mr-3 h-[calc(100%-1.5rem)] shrink-0 overflow-hidden rounded-[16px] bg-(--sh-sheet) shadow-(--sh-shadow-lift) transition-[width,opacity] duration-200 ease-out",
+        "relative my-3 mr-3 h-[calc(100%-1.5rem)] shrink-0 overflow-hidden rounded-[16px] bg-(--sh-sheet) ring-1 ring-border transition-[width,opacity] duration-200 ease-out",
         target ? "w-[372px] opacity-100" : "mr-0 w-0 opacity-0",
       )}
       onTransitionEnd={() => !target && setLast(null)}

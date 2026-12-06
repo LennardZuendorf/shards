@@ -1,8 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="380" height="120" viewBox="0 0 380 120" fill="none" role="img" aria-label="Shards">
-  <title>Shards</title>
-  <g transform="translate(8 10) scale(0.96)">
-    <polygon points="32,8 82,22 92,62 52,94 10,56" fill="#1c1f22" stroke="#1c1f22" stroke-width="9" stroke-linejoin="round" />
-    <polygon points="32,8 82,22 92,62 54,52" fill="#656d74" stroke="#656d74" stroke-width="9" stroke-linejoin="round" />
-  </g>
-  <text x="126" y="80" fill="#1c1f22" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="66" font-weight="600" letter-spacing="-1.5">shards</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -4 440 108" role="img" aria-labelledby="t"><title id="t">Shards</title>
+<path d="M70.0 2.0L73.5 13.2Q67.6 31.2 82.8 42.6L92.0 72.0L12.0 96.0L26.0 44.0L70.0 2.0Z" fill="none" stroke="#151413" stroke-width="2.5" stroke-linejoin="round"/>
+<path d="M85.9 9.3Q80.0 27.3 95.2 38.7L100.6 19.2Z" fill="#B4471A" stroke="#B4471A" stroke-width="2.5" stroke-linejoin="round"/>
+<text x="124" y="84" fill="#151413" font-family="Geist, ui-sans-serif, system-ui, sans-serif" font-size="96" font-weight="500" letter-spacing="-4.32">shards</text>
 </svg>

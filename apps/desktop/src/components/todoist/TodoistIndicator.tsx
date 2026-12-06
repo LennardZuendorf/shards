@@ -4,7 +4,7 @@
  * `[todoist]` section exists, on a host that predates the tools and while the host is unreachable
  * (the footer already says Offline), so a vault that does not use Todoist sees nothing.
  */
-import { RefreshCwIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useTodoistStatus } from "@/lib/hooks";
 import { useNow } from "@/lib/now";
 import { todoistDisplay, todoistLabel, type TodoistDisplay } from "@/lib/todoist";
@@ -62,7 +62,7 @@ export function TodoistIndicator() {
     >
       <span aria-hidden data-todoist-dot className={cn("size-1.5 shrink-0 rounded-full", DOT[display])} />
       <span className="min-w-0 flex-1 truncate text-left">{text}</span>
-      <RefreshCwIcon aria-hidden className={cn("size-3 shrink-0 opacity-60 group-hover/todoist:opacity-100", running && "motion-safe:animate-spin")} />
+      <ShardsGlyph.sync aria-hidden className={cn("size-3 shrink-0 opacity-60 group-hover/todoist:opacity-100", running && "motion-safe:animate-spin")} />
     </button>
   );
 }

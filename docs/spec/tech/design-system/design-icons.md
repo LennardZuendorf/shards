@@ -1,0 +1,35 @@
+---
+type: tech
+applies: "apps/desktop/src/**"
+updated: 2026-12-05
+---
+
+# design: Icons
+
+## Icons
+
+Icons use a 24 grid, stroke 1.5, round caps and joins, no fill, `currentColor`. Sizes: 16px in rows
+and nav, 20 in toolbars, 24 in empty states.
+
+Domain concepts use 31 custom Shards icons: task, done, claim, release, ready, blocked, waiting,
+graph, agent, human, memory, note, scratch, asset, vault, cli, mcp, app, search, today, upcoming,
+recur, due, project, label, focus, sync, add, inbox, settings and view. Only `claim` has a carnelian part. Generic UI
+(chevrons, close, copy, trash, ellipsis) stays lucide with a global stroke of 1.5.
+
+**Views.** Today, Inbox and Settings use the `today`, `inbox` and `settings` glyphs. A saved view
+uses `view`, a faceted shard, and may optionally use one of the eight shard icons below, stored
+device-locally as an optional `icon` in its saved-view record.
+
+**Shard icons.** Eight line shards on the 24 grid, same stroke rules as the three agent glyphs
+but visibly distinct from them: `whole`, `scar`, `split`, `flake`, `facet`, `cluster`, `edge`
+and `chip`. They are neutral (`currentColor`, no carnelian part) and mark projects, and saved
+views when chosen. A project marker defaults to a stable hash of the project id. The user picks
+another in the project menu or the add-project dialog; the choice is the optional project note
+`icon` key ([data contracts](../architecture/tech-data-contracts.md)), written through
+`host_project_update`. An unknown or invalid value falls back to the hash default.
+
+Illustrations for empty states follow [empty states](design-empty-states.md).
+
+Icon-only buttons carry an `aria-label`; decorative icons are `aria-hidden`.
+
+Parent: [Section index](README.md).

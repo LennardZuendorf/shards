@@ -7,7 +7,8 @@
  * With `state` and `setState` (the view's `ViewStateV2`) the lists are full; without them the menu
  * edits the v1 `options` through `onChange`, which holds one level and one key.
  */
-import { ArrowDownIcon, ArrowUpIcon, ChevronDownIcon, ChevronUpIcon, PlusIcon, SlidersHorizontalIcon, XIcon } from "lucide-react";
+import { ArrowDownIcon, ArrowUpIcon, ChevronDownIcon, ChevronUpIcon, SlidersHorizontalIcon, XIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -192,7 +193,7 @@ export function DisplayMenu({ options, onChange, state, setState, defaultLabel, 
               title={standalone ? "Choose a grouping first" : canAddLevel ? undefined : "No more levels"}
               onClick={() => apply({ grouping: addGroupLevel(grouping, scope) })}
             >
-              <PlusIcon /> Add level
+              <ShardsGlyph.add /> Add level
             </Button>
           )}
         </Section>
@@ -230,7 +231,7 @@ export function DisplayMenu({ options, onChange, state, setState, defaultLabel, 
           ))}
           {sorting.length === 0 && <p className="px-1 text-[13px] text-foreground">Manual</p>}
           <Button variant="ghost" size="xs" className="text-muted-foreground" disabled={!canAddKey} onClick={addKey}>
-            <PlusIcon /> Add sort
+            <ShardsGlyph.add /> Add sort
           </Button>
         </Section>
         <div className="flex items-center justify-between gap-3">

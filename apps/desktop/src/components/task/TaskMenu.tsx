@@ -2,20 +2,8 @@
  * The task "more" menu, rendered either as a DropdownMenu (⋯ button) or a ContextMenu (right
  * click) from one item list.
  */
-import {
-  ArrowRightLeftIcon,
-  BanIcon,
-  CopyIcon,
-  ExternalLinkIcon,
-  FlagIcon,
-  HandIcon,
-  LinkIcon,
-  PencilIcon,
-  PanelRightOpenIcon,
-  Trash2Icon,
-  UndoDotIcon,
-  UserRoundIcon,
-} from "lucide-react";
+import { ArrowRightLeftIcon, BanIcon, CopyIcon, ExternalLinkIcon, FlagIcon, LinkIcon, PencilIcon, PanelRightOpenIcon, Trash2Icon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import type { ComponentType, ReactNode } from "react";
 import { toast } from "sonner";
 import { copied } from "@/lib/copy";
@@ -138,7 +126,7 @@ export function TaskMenuItems({ task, actions, kind }: { task: Task; actions: Ta
       </K.Sub>
       <K.Sub>
         <K.SubTrigger className="gap-2">
-          <UserRoundIcon className="size-4 text-muted-foreground" /> Assign to…
+          <ShardsGlyph.human className="size-4 text-muted-foreground" /> Assign to…
         </K.SubTrigger>
         <K.SubContent className="p-0">
           <MemberPickerContent value={task.owner} onPick={(id) => actions.setOwner(task, id)} />
@@ -155,11 +143,11 @@ export function TaskMenuItems({ task, actions, kind }: { task: Task; actions: Ta
       {!done &&
         (task.status === "claimed" ? (
           <K.Item onSelect={() => actions.release(task)} className="gap-2">
-            <UndoDotIcon /> {claimedByMe ? "Release" : `Release from ${task.claimed_by}`}
+            <ShardsGlyph.release /> {claimedByMe ? "Release" : `Release from ${task.claimed_by}`}
           </K.Item>
         ) : (
           <K.Item onSelect={() => actions.claim(task)} className="gap-2">
-            <HandIcon /> Claim as me
+            <ShardsGlyph.claim /> Claim as me
           </K.Item>
         ))}
       <K.Item onSelect={() => void actions.duplicate(task)} className="gap-2">

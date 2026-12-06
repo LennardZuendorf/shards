@@ -1,0 +1,175 @@
+//! The tty styling layer: no escape bytes on any machine, piped or opted-out path, and
+//! coloured, padded output on a real pty (where `script(1)` exists).
+
+mod common;
+
+use common::VaultFixture;
+
+fn seeded() -> VaultFixture {
+    let fixture = VaultFixture::new();
+    for title in ["alpha", "beta"] {
+        fixture
+            .cmd()
+            .args(["task", "new", title])
+            .assert()
+            .success();
+    }
+    fixture
+}
+
+fn has_esc(bytes: &[u8]) -> bool {
+    bytes.contains(&0x1b)
+}
+
+#[test]
+fn piped_and_opted_out_runs_emit_no_escape_bytes() {
+    let fixture = seeded();
+    type Run<'a> = (Vec<&'a str>, Vec<(&'a str, &'a str)>);
+    let runs: Vec<Run> = vec![
+        (vec!["task", "list"], vec![]),
+        (vec!["task", "list"], vec![("NO_COLOR", "1")]),
+        (vec!["task", "list"], vec![("TERM", "dumb")]),
+        (vec!["task", "list", "--json"], vec![]),
+        (vec!["task", "list", "--quiet"], vec![]),
+        (vec!["task", "get", "t-ZZZZ"], vec![]),
+        (vec!["task", "get", "t-ZZZZ", "--json"], vec![]),
+        (vec!["--help"], vec![]),
+        (vec!["task", "--help"], vec![]),
+        (vec![], vec![]),
+        (vec!["task", "bogus"], vec![]),
+    ];
+    for (args, env) in runs {
+        let mut cmd = fixture.std_cmd();
+        cmd.args(&args).env("COLORTERM", "truecolor");
+        for (k, v) in &env {
+            cmd.env(k, v);
+        }
+        let out = cmd.output().expect("run shards");
+        assert!(!has_esc(&out.stdout), "{args:?} {env:?} stdout");
+        assert!(!has_esc(&out.stderr), "{args:?} {env:?} stderr");
+    }
+}
+
+#[test]
+fn piped_task_rows_stay_tab_separated() {
+    let fixture = seeded();
+    let out = fixture
+        .cmd()
+        .args(["task", "list"])
+        .output()
+        .expect("run shards");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.lines().all(|l| l.split('\t').count() >= 6), "{text}");
+}
+
+/// Run `shards` under a pty through `script(1)`; None when it is unavailable.
+fn on_pty(fixture: &VaultFixture, args: &[&str], env: &[(&str, &str)]) -> Option<String> {
+    let std = fixture.std_cmd();
+    let mut parts = vec![std.get_program().to_string_lossy().to_string()];
+    parts.extend(std.get_args().map(|a| a.to_string_lossy().to_string()));
+    parts.extend(args.iter().map(|s| (*s).to_string()));
+    let quoted: Vec<String> = parts
+        .iter()
+        .map(|p| format!("'{}'", p.replace('\'', "'\\''")))
+        .collect();
+    let mut cmd = std::process::Command::new("script");
+    cmd.args(["-qec", &quoted.join(" "), "/dev/null"]);
+    for (key, value) in std.get_envs() {
+        match value {
+            Some(v) => cmd.env(key, v),
+            None => cmd.env_remove(key),
+        };
+    }
+    cmd.env_remove("NO_COLOR").env("TERM", "xterm-256color");
+    cmd.env_remove("COLORTERM");
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    let out = cmd.stdin(std::process::Stdio::null()).output().ok()?;
+    Some(String::from_utf8_lossy(&out.stdout).to_string())
+}
+
+#[test]
+fn a_pty_gets_padded_dim_rows_and_a_footer() {
+    let fixture = seeded();
+    let Some(text) = on_pty(&fixture, &["task", "list"], &[]) else {
+        eprintln!("skipped: script(1) unavailable");
+        return;
+    };
+    if text.trim().is_empty() {
+        eprintln!("skipped: no pty");
+        return;
+    }
+    assert!(text.contains("\x1b[2mt-"), "ids are dim: {text:?}");
+    assert!(text.contains("2 tasks · 0 claimed"), "footer: {text:?}");
+    assert!(!text.contains('\t'), "padded, not tabbed: {text:?}");
+    assert!(!text.contains("\x1b[4"), "no background: {text:?}");
+    // The opt-outs still win on a pty.
+    for (args, env) in [
+        (vec!["task", "list", "--json"], vec![]),
+        (vec!["task", "list", "--quiet"], vec![]),
+        (vec!["task", "list"], vec![("NO_COLOR", "1")]),
+        (vec!["task", "list"], vec![("TERM", "dumb")]),
+    ] {
+        let text = on_pty(&fixture, &args, &env).unwrap_or_default();
+        assert!(!text.contains('\x1b'), "{args:?} {env:?}: {text:?}");
+    }
+}
+
+#[test]
+fn a_pty_error_has_a_carnelian_kind_and_a_dim_next_line() {
+    let fixture = seeded();
+    let Some(text) = on_pty(
+        &fixture,
+        &["task", "get", "t-ZZZZ"],
+        &[("COLORTERM", "truecolor")],
+    ) else {
+        eprintln!("skipped: script(1) unavailable");
+        return;
+    };
+    if text.trim().is_empty() {
+        eprintln!("skipped: no pty");
+        return;
+    }
+    assert!(text.contains("\x1b[38;2;232;98;44mnot_found"), "{text:?}");
+    assert!(text.contains("\x1b[2mnext  "), "{text:?}");
+    assert_eq!(text.trim_end().lines().count(), 2, "{text:?}");
+}
+
+#[test]
+fn a_pty_root_help_has_the_header_and_groups() {
+    let fixture = seeded();
+    let Some(text) = on_pty(&fixture, &["--help"], &[]) else {
+        eprintln!("skipped: script(1) unavailable");
+        return;
+    };
+    if text.trim().is_empty() {
+        eprintln!("skipped: no pty");
+        return;
+    }
+    let plain: String = {
+        let mut out = String::new();
+        let mut skip = false;
+        for c in text.chars() {
+            match (skip, c) {
+                (false, '\x1b') => skip = true,
+                (true, 'm') => skip = false,
+                (false, c) => out.push(c),
+                _ => {}
+            }
+        }
+        out.replace('\r', "")
+    };
+    assert!(
+        plain.contains(&format!(
+            "shards {}  tasks for humans and agents, in Markdown you own",
+            env!("CARGO_PKG_VERSION")
+        )),
+        "{plain}"
+    );
+    for group in [
+        "notes", "tasks", "memories", "scratch", "assets", "recall", "vault",
+    ] {
+        assert!(plain.contains(&format!("\n{group}\n")), "{group}: {plain}");
+    }
+}

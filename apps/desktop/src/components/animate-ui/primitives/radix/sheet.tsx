@@ -85,9 +85,9 @@ function SheetOverlay({
         key="sheet-overlay"
         data-slot="sheet-overlay"
         // shards: reduced-motion patch (desktop-app/35)
-        initial={reduceMotion ? { opacity: 0 } : { opacity: 0, filter: 'blur(4px)' }}
-        animate={reduceMotion ? { opacity: 1 } : { opacity: 1, filter: 'blur(0px)' }}
-        exit={reduceMotion ? { opacity: 0 } : { opacity: 0, filter: 'blur(4px)' }}
+        initial={reduceMotion ? { opacity: 0 } : { opacity: 0 }}
+        animate={reduceMotion ? { opacity: 1 } : { opacity: 1 }}
+        exit={reduceMotion ? { opacity: 0 } : { opacity: 0 }}
         transition={reduceMotion ? TRANSITION_REDUCED : transition}
         {...props}
       />

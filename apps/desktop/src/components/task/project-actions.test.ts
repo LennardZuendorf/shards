@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Project } from "@/lib/types";
-import { applyProjectUpdate, PROJECT_COLORS } from "./project-actions";
+import { applyProjectUpdate } from "./project-actions";
 
 const base: Project = { id: "n-1", title: "Launch", color: null, sections: ["Plan", "Build", "Ship"], open_count: 2 };
 
@@ -23,8 +23,11 @@ describe("applyProjectUpdate (optimistic host_project_update)", () => {
   });
 });
 
-describe("PROJECT_COLORS", () => {
-  it("offers 10 distinct swatches", () => {
-    expect(new Set(PROJECT_COLORS).size).toBe(10);
+describe("applyProjectUpdate icon", () => {
+  it("sets and clears the shard icon", () => {
+    const p = applyProjectUpdate(base, { icon: "split" });
+    expect(p.icon).toBe("split");
+    expect(applyProjectUpdate(p, { icon: "" }).icon).toBeNull();
+    expect(applyProjectUpdate(base, { title: "x" }).icon).toBeUndefined();
   });
 });

@@ -1,7 +1,7 @@
 class ShardsCli < Formula
   desc "Markdown task manager and MCP server for humans and agents"
   homepage "https://github.com/{{RELEASE_REPOSITORY}}"
-  license "MIT"
+  license :cannot_represent
 
   depends_on :macos
 

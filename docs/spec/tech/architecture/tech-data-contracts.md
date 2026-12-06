@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-11-23
+updated: 2026-12-05
 ---
 
 # tech: Data Contracts
@@ -30,8 +30,10 @@ closed instead), a failed `expected_due` precondition, or outcome text on a recu
 recorded). Reopen = update `status: open`. Memory, scratch, note and asset
 models are unchanged (→ [tech-core.md](../core/README.md) § Entity fields).
 
+**Project note `icon`.** A project note may carry an optional `icon` key, one of `whole`, `scar`, `split`, `flake`, `facet`, `cluster`, `edge`, `chip`. It is written only through `host_project_update`; the core ignores it. A missing, unknown or invalid value means the marker defaults to a stable hash of the project id. A stored `color` stays in the file untouched and the project marker ignores it ([icons](../design-system/design-icons.md)).
+
 **Identity config.** `[[members]]` = `id`, `kind` (`human`\|`agent`), `name`, optional `color`;
-`[tasks].collections` stays the validation list. `[core].me` names the human operator. Delivered:
+optional host-only `avatar` (path to a PNG, resolved against the config directory or the vault, sandboxed and size-capped, returned by `host_members` as a `data:` URL; the core `Config` ignores it). `[tasks].collections` stays the validation list. `[core].me` names the human operator. Delivered:
 only `shards-host` reads `[core].me` and `[[members]]` (`crates/shards-host/src/members.rs`); the
 core `Config` ignores both, so the CLI/MCP actor is `--owner` > `$SHARDS_AGENT` > `$MESH_AGENT`
 (0.3.x only) > `[core].agent`. Planned (task-model-v2/8): the core reads both and `[core].me` joins

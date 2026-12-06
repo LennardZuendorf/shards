@@ -18,7 +18,7 @@ export function PriorityFlag({ priority, className, hideLow = true, withLabel }:
   const filled = m.value !== "low";
   return (
     <span className={cn("inline-flex items-center gap-1", m.text, className)} title={`${m.short} · ${m.label}`}>
-      <FlagIcon className="size-3.5" fill={filled ? "currentColor" : "none"} strokeWidth={2} />
+      <FlagIcon className="size-3.5" fill={filled ? "currentColor" : "none"} />
       {withLabel && <span className="text-xs font-medium">{m.short}</span>}
     </span>
   );

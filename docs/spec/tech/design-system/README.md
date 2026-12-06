@@ -1,9 +1,9 @@
 ---
 type: hub
-updated: 2026-11-02
+updated: 2026-12-05
 ---
 
-# Shards — Flint Design
+# Shards Design
 
 Current contracts and decisions for design.
 
@@ -16,7 +16,9 @@ Current contracts and decisions for design.
 - [Layout](design-layout.md).
 - [Elevation & Depth](design-elevation-depth.md).
 - [Shapes](design-shapes.md).
+- [Icons](design-icons.md).
 - [Components](design-components.md).
+- [Empty states](design-empty-states.md).
 - [Motion](design-motion.md).
 - [Interaction conventions](design-interaction-conventions.md).
 - [Agent tone & copy](design-agent-tone-copy.md).

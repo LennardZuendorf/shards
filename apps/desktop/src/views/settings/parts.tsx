@@ -1,5 +1,6 @@
+import type { IconComponent } from "@/components/shared/ShardsIcon";
 /** Shared layout for the Settings sections: a titled card and its label/value rows. */
-import { CopyIcon, type LucideIcon } from "lucide-react";
+import { CopyIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { toast } from "sonner";
 import { copied } from "@/lib/copy";
@@ -9,7 +10,7 @@ function copy(text: string) {
   void navigator.clipboard?.writeText(text).then(() => toast.success(copied()));
 }
 
-export function Section({ id, title, icon: Icon, description, children }: { id: string; title: string; icon: LucideIcon; description?: string; children: ReactNode }) {
+export function Section({ id, title, icon: Icon, description, children }: { id: string; title: string; icon: IconComponent; description?: string; children: ReactNode }) {
   return (
     <section id={`settings-${id}`} className="scroll-mt-6">
       <div className="mb-3 flex items-center gap-2">

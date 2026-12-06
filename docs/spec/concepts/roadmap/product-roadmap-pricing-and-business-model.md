@@ -1,6 +1,6 @@
 ---
 type: concept
-updated: 2026-11-02
+updated: 2026-12-04
 ---
 
 # product-roadmap: Pricing and business model
@@ -9,7 +9,7 @@ updated: 2026-11-02
 
 | Tier | Price | Includes |
 |---|---|---|
-| **Local** | Free forever, MIT core, no account | Desktop app, CLI, stdio MCP. Unlimited tasks, projects and agents on one machine. Syncing the folder yourself (git, iCloud, Syncthing) is at your own risk; see the README's known failure modes. |
+| **Local** | Free forever, Sustainable Use License core (see LICENSE), no account | Desktop app, CLI, stdio MCP. Unlimited tasks, projects and agents on one machine. Syncing the folder yourself (git, iCloud, Syncthing) is at your own risk; see the README's known failure modes. |
 | **Personal Sync** | $5/month or $48/year, 14-day trial | Multi-device sync, version history and trash, **a hosted remote MCP endpoint for cloud agents**, phone and email capture, and web and mobile apps when they ship |
 | **Team** | $8 per human seat per month | Shared workspaces, roles, verified agent identities with scoped tokens, audit and activity feed. **Agents are free members**, within the plan limits in [product-hosting.md](../hosting/README.md). |
 | **Self-hosted server** | Free | One binary on SQLite, with sync and remote MCP on your own infrastructure |

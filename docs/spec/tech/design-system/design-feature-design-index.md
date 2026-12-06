@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-11-02
+updated: 2026-12-04
 ---
 
 # design: Feature Design Index
@@ -10,6 +10,6 @@ updated: 2026-11-02
 
 | Feature | Design detail |
 |---|---|
-| desktop-app | [Screen layouts and Flint migration](../../features/desktop-app/design.md) |
+| desktop-app | [Screen layouts (historical Flint language, superseded by this design system)](../../features/desktop-app/design.md) |
 
 Parent: [Section index](README.md).

@@ -9,6 +9,7 @@
  * `announceViewStateChange()` so the sidebar's modified dot refreshes without a reload.
  */
 import { useCallback, useMemo, useSyncExternalStore } from "react";
+import type { ProjectIcon } from "./shards-icons";
 import { compileQuery, filtersToQuery, parseQuery, printQuery, type QueryContext, type QueryError, type QueryNode } from "./task-query";
 import type { Task } from "./types";
 import { viewStateKey, type ViewId, type ViewOptions } from "./ui-contract";
@@ -328,11 +329,11 @@ export function createSavedViewsStore(getKV?: () => ViewsKV | null, random: () =
     },
 
     /** Creates a view and returns its id, or `null` when the document is full. */
-    create(name: string, state: ViewStateV2 = DEFAULT_VIEW_STATE): string | null {
+    create(name: string, state: ViewStateV2 = DEFAULT_VIEW_STATE, icon?: ProjectIcon | null): string | null {
       const doc = readDoc();
       if (doc.views.length >= MAX_SAVED_VIEWS) return null;
       const id = newSavedViewId(random, new Set(doc.views.map((v) => v.id)));
-      const view: SavedView = { id, name: cleanViewName(name) || DEFAULT_VIEW_NAME, state: parseViewState(state, savedViewId(id)) };
+      const view: SavedView = { id, name: cleanViewName(name) || DEFAULT_VIEW_NAME, state: parseViewState(state, savedViewId(id)), ...(icon ? { icon } : {}) };
       remove(workingKey(id));
       writeDoc({ ...doc, order: [...doc.order, id], views: [...doc.views, view] });
       return id;
@@ -345,13 +346,23 @@ export function createSavedViewsStore(getKV?: () => ViewsKV | null, random: () =
       if (v.name !== clean) writeDoc({ ...doc, views: doc.views.map((x) => (x.id === id ? { ...x, name: clean } : x)) });
       return true;
     },
+    /** Sets (or with `null` clears) a view's shard icon. */
+    setIcon(id: string, icon: ProjectIcon | null): boolean {
+      const doc = readDoc();
+      const v = find(doc, id);
+      if (!v) return false;
+      if (v.icon !== (icon ?? undefined)) {
+        writeDoc({ ...doc, views: doc.views.map((x) => (x.id === id ? { id: x.id, name: x.name, state: x.state, ...(icon ? { icon } : {}) } : x)) });
+      }
+      return true;
+    },
     /** A copy of the saved snapshot right after the original; returns the new id. */
     duplicate(id: string, name?: string): string | null {
       const doc = readDoc();
       const v = find(doc, id);
       if (!v || doc.views.length >= MAX_SAVED_VIEWS) return null;
       const copyId = newSavedViewId(random, new Set(doc.views.map((x) => x.id)));
-      const copy: SavedView = { id: copyId, name: cleanViewName(name ?? `${v.name} copy`) || DEFAULT_VIEW_NAME, state: parseViewState(v.state, savedViewId(copyId)) };
+      const copy: SavedView = { id: copyId, name: cleanViewName(name ?? `${v.name} copy`) || DEFAULT_VIEW_NAME, state: parseViewState(v.state, savedViewId(copyId)), ...(v.icon ? { icon: v.icon } : {}) };
       const at = doc.order.indexOf(id);
       const order = [...doc.order];
       order.splice(at < 0 ? order.length : at + 1, 0, copyId);
@@ -436,12 +447,12 @@ export function createSavedViewsStore(getKV?: () => ViewsKV | null, random: () =
      * v1 filters and its own query folded into one query. `include` drops parts to their defaults.
      * Returns the new id.
      */
-    saveCurrentAsView(view: ViewId, name: string, include: Partial<Record<SavedViewPart, boolean>> = {}): string | null {
+    saveCurrentAsView(view: ViewId, name: string, include: Partial<Record<SavedViewPart, boolean>> = {}, icon?: ProjectIcon | null): string | null {
       const state = foldFilters(api.listState(view));
       const kept: ViewStateV2 = { ...state, query: mergeQueries(scopeQueryFor(view), state.query) };
       // A part the operator unchecked starts from its default instead of the list's setting.
       for (const part of SAVED_VIEW_PARTS) if (include[part] === false) Object.assign(kept, { [part]: DEFAULT_VIEW_STATE[part] });
-      return api.create(name, kept);
+      return api.create(name, kept, icon);
     },
 
     exportJson(): string {

@@ -2,7 +2,8 @@
  * Scratchpads: every agent's working state, grouped by agent (board of cards), with a live
  * viewer on `/scratch/:agent/:name`.
  */
-import { ArrowLeftIcon, NotebookPenIcon, PlusIcon, SearchIcon, TriangleAlertIcon } from "lucide-react";
+import { ArrowLeftIcon, TriangleAlertIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { HeaderActions } from "@/app/header";
@@ -97,7 +98,7 @@ export function ScratchView() {
     <div className="flex h-full min-h-0">
       <HeaderActions>
         <Button size="sm" variant="ghost" className="text-muted-foreground" onClick={() => setNewOpen(true)}>
-          <PlusIcon /> Add scratchpad <Kbd keys="n" className="ml-0.5" />
+          <ShardsGlyph.add /> Add scratchpad <Kbd keys="n" className="ml-0.5" />
         </Button>
       </HeaderActions>
       {!boardHidden && (
@@ -109,7 +110,7 @@ export function ScratchView() {
               </Link>
             )}
             <label className="relative w-56">
-              <SearchIcon className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <ShardsGlyph.search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
               <input
                 value={text}
                 onChange={(e) => setText(e.target.value)}
@@ -134,27 +135,23 @@ export function ScratchView() {
               </div>
             ) : list.error ? (
               isSpaceDisabled(list.error) ? (
-                <EmptyState icon={NotebookPenIcon} tone="muted" title="Scratch is turned off in this vault" />
+                <EmptyState icon={ShardsGlyph.scratch} tone="muted" title="Scratch is turned off in this vault" />
               ) : (
                 <EmptyState icon={TriangleAlertIcon} tone="muted" title="Couldn’t load scratchpads" description={(list.error as Error).message} />
               )
             ) : total === 0 ? (
               <EmptyState
-                icon={NotebookPenIcon}
+                art="scratch"
                 title="Nothing in progress"
-                description={
-                  <>
-                    Where agents keep plans and checklists between sessions. It shows up live.
-                  </>
-                }
+                description={<>Agents keep plans and checklists here; they write with <code className="font-mono text-xs">shards scratch set</code>.</>}
                 action={
                   <Button size="sm" variant="outline" onClick={() => setNewOpen(true)}>
-                    <PlusIcon /> Add scratchpad
+                    <ShardsGlyph.add /> Add scratchpad
                   </Button>
                 }
               />
             ) : groups.length === 0 ? (
-              <EmptyState compact icon={SearchIcon} tone="muted" title="No scratchpads match" />
+              <EmptyState compact art="search" title="No scratchpads match" />
             ) : (
               <div className={cn("space-y-8 px-5 py-6", !viewing && "mx-auto w-full max-w-[1180px] sm:px-10")}>
                 {groups.map((g) => (
@@ -162,7 +159,7 @@ export function ScratchView() {
                     <div className="mb-3 flex items-center gap-3">
                       <MemberAvatar id={g.agent} size="md" active={g.live} />
                       <div className="min-w-0">
-                        <Link to={paths.agents(g.agent)} className="font-heading text-lg font-medium tracking-tight hover:underline">
+                        <Link to={paths.agents(g.agent)} className="font-heading text-lg font-medium tracking-[-0.03em] hover:underline">
                           {members.get(g.agent)?.name ?? g.agent}
                         </Link>
                         <div className="flex items-center gap-2 text-xs text-muted-foreground">

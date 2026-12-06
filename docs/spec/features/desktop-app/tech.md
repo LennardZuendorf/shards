@@ -3,7 +3,7 @@ type: feature-tech
 feature: desktop-app
 sibling: product.md
 parent: ../../tech/architecture/README.md
-updated: 2026-12-05
+updated: 2026-12-06
 ---
 
 # Feature: Desktop App — Architecture
@@ -648,7 +648,7 @@ delivery; release-mode timing budgets; a ≥ 60-phrase quick-add corpus with a 9
 | Other local processes reach the host | Loopback only, per-launch 0600 token, `Host`, `Origin` and client-header checks. Gap: any loopback `http` origin passes the `Origin` check, so a page on another localhost port could use the Vite proxy (which adds the token) |
 | task-model-v2 argument names drift | `lib/api/*` is the single place that names arguments |
 | Windows (POSIX locks) | Unsupported in this feature |
-| animate-ui licence is MIT + Commons Clause ("do not sell or redistribute the components themselves in their original form"); Shards is MIT and public | **Owner decision** at the plan gate: vendor animate-ui files (patched, with its notice kept in `components/animate-ui/LICENSE`), or depend on `motion` (MIT) only and write thin wrappers in its style |
+| animate-ui licence is MIT + Commons Clause ("do not sell or redistribute the components themselves in their original form"); Shards is under the Sustainable Use License (see LICENSE) and public | **Owner decision** at the plan gate: vendor animate-ui files (patched, with its notice kept in `components/animate-ui/LICENSE`), or depend on `motion` (MIT) only and write thin wrappers in its style |
 | animate-ui ignores `prefers-reduced-motion`; upstream last commit 2025-12-31 | Root `MotionConfig`, patched files and the `lib/motion.test.ts` guard; files are vendored, so upstream silence does not block |
 | Motion blur and 3D transforms are slow in WebKit (Tauri) | Patched out of dialog and sheet; budget row above |
 

@@ -51,7 +51,7 @@ describe("NotesTree", () => {
   it("keeps the Tags tab available when there are no tags", () => {
     const html = render(null, null, "tags", [file("root.md")]);
     expect(html.match(/role="tab"/g)).toHaveLength(2);
-    expect(html).toContain("No tags yet.");
+    expect(html).toContain("No tags in notes");
     expect(items(html)).toEqual([]);
   });
 });

@@ -1,7 +1,9 @@
 /** The Table layout's cells (ttv/15): one renderer per column, reusing the list row controls. */
-import { CheckIcon, ChevronRightIcon, CircleAlertIcon, CircleDashedIcon, CircleIcon, GitForkIcon, HandIcon, InboxIcon, LockIcon } from "lucide-react";
+import { CheckIcon, ChevronRightIcon, CircleDashedIcon, InboxIcon } from "lucide-react";
+import { ShardsGlyph, type IconComponent } from "@/components/shared/ShardsIcon";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { MemberAvatar } from "@/components/shared/Avatar";
+import { Chip, type ChipTone } from "@/components/shared/Chip";
 import { DeadlineChip, DueChip } from "@/components/shared/DueChip";
 import { LabelChip } from "@/components/shared/LabelChip";
 import { PriorityCheckbox } from "@/components/shared/PriorityCheckbox";
@@ -36,23 +38,25 @@ const Empty = () => (
   </span>
 );
 
-const STATE_STYLE: Record<RowState["kind"], { cls: string; Icon: typeof CheckIcon | null; dot?: string }> = {
-  needs: { cls: "rounded-full bg-(--sh-ember-bg) px-2 text-(--sh-ember-fg)", Icon: HandIcon },
-  error: { cls: "text-status-error", Icon: CircleAlertIcon },
-  working: { cls: "text-foreground", Icon: null, dot: "bg-status-working" },
-  queued: { cls: "text-muted-foreground", Icon: CircleDashedIcon },
-  blocked: { cls: "text-warning", Icon: LockIcon },
-  ready: { cls: "text-muted-foreground", Icon: CircleIcon },
-  done: { cls: "text-muted-foreground", Icon: CheckIcon },
+const STATE_STYLE: Record<RowState["kind"], { tone: ChipTone; Icon: IconComponent | null; dot?: boolean }> = {
+  needs: { tone: "needs", Icon: null },
+  error: { tone: "needs", Icon: null },
+  working: { tone: "default", Icon: null, dot: true },
+  queued: { tone: "muted", Icon: CircleDashedIcon },
+  blocked: { tone: "muted", Icon: ShardsGlyph.blocked },
+  ready: { tone: "muted", Icon: ShardsGlyph.ready },
+  done: { tone: "muted", Icon: CheckIcon },
 };
 
 export function StateCell({ state }: { state: RowState }) {
   const s = STATE_STYLE[state.kind];
   return (
-    <span data-state-kind={state.kind} className={cn("inline-flex h-6 max-w-full items-center gap-1.5 text-[13px] whitespace-nowrap", s.cls)}>
-      {s.Icon ? <s.Icon aria-hidden className="size-3.5 shrink-0" strokeWidth={2.2} /> : <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", s.dot)} />}
-      <span className="truncate">{state.label}</span>
-      {state.blockers > 0 && <span className="font-mono text-xs">·{state.blockers}</span>}
+    <span data-state-kind={state.kind} className="inline-flex max-w-full">
+      <Chip tone={s.tone}>
+        {s.Icon ? <s.Icon aria-hidden className="size-3 shrink-0" /> : s.dot ? <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-foreground" /> : null}
+        <span className="truncate">{state.label}</span>
+        {state.blockers > 0 && <span>· {state.blockers}</span>}
+      </Chip>
     </span>
   );
 }
@@ -136,14 +140,14 @@ export function TitleCell(c: CellContext) {
       ) : (
         <span
           data-task-title=""
-          className={cn("min-w-0 truncate text-[14.5px] leading-5", c.checked && "text-muted-foreground line-through decoration-muted-foreground/60")}
+          className={cn("min-w-0 truncate text-[15px] leading-5", c.checked && "text-muted-foreground line-through decoration-muted-foreground/60")}
         >
           {task.title}
         </span>
       )}
       {row.subtaskCount > 0 && (
         <span className="inline-flex shrink-0 items-center gap-0.5 text-xs text-muted-foreground" title={`${row.subtaskCount} subtask${row.subtaskCount > 1 ? "s" : ""}`}>
-          <GitForkIcon aria-hidden className="size-3 rotate-180" />
+          <ShardsGlyph.graph aria-hidden className="size-3 rotate-180" />
           {row.subtaskCount}
         </span>
       )}
@@ -154,7 +158,7 @@ export function TitleCell(c: CellContext) {
 function ProjectCell({ task, project }: { task: Task; project: Project | null }) {
   return (
     <span className="flex min-w-0 items-center gap-1.5 text-[13px]">
-      {task.project ? <ProjectDot id={task.project} className="size-3 shrink-0" /> : <InboxIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />}
+      {task.project ? <ProjectDot id={task.project} size={14} /> : <InboxIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />}
       <span className="truncate">{task.project ? (project?.title ?? task.project) : "Inbox"}</span>
     </span>
   );

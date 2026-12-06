@@ -1,28 +1,8 @@
+import type { IconComponent } from "@/components/shared/ShardsIcon";
 /** Settings: vault & host info, identity, members, appearance, keyboard reference, about. */
-import {
-  BotIcon,
-  BrainIcon,
-  CheckIcon,
-  FileTextIcon,
-  FolderIcon,
-  InfoIcon,
-  KeyboardIcon,
-  LanguagesIcon,
-  ListChecksIcon,
-  MonitorIcon,
-  MoonIcon,
-  NotebookPenIcon,
-  PaletteIcon,
-  PaperclipIcon,
-  RefreshCwIcon,
-  ServerIcon,
-  SunIcon,
-  UserIcon,
-  UsersIcon,
-  type LucideIcon,
-} from "lucide-react";
+import { CheckIcon, InfoIcon, KeyboardIcon, LanguagesIcon, MonitorIcon, MoonIcon, PaletteIcon, ServerIcon, SunIcon, UsersIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useMemo } from "react";
-import { STONES } from "@/lib/appearance";
 import { useTheme, type ThemeMode } from "@/app/theme";
 import { collectMembers } from "@/components/agent/agent-utils";
 import { useAllMemories } from "@/components/memory/hooks";
@@ -47,23 +27,23 @@ import { PAGE_WIDTH } from "@/components/shared/page-width";
 import { Row, Section } from "./parts";
 import { TodoistSettings } from "./TodoistSettings";
 
-const SECTIONS: [string, string, LucideIcon][] = [
-  ["vault", "Vault", FolderIcon],
-  ["identity", "Identity", UserIcon],
+const SECTIONS: [string, string, IconComponent][] = [
+  ["vault", "Vault", ShardsGlyph.vault],
+  ["identity", "Identity", ShardsGlyph.human],
   ["members", "Members", UsersIcon],
-  ["todoist", "Todoist", RefreshCwIcon],
+  ["todoist", "Todoist", ShardsGlyph.sync],
   ["appearance", "Appearance", PaletteIcon],
   ["locale", "Locale", LanguagesIcon],
   ["keyboard", "Keyboard", KeyboardIcon],
   ["about", "About", InfoIcon],
 ];
 
-const SPACE_META: Record<SpaceName, { label: string; icon: LucideIcon }> = {
-  tasks: { label: "Tasks", icon: ListChecksIcon },
-  notes: { label: "Notes", icon: FileTextIcon },
-  memories: { label: "Memories", icon: BrainIcon },
-  scratch: { label: "Scratch", icon: NotebookPenIcon },
-  assets: { label: "Assets", icon: PaperclipIcon },
+const SPACE_META: Record<SpaceName, { label: string; icon: IconComponent }> = {
+  tasks: { label: "Tasks", icon: ShardsGlyph.task },
+  notes: { label: "Notes", icon: ShardsGlyph.note },
+  memories: { label: "Memories", icon: ShardsGlyph.memory },
+  scratch: { label: "Scratch", icon: ShardsGlyph.scratch },
+  assets: { label: "Assets", icon: ShardsGlyph.asset },
 };
 
 /** Shortcuts views register only while mounted; this reference lists them all. */
@@ -150,7 +130,7 @@ function OpenInChoice({ obsidianVault }: { obsidianVault: string | null }) {
   ];
   return (
     <span className="flex flex-wrap items-center gap-2 font-sans">
-      <span className="inline-flex rounded-lg border p-0.5">
+      <span className="inline-flex rounded-full border p-0.5">
         {options.map(([t, label, enabled]) => (
           <button
             key={t}
@@ -159,7 +139,7 @@ function OpenInChoice({ obsidianVault }: { obsidianVault: string | null }) {
             aria-pressed={effective === t}
             onClick={() => setOpenPreference(t)}
             className={cn(
-              "rounded-md px-2.5 py-1 text-[12.5px] transition-colors disabled:cursor-not-allowed disabled:opacity-40",
+              "rounded-full px-2.5 py-1 text-[12.5px] transition-colors disabled:cursor-not-allowed disabled:opacity-40",
               effective === t ? "bg-accent font-medium text-foreground" : "text-muted-foreground hover:bg-muted",
             )}
           >
@@ -191,7 +171,7 @@ function Choice<T extends string | number>({
 }) {
   const all: [T | null, string][] = [[null, systemLabel], ...options];
   return (
-    <span className="inline-flex flex-wrap rounded-lg border p-0.5 font-sans" role="group" aria-label={name}>
+    <span className="inline-flex flex-wrap rounded-full border p-0.5 font-sans" role="group" aria-label={name}>
       {all.map(([v, label]) => (
         <button
           key={label}
@@ -199,7 +179,7 @@ function Choice<T extends string | number>({
           aria-pressed={value === v}
           onClick={() => onChange(v)}
           className={cn(
-            "rounded-md px-2.5 py-1 text-[12.5px] transition-colors",
+            "rounded-full px-2.5 py-1 text-[12.5px] transition-colors",
             value === v ? "bg-accent font-medium text-foreground" : "text-muted-foreground hover:bg-muted",
           )}
         >
@@ -223,7 +203,7 @@ export function SettingsView() {
   const noteFiles = useNoteFiles();
   const memories = useAllMemories();
   const scratch = useScratchList();
-  const { theme, setTheme, stone, setStone } = useTheme();
+  const { theme, setTheme } = useTheme();
   const registered = useHotkeyList();
   // An older host has no Todoist tools: no panel, so no nav entry either.
   const hasTodoist = todoistDisplay(useTodoistStatus().data, false) !== "unsupported";
@@ -265,7 +245,7 @@ export function SettingsView() {
       </nav>
 
       <div className="min-w-0 flex-1 space-y-10">
-        <Section id="vault" title="Vault" icon={FolderIcon} description="Shards reads and writes this Markdown folder. Nothing else is the source of truth.">
+        <Section id="vault" title="Vault" icon={ShardsGlyph.vault} description="Shards reads and writes this Markdown folder. Nothing else is the source of truth.">
           {status.isLoading ? (
             <div className="space-y-2 p-4">
               <Skeleton className="h-4 w-2/3" />
@@ -315,13 +295,14 @@ export function SettingsView() {
           </div>
         </Section>
 
-        <Section id="identity" title="Identity" icon={UserIcon} description="Who you act as. Set by [core].me in the config; agents use SHARDS_AGENT.">
+        <Section id="identity" title="Identity" icon={ShardsGlyph.human} description="Who you act as. Set by [core].me in the config; agents use SHARDS_AGENT.">
           <div className="flex items-center gap-3 px-4 py-4">
             <Avatar
               id={me ?? "you"}
               kind="human"
               name={allMembers.find((m) => m.id === me)?.name ?? me ?? "You"}
               color={allMembers.find((m) => m.id === me)?.color}
+              avatar={allMembers.find((m) => m.id === me)?.avatar}
               size="lg"
             />
             <div>
@@ -350,21 +331,21 @@ export function SettingsView() {
             <ul>
               {allMembers.map((m) => (
                 <li key={m.id} className="flex items-center gap-3 border-b px-4 py-2.5 last:border-b-0">
-                  <Avatar id={m.id} kind={m.kind} name={m.name} color={m.color} size="md" />
+                  <Avatar id={m.id} kind={m.kind} name={m.name} color={m.color} avatar={m.avatar} size="md" />
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-[13px] font-medium">
                       {m.name}
-                      {m.id === me && <span className="ml-2 rounded-md bg-secondary px-1.5 text-xs font-semibold text-muted-foreground">You</span>}
+                      {m.id === me && <span className="ml-2 rounded-full bg-secondary px-1.5 text-xs font-semibold text-muted-foreground">You</span>}
                     </div>
                     {m.name !== m.id && <div className="truncate font-mono text-xs text-muted-foreground">{m.id}</div>}
                   </div>
                   <span
                     className={cn(
-                      "inline-flex h-5 items-center gap-1 rounded-md px-1.5 text-xs font-medium",
+                      "inline-flex h-5 items-center gap-1 rounded-full px-1.5 text-xs font-medium",
                       m.kind === "agent" ? "bg-identity-agent/12 text-identity-agent" : "bg-identity-human/12 text-identity-human",
                     )}
                   >
-                    {m.kind === "agent" ? <BotIcon className="size-3" /> : <UserIcon className="size-3" />}
+                    {m.kind === "agent" ? <ShardsGlyph.agent className="size-3" /> : <ShardsGlyph.human className="size-3" />}
                     {m.kind}
                   </span>
                 </li>
@@ -376,18 +357,13 @@ export function SettingsView() {
         <TodoistSettings />
 
         <Section id="appearance" title="Appearance" icon={PaletteIcon}>
-          <div className="flex flex-wrap gap-2 px-4 pt-4" role="group" aria-label="Stone theme">
-            {STONES.map(value => <button key={value} type="button" aria-pressed={stone === value} onClick={() => setStone(value)} className={cn("rounded-[10px] border border-input px-3 py-1.5 text-sm capitalize outline-none focus-visible:ring-2 focus-visible:ring-ring", stone === value ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent")}>
-              {value}
-            </button>)}
-          </div>
           <div className="grid grid-cols-3 gap-3 p-4">
             {(
               [
                 ["system", "System", MonitorIcon],
                 ["light", "Light", SunIcon],
                 ["dark", "Dark", MoonIcon],
-              ] as [ThemeMode, string, LucideIcon][]
+              ] as [ThemeMode, string, IconComponent][]
             ).map(([mode, label, Icon]) => (
               <button
                 key={mode}
@@ -486,11 +462,11 @@ export function SettingsView() {
 
         <Section id="about" title="About" icon={InfoIcon}>
           <div className="flex items-center gap-4 px-4 py-5">
-            <ShardsLogo className="size-12" />
+            <ShardsLogo size={48} />
             <div>
               <div className="text-[15px] font-semibold tracking-tight">Shards{s?.version ? ` ${s.version}` : ""}</div>
               <div className="text-[13px] text-muted-foreground">The multiplayer task manager for humans and agents — backed by Markdown you own.</div>
-              <div className="mt-1 text-xs text-muted-foreground">Local-first · MIT core · your vault, your files.</div>
+              <div className="mt-1 text-xs text-muted-foreground">Local-first · Sustainable Use License · your vault, your files.</div>
             </div>
           </div>
         </Section>
@@ -512,7 +488,7 @@ function ThemePreview({ mode }: { mode: ThemeMode }) {
       <div className="flex-1 space-y-1.5 pt-0.5">
         {[0, 1, 2].map((i) => (
           <div key={i} className="flex items-center gap-1">
-            <span className={cn("size-1.5 rounded-full border", i === 0 ? "border-priority-urgent" : "border-foreground/30")} />
+            <span className={cn("size-1.5 rounded-full border", i === 0 ? "border-foreground" : "border-foreground/30")} />
             <span className={cn("h-1 rounded-full bg-foreground/20", ["w-[70%]", "w-[55%]", "w-[40%]"][i])} />
           </div>
         ))}

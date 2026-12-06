@@ -1,13 +1,14 @@
 ---
 type: flow
-updated: 2026-11-02
+updated: 2026-12-04
 ---
 
 # product-cli: Errors and degradation
 
 ## Errors and degradation
 
-- Human mode: one plain-text line on stderr.
+- Human mode: one plain-text line on stderr. On a terminal, [styled output](product-cli-tty-styling.md)
+  shows the `kind` in carnelian and a dim `next` line; a piped stderr stays plain.
 - Machine mode (`--json`): exactly one JSON object on stderr with `kind`, `message`,
   `next_action` and structured fields, plus `candidates` on a not-found and `retry_after_ms` on a
   lock conflict. Exit codes are identical in both modes. No `next_action` may read as an

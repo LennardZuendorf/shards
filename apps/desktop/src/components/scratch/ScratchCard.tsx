@@ -1,5 +1,5 @@
 /** Scratchpad card: name, liveness, size, checklist progress and a short preview. */
-import { FileTextIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { forwardRef } from "react";
 import { LiveDot } from "@/components/agent/primitives";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -23,14 +23,14 @@ export const ScratchCard = forwardRef<
       type="button"
       onClick={onSelect}
       className={cn(
-        "group flex w-full flex-col gap-2 rounded-[18px] border border-border/70 bg-card px-3.5 py-3 text-left shadow-sm transition-[background-color,box-shadow] outline-none",
-        "hover:bg-muted/30 hover:shadow-md focus-visible:ring-3 focus-visible:ring-ring",
-        selected && "bg-muted/55 shadow-md",
+        "group flex w-full flex-col gap-2 rounded-[18px] border border-border/70 bg-card px-3.5 py-3 text-left  transition-[background-color] outline-none",
+        "hover:bg-muted/30 focus-visible:ring-3 focus-visible:ring-ring",
+        selected && "bg-muted/55",
         live === "stale" && "opacity-75",
       )}
     >
       <div className="flex items-center gap-2">
-        <FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
+        <ShardsGlyph.note className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="min-w-0 flex-1 truncate font-mono text-[13px] font-medium">{item.name}</span>
         {live === "live" ? (
           <span className="inline-flex items-center gap-1.5 text-xs font-medium text-status-working">

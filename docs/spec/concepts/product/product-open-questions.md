@@ -1,6 +1,6 @@
 ---
 type: concept
-updated: 2026-11-02
+updated: 2026-12-04
 ---
 
 # product: Open questions
@@ -12,6 +12,6 @@ updated: 2026-11-02
 3. *Resolved 2026-10-15:* measurement. No client telemetry → [product-roadmap.md](../roadmap/README.md) § Measurement.
 4. **Hosted OAuth.** Built-in authorization server first (current lean), or an external IdP first?
 5. **Server licence.** Decide before feature 18 starts. Recommended: AGPL-3.0 for `crates/shards-server`,
-   MIT for core, CLI and app, so self-host stays free and a hosted clone must publish its changes.
+   Sustainable Use License (see LICENSE) for core, CLI and app, so self-host stays free and a hosted clone must publish its changes.
 
 Parent: [Section index](README.md).

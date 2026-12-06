@@ -18,49 +18,42 @@ export interface PriorityMeta {
   rank: number;
 }
 
+/** Priorities are chips and labels only, never colour-coded: every level shares one neutral set. */
+const NEUTRAL = {
+  text: "text-muted-foreground",
+  border: "border-input",
+  bg: "bg-transparent",
+  fill: "bg-foreground",
+  stroke: "stroke-muted-foreground",
+} as const;
+
 export const PRIORITY_META: Record<Priority, PriorityMeta> = {
   urgent: {
     value: "urgent",
     short: "P1",
     label: "Urgent",
-    text: "text-priority-urgent",
-    border: "border-priority-urgent",
-    bg: "bg-priority-urgent/10",
-    fill: "bg-priority-urgent",
-    stroke: "stroke-priority-urgent",
+    ...NEUTRAL,
     rank: 0,
   },
   high: {
     value: "high",
     short: "P2",
     label: "High",
-    text: "text-priority-high",
-    border: "border-priority-high",
-    bg: "bg-priority-high/10",
-    fill: "bg-priority-high",
-    stroke: "stroke-priority-high",
+    ...NEUTRAL,
     rank: 1,
   },
   normal: {
     value: "normal",
     short: "P3",
     label: "Normal",
-    text: "text-priority-normal",
-    border: "border-priority-normal",
-    bg: "bg-priority-normal/10",
-    fill: "bg-priority-normal",
-    stroke: "stroke-priority-normal",
+    ...NEUTRAL,
     rank: 2,
   },
   low: {
     value: "low",
     short: "P4",
     label: "Low",
-    text: "text-muted-foreground",
-    border: "border-priority-low",
-    bg: "bg-transparent",
-    fill: "bg-priority-low",
-    stroke: "stroke-muted-foreground",
+    ...NEUTRAL,
     rank: 3,
   },
 };

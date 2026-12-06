@@ -1,5 +1,5 @@
 /** "Assign task to …": pick an open task (or create one) and make the identity its owner. */
-import { PlusIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useMemo, useState } from "react";
 import { openQuickAdd } from "@/app/quickadd-store";
 import { MemberAvatar } from "@/components/shared/Avatar";
@@ -44,7 +44,7 @@ export function AssignTaskDialog({ member, open, onOpenChange }: { member: Membe
               openQuickAdd({ owner: member.id });
             }}
           >
-            <PlusIcon className="text-foreground" /> New task for {member.name}…
+            <ShardsGlyph.add className="text-foreground" /> New task for {member.name}…
           </CommandItem>
         </CommandGroup>
         <CommandGroup heading="Open tasks">

@@ -70,7 +70,7 @@ export async function runFlintVisualQa({ browser, baseUrl, fixtures, installFixt
     const page = await context.newPage(); page.setDefaultTimeout(5_000);
     await page.addInitScript(storage => {
       for (const [key, value] of Object.entries(storage)) localStorage.setItem(key, value);
-    }, { "shards-theme": mode, "shards-stone": "flint", ...storage });
+    }, { "shards-theme": mode, ...storage });
     await installFixtures(page, { data });
     await page.goto(`${baseUrl}/${hash}`);
     if (waitBreadcrumb) await page.getByRole("navigation", { name: "Breadcrumb" }).waitFor();

@@ -1,4 +1,5 @@
-import { ArchiveIcon, BookmarkIcon, ChevronRightIcon, EllipsisIcon, PlusIcon, SearchIcon, SettingsIcon, SlidersHorizontalIcon, TagIcon, TriangleAlertIcon } from "lucide-react";
+import { ArchiveIcon, ChevronRightIcon, EllipsisIcon, SlidersHorizontalIcon, TriangleAlertIcon } from "lucide-react";
+import { ProjectShardIcon, ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useReducedMotion } from "motion/react";
 import { useMemo, useState, type ReactNode } from "react";
 import { Avatar } from "@/components/shared/Avatar";
@@ -230,7 +231,7 @@ function ProjectRow({
               {p.archived ? (
                 <ArchiveIcon aria-label="Archived" />
               ) : (
-                <ProjectDot id={p.id} className="mx-1 size-2.5" />
+                <ProjectDot id={p.id} icon={p.icon ?? null} />
               )}
               <span>{p.title}</span>
             </a>
@@ -265,11 +266,11 @@ function ViewRow({ view, active, count, modified, onDialog }: { view: SavedView;
     <SidebarMenuItem data-view-row={view.id}>
       <SidebarMenuButton asChild isActive={active} className={ACTIVE} tooltip={view.name}>
         <a href={`#${paths.view(view.id)}`} onMouseEnter={() => preloadRoute("view")} onFocus={() => preloadRoute("view")}>
-          <BookmarkIcon className="text-muted-foreground" />
+          {view.icon ? <ProjectShardIcon name={view.icon} className="text-muted-foreground" /> : <ShardsGlyph.view className="text-muted-foreground" />}
           <span>{view.name}</span>
           {modified && (
             <>
-              <span aria-hidden="true" data-view-modified-dot="" className="size-1.5 shrink-0 rounded-full bg-warning" />
+              <span aria-hidden="true" data-view-modified-dot="" className="size-1.5 shrink-0 rounded-full bg-muted-foreground" />
               <span className="sr-only">(modified)</span>
             </>
           )}
@@ -376,7 +377,6 @@ export function AppSidebar() {
           to={paths.today()}
           active={is(n)}
           badge={counts.today}
-          badgeClass={counts.overdue ? "text-due-overdue!" : undefined}
         />
       );
     if (n === "waiting")
@@ -387,7 +387,7 @@ export function AppSidebar() {
           to={paths.waiting()}
           active={is(n)}
           badge={counts.waiting || null}
-          badgeClass="text-status-awaiting!"
+          extra={counts.waiting ? <span aria-hidden data-nav-dot="" className="size-1.5 shrink-0 rounded-full bg-carnelian" /> : null}
         />
       );
     if (n === "agents")
@@ -398,8 +398,6 @@ export function AppSidebar() {
           to={paths.agents()}
           active={is(n)}
           badge={workingAgents || null}
-          badgeClass="text-status-working!"
-          extra={workingAgents ? <span className="size-1.5 animate-pulse-dot rounded-full bg-status-working" aria-label="agents working" /> : null}
         />
       );
     return <NavItem key={n} name={n} to={(paths[n as "inbox"] as () => string)()} active={is(n)} />;
@@ -433,7 +431,7 @@ export function AppSidebar() {
                   )}
                   <SidebarMenuItem>
                     <SidebarMenuButton onClick={() => openNewView()} className="text-muted-foreground">
-                      <PlusIcon />
+                      <ShardsGlyph.add />
                       <span>New view</span>
                     </SidebarMenuButton>
                   </SidebarMenuItem>
@@ -447,7 +445,7 @@ export function AppSidebar() {
           <SidebarGroup className="px-0 py-1">
             <SectionLabel open={projOpen}>Projects</SectionLabel>
             <SidebarGroupAction title="Add project" aria-label="Add project" onClick={() => setAddProject(true)} className="top-2.5">
-              <PlusIcon />
+              <ShardsGlyph.add />
             </SidebarGroupAction>
             <CollapsibleContent>
               <SidebarGroupContent>
@@ -488,7 +486,7 @@ export function AppSidebar() {
                     {projects.data && projects.data.length === 0 && (
                       <SidebarMenuItem>
                         <SidebarMenuButton onClick={() => setAddProject(true)} className="text-muted-foreground">
-                          <PlusIcon />
+                          <ShardsGlyph.add />
                           <span>Create your first project</span>
                         </SidebarMenuButton>
                       </SidebarMenuItem>
@@ -531,7 +529,7 @@ export function AppSidebar() {
                         <SidebarMenuItem key={l.name}>
                           <SidebarMenuButton asChild isActive={active} className={ACTIVE} size="sm">
                             <a href={`#${paths.label(l.name)}`} onMouseEnter={() => preloadRoute("label")}>
-                              <TagIcon className="text-muted-foreground" />
+                              <ShardsGlyph.label className="text-muted-foreground" />
                               <span>{l.name}</span>
                             </a>
                           </SidebarMenuButton>
@@ -572,13 +570,13 @@ export function AppSidebar() {
     <Sidebar collapsible="offcanvas" className="border-r-sidebar-border">
       <SidebarHeader className="gap-1 px-3 pt-3 pb-1">
         <div data-tauri-drag-region="deep" className="titlebar-drag titlebar-inset flex h-8 items-center gap-2 px-1">
-          <ShardsLogo className="size-[22px]" />
-          <span className="font-heading text-xl font-medium tracking-tight">Shards</span>
+          <ShardsLogo size={20} variant="solid" />
+          <span className="font-heading text-xl font-medium tracking-[-0.045em]">shards</span>
           <div className="ml-auto flex items-center">
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button variant="ghost" size="icon-sm" aria-label="Search" onClick={openCommandPalette}>
-                  <SearchIcon />
+                  <ShardsGlyph.search />
                 </Button>
               </TooltipTrigger>
               <TooltipContent side="bottom">
@@ -608,7 +606,7 @@ export function AppSidebar() {
                     className="group/add font-medium text-foreground hover:bg-accent"
                   >
                     <span className="grid size-[18px] place-items-center rounded-full bg-primary text-primary-foreground transition-transform group-hover/add:scale-105">
-                      <PlusIcon className="size-3! stroke-3" />
+                      <ShardsGlyph.add className="size-3!" />
                     </span>
                     <span>Add task</span>
                     <Kbd keys="q" className="ml-auto opacity-0 transition-opacity group-hover/add:opacity-100" />
@@ -648,7 +646,7 @@ export function AppSidebar() {
       <SidebarFooter className="gap-1 px-3 py-3">
         <div className="flex items-center gap-2">
           {identityReady && me ? (
-            <Avatar id={me} name={meMember?.name} kind={meMember?.kind ?? "human"} color={meMember?.color} size="md" />
+            <Avatar id={me} name={meMember?.name} kind={meMember?.kind ?? "human"} color={meMember?.color} avatar={meMember?.avatar} size="md" />
           ) : (
             <span className="size-7 rounded-full bg-muted" />
           )}
@@ -658,7 +656,7 @@ export function AppSidebar() {
               <span
                 className={cn(
                   "size-1.5 shrink-0 rounded-full",
-                  offline || refused ? "bg-destructive" : conn === "live" ? "bg-success" : "animate-pulse-dot bg-warning",
+                  offline || refused ? "bg-destructive" : conn === "live" ? "bg-success" : "bg-muted-foreground",
                 )}
               />
               <span title={refused ? loadError?.hint : undefined}>{offline ? "Offline" : refused ? "Refused by host" : conn === "live" ? "Live" : "Connecting…"}</span>
@@ -673,7 +671,7 @@ export function AppSidebar() {
           <Tooltip>
             <TooltipTrigger asChild>
               <Button variant={is(SIDEBAR_FOOTER[0]) ? "secondary" : "ghost"} size="icon-sm" aria-label="Settings" onClick={() => navigate(paths.settings())}>
-                <SettingsIcon />
+                <ShardsGlyph.settings />
               </Button>
             </TooltipTrigger>
             <TooltipContent side="top">Settings</TooltipContent>

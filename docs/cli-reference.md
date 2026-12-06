@@ -467,6 +467,16 @@ object** to stderr instead, with identical exit codes:
 conflict. Degradation notices — the substring fallback, a blocked claim, a duplicate title, a
 dangling rename — are one stderr line, suppressed by `--quiet`, and **never** enter a payload.
 
+**Terminal styling.** On a terminal only, output is lightly styled; nothing a machine reads
+changes. Styling applies when the stream is a terminal (stdout for payloads, stderr for errors
+and notices) and none of `NO_COLOR` (non-empty), `TERM=dumb`, `--json` or `--quiet` is in effect;
+piped output is byte-identical to unstyled output. Rows keep their columns and order but are
+padded instead of tab-separated, with ids and `-` dim, actor names bold and a dim footer such as
+`3 tasks · 1 claimed`. An error is two lines: the `kind` in carnelian and the message, then a dim
+`next  …` line. The root `--help` gains a `shards <version>` header and groups commands by space.
+Only bold, dim and one foreground accent are used (truecolor `#E8622C`, 256-colour 202, else
+16-colour yellow, chosen from `COLORTERM`/`TERM`); a background is never set. Dates stay ISO.
+
 **Delete guard**, on `note delete`, `task delete`, `memory forget`, `scratch clear` and
 `asset remove`: `--force` deletes immediately; without it, a machine path (`--json`/`--quiet`) or
 a non-tty is exit 2 with nothing removed, and a tty prompts `Delete {id}? [y/N]: ` (anything but

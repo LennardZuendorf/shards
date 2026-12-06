@@ -1,6 +1,6 @@
 ---
 type: hub
-updated: 2026-11-19
+updated: 2026-12-04
 ---
 
 # CLI and MCP conventions — Product
@@ -27,6 +27,7 @@ Current contracts and decisions for product-cli.
 - [Requirements (9/11)](product-cli-requirements-9.md).
 - [Requirements (10/11)](product-cli-requirements-10.md).
 - [Requirements (11/11)](product-cli-requirements-11.md).
+- [Terminal styling](product-cli-tty-styling.md).
 - [Non-goals](product-cli-non-goals.md).
 
 Parent: [Root hub](../../product.md).

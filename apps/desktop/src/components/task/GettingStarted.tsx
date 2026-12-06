@@ -2,7 +2,8 @@
  * First-run onboarding for an empty vault (no tasks in any state, no projects): three steps in
  * the Inbox — add a task, create a project, connect an agent over MCP.
  */
-import { BotIcon, CheckIcon, CopyIcon, FolderPlusIcon, ListPlusIcon } from "lucide-react";
+import { CheckIcon, CopyIcon, FolderPlusIcon, ListPlusIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { copied } from "@/lib/copy";
@@ -53,7 +54,7 @@ export function GettingStarted() {
   return (
     <section aria-labelledby="getting-started" className="mx-auto max-w-xl py-8">
       <div className="mb-6 flex items-center gap-3">
-        <ShardsLogo className="size-9" />
+        <ShardsLogo size={36} />
         <div>
           <h2 id="getting-started" className="text-lg font-semibold tracking-tight">
             Getting started
@@ -79,7 +80,7 @@ export function GettingStarted() {
             Add project
           </Button>
         </Step>
-        <Step n={3} icon={<BotIcon />} title="Connect an agent">
+        <Step n={3} icon={<ShardsGlyph.agent />} title="Connect an agent">
           <p className="text-[13px] text-muted-foreground">Give Claude Code the same tasks, notes and memories over MCP. Run this in a terminal:</p>
           <div className="flex items-center gap-1 rounded-md border bg-muted/60 py-0.5 pr-0.5 pl-2">
             <code className="min-w-0 flex-1 truncate font-mono text-[12px] select-all">{MCP_SNIPPET}</code>

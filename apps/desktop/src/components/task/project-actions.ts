@@ -1,5 +1,5 @@
 /**
- * Project management: rename, recolor, archive, delete — from the project header "…" menu and
+ * Project management: rename, change icon, archive, delete — from the project header "…" menu and
  * the sidebar row context menu (one item list, two menu kits).
  *
  * Title, color, `archived` and sections live in the project note's frontmatter and need the
@@ -19,9 +19,6 @@ import type { Project, Task } from "@/lib/types";
 /** What the menus ask their owner to open (dialogs live outside the menu so they survive its close). */
 export type ProjectDialog = { kind: "rename" | "delete"; project: Project } | null;
 
-/** The 10 swatches of the color picker (the host accepts these names, plus `#hex`). */
-export const PROJECT_COLORS = ["red", "orange", "yellow", "green", "teal", "sky", "blue", "violet", "pink", "gray"] as const;
-
 export const NEEDS_HOST = "Needs a newer Shards host (host_project_update)";
 
 /* ---------------------------------------------------------------- update */
@@ -31,6 +28,7 @@ export function applyProjectUpdate(p: Project, set: ProjectUpdate): Project {
   const next: Project = { ...p };
   if (set.title !== undefined) next.title = set.title.trim();
   if (set.color !== undefined) next.color = set.color.trim().toLowerCase() || null;
+  if (set.icon !== undefined) next.icon = set.icon === "" ? null : set.icon;
   if (set.archived !== undefined) next.archived = set.archived;
   if (set.order !== undefined) next.order = set.order;
   if (set.sections || set.renames) {

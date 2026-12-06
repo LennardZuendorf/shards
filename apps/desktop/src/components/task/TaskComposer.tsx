@@ -3,7 +3,8 @@ import { ProjectDot } from "@/components/shared/ProjectDot";
  * Inline "Add task" row (Todoist-style): a plus row that opens an editor using the quick-add
  * grammar. Enter adds and keeps the editor open for the next task; Esc closes.
  */
-import { CornerDownLeftIcon, InboxIcon, PlusIcon } from "lucide-react";
+import { CornerDownLeftIcon, InboxIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { DeadlineChip, DueChip } from "@/components/shared/DueChip";
@@ -74,7 +75,7 @@ export function TaskComposer({ defaults = {}, label = "Add task", autoOpen, onCl
         )}
       >
         <span className="inline-flex size-[18px] items-center justify-center rounded-full text-foreground transition-colors group-hover/add:bg-primary group-hover/add:text-primary-foreground">
-          <PlusIcon className="size-4" strokeWidth={2.2} />
+          <ShardsGlyph.add className="size-4" />
         </span>
         {label}
       </button>
@@ -167,26 +168,26 @@ function Editor({ defaults, onClose, className, indent }: { defaults: ComposerDe
   const chips = [
     due && <DueChip key="due" due={due} recur={parsed.recur} recurFrom={parsed.recur_from} variant="pill" />,
     !due && parsed.recur && (
-      <span key="recur" className="rounded-md bg-due-today/10 px-1.5 py-0.5 text-xs text-due-today">
+      <span key="recur" className="rounded-full border border-(--sh-line-strong) px-2 py-0.5 font-mono text-xs text-foreground">
         {describeRecur(parsed.recur, parsed.recur_from)}
       </span>
     ),
-    parsed.deadline && <DeadlineChip key="dl" deadline={parsed.deadline} className="rounded-md bg-muted px-1.5 py-0.5" />,
-    priority && <PriorityFlag key="p" priority={priority} withLabel hideLow={false} className="rounded-md bg-muted px-1.5 py-0.5" />,
+    parsed.deadline && <DeadlineChip key="dl" deadline={parsed.deadline} className="rounded-full border border-(--sh-line-strong) bg-transparent px-2 py-0.5" />,
+    priority && <PriorityFlag key="p" priority={priority} withLabel hideLow={false} className="rounded-full border border-(--sh-line-strong) bg-transparent px-2 py-0.5" />,
     ...labels.map((l) => <LabelChip key={`l-${l}`} name={l} link={false} size="md" />),
     owner && (
-      <span key="o" className="inline-flex items-center gap-1 rounded-md bg-muted px-1.5 py-0.5 text-xs">
-        <Avatar id={owner.id} name={owner.name} kind={owner.kind} size="xs" />
+      <span key="o" className="inline-flex items-center gap-1 rounded-full border border-(--sh-line-strong) px-2 py-0.5 font-mono text-xs">
+        <Avatar id={owner.id} name={owner.name} kind={owner.kind} avatar={owner.avatar} size="xs" />
         {owner.name}
       </span>
     ),
     ownerProblem && (
-      <span key="o-x" className="rounded-md bg-destructive/10 px-1.5 py-0.5 text-xs text-destructive">
+      <span key="o-x" className="rounded-full border border-destructive px-2 py-0.5 text-xs text-destructive">
         {ownerProblem.status === "ambiguous" ? `“${ownerProblem.raw}” matches several members` : `No member ‘${ownerProblem.raw}’`}
       </span>
     ),
     parsed.warning && (
-      <span key="warn" className="rounded-md bg-warning/10 px-1.5 py-0.5 text-xs text-warning">
+      <span key="warn" className="rounded-full border border-warning px-2 py-0.5 text-xs text-warning">
         {parsed.warning}
       </span>
     ),
@@ -200,7 +201,7 @@ function Editor({ defaults, onClose, className, indent }: { defaults: ComposerDe
         if (!text.trim() && !desc.trim() && !wrap.current?.contains(e.relatedTarget as Node | null)) onClose();
       }}
       className={cn(
-        "my-1.5 rounded-xl border bg-background shadow-xs transition-shadow focus-within:border-foreground/20 focus-within:shadow-sm",
+        "my-1.5 rounded-xl border bg-background  focus-within:border-foreground/20",
         className,
       )}
     >
@@ -261,7 +262,7 @@ function Editor({ defaults, onClose, className, indent }: { defaults: ComposerDe
       </div>
       <div className="flex items-center gap-2 border-t px-2.5 py-1.5">
         <span className="inline-flex min-w-0 items-center gap-1.5 px-1 text-xs text-muted-foreground">
-          {project ? <ProjectDot id={project.id} className="size-3" /> : <InboxIcon className="size-3.5 text-foreground" />}
+          {project ? <ProjectDot id={project.id} icon={project.icon ?? null} size={14} /> : <InboxIcon className="size-3.5 text-foreground" />}
           <span className="truncate">{project?.title ?? (projectId || "Inbox")}</span>
           {section && <span className="truncate text-muted-foreground">/ {section}</span>}
         </span>

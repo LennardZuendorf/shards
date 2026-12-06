@@ -3,13 +3,15 @@ type: feature-design
 feature: desktop-app
 sibling: product.md
 parent: ../../tech/design-system/README.md
-updated: 2026-11-30
+updated: 2026-12-04
 ---
 
 # Feature: Desktop App — Design
 
 Screen-level layouts and flows for the desktop app. The implemented Flint migration below
 supersedes earlier visual choices; the root design owns shared tokens.
+
+**Status:** the Flint visual language here is superseded by [tech/design-system](../../tech/design-system/README.md) (brand v3).
 
 **Parent:** [../../design.md](../../tech/design-system/README.md)
 **Requirements:** [product.md](product.md)

@@ -2,7 +2,8 @@
  * Memories: facet rail · memory list · detail/editor (master/detail on `/memories/:id`),
  * plus the Recall playground tab (`?tab=recall`).
  */
-import { ArrowDownWideNarrowIcon, BrainIcon, EyeIcon, FilterIcon, FilterXIcon, PlusIcon, SparklesIcon, TriangleAlertIcon } from "lucide-react";
+import { ArrowDownWideNarrowIcon, FilterIcon, SparklesIcon, TriangleAlertIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { HeaderActions } from "@/app/header";
 import { useNow, ListSkeleton } from "@/components/agent/primitives";
@@ -115,7 +116,7 @@ export function MemoriesView() {
     <div className="flex h-full min-h-0">
       <HeaderActions>
         <Button size="sm" variant="ghost" className="text-muted-foreground" onClick={() => setNewOpen(true)}>
-          <PlusIcon /> Add memory <Kbd keys="n" className="ml-0.5" />
+          <ShardsGlyph.add /> Add memory <Kbd keys="n" className="ml-0.5" />
         </Button>
       </HeaderActions>
 
@@ -124,10 +125,10 @@ export function MemoriesView() {
       {!listHidden && (
         <div className="@container/mlist flex min-w-0 flex-1 flex-col bg-muted/10">
           <div className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
-            <div className="inline-flex h-7 rounded-lg bg-muted p-0.5 text-xs font-medium">
+            <div className="inline-flex h-7 rounded-full bg-muted p-0.5 text-xs font-medium">
               {(
                 [
-                  ["list", "Memories", BrainIcon],
+                  ["list", "Memories", ShardsGlyph.memory],
                   ["recall", "Recall playground", SparklesIcon],
                 ] as const
               ).map(([key, label, Icon]) => (
@@ -135,7 +136,7 @@ export function MemoriesView() {
                   key={key}
                   type="button"
                   onClick={() => setRouteQuery({ tab: key === "list" ? null : "recall" })}
-                  className={cn("inline-flex items-center gap-1.5 rounded-md px-2.5 whitespace-nowrap", tab === key ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}
+                  className={cn("inline-flex items-center gap-1.5 rounded-full px-2.5 whitespace-nowrap", tab === key ? "bg-background text-foreground ring-1 ring-border" : "text-muted-foreground hover:text-foreground")}
                 >
                   <Icon className="size-3.5" /> {label}
                 </button>
@@ -153,7 +154,7 @@ export function MemoriesView() {
                       <PopoverTrigger asChild>
                         <Button variant="ghost" size="sm" className="text-muted-foreground">
                           <FilterIcon /> Filters
-                          {activeFilterCount(filters) > 0 && <span className="rounded-full bg-primary px-1.5 text-xs text-primary-foreground">{activeFilterCount(filters)}</span>}
+                          {activeFilterCount(filters) > 0 && <span className="rounded-full border border-(--sh-line-strong) px-1.5 font-mono text-xs text-foreground">{activeFilterCount(filters)}</span>}
                         </Button>
                       </PopoverTrigger>
                       <PopoverContent align="end" className="max-h-[70vh] w-64 overflow-y-auto p-0">
@@ -189,22 +190,18 @@ export function MemoriesView() {
               <ListSkeleton rows={8} className="mx-auto max-w-3xl" />
             ) : memories.error ? (
               isSpaceDisabled(memories.error) ? (
-                <EmptyState icon={BrainIcon} tone="muted" title="Memories are turned off in this vault" description="Enable the memories space in your Shards config to use agent memory." />
+                <EmptyState icon={ShardsGlyph.memory} tone="muted" title="Memories are turned off in this vault" description="Enable the memories space in your Shards config to use agent memory." />
               ) : (
                 <EmptyState icon={TriangleAlertIcon} tone="muted" title="Couldn’t load memories" description={(memories.error as Error).message} />
               )
             ) : total === 0 ? (
               <EmptyState
-                icon={BrainIcon}
+                art="memories"
                 title="No memories yet"
-                description={
-                  <>
-                    Facts and preferences your agents keep. Write one, or let an agent add it.
-                  </>
-                }
+                description={<>Facts and preferences your agents keep; agents add them with <code className="font-mono text-xs">shards memory new</code>.</>}
                 action={
                   <Button size="sm" onClick={() => setNewOpen(true)}>
-                    <PlusIcon /> Add memory
+                    <ShardsGlyph.add /> Add memory
                   </Button>
                 }
               />
@@ -212,8 +209,7 @@ export function MemoriesView() {
               activeFilterCount(filters) > 0 ? (
                 <EmptyState
                   compact
-                  icon={FilterXIcon}
-                  tone="muted"
+                  art="filters"
                   title="No memories match these filters"
                   action={
                     <Button variant="outline" size="sm" onClick={clearMemoryFilters}>
@@ -224,8 +220,7 @@ export function MemoriesView() {
               ) : (
                 <EmptyState
                   compact
-                  icon={EyeIcon}
-                  tone="muted"
+                  art="memories"
                   title="Everything here is hidden"
                   description={`${result.hiddenExpired} expired and ${result.hiddenSuperseded} superseded memories are hidden.`}
                   action={

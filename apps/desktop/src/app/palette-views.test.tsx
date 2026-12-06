@@ -40,6 +40,7 @@ vi.mock("@/components/ui/command", () => ({
     return <button type="button" data-value={value}>{children}</button>;
   },
   CommandSeparator: () => null,
+  CommandShortcut: ({ children }: { children?: ReactNode }) => <span data-shortcut="">{children}</span>,
 }));
 vi.mock("@/components/ui/sidebar", () => ({ useSidebar: () => ({ toggleSidebar: vi.fn() }) }));
 vi.mock("@/components/task/selection", () => ({ useSelectedId: () => null, visibleRowIds: () => [], rowTask: () => null }));
@@ -87,6 +88,16 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+});
+
+describe("palette CLI hints", () => {
+  it("shows the CLI equivalent of Add task and of the task-list routes, right-aligned in mono", () => {
+    draw();
+    const hints = [...host.querySelectorAll("[data-shortcut]")].map((n) => n.textContent);
+    expect(hints).toContain("shards task new");
+    expect(hints).toContain("shards task list");
+    expect(hints).toContain("shards search");
+  });
 });
 
 describe("ttv/13 palette saved views", () => {

@@ -1,4 +1,4 @@
-import { BookmarkIcon, EllipsisIcon, FilterXIcon, RotateCcwIcon, SlidersHorizontalIcon, TriangleAlertIcon } from "lucide-react";
+import { BookmarkIcon, EllipsisIcon, RotateCcwIcon, SlidersHorizontalIcon, TriangleAlertIcon } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { useHeaderTitle } from "@/app/header";
@@ -178,10 +178,9 @@ function SavedViewBody({ view }: { view: SavedView }) {
         />
       ) : n === 0 ? (
         <EmptyState
-          icon={FilterXIcon}
-          tone="muted"
+          art="filters"
           title="Nothing matches this view"
-          description={state.query ? "No open task matches the query. Tasks that start to match show up here on their own." : "There are no open tasks."}
+          description={state.query ? "No open task matches the query; tasks that start to match appear here." : "This vault has no open tasks."}
           action={
             state.query ? (
               <Button variant="outline" size="sm" onClick={editQuery}>

@@ -3,6 +3,7 @@
  * `TASK_FIELDS`, `NOTE_FIELDS`, `MEMORY_FIELDS`, `SCRATCH_FIELDS`). Task-model-v2 fields are
  * optional: the UI must work on a vault that has none of them.
  */
+import type { ProjectIcon } from "./shards-icons";
 
 /* ------------------------------------------------------------------ tasks */
 
@@ -226,6 +227,8 @@ export interface Member {
   kind: MemberKind;
   name: string;
   color?: string | null;
+  /** `data:` URL of the `[[members]].avatar` PNG, served by `host_members`. */
+  avatar?: string | null;
 }
 
 export interface Project {
@@ -233,6 +236,8 @@ export interface Project {
   title: string;
   slug?: string | null;
   color?: string | null;
+  /** Optional shard icon (`whole`…`chip`); absent or invalid → the hash default. */
+  icon?: ProjectIcon | null;
   sections: string[];
   /**
    * The part of `sections` the project note stores (`sections:`); the rest is placed by task

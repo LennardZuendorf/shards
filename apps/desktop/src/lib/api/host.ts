@@ -3,6 +3,7 @@
  * older host; the `*Safe` helpers degrade to data derived from the agent tools.
  */
 import type { BodyUpdate, DeletedFile, HostStatus, JsonObject, Member, NoteFile, Project, Task } from "../types";
+import type { ProjectIcon } from "../shards-icons";
 import { isUnknownToolError } from "../errors";
 import { CallError } from "../transport";
 import { noteList } from "./notes";
@@ -37,6 +38,8 @@ export const hostRestore = (file: { path: string; content: string }) =>
 export interface ProjectUpdate {
   title?: string;
   color?: string;
+  /** Shard icon (`whole`…`chip`); `""` clears it back to the hash default. */
+  icon?: ProjectIcon | "";
   archived?: boolean;
   /** Sidebar position (a number; `null` clears the key). */
   order?: number | null;

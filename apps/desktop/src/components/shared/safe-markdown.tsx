@@ -5,7 +5,7 @@
  * - in-page `#…` links stay in the app; other relative or odd hrefs render as plain text;
  * - remote images load only after a click (no tracking / exfiltration beacons on render).
  */
-import { ImageIcon } from "lucide-react";
+import { ShardsGlyph } from "./ShardsIcon";
 import { useState, type ComponentProps, type MouseEvent, type ReactNode } from "react";
 import { classifyHref, classifyImage, openExternal } from "@/lib/safe-url";
 
@@ -68,7 +68,7 @@ export function SafeImage({ src, alt, title, node: _node }: ImgProps) {
       title={s}
       className="my-1 inline-flex max-w-full items-center gap-2 rounded-lg border border-dashed px-3 py-2 text-left text-xs text-muted-foreground hover:bg-muted"
     >
-      <ImageIcon className="size-4 shrink-0" />
+      <ShardsGlyph.asset className="size-4 shrink-0" />
       <span className="min-w-0">
         <span className="block truncate font-medium text-foreground/80">{alt || "Remote image"}</span>
         <span className="block truncate">Load from {host}</span>
