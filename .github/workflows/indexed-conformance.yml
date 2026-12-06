@@ -5,6 +5,10 @@
 # live test runs instead of printing its skip reason. It downloads an embedding model, so it is
 # never part of the required checks.
 name: Indexed conformance
+# `workflow_dispatch` only works once this file is on the default branch. The `push` trigger
+# fires on any branch only when this file itself changes, so it runs the live test on the PR
+# that adds or edits the workflow and never again after that. It is not in the required
+# matrix and not on `pull_request`, so no other PR pays for the model download.
 on:
   workflow_dispatch:
     inputs:
@@ -13,6 +17,8 @@ on:
         required: false
         default: f3bf1fd0419f3256e8aba2d709810781c730e1b2
         type: string
+  push:
+    paths: [".github/workflows/indexed-conformance.yml"]
 permissions:
   contents: read
 
@@ -42,7 +48,7 @@ jobs:
       # A virtualenv outside PATH: the same install shape the adapter has to find.
       - name: Install indexed into a virtualenv
         env:
-          INDEXED_REF: ${{ inputs.indexed_ref }}
+          INDEXED_REF: ${{ inputs.indexed_ref || 'f3bf1fd0419f3256e8aba2d709810781c730e1b2' }}
         run: |
           python3 --version
           python3 -m venv "$RUNNER_TEMP/indexed-venv"

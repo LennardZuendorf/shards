@@ -169,6 +169,22 @@ fn the_recorded_envelope_decodes_to_three_ranked_hits() {
 
 // ---------------------------------------------------------------- the real binary
 
+/// `id score mode` per hit, for the live test's `--nocapture` record.
+fn summary(hits: &[Json]) -> String {
+    let parts: Vec<String> = hits
+        .iter()
+        .map(|hit| {
+            format!(
+                "{} {:.4} {}",
+                hit["id"].as_str().unwrap_or("<foreign>"),
+                hit["score"].as_f64().unwrap_or(f64::NAN),
+                hit["mode"].as_str().unwrap_or("-")
+            )
+        })
+        .collect();
+    format!("[{}]", parts.join(", "))
+}
+
 /// Removes the throwaway collection however the live test ends.
 struct Collection {
     bin: PathBuf,
@@ -233,6 +249,7 @@ fn the_real_indexed_binary_answers_through_the_adapter() {
 
     // Ranked search answers on the indexed branch, best memory first.
     let found = mcp_search(&mut cmd(), serde_json::json!({"query": QUERY}));
+    eprintln!("live: mcp search {QUERY:?} -> {}", summary(&found));
     assert!(!found.is_empty(), "indexed answered [] for {QUERY:?}");
     assert!(
         found[0]["path"]
@@ -251,6 +268,10 @@ fn the_real_indexed_binary_answers_through_the_adapter() {
             .args(["search", "release steps", "--space", "notes"])
             .output()
             .expect("run search"),
+    );
+    eprintln!(
+        "live: search \"release steps\" --space notes -> {}",
+        summary(&notes)
     );
     assert_eq!(ids(&notes), ["n-r"]);
 
@@ -274,6 +295,18 @@ fn the_real_indexed_binary_answers_through_the_adapter() {
                 .expect("run recall"),
         ))
     };
+    for query in [QUERY, "avoid deploying on friday", PARAPHRASE] {
+        eprintln!(
+            "live: {query:?}: builtin -> {:?}, recall -> {}",
+            builtin(query),
+            summary(&rows(
+                &cmd()
+                    .args(["memory", "recall", query])
+                    .output()
+                    .expect("run recall"),
+            ))
+        );
+    }
     assert_eq!(builtin(QUERY).first().map(String::as_str), Some("m-a"));
     assert_eq!(recall(QUERY).first(), builtin(QUERY).first());
     for query in [QUERY, "avoid deploying on friday", PARAPHRASE] {
