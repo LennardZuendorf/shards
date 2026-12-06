@@ -44,7 +44,8 @@ cargo build --release   # ./target/release/{shards,shards-mcp,shards-harness}
 ./scripts/smoke.sh      # verb smoke test against a throwaway vault
 ```
 
-The live `indexed` conformance test runs only where an `indexed` binary resolves; CI has none and
-prints `skipped: indexed binary not found` by design:
+The live `indexed` conformance test runs only where an `indexed` binary resolves. The required CI
+matrix has none, so there it prints `skipped: indexed binary not found`; the opt-in `Indexed
+conformance` workflow (Actions -> Run workflow) installs one and runs it for real. Locally:
 `SHARDS_INDEXED_BIN=/path/to/indexed cargo test --test indexed_conformance -- --nocapture`.
 `scripts/record-indexed-envelope.sh` re-records its fixture.
