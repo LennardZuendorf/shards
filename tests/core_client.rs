@@ -23,17 +23,7 @@ fn host_bin() -> PathBuf {
         .get_or_init(|| {
             let host = shards_bin().with_file_name("shards-host");
             if !host.is_file() {
-                let status = Command::new(env!("CARGO"))
-                    .args([
-                        "build",
-                        "--locked",
-                        "-q",
-                        "-p",
-                        "shards-host",
-                        "--bin",
-                        "shards-host",
-                    ])
-                    .current_dir(env!("CARGO_MANIFEST_DIR"))
+                let status = host_build_command()
                     .status()
                     .expect("run cargo build -p shards-host");
                 assert!(status.success(), "cargo build -p shards-host failed");
@@ -50,6 +40,45 @@ fn host_bin() -> PathBuf {
 
 fn shards_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_shards"))
+}
+
+/// `cargo build` for `shards-host` into the target dir, profile and triple that hold the
+/// `shards` under test. A wrapper such as `cargo llvm-cov` builds into its own target dir,
+/// which a bare nested `cargo build` would miss.
+fn host_build_command() -> Command {
+    let target_dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .parent()
+        .expect("CARGO_TARGET_TMPDIR is <target-dir>/tmp")
+        .to_path_buf();
+    let profile_dir = shards_bin().parent().unwrap().to_path_buf();
+    let mut cmd = Command::new(env!("CARGO"));
+    cmd.args([
+        "build",
+        "--locked",
+        "-q",
+        "-p",
+        "shards-host",
+        "--bin",
+        "shards-host",
+    ])
+    .arg("--target-dir")
+    .arg(&target_dir)
+    .current_dir(env!("CARGO_MANIFEST_DIR"));
+    match profile_dir.file_name().and_then(|name| name.to_str()) {
+        Some("debug") | None => {}
+        Some("release") => {
+            cmd.arg("--release");
+        }
+        Some(profile) => {
+            cmd.args(["--profile", profile]);
+        }
+    }
+    if let Some(triple_dir) = profile_dir.parent().filter(|dir| *dir != target_dir) {
+        if let Some(triple) = triple_dir.file_name() {
+            cmd.arg("--target").arg(triple);
+        }
+    }
+    cmd
 }
 
 struct Fixture {
@@ -109,6 +138,11 @@ impl Fixture {
             .env("SHARDS_CORE", "auto")
             .arg("--config")
             .arg(&self.config);
+        // `env_clear` would drop it, and an instrumented child under `cargo llvm-cov` would then
+        // write its profile where the report never looks.
+        if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
+            cmd.env("LLVM_PROFILE_FILE", profile);
+        }
         cmd
     }
 
@@ -167,21 +201,15 @@ impl Fixture {
     /// Every live `shards-host --service` process serving this fixture's vault.
     fn service_pids(&self) -> Vec<u32> {
         let vault = self.vault.to_string_lossy().to_string();
-        let mut pids = Vec::new();
-        for entry in std::fs::read_dir("/proc").unwrap().flatten() {
-            let Some(pid) = entry
-                .file_name()
-                .to_str()
-                .and_then(|s| s.parse::<u32>().ok())
-            else {
-                continue;
-            };
-            let Ok(argv) = cmdline(pid) else { continue };
-            if argv.iter().any(|a| a == "--service") && argv.iter().any(|a| a.contains(&vault)) {
-                pids.push(pid);
-            }
-        }
-        pids
+        processes()
+            .into_iter()
+            .filter(|(pid, argv)| {
+                argv.iter().any(|a| a == "--service")
+                    && argv.iter().any(|a| a.contains(&vault))
+                    && alive(*pid)
+            })
+            .map(|(pid, _)| pid)
+            .collect()
     }
 
     /// A client for this vault's core, as the desktop shape (`Host::call`) sees it.
@@ -223,20 +251,47 @@ impl Drop for Fixture {
     }
 }
 
-fn cmdline(pid: u32) -> std::io::Result<Vec<String>> {
-    let raw = std::fs::read(format!("/proc/{pid}/cmdline"))?;
-    Ok(raw
-        .split(|b| *b == 0)
-        .filter(|part| !part.is_empty())
-        .map(|part| String::from_utf8_lossy(part).into_owned())
-        .collect())
+// Process checks go through POSIX `ps`, so Linux and macOS assert the same things through the
+// same code. `ps` joins argv with spaces; that split is exact here because no fixture path
+// contains a space (every root is `/tmp/cc-*`). `-ww` stops BSD `ps` cutting long argv.
+
+/// Every process as `(pid, argv)`.
+fn processes() -> Vec<(u32, Vec<String>)> {
+    ps(&["-ww", "-A", "-o", "pid=,args="])
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            let pid = words.next()?.parse().ok()?;
+            Some((pid, words.map(str::to_string).collect()))
+        })
+        .collect()
 }
 
+/// `pid`'s argv, or `None` once it has gone.
+fn cmdline(pid: u32) -> Option<Vec<String>> {
+    let args = ps(&["-ww", "-p", &pid.to_string(), "-o", "args="])?;
+    let argv: Vec<String> = args.split_whitespace().map(str::to_string).collect();
+    (!argv.is_empty()).then_some(argv)
+}
+
+/// `pid` exists and is not a zombie.
 fn alive(pid: u32) -> bool {
-    Path::new(&format!("/proc/{pid}")).exists()
-        && std::fs::read_to_string(format!("/proc/{pid}/stat"))
-            .map(|stat| !stat.contains(") Z "))
-            .unwrap_or(false)
+    ps(&["-p", &pid.to_string(), "-o", "stat="])
+        .is_some_and(|stat| !stat.trim().is_empty() && !stat.trim_start().starts_with('Z'))
+}
+
+/// `ps <args>`'s stdout, or `None` when `ps` exits non-zero (no such process).
+fn ps(args: &[&str]) -> Option<String> {
+    let out = Command::new("ps")
+        .args(args)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .expect("run ps");
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 fn stdout(out: &Output) -> String {
@@ -456,7 +511,7 @@ fn a_plain_tcp_host_does_not_stop_the_cli_spawning_its_service_core() {
     assert!(out.status.success(), "{}", stderr(&out));
     let pid = fx.core_pid();
     assert_ne!(pid, plain.id(), "the CLI spawned its own core");
-    let argv = cmdline(pid).unwrap();
+    let argv = cmdline(pid).expect("the core is running");
     assert!(argv.iter().any(|a| a == "--service"), "{argv:?}");
     assert_eq!(fx.service_pids(), vec![pid]);
 
@@ -464,7 +519,7 @@ fn a_plain_tcp_host_does_not_stop_the_cli_spawning_its_service_core() {
         plain.try_wait().unwrap().is_none(),
         "the plain host is still running"
     );
-    let plain_argv = cmdline(plain.id()).unwrap();
+    let plain_argv = cmdline(plain.id()).expect("the plain host is running");
     assert!(
         !plain_argv.iter().any(|a| a == "--service"),
         "{plain_argv:?}"

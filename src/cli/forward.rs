@@ -1347,5 +1347,230 @@ mod tests {
         assert_eq!(mismatch.code(), 1);
         let gone = client_error(CoreClientError::Protocol("x".into()));
         assert_eq!((gone.kind(), gone.code()), ("core_unavailable", 1));
+        let protocol = client_error(CoreClientError::VersionMismatch {
+            core_version: "0.3.0".into(),
+            core_protocol: 2,
+            client_version: "0.3.0".into(),
+            client_protocol: 1,
+        });
+        assert_eq!((protocol.kind(), protocol.code()), ("protocol_mismatch", 1));
+        let version = client_error(CoreClientError::VersionMismatch {
+            core_version: "1.0.0".into(),
+            core_protocol: 1,
+            client_version: "0.3.0".into(),
+            client_protocol: 1,
+        });
+        assert_eq!(version.kind(), "core_version_mismatch");
+    }
+
+    #[test]
+    fn a_spawn_failure_is_core_spawn_unless_the_core_itself_answered() {
+        let missing = spawn_error(CoreSpawnError::HostMissing {
+            path: PathBuf::from("/nowhere/shards-host"),
+        });
+        assert_eq!((missing.kind(), missing.code()), ("core_spawn", 1));
+        assert!(
+            missing.to_string().contains("/nowhere/shards-host"),
+            "{missing}"
+        );
+        let wedged = spawn_error(CoreSpawnError::Timeout {
+            vault: PathBuf::from("/v"),
+            budget: Duration::from_secs(1),
+            log: PathBuf::from("/v.log"),
+            pid: Some(7),
+        });
+        assert_eq!((wedged.kind(), wedged.code()), ("core_spawn", 1));
+        let refused = spawn_error(CoreSpawnError::Core(CoreClientError::Refused {
+            status: 422,
+            envelope: serde_json::json!({"kind": "not_found", "message": "gone"}),
+            code: None,
+        }));
+        assert_eq!((refused.kind(), refused.code()), ("not_found", 3));
+    }
+
+    #[test]
+    fn no_verb_forwards_without_machine_output() {
+        for argv in [
+            vec!["task", "new", "T"],
+            vec!["task", "update", "t-1", "--priority", "low"],
+            vec!["task", "append", "t-1", "x"],
+            vec!["task", "claim", "t-1"],
+            vec!["task", "release", "t-1"],
+            vec!["task", "finish", "t-1"],
+            vec!["task", "cancel", "t-1"],
+            vec!["task", "get", "t-1"],
+            vec!["task", "block", "t-1", "--on", "t-2"],
+            vec!["task", "unblock", "t-1", "--all"],
+            vec!["task", "next"],
+            vec!["recent-activity"],
+            vec!["task", "new", "T", "--json", "--quiet"],
+            vec!["task", "claim", "t-1", "--json", "--quiet"],
+        ] {
+            assert_eq!(planned(&argv), None, "{argv:?} must run linked");
+        }
+        // An order the linked verb would refuse is left to the linked verb's own error.
+        assert_eq!(
+            planned(&["task", "new", "T", "--json", "--order", "x"]),
+            None
+        );
+        assert_eq!(
+            planned(&["task", "update", "t-1", "--json", "--order", "x"]),
+            None
+        );
+    }
+
+    #[test]
+    fn decode_refuses_every_argument_of_the_wrong_type() {
+        let cases = [
+            (
+                "shards_task_get",
+                serde_json::json!([1]),
+                "must be a JSON object",
+            ),
+            (
+                "shards_task_get",
+                serde_json::json!({"id": 1}),
+                "'id' must be a string",
+            ),
+            (
+                "shards_task_append",
+                serde_json::json!({"task_id": "t", "text": "x", "timestamp": "yes"}),
+                "'timestamp' must be a boolean",
+            ),
+            (
+                "shards_task_list",
+                serde_json::json!({"tags": [1]}),
+                "'tags' must be an array of strings",
+            ),
+            (
+                "shards_task_list",
+                serde_json::json!({"tags": "a,b"}),
+                "'tags' must be an array of strings",
+            ),
+            (
+                "shards_task_new",
+                serde_json::json!({"title": "t", "order": true}),
+                "'order' must be a number or an empty string",
+            ),
+            (
+                "shards_task_block",
+                serde_json::json!({"task_id": "t"}),
+                "missing parameter 'on'",
+            ),
+        ];
+        for (tool, args, why) in cases {
+            let err = decode(tool, &args).unwrap_err();
+            assert_eq!(err.code(), 2, "{tool}: {err}");
+            assert!(err.to_string().contains(why), "{tool}: {err}");
+        }
+    }
+
+    #[test]
+    fn decode_fills_the_defaults_the_cli_flags_carry() {
+        let (g, command) = decode("shards_task_list", &Json::Null).unwrap();
+        assert!(g.json && !g.quiet);
+        match command {
+            Command::Task(TaskArgs {
+                sub: Some(TaskSub::List { limit, out, .. }),
+            }) => {
+                assert_eq!(limit, 20);
+                assert!(out.json && !out.quiet);
+            }
+            other => panic!("decoded {other:?}"),
+        }
+        let (_, command) = decode("shards_recent_activity", &serde_json::json!({})).unwrap();
+        match command {
+            Command::RecentActivity(args) => assert_eq!(args.limit, 20),
+            other => panic!("decoded {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_reconciling_read_uses_the_read_deadline() {
+        assert_eq!(deadline_for_read(None), READ_DEADLINE);
+        assert_eq!(deadline_for_read(Some("40")), Duration::from_millis(40));
+        assert_eq!(deadline_for_read(Some("-1")), READ_DEADLINE);
+    }
+
+    /// A loopback client whose port has nothing listening: every call fails before a reply.
+    fn unreachable_client() -> CoreClient {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        CoreClient::loopback(
+            "127.0.0.1",
+            port,
+            Some("token".into()),
+            PathBuf::from("/nonexistent/token"),
+            "0123456789ab".into(),
+        )
+    }
+
+    fn remote(err: ShardsError) -> (Json, i32) {
+        match err {
+            ShardsError::Remote { envelope, code, .. } => (envelope, code),
+            other => panic!("expected a remote envelope, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_unknown_outcome_names_the_tool_and_never_claims_the_write_failed() {
+        let request = Request {
+            tool: "shards_task_new",
+            args: serde_json::json!({"title": "T"}),
+            target: None,
+        };
+        let err = outcome_unknown(
+            &unreachable_client(),
+            &request,
+            None,
+            Duration::from_millis(30),
+        );
+        assert_eq!((err.kind(), err.code()), ("outcome_unknown", 1));
+        let (envelope, code) = remote(err);
+        assert_eq!(code, 1);
+        assert_eq!(envelope["tool"], "shards_task_new");
+        assert!(envelope.get("target").is_none(), "{envelope}");
+        assert!(envelope.get("observed").is_none(), "{envelope}");
+        let message = envelope["message"].as_str().unwrap();
+        assert!(message.contains("within 30 ms"), "{message}");
+        assert!(message.contains("may have landed"), "{message}");
+        assert!(envelope["next_action"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty()));
+    }
+
+    #[test]
+    fn an_unknown_outcome_whose_re_read_fails_reports_that_failure() {
+        let request = Request {
+            tool: "shards_task_append",
+            args: serde_json::json!({"task_id": "t-1", "text": "x"}),
+            target: Some("t-1".into()),
+        };
+        let err = outcome_unknown(
+            &unreachable_client(),
+            &request,
+            Some("alice"),
+            Duration::from_millis(30),
+        );
+        let (envelope, code) = remote(err);
+        assert_eq!(code, 1);
+        assert_eq!(envelope["target"], "t-1");
+        assert!(envelope.get("observed").is_none(), "{envelope}");
+        assert!(
+            envelope["observed_error"]
+                .as_str()
+                .is_some_and(|s| !s.is_empty()),
+            "{envelope}"
+        );
+        assert!(
+            envelope["message"]
+                .as_str()
+                .unwrap()
+                .contains("re-read t-1"),
+            "{envelope}"
+        );
     }
 }
