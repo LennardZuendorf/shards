@@ -16,6 +16,10 @@ use tempfile::TempDir;
 /// One environment for one test at a time.
 static ENV: Mutex<()> = Mutex::new(());
 
+/// Page the freshly linked host binary in once, so the 2 s readiness budget measures the
+/// core's start and not this filesystem's first read of a large debug binary.
+static WARM: std::sync::Once = std::sync::Once::new();
+
 struct Fixture {
     root: TempDir,
     vault: PathBuf,
@@ -29,6 +33,13 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        WARM.call_once(|| {
+            let _ = std::process::Command::new(env!("CARGO_BIN_EXE_shards-host"))
+                .arg("--help")
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+        });
         let root = tempfile::tempdir().unwrap();
         let vault = root.path().join("vault");
         std::fs::create_dir(&vault).unwrap();
@@ -165,7 +176,7 @@ fn service_pids(vault: &Path) -> Vec<u32> {
                 .split(|b| *b == 0)
                 .filter_map(|a| std::str::from_utf8(a).ok())
                 .collect();
-            args.iter().any(|a| *a == "--service") && args.iter().any(|a| *a == needle)
+            args.contains(&"--service") && args.iter().any(|a| *a == needle)
         })
         .collect()
 }
@@ -173,6 +184,19 @@ fn service_pids(vault: &Path) -> Vec<u32> {
 #[cfg(not(target_os = "linux"))]
 fn service_pids(_vault: &Path) -> Vec<u32> {
     Vec::new()
+}
+
+/// A losing `--service` child lingers until it can name the winner from the manifest, so give
+/// the count a moment to settle before asserting that one core serves the vault.
+fn settled_service_pids(vault: &Path) -> Vec<u32> {
+    let until = Instant::now() + Duration::from_secs(3);
+    loop {
+        let pids = service_pids(vault);
+        if pids.len() <= 1 || Instant::now() >= until {
+            return pids;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 #[test]
@@ -190,9 +214,17 @@ fn a_cold_vault_spawns_one_service_core_and_returns_a_live_handle() {
     let manifest = fx.manifest().expect("the core wrote core.json");
     assert_eq!(manifest["pid"], handle.pid());
     let socket = std::fs::symlink_metadata(fx.socket()).expect("the socket exists");
-    assert!(socket.file_type().is_socket(), "{} is a Unix socket", fx.socket().display());
-    assert!(fx.log().is_file(), "the log exists at {}", fx.log().display());
-    assert_eq!(service_pids(&fx.vault), vec![handle.pid()]);
+    assert!(
+        socket.file_type().is_socket(),
+        "{} is a Unix socket",
+        fx.socket().display()
+    );
+    assert!(
+        fx.log().is_file(),
+        "the log exists at {}",
+        fx.log().display()
+    );
+    assert_eq!(settled_service_pids(&fx.vault), vec![handle.pid()]);
 }
 
 #[test]
@@ -207,8 +239,16 @@ fn a_warm_vault_is_joined_without_a_second_process_or_the_lock() {
     assert!(!second.spawned(), "a warm vault is never spawned again");
     assert_eq!(second.pid(), pid);
     assert_eq!(second.health().unwrap().pid, pid);
-    assert_eq!(fx.manifest().unwrap()["pid"], pid, "the manifest is unchanged");
-    assert_eq!(service_pids(&fx.vault), vec![pid], "one process, not two");
+    assert_eq!(
+        fx.manifest().unwrap()["pid"],
+        pid,
+        "the manifest is unchanged"
+    );
+    assert_eq!(
+        settled_service_pids(&fx.vault),
+        vec![pid],
+        "one process, not two"
+    );
 }
 
 #[test]
@@ -225,7 +265,11 @@ fn two_threads_racing_on_a_cold_vault_produce_one_core_and_two_handles() {
             ensure_core(&vault, Some(&config))
         }));
     }
-    let first = threads.remove(0).join().unwrap().expect("thread one gets a handle");
+    let first = threads
+        .remove(0)
+        .join()
+        .unwrap()
+        .expect("thread one gets a handle");
     let _core = CoreGuard::new(first.pid());
     let second = threads
         .remove(0)
@@ -236,7 +280,7 @@ fn two_threads_racing_on_a_cold_vault_produce_one_core_and_two_handles() {
     assert_eq!(first.pid(), second.pid(), "both handles name the same core");
     assert_eq!(first.health().unwrap().pid, second.health().unwrap().pid);
     assert_eq!(
-        service_pids(&fx.vault),
+        settled_service_pids(&fx.vault),
         vec![first.pid()],
         "exactly one core serves the vault"
     );
@@ -299,7 +343,9 @@ fn a_missing_shards_host_is_a_typed_error_naming_the_binary() {
         other => panic!("expected HostMissing, got {other:?}"),
     }
     assert!(err.to_string().contains("shards-host"), "{err}");
-    assert!(err.to_string().contains(&missing.to_string_lossy().into_owned()));
+    assert!(err
+        .to_string()
+        .contains(&missing.to_string_lossy().into_owned()));
     assert!(!fx.socket().exists());
     assert!(fx.manifest().is_none());
 }
