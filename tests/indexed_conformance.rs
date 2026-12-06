@@ -275,8 +275,8 @@ fn the_real_indexed_binary_answers_through_the_adapter() {
     );
     assert_eq!(ids(&notes), ["n-r"]);
 
-    // Recall through indexed agrees with the built-in ranker where the built-in ranker can
-    // answer at all, and is never empty where it is not.
+    // Recall through indexed finds the same memory the built-in ranker does where that ranker
+    // can answer, and still finds it where it cannot.
     let builtin = |query: &str| {
         ids(&rows(
             &cmd()
@@ -307,16 +307,13 @@ fn the_real_indexed_binary_answers_through_the_adapter() {
             ))
         );
     }
-    assert_eq!(builtin(QUERY).first().map(String::as_str), Some("m-a"));
-    assert_eq!(recall(QUERY).first(), builtin(QUERY).first());
-    for query in [QUERY, "avoid deploying on friday", PARAPHRASE] {
-        if !builtin(query).is_empty() {
-            assert!(
-                !recall(query).is_empty(),
-                "recall answered [] for {query:?}"
-            );
-        }
-    }
+    // The built-in ranker answers [] for this phrasing, so the semantic ranker is what finds
+    // the memory here.
+    assert_eq!(recall(QUERY).first().map(String::as_str), Some("m-a"));
+    // Both engines can answer this one, and recall surfaces the same memory first.
+    let keyword = "avoid deploying on friday";
+    assert_eq!(builtin(keyword).first().map(String::as_str), Some("m-a"));
+    assert_eq!(recall(keyword).first(), builtin(keyword).first());
     // Only a semantic ranker reaches this one, and only with recall's own 0.15 floor on the
     // wire: `indexed`'s 0.45 default drops it.
     assert!(builtin(PARAPHRASE).is_empty());

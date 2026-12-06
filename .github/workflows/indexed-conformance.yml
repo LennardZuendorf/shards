@@ -8,7 +8,8 @@ name: Indexed conformance
 # `workflow_dispatch` only works once this file is on the default branch. The `push` trigger
 # fires on any branch only when this file itself changes, so it runs the live test on the PR
 # that adds or edits the workflow and never again after that. It is not in the required
-# matrix and not on `pull_request`, so no other PR pays for the model download.
+# matrix and not on `pull_request`, so no other PR pays for the model download. Editing
+# tests/indexed_conformance.rs alone does not re-run it; touch this file or dispatch it.
 on:
   workflow_dispatch:
     inputs:
