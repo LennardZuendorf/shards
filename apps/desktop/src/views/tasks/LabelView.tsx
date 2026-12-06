@@ -9,7 +9,7 @@ import { EmptyState } from "@/components/shared/EmptyState";
 import { DisplayMenu } from "@/components/task/DisplayMenu";
 import { FilterChips } from "@/components/task/FilterChips";
 import { FilterMenu } from "@/components/task/FilterMenu";
-import { archivedProjectIds, labelGroups, labelViewTasks } from "@/components/task/group-specs";
+import { labelGroups, labelViewTasks } from "@/components/task/group-specs";
 import { useViewOptions } from "@/components/task/hooks";
 import { TaskComposer } from "@/components/task/TaskComposer";
 import { TaskList } from "@/components/task/TaskList";
@@ -17,8 +17,8 @@ import { LayoutToggle } from "@/components/task/LayoutToggle";
 import { TaskTable } from "@/components/task/table/TaskTable";
 import { TaskBoard } from "@/components/task/TaskBoard";
 import { useTaskViewModel } from "@/components/task/useTaskTable";
-import { TaskListSkeleton, TaskQueryError, TaskView } from "@/components/task/TaskView";
-import { useProjects, useTasks } from "@/lib/hooks";
+import { TaskListSkeleton, TaskQueryError, TaskView, WorkingSetPending } from "@/components/task/TaskView";
+import { useWorkingSet } from "@/lib/hooks";
 import { navigate, paths, useRouteParams } from "@/lib/router";
 import type { Task } from "@/lib/types";
 
@@ -28,8 +28,9 @@ const NO_SECTIONS: string[] = [];
 /** Every open task carrying one label, grouped by project (Inbox first), soonest due first. */
 export function LabelView() {
   const { name = "" } = useRouteParams<{ name: string }>();
-  const q = useTasks();
-  const projects = useProjects();
+  const ws = useWorkingSet(`label:${name}`);
+  const q = ws.query;
+  const projects = ws.projects;
   const [dialog, setDialog] = useState<LabelDialog>(null);
   const vo = useViewOptions(`label:${name}`);
   const layout = vo.state.layout;
@@ -51,13 +52,8 @@ export function LabelView() {
       <LabelDialogs dialog={dialog} onClose={() => setDialog(null)} onRenamed={(_from, to) => navigate(paths.label(to))} />
     </>
   );
-  const tasks = useMemo(
-    () => (q.data ?? []).filter((t) => (t.status === "open" || t.status === "claimed") && t.tags.includes(name)),
-    [q.data, name],
-  );
-  const archived = useMemo(() => archivedProjectIds(projects.data), [projects.data]);
   // One list feeds the groups, the count and the empty branch, so an all-archived label reads as zero.
-  const visible = useMemo(() => labelViewTasks(tasks, archived), [tasks, archived]);
+  const visible = useMemo(() => labelViewTasks(ws.tasks, name), [ws.tasks, name]);
   const delivered = useMemo(() => {
     const list = projects.data ?? [];
     const title = (id: string | null) => (id ? (list.find((p) => p.id === id)?.title ?? id) : "Inbox");
@@ -66,9 +62,8 @@ export function LabelView() {
       list.map((p) => p.id),
       title,
       name,
-      archived,
     );
-  }, [visible, projects.data, name, archived]);
+  }, [visible, projects.data, name]);
   const model = useTaskViewModel({ delivered, storageKey: `label.${name}`, state: vo.state, setState: vo.setState, ctx: vo.ctx });
   const icon = (
     <ShardsGlyph.label className="size-5 text-muted-foreground" />
@@ -81,12 +76,16 @@ export function LabelView() {
       icon={icon}
       toolbar={toolbar}
       below={<FilterChips filters={vo.options.filters} onChange={vo.setFilters} />}
-      subtitle={q.data ? <span>{visible.length ? `${visible.length} open task${visible.length > 1 ? "s" : ""}` : "No open tasks"}</span> : null}
+      subtitle={q.data && ws.ready ? <span>{visible.length ? `${visible.length} open task${visible.length > 1 ? "s" : ""}` : "No open tasks"}</span> : null}
     >
       {q.isLoading ? (
         <TaskListSkeleton />
       ) : q.error && !q.data ? (
         <TaskQueryError error={q.error} onRetry={() => void q.refetch()} />
+      ) : !ws.ready ? (
+        <WorkingSetPending projects={projects}>
+          <TaskListSkeleton />
+        </WorkingSetPending>
       ) : visible.length === 0 ? (
         <>
           <TaskComposer defaults={{ labels: [name] }} />

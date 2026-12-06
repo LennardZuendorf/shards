@@ -8,6 +8,8 @@ import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { memo, useEffect, useRef, useState, type HTMLAttributes, type ReactNode, type Ref } from "react";
 import { clockLabel, timestampLabel } from "@/lib/dates";
 import { useLocaleChanges } from "@/lib/locale";
+import { HarnessChip } from "@/components/agent/HarnessChip";
+import { harnessBadge } from "@/components/agent/harness";
 import { MemberAvatar } from "@/components/shared/Avatar";
 import { ProjectDot } from "@/components/shared/ProjectDot";
 import { DeadlineChip, DueChip } from "@/components/shared/DueChip";
@@ -278,22 +280,9 @@ function TaskRowImpl({
         <span className="truncate">{members.get(claimer)?.name ?? claimer}</span>
       </PillChip>,
     );
-  if (blockedCount > 0 && !done)
-    pills.push(
-      <PillChip key="blocked" tone="muted" title={`Blocked by ${blockedCount} open task${blockedCount > 1 ? "s" : ""}`}>
-        <ShardsGlyph.blocked aria-hidden className="size-3" />
-        blocked · {blockedCount}
-      </PillChip>,
-    );
-  else if (!done && !claimer && task.ready === true && (task.blocked_by.length > 0 || task.blocks.length > 0))
-    pills.push(
-      <PillChip key="ready" tone="muted" title="Every blocker is finished">
-        <ShardsGlyph.ready aria-hidden className="size-3" />
-        ready
-      </PillChip>,
-    );
-  if (state === "queued" && !claimer) pills.push(<StatusBadge key="queued" state="queued" />);
-  if (task.status === "cancelled") pills.push(<PillChip key="cancelled" tone="muted">cancelled</PillChip>);
+  if (agentWork && (state === "awaiting" || state === "error")) chips.push(<StatusBadge key="state" state={state} className="h-[18px] px-1.5 text-xs" />);
+  else if (state === "queued") chips.push(<StatusBadge key="state" state="queued" className="h-[18px] px-1.5 text-xs" />);
+  if (harnessBadge(task)) chips.push(<HarnessChip key="harness" task={task} />);
   // Todoist source and sync state: quiet unless something needs attention. Before the labels.
   if (syncBadge(task)) chips.push(<SyncBadge key="sync" task={task} />);
   for (const l of task.tags) pills.push(<LabelChip key={`l-${l}`} name={l} />);

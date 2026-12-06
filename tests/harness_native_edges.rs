@@ -55,6 +55,8 @@ impl Fixture {
         command
             .current_dir(&self.project)
             .env("SHARDS_CONFIG_PATH", &self.config)
+            // The real `HOME` is in play here: never leave a resident core behind in it.
+            .env("SHARDS_CORE", "off")
             .env("XDG_RUNTIME_DIR", self.root.join("runtime"));
         command
     }
@@ -212,7 +214,7 @@ fn whole_process_both_observed_envelope_profiles_require_real_start_and_checkpoi
         f.call(
             host,
             "task_claim",
-            json!({"task_id":id,"strict":true}),
+            json!({"task_id":id,"strict":true,"harness":if host == "claude" { "claude-code" } else { host },"session":"whole-process"}),
             "claim",
             None,
         );
@@ -264,7 +266,7 @@ fn native_actor_override_is_shared_by_hook_and_actual_task_claim() {
     f.call(
         "codex",
         "task_claim",
-        json!({"task_id":id,"strict":true}),
+        json!({"task_id":id,"strict":true,"harness":"codex","session":"whole-process"}),
         "claim",
         actor,
     );

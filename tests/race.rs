@@ -11,21 +11,10 @@ use std::time::{Duration, Instant};
 
 use common::VaultFixture;
 
-/// The `shards` binary Cargo built for this integration test.
-fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_shards"))
-}
-
 /// A raw `std::process::Command` with the same clean environment `VaultFixture::cmd` uses.
 fn cmd(f: &VaultFixture, args: &[&str]) -> Command {
-    let mut command = Command::new(bin());
+    let mut command = f.std_cmd();
     command
-        .env_remove("SHARDS_CONFIG_PATH")
-        .env_remove("SHARDS_AGENT")
-        .env_remove("SHARDS_VAULT")
-        .env_remove("SHARDS_INDEXED_BIN")
-        .arg("--config")
-        .arg(&f.config)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -974,4 +963,42 @@ fn concurrent_add_and_remove_never_leave_a_sidecar_without_a_blob() {
         serde_json::json!([]),
         "a remove unlinked a blob whose sidecar survived: {report}"
     );
+}
+
+#[test]
+fn two_sessions_one_actor_exactly_one_wins() {
+    use shards::config::load_config;
+    use shards::domain::claim_session::ClaimSession;
+    use shards::domain::tasks;
+    use shards::ShardsError;
+
+    let f = VaultFixture::new();
+    let id = new_task(&f, "Contended by sessions");
+    let cfg = load_config(Some(&f.config), None).expect("config");
+    let barrier = std::sync::Barrier::new(8);
+    let results: Vec<bool> = std::thread::scope(|s| {
+        let handles: Vec<_> = (0..8)
+            .map(|n| {
+                let (cfg, id, barrier) = (&cfg, &id, &barrier);
+                s.spawn(move || {
+                    let session = ClaimSession::parse("claude-code", &format!("sess-{n}"), None)
+                        .expect("session");
+                    barrier.wait();
+                    match tasks::claim_session_with(cfg, id, "alice", false, false, Some(&session))
+                    {
+                        Ok(_) => true,
+                        Err(ShardsError::ClaimConflict { .. }) => false,
+                        Err(e) => panic!("unexpected error: {e:?}"),
+                    }
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().expect("join"))
+            .collect()
+    });
+    assert_eq!(results.iter().filter(|w| **w).count(), 1, "{results:?}");
+    let text = f.read(&task_path(&f, &id));
+    assert_eq!(text.matches("claim_session: sess-").count(), 1, "{text}");
 }

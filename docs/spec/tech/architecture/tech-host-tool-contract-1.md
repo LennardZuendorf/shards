@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-12-05
+updated: 2026-12-06
 ---
 
 # tech: Host Tool Contract (1/2)
@@ -15,7 +15,7 @@ of this section and in [plan.md](../../flows/delivery/README.md) § Spec vs Impl
 `Host::call(tool, args) -> Result<Json, CallError>` (blocking; transports run it on a blocking
 thread). Success is `{value, list}` on both transports: `value` is the core's raw result (an
 object, or a bare array for list tools) and `list` says which. `shards_*` names go to
-`mcp::tools::Server::call` unchanged (42 tools; v2 adds parameters, not tools), except that `shards_task_list` and `shards_task_get` replies gain `source` and `sync_state` ([features/todoist-sync/tech.md](../../features/todoist-sync/tech.md)). `host_*` names go
+`mcp::tools::Server::call` unchanged (43 tools; v2 adds parameters, not tools), except that `shards_task_list` and `shards_task_get` replies gain `source` and `sync_state` ([features/todoist-sync/tech.md](../../features/todoist-sync/tech.md)). `host_*` names go
 to the UI-only table. Failure is `CallError`, serialised as `{kind: "domain", message}`, where
 `message` is the core's JSON error envelope as a string (`kind`, `message`, `next_action`,
 structured fields), or `{kind: "unknown", message}` for a host fault. Tauri: command

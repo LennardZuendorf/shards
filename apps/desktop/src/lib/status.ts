@@ -73,8 +73,6 @@ export interface WaitingTask {
 export interface WaitingOptions {
   /** Task body by id (`shards_task_get`): the stamp and its text live there, not in the list payload. */
   bodies?: ReadonlyMap<string, string | null | undefined>;
-  /** Project ids kept out of the queue — archived projects (R35) never reach it. */
-  archived?: ReadonlySet<string>;
 }
 
 export interface WaitStart {
@@ -125,7 +123,9 @@ function byWait(a: WaitingTask, b: WaitingTask): number {
 /**
  * R39: every open task waiting for the operator, once each, longest wait first. A row is in the
  * queue when its session state asks for input (a `needs-input` or `agent-error` label) or when it
- * is blocked by an open task assigned to the operator. Tasks in archived projects never are.
+ * is blocked by an open task assigned to the operator — both looked up in `activeSet` only. The
+ * caller passes the `waiting` working set, so archived projects' tasks (R35) are neither rows
+ * nor blockers.
  *
  * R16's rule, applied directly: unlike `sessionState`, a claimed task blocked by another agent
  * does not ask the operator for anything, so it is not listed.
@@ -139,7 +139,6 @@ export function waitingOnMe(
   const rows: WaitingTask[] = [];
   for (const task of activeSet) {
     if (!isOpenTask(task)) continue;
-    if (task.project && opts.archived?.has(task.project)) continue;
     let kind: WaitKind;
     let blocker: Task | null = null;
     if (task.tags.some((x) => NEEDS_INPUT_LABELS.includes(x))) {

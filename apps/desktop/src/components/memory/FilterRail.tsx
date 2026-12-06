@@ -5,7 +5,7 @@ import { useMemo, type ReactNode } from "react";
 import { Avatar } from "@/components/shared/Avatar";
 import { Kbd } from "@/components/shared/Kbd";
 import { Switch } from "@/components/ui/switch";
-import { archivedProjectIds } from "@/lib/archive";
+import { selectableProjects } from "@/lib/archive";
 import { useMemberMap, useProjects } from "@/lib/hooks";
 import { setRouteQuery, useRouteQuery } from "@/lib/router";
 import { MEMORY_KINDS, type Memory } from "@/lib/types";
@@ -66,7 +66,13 @@ export function FilterRail({ all, filters, className }: { all: Memory[]; filters
   const members = useMemberMap();
   const loadedProjects = useProjects().data;
   const projects = loadedProjects ?? [];
-  const archived = useMemo(() => archivedProjectIds(loadedProjects), [loadedProjects]);
+  // The offer rule (R35), not the working set: a project is offered when it may be chosen; an id
+  // the project list does not know (a memory pointing at a deleted project) stays offered.
+  const known = useMemo(() => new Set((loadedProjects ?? []).map((p) => p.id)), [loadedProjects]);
+  const allowed = useMemo(
+    () => new Set(selectableProjects(loadedProjects, filters.project).map((p) => p.id)),
+    [loadedProjects, filters.project],
+  );
   const now = useNow();
   const counts = useMemo(() => {
     const kind = new Map<string, number>();
@@ -169,7 +175,7 @@ export function FilterRail({ all, filters, className }: { all: Memory[]; filters
             // already applied, so a saved/deep link on it still names itself. Until the project
             // list has loaded, nothing but that value is offered: an id cannot be classified yet,
             // and a raw id is not a project the user can pick.
-            .filter(([id]) => filters.project === id || (loadedProjects !== undefined && !archived.has(id)))
+            .filter(([id]) => filters.project === id || (loadedProjects !== undefined && (allowed.has(id) || !known.has(id))))
             .map(([id, c]) => (
               <FacetItem key={id} active={filters.project === id} onClick={() => setRouteQuery({ project: filters.project === id ? null : id })} count={c}>
                 <span className="truncate">{projects.find((p) => p.id === id)?.title ?? id}</span>

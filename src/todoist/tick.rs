@@ -10,7 +10,9 @@
 //! - a due tick runs one `sync`; `Busy` (another process holds the sync lock) is an outcome, not
 //!   an error, and reschedules without touching the failure streak;
 //! - every result is recorded through `status`, so the settings screen's "Last sync" and
-//!   "Next sync" describe what actually happened.
+//!   "Next sync" describe what actually happened;
+//! - the outcome and `next_due` are published in one `status` update, so no reader — the app's
+//!   poll, `shards todoist status`, a test — can catch a finished sync with nothing scheduled.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -44,17 +46,35 @@ pub enum TickOutcome {
 /// The host has no memory of its own between calls, so it continues the failure streak the
 /// status file holds: a restart resumes the same backoff instead of starting over at 30 s.
 pub fn tick_if_due(cfg: &Config, config_path: &Path) -> Result<TickOutcome> {
+    tick_if_due_observing(cfg, config_path, |_| {})
+}
+
+/// [`tick_if_due`] with one test seam: `before_publish` runs in the tick's own thread immediately
+/// before it publishes the run's status — the instant in which a concurrent reader sees what the
+/// previous write left. Production callers use [`tick_if_due`], whose callback is a no-op; the
+/// `todoist_tick` tests pass a callback that reads the status file there and asserts it is never
+/// internally inconsistent.
+///
+/// A tick publishes one snapshot: the outcome (`last_ok`/`last_error`/`state`/counts) and
+/// `next_due` go out in the same `status` update, so the seam runs once per tick.
+#[doc(hidden)]
+pub fn tick_if_due_observing(
+    cfg: &Config,
+    config_path: &Path,
+    mut before_publish: impl FnMut(&Path),
+) -> Result<TickOutcome> {
     let stored = cfg
         .todoist
         .as_ref()
         .map(|_| status::read(cfg.vault()).unwrap_or_default());
     let failures = stored.map_or(0, |s| s.consecutive_failures);
-    tick_in(
+    tick_in_observing(
         cfg,
         config_path,
         Duration::from_secs(1),
         Source::Host,
         failures,
+        &mut before_publish,
     )
 }
 
@@ -72,6 +92,17 @@ pub(crate) fn tick_in(
     unit: Duration,
     source: Source,
     failures: u32,
+) -> Result<TickOutcome> {
+    tick_in_observing(cfg, config_path, unit, source, failures, &mut |_| {})
+}
+
+fn tick_in_observing(
+    cfg: &Config,
+    config_path: &Path,
+    unit: Duration,
+    source: Source,
+    failures: u32,
+    before_publish: &mut dyn FnMut(&Path),
 ) -> Result<TickOutcome> {
     let Some(todoist) = cfg.todoist.as_ref() else {
         return Ok(TickOutcome::NotDue);
@@ -110,51 +141,53 @@ pub(crate) fn tick_in(
         .get()
         .is_none()
     {
-        let _ = status::record_no_token(vault, source);
         schedule.record_ok(Instant::now());
-        publish_next_due(vault, &schedule);
+        before_publish(vault);
+        let _ = status::record_no_token(vault, source, next_due(&schedule));
         return Ok(TickOutcome::NoToken);
     }
 
-    let result = sync(cfg, config_path, SyncOptions::new(source, false));
+    // The tick writes the outcome itself: it holds the schedule, so it publishes the outcome and
+    // `next_due` in one update and no reader sees a finished sync with nothing scheduled.
+    let result = sync(
+        cfg,
+        config_path,
+        SyncOptions::new(source, false).deferring_outcome(),
+    );
     // The sync may have taken a while: schedule from when it ended.
     let ended = Instant::now();
     match result {
         Ok(SyncOutcome::Done(report)) => {
             let counts = report.counts();
             schedule.record_ok(ended);
-            publish_next_due(vault, &schedule);
+            before_publish(vault);
+            let _ = status::record_ok(vault, source, counts.clone(), next_due(&schedule));
             Ok(TickOutcome::Synced(counts))
         }
         Ok(SyncOutcome::Busy) => {
             schedule.record_busy(ended);
-            publish_next_due(vault, &schedule);
+            before_publish(vault);
+            let _ = status::record_next_due(vault, next_due(&schedule));
             Ok(TickOutcome::Busy)
         }
         Err(error) => {
-            // `sync` records a run-level failure itself, which bumps `consecutive_failures`.
-            // Only a failure it never reached, such as losing the lock, needs recording here.
-            let recorded = status::read(vault)
-                .is_ok_and(|after| after.consecutive_failures > stored.consecutive_failures);
+            // `sync` deferred the outcome to this caller, so the tick records the failure and
+            // the backoff in one update.
             let message = error.to_string();
-            if !recorded {
-                let _ = status::record_error(vault, source, &message);
-            }
             schedule.record_err(ended);
-            publish_next_due(vault, &schedule);
+            before_publish(vault);
+            let _ = status::record_error(vault, source, &message, next_due(&schedule));
             Ok(TickOutcome::Failed(message))
         }
     }
 }
 
-/// Write when the next sync is due, for `todoist status` and the app. Advisory: a write failure
-/// changes nothing.
-fn publish_next_due(vault: &Path, schedule: &Schedule) {
-    let due = schedule.next_due().and_then(|at| {
-        let left = at.saturating_duration_since(Instant::now());
-        chrono::Duration::from_std(left)
-            .ok()
-            .map(|left| now_utc() + left)
-    });
-    let _ = status::record_next_due(vault, due);
+/// When the next sync is due on the wall clock. The schedule keeps monotonic instants; the status
+/// file keeps a UTC time, and a process restart rebuilds the one from the other.
+fn next_due(schedule: &Schedule) -> Option<DateTime<Utc>> {
+    let at = schedule.next_due()?;
+    let left = at.saturating_duration_since(Instant::now());
+    chrono::Duration::from_std(left)
+        .ok()
+        .map(|left| now_utc() + left)
 }

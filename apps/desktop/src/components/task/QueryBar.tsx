@@ -11,7 +11,8 @@ import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, 
 import { Button } from "@/components/ui/button";
 import { useViewQueryContext } from "@/components/views/use-view-query";
 import { useListQuery } from "@/components/views/use-list-query";
-import { useMemberMap, useProjects, useTasks } from "@/lib/hooks";
+import { useMemberMap, useProjects, useWorkingSet } from "@/lib/hooks";
+import { archivePolicyFor } from "@/lib/archive";
 import { canSaveAsView, canonicalQuery, mergeQueries, scopeQueryFor, tasksForQuery } from "@/lib/saved-views";
 import { memberDirectory, parseQuery, queryToChips, suggest, tokenize, type QueryToken, type Suggestion } from "@/lib/task-query";
 import type { ViewId } from "@/lib/ui-contract";
@@ -120,7 +121,7 @@ const KIND_HINT: Record<Suggestion["kind"], string> = { term: "term", operator: 
 export function QueryBar({ view, defaultMode = "chips", showSave = true }: { view: ViewId; defaultMode?: QueryBarMode; showSave?: boolean }) {
   const { query, setQuery, state } = useListQuery(view);
   const ctx = useViewQueryContext();
-  const tasks = useTasks();
+  const ws = useWorkingSet(view);
   const [pref, setPref] = usePersistentState<unknown>(MODE_KEY, null);
   const mode: QueryBarMode = isMode(pref) ? pref : defaultMode;
   const ids = useId();
@@ -159,14 +160,18 @@ export function QueryBar({ view, defaultMode = "chips", showSave = true }: { vie
     setScroll(el.scrollLeft);
   }, [text, mode]);
 
-  // The result count: the list's own scope narrowed by the query, out of that scope.
+  // The result count: the list's own scope narrowed by the query, over the list's own working set
+  // (R35), so the number is never larger than the rows. A drop view's set needs the project
+  // metadata, so its count waits for it instead of counting work the list will take back.
+  const waitsForProjects = archivePolicyFor(view) === "drop" && !ws.ready;
+  const loaded = ws.query.data !== undefined;
   const count = useMemo(() => {
-    if (!tasks.data || !query.trim()) return null;
+    if (!loaded || !query.trim() || waitsForProjects) return null;
     const scope = scopeQueryFor(view);
-    const all = tasksForQuery(tasks.data, scope, ctx.query);
-    const hit = tasksForQuery(tasks.data, mergeQueries(scope, query), ctx.query);
+    const all = tasksForQuery(ws.tasks, scope, ctx.query);
+    const hit = tasksForQuery(ws.tasks, mergeQueries(scope, query), ctx.query);
     return all.ok && hit.ok ? { n: hit.tasks.length, of: all.tasks.length } : null;
-  }, [tasks.data, view, query, ctx.query]);
+  }, [loaded, waitsForProjects, ws.tasks, view, query, ctx.query]);
 
   const edit = (next: string, caret: number, arm = true) => {
     setCursor(caret);

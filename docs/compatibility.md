@@ -46,7 +46,9 @@ does the config. Five things changed on the surface:
   is visible to the very next read by construction. What the daemon did for search freshness and
   folder reconciliation is now **`shards watch`**, an explicit foreground process you start when
   you want it. The one resident service is **`shards-host`**: the desktop app already runs it, and
-  the CLI can opt into it as a client with `SHARDS_HOST_URL`. It is never required.
+  a `--json` task verb or `recent-activity` forwards to a per-user core it spawns on demand, or
+  to the host `SHARDS_HOST_URL` pins. `SHARDS_CORE=off`, or no installed `shards-host`, runs the
+  same verb in process; an installed core that cannot start fails the command at exit 1.
   `recent-activity` no longer emits `daemon down, scanning the folder directly`, because the
   direct scan is the default path; `search --health` keeps its `daemon_up` key at the same position
   and now reports watcher liveness.

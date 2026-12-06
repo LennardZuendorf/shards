@@ -84,3 +84,12 @@ export function isUnknownTool(e: unknown): boolean {
 export function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
+
+const NO_CLAIM_SESSION = { claim_harness: null, claim_session: null, claim_label: null, claim_link: null } as const;
+
+/** Optimistic claim/release. Session keys are cleared: the real values arrive on refetch. */
+export function optimisticClaim<T extends Task>(x: T, release: boolean | undefined, claimer: string | null): T {
+  return release
+    ? { ...x, status: "open", claimed_by: null, ...NO_CLAIM_SESSION }
+    : { ...x, status: "claimed", claimed_by: claimer ?? x.claimed_by ?? "me", ...NO_CLAIM_SESSION };
+}

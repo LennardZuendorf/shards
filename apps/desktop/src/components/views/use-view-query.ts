@@ -2,7 +2,7 @@
 import { useMemo } from "react";
 import { useActingMe, useOpenIds } from "@/components/task/hooks";
 import { useMemberMap, useProjects, useTasks } from "@/lib/hooks";
-import { archivedProjectIds } from "@/lib/archive";
+import { workingSetOf } from "@/lib/archive";
 import { labelCounts } from "@/lib/scope";
 import { useTodayKey } from "@/lib/now";
 import { memberDirectory, type QueryContext } from "@/lib/task-query";
@@ -22,7 +22,7 @@ export function useViewQueryContext(): { query: QueryContext; group: GroupContex
     const list = (projects ?? []).map((p) => ({ id: p.id, title: p.title, archived: p.archived }));
     const directory = memberDirectory(members.values());
     // Labels offered by `@` are the sidebar's: no tag that lives only on an archived project's task.
-    const counts = labelCounts(tasks ?? [], archivedProjectIds(projects));
+    const counts = labelCounts(workingSetOf(tasks ?? [], projects, "label:").tasks);
     const labels = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "en")).map(([name]) => name);
     const query: QueryContext = {
       now,

@@ -29,6 +29,11 @@ export interface Task {
   status: TaskStatus;
   priority: Priority | (string & {}) | null;
   claimed_by: string | null;
+  /** Optional claim session info written by agents that claim with a harness. */
+  claim_harness?: string | null;
+  claim_session?: string | null;
+  claim_label?: string | null;
+  claim_link?: string | null;
   project: string | null;
   blocks: string[];
   blocked_by: string[];

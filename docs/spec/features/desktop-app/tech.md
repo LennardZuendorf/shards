@@ -3,7 +3,7 @@ type: feature-tech
 feature: desktop-app
 sibling: product.md
 parent: ../../tech/architecture/README.md
-updated: 2026-12-04
+updated: 2026-12-06
 ---
 
 # Feature: Desktop App — Architecture
@@ -311,8 +311,19 @@ Kept as the target design; each item is a row in [plan.md](plan.md) § Spec vs I
 - **Completed log (R34).** One query `shards_task_list { status: "done", since: "30d", limit:
   2000 }` plus the loaded active set filtered client-side on `completed` (recurring tasks stay
   `open`); grouped by local day. Reopen sends `shards_task_update { status: "open" }`.
-- **Archived projects (R35).** The active-set projections for Today, Upcoming, Waiting on me and
-  labels drop tasks whose `project` is archived (`host_projects` already returns `archived`).
+- **Archived projects (R35, built 2026-12-05).** The exclusion is one boundary, not a filter per
+  projection: `workingSetOf(tasks, projects, view)` with `archivePolicyFor(view)` in
+  `apps/desktop/src/lib/archive.ts`, bound once as `useWorkingSet(view)` in `lib/hooks.ts`, hands
+  every view and every count that badges it its rows. The policy is per `ViewId`: `today`,
+  `upcoming`, `waiting` and `label:*` drop an archived project's rows; `inbox`, `project:*` and
+  `view:*` keep them, because the operator selected that project — possibly from the archived
+  list — or saved that query. Search, Completed and the palette task jump are routes, not views:
+  they read the raw pool on purpose. The picker rule is separate and stays in `selectableProjects`
+  ("may this be chosen?", not "is it in the working set?"). No component may re-derive the rule
+  (`archivedProjectIds` and `inArchivedProject` are module-private, and the pure builders take no
+  archived parameter). A new view id records its policy in `ARCHIVE_POLICY`, in the § 4 table of
+  `docs/design/archive-working-set.md`, and in `EXPECTED_IDS`; `lib/archive.test.ts` walks every
+  `VIEW_IDS` entry and `VIEW_ID_PREFIXES` family and names those three places when one is missing.
 - **Bulk actions (R36).** A selection set in the list store; each action maps to N single-entity
   calls through `lib/api/*` with bounded concurrency (4); the undo entry holds N inverse calls
   and reverses only the calls that succeeded.

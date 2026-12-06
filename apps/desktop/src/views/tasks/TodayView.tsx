@@ -11,16 +11,16 @@ import { TaskComposer } from "@/components/task/TaskComposer";
 import { DisplayMenu } from "@/components/task/DisplayMenu";
 import { FilterChips } from "@/components/task/FilterChips";
 import { FilterMenu } from "@/components/task/FilterMenu";
-import { archivedProjectIds, todayGroups, todaySets } from "@/components/task/group-specs";
+import { todayGroups, todaySets } from "@/components/task/group-specs";
 import { useViewOptions } from "@/components/task/hooks";
 import { TaskList, type TaskGroupSpec } from "@/components/task/TaskList";
 import { useTaskViewModel } from "@/components/task/useTaskTable";
 import { LayoutToggle } from "@/components/task/LayoutToggle";
 import { TaskTable } from "@/components/task/table/TaskTable";
 import { TaskBoard } from "@/components/task/TaskBoard";
-import { TaskListSkeleton, TaskQueryError, TaskView } from "@/components/task/TaskView";
+import { TaskListSkeleton, TaskQueryError, TaskView, WorkingSetPending } from "@/components/task/TaskView";
 import { longDate, moveDueToDay, parseDue, toDateKey } from "@/lib/dates";
-import { useMe, useProjects, useTasks } from "@/lib/hooks";
+import { useMe, useWorkingSet } from "@/lib/hooks";
 import { useLocaleChanges } from "@/lib/locale";
 import { useTaskScope } from "@/lib/scope";
 import { useOthersGroup } from "@/components/task/others-group";
@@ -34,19 +34,18 @@ const NO_SECTIONS: string[] = [];
 
 /** Today: an Overdue group (with "Reschedule") and today's tasks. */
 export function TodayView() {
-  const q = useTasks();
+  const ws = useWorkingSet("today");
+  const q = ws.query;
   const me = useMe();
-  const projects = useProjects();
   const [scope, setScope] = useTaskScope("today");
   useLocaleChanges();
   const now = new Date();
   const todayKey = toDateKey(now);
   const vo = useViewOptions("today");
-  const archived = useMemo(() => archivedProjectIds(projects.data), [projects.data]);
   // Mine: the plan of the acting human; delegated work waits in a collapsed group.
   // todayKey: recompute when the day rolls over.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const sets = useMemo(() => todaySets(q.data ?? [], new Date(), scope, me, archived), [q.data, todayKey, scope, me, archived]);
+  const sets = useMemo(() => todaySets(ws.tasks, new Date(), scope, me), [ws.tasks, todayKey, scope, me]);
   const { overdue, today, others } = sets;
   const total = overdue.length + today.length;
   const othersGroup = useOthersGroup(others);
@@ -67,6 +66,8 @@ export function TodayView() {
   const layout = vo.state.layout;
   const pool = useMemo(() => [...overdue, ...today, ...others], [overdue, today, others]);
   const filters = { value: vo.options.filters, onChange: vo.setFilters };
+  const counted = !!q.data && ws.ready;
+  const skeleton = <TaskListSkeleton groups={2} rows={4} />;
 
   return (
     <TaskView
@@ -85,8 +86,8 @@ export function TodayView() {
       subtitle={
         <>
           <span>{longDate(now)}</span>
-          {q.data && <span className="text-muted-foreground/40">·</span>}
-          {q.data && (
+          {counted && <span className="text-muted-foreground/40">·</span>}
+          {counted && (
             <span className="inline-flex items-center gap-1">
               {total ? `${total} task${total > 1 ? "s" : ""}` : "No tasks"}
               {overdue.length > 0 && <span className="text-foreground">({overdue.length} overdue)</span>}
@@ -97,9 +98,11 @@ export function TodayView() {
       }
     >
       {q.isLoading ? (
-        <TaskListSkeleton groups={2} rows={4} />
+        skeleton
       ) : q.error && !q.data ? (
         <TaskQueryError error={q.error} onRetry={() => void q.refetch()} />
+      ) : !ws.ready ? (
+        <WorkingSetPending projects={ws.projects}>{skeleton}</WorkingSetPending>
       ) : total === 0 && !othersGroup ? (
         <>
           <TaskComposer defaults={{ due: todayKey }} />

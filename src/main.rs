@@ -75,7 +75,7 @@ fn run() -> i32 {
         return cli::help_to_stdout(&[], &ctx.style());
     };
 
-    match cli::dispatch(&mut ctx, command) {
+    match cli::forward::run(&mut ctx, command) {
         Ok(code) => code,
         Err(e) => {
             cli::out::render_error(&ctx, &e);
