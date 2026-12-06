@@ -233,6 +233,7 @@ fn a_warm_vault_is_joined_without_a_second_process_or_the_lock() {
     let first = ensure_core(&fx.vault, Some(&fx.config)).expect("the first call spawns");
     let _core = CoreGuard::new(first.pid());
     let pid = first.pid();
+    let manifest = std::fs::read(fx.state.join("core.json")).unwrap();
 
     let second = ensure_core(&fx.vault, Some(&fx.config)).expect("the second call joins");
 
@@ -243,6 +244,11 @@ fn a_warm_vault_is_joined_without_a_second_process_or_the_lock() {
         fx.manifest().unwrap()["pid"],
         pid,
         "the manifest is unchanged"
+    );
+    assert_eq!(
+        std::fs::read(fx.state.join("core.json")).unwrap(),
+        manifest,
+        "the second call rewrote no core state"
     );
     assert_eq!(
         settled_service_pids(&fx.vault),
