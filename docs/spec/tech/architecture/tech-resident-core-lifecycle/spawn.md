@@ -10,8 +10,9 @@ updated: 2026-12-06
 2. Absent or refused → take `core.lock` non-blocking as a **spawn-decision lock** (`SpawnLock::try_acquire`, `src/core_spawn.rs:163`). It elects the
    consumer that attempts a spawn; it is not the core's lifetime lock, and it is **released before the child starts** (`drop`, `:191`). Won: spawn
    **`shards-host --service`** (`spawn_core` `:193`; the `--service` argument at `:365`) — the trigger that makes a process bind the socket and take `core.lock` for
-   life — with the vault the consumer resolved (`--vault <canonical path>`, plus `--config <path>` when one was in play), detached (own session,
-   stdin `/dev/null`, stdout/stderr to `core.log`), then poll readiness. Lost: a core is serving or another consumer is spawning; poll the same readiness
+   life — with the vault the consumer resolved (`--vault <canonical path>`, plus `--config <path>` when one was in play), detached (its own process
+   group via `Command::process_group(0)` at `:374`; a new session would need `pre_exec(setsid)`, and the crate is `#![forbid(unsafe_code)]`, so the
+   child gets its own group but not its own session — `stdin` `/dev/null`, stdout/stderr to `core.log`), then poll readiness. Lost: a core is serving or another consumer is spawning; poll the same readiness
    condition — the spawn decision and the core's own flock together yield one core.
 3. Readiness budget **2 s**, poll **5 ms** — ~100× the measured 17.9 ms start-to-health ([budgets](../tech-performance-budgets.md)). Ready means the
    socket accepts a connection and health reports our `protocol`.
