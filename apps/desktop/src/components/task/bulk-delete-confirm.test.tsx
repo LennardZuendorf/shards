@@ -22,6 +22,7 @@ const h = vi.hoisted(() => ({
   count: 3,
   remove: vi.fn(),
   complete: vi.fn(),
+  hotkey: vi.fn(),
 }));
 
 vi.mock("./bulk", () => ({
@@ -42,6 +43,7 @@ vi.mock("./selection", () => ({
 }));
 
 import { BulkBar } from "./BulkBar";
+import { useHotkey } from "@/lib/hotkeys";
 
 let root: Root;
 let host: HTMLDivElement;
@@ -50,6 +52,7 @@ beforeEach(() => {
   h.count = 3;
   h.remove.mockReset();
   h.complete.mockReset();
+  h.hotkey.mockReset();
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -60,7 +63,13 @@ afterEach(() => {
   host.remove();
 });
 
-const draw = () => act(() => root.render(<BulkBar />));
+/** The bar plus one list shortcut, so the confirm's isolation from the key map is observable. */
+function Scene() {
+  useHotkey("1", h.hotkey, { allowDefault: true });
+  return <BulkBar />;
+}
+
+const draw = () => act(() => root.render(<Scene />));
 const q = <T extends Element = HTMLElement>(sel: string) => document.querySelector<T>(sel);
 const click = (el: Element | null | undefined) =>
   act(() => void el?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })));
@@ -116,5 +125,28 @@ describe("bulk delete confirms with the count (R36)", () => {
     openConfirm();
 
     expect(document.body.textContent).toContain("Delete 7 tasks? They move to the Trash. Undo for 10 s.");
+  });
+
+  it("list shortcuts cannot edit the rows while the question is open", () => {
+    openConfirm();
+
+    act(() => void document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "1", bubbles: true, cancelable: true })));
+    expect(h.hotkey).not.toHaveBeenCalled();
+
+    click(q("[data-bulk-confirm-cancel]"));
+    act(() => void document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "1", bubbles: true, cancelable: true })));
+    expect(h.hotkey).toHaveBeenCalledTimes(1);
+  });
+
+  it("a selection that shrinks below two does not bring the question back", () => {
+    openConfirm();
+
+    h.count = 1;
+    draw();
+    h.count = 4;
+    draw();
+
+    expect(document.body.textContent).toContain("4 selected");
+    expect(q('[role="alertdialog"]')).toBeNull();
   });
 });

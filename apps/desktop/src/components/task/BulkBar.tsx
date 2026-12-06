@@ -1,7 +1,7 @@
 /** The bottom action bar while several tasks are selected (Shift/⌘-click, Shift+J/K). Esc clears. */
 import { CheckIcon, FlagIcon, Trash2Icon, XIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Kbd } from "@/components/shared/Kbd";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -31,6 +31,26 @@ export function BulkBar() {
   const count = useMultiCount();
   const bulk = useBulkActions();
   const [confirming, setConfirming] = useState(false);
+
+  // A selection that falls below two closes the bar; the question must not be waiting when the
+  // operator next selects two rows.
+  useEffect(() => {
+    if (count < 2) setConfirming(false);
+  }, [count]);
+
+  // While the question is open, a list shortcut (`1`–`4`, `e`, `l`, …) must not edit the rows it
+  // is asking about. The registry skips a key whose default was prevented, so a capture listener
+  // is the seam; Escape and Tab stay live (Escape closes the question, Tab moves focus).
+  useEffect(() => {
+    if (!confirming) return;
+    const block = (e: KeyboardEvent) => {
+      if (e.key === "Escape" || e.key === "Tab") return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", block, true);
+    return () => window.removeEventListener("keydown", block, true);
+  }, [confirming]);
+
   if (count < 2) return null;
 
   // R36: bulk delete of two or more confirms with the count; nothing is written until Delete.
