@@ -30,7 +30,10 @@ use std::time::Duration;
 use serde_json::{Map, Value as Json};
 
 use crate::cli::globals::GlobalOpts;
-use crate::cli::{out, Command, OutFlags, RecentActivityArgs, TaskArgs, TaskSub};
+use crate::cli::{
+    out, AssetArgs, AssetSub, Command, MemoryArgs, MemorySub, NoteArgs, NoteSub, OutFlags,
+    RecentActivityArgs, ScratchArgs, ScratchSub, TaskArgs, TaskSub,
+};
 use crate::config::resolve_config_path;
 use crate::core_client::{vault_digest, CoreClient, CoreClientError, Shape};
 use crate::core_spawn::{ensure_core, CoreSpawnError};
@@ -76,8 +79,18 @@ fn core_off() -> bool {
 pub struct Request {
     pub tool: &'static str,
     pub args: Json,
-    /// The task a mutation addresses, re-read when its outcome is unknown.
-    pub target: Option<String>,
+    /// The entity a mutation addresses, re-read once when its outcome is unknown.
+    pub reread: Option<Reread>,
+}
+
+/// How to re-read what a mutation addressed, once, after a timeout. The tool and arguments
+/// are the mutation's own address, so it works for every space instead of assuming a task id.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reread {
+    pub tool: &'static str,
+    pub args: Json,
+    /// The addressee the `outcome_unknown` envelope names.
+    pub target: String,
 }
 
 /// Run one parsed command: through the resident core when it is a forwardable `--json` verb,
@@ -202,7 +215,7 @@ fn forward(ctx: &Ctx, route: &Route, request: &Request) -> Result<i32> {
     }
 }
 
-/// A mutation the core did not answer in time may have landed. Re-read the task it addressed
+/// A mutation the core did not answer in time may have landed. Re-read the entity it addressed
 /// so the caller sees what the vault holds now, and never claim the write did not happen.
 fn outcome_unknown(
     client: &CoreClient,
@@ -210,7 +223,7 @@ fn outcome_unknown(
     actor: Option<&str>,
     deadline: Duration,
 ) -> ShardsError {
-    let target = request.target.as_deref();
+    let target = request.reread.as_ref().map(|r| r.target.as_str());
     let message = format!(
         "resident core did not answer {} within {} ms; the write may have landed{}",
         request.tool,
@@ -231,17 +244,12 @@ fn outcome_unknown(
         ),
     );
     envelope.insert("tool".into(), Json::String(request.tool.to_string()));
-    if let Some(id) = target {
-        envelope.insert("target".into(), Json::String(id.to_string()));
+    if let Some(reread) = &request.reread {
+        envelope.insert("target".into(), Json::String(reread.target.clone()));
         let reread = client
             .clone()
             .with_deadline(deadline_for_read(timeout_override().as_deref()))
-            .call_shaped(
-                "shards_task_get",
-                &serde_json::json!({ "id": id }),
-                Shape::Cli,
-                actor,
-            );
+            .call_shaped(reread.tool, &reread.args, Shape::Cli, actor);
         match reread {
             Ok(reply) => {
                 envelope.insert("observed".into(), reply.value);
@@ -402,6 +410,27 @@ impl Out {
             self.0.insert(key.into(), strings(&parse_csv(value)));
         }
     }
+    fn opt_int(&mut self, key: &str, value: Option<i64>) {
+        if let Some(value) = value {
+            self.0.insert(key.into(), Json::from(value));
+        }
+    }
+    fn num(&mut self, key: &str, value: Option<f64>) {
+        if let Some(value) = value.and_then(serde_json::Number::from_f64) {
+            self.0.insert(key.into(), Json::Number(value));
+        }
+    }
+    fn paths(&mut self, key: &str, paths: &[PathBuf]) {
+        self.0.insert(
+            key.into(),
+            Json::Array(
+                paths
+                    .iter()
+                    .map(|path| Json::String(path.display().to_string()))
+                    .collect(),
+            ),
+        );
+    }
     fn json(self) -> Json {
         Json::Object(self.0)
     }
@@ -427,6 +456,10 @@ pub fn plan(ctx: &Ctx, command: &Command) -> Option<Request> {
     let machine = |out: &OutFlags| (g.json || out.json) && !(g.quiet || out.quiet);
     match command {
         Command::Task(TaskArgs { sub: Some(sub) }) => plan_task(ctx, sub, machine),
+        Command::Note(NoteArgs { sub: Some(sub) }) => plan_note(ctx, sub, machine),
+        Command::Memory(MemoryArgs { sub: Some(sub) }) => plan_memory(ctx, sub, machine),
+        Command::Scratch(ScratchArgs { sub: Some(sub) }) => plan_scratch(ctx, sub, machine),
+        Command::Asset(AssetArgs { sub: Some(sub) }) => plan_asset(ctx, sub, machine),
         Command::RecentActivity(args) => {
             // `--space` narrows to a space set the MCP tool does not take: linked.
             if !machine(&args.out) || args.space.is_some() {
@@ -444,11 +477,50 @@ pub fn plan(ctx: &Ctx, command: &Command) -> Option<Request> {
     }
 }
 
-fn request(tool: &'static str, args: Out, target: Option<&str>) -> Request {
+/// One mutation's address, for the single re-read `outcome_unknown` permits.
+impl Reread {
+    fn task(id: &str) -> Self {
+        Self {
+            tool: "shards_task_get",
+            args: serde_json::json!({ "id": id }),
+            target: id.to_string(),
+        }
+    }
+    fn note(target: &str) -> Self {
+        Self {
+            tool: "shards_note_get",
+            args: serde_json::json!({ "id": target }),
+            target: target.to_string(),
+        }
+    }
+    fn memory(target: &str) -> Self {
+        Self {
+            tool: "shards_memory_get",
+            args: serde_json::json!({ "target": target }),
+            target: target.to_string(),
+        }
+    }
+    fn scratch(name: &str, agent: &str) -> Self {
+        Self {
+            tool: "shards_scratch_get",
+            args: serde_json::json!({ "name": name, "agent": agent }),
+            target: name.to_string(),
+        }
+    }
+    fn asset(asset_id: &str) -> Self {
+        Self {
+            tool: "shards_asset_get",
+            args: serde_json::json!({ "asset_id": asset_id }),
+            target: asset_id.to_string(),
+        }
+    }
+}
+
+fn request(tool: &'static str, args: Out, reread: Option<Reread>) -> Request {
     Request {
         tool,
         args: args.json(),
-        target: target.map(str::to_string),
+        reread,
     }
 }
 
@@ -544,7 +616,11 @@ fn plan_task(ctx: &Ctx, sub: &TaskSub, machine: impl Fn(&OutFlags) -> bool) -> O
                 };
                 a.0.insert("order".into(), value);
             }
-            Some(request("shards_task_update", a, Some(task_id)))
+            Some(request(
+                "shards_task_update",
+                a,
+                Some(Reread::task(task_id)),
+            ))
         }
         TaskSub::Append {
             task_id,
@@ -560,7 +636,11 @@ fn plan_task(ctx: &Ctx, sub: &TaskSub, machine: impl Fn(&OutFlags) -> bool) -> O
             a.0.insert("text".into(), Json::String(text.clone()));
             a.text("section", section);
             a.flag("timestamp", *timestamp);
-            Some(request("shards_task_append", a, Some(task_id)))
+            Some(request(
+                "shards_task_append",
+                a,
+                Some(Reread::task(task_id)),
+            ))
         }
         // No MCP tool replaces a description against a sha: linked.
         TaskSub::SetBody { .. } => None,
@@ -585,7 +665,7 @@ fn plan_task(ctx: &Ctx, sub: &TaskSub, machine: impl Fn(&OutFlags) -> bool) -> O
             a.text("claimer", &g.owner);
             a.flag("strict", strict);
             a.flag("takeover", *takeover);
-            Some(request("shards_task_claim", a, Some(task_id)))
+            Some(request("shards_task_claim", a, Some(Reread::task(task_id))))
         }
         TaskSub::Release {
             task_id,
@@ -605,7 +685,11 @@ fn plan_task(ctx: &Ctx, sub: &TaskSub, machine: impl Fn(&OutFlags) -> bool) -> O
             a.0.insert("task_id".into(), Json::String(task_id.clone()));
             a.text("owner", &g.owner);
             a.flag("takeover", *takeover);
-            Some(request("shards_task_release", a, Some(task_id)))
+            Some(request(
+                "shards_task_release",
+                a,
+                Some(Reread::task(task_id)),
+            ))
         }
         TaskSub::Finish {
             task_id,
@@ -621,7 +705,11 @@ fn plan_task(ctx: &Ctx, sub: &TaskSub, machine: impl Fn(&OutFlags) -> bool) -> O
             a.text("outcome", outcome);
             a.text("expected_due", expected_due);
             a.flag("final", *r#final);
-            Some(request("shards_task_finish", a, Some(task_id)))
+            Some(request(
+                "shards_task_finish",
+                a,
+                Some(Reread::task(task_id)),
+            ))
         }
         TaskSub::Cancel {
             task_id,
@@ -633,7 +721,11 @@ fn plan_task(ctx: &Ctx, sub: &TaskSub, machine: impl Fn(&OutFlags) -> bool) -> O
             }
             a.0.insert("task_id".into(), Json::String(task_id.clone()));
             a.text("reason", reason);
-            Some(request("shards_task_cancel", a, Some(task_id)))
+            Some(request(
+                "shards_task_cancel",
+                a,
+                Some(Reread::task(task_id)),
+            ))
         }
         TaskSub::Get {
             task_id,
@@ -706,7 +798,7 @@ fn plan_task(ctx: &Ctx, sub: &TaskSub, machine: impl Fn(&OutFlags) -> bool) -> O
             }
             a.0.insert("task_id".into(), Json::String(task_id.clone()));
             a.0.insert("on".into(), strings(&parse_csv(on)));
-            Some(request("shards_task_block", a, Some(task_id)))
+            Some(request("shards_task_block", a, Some(Reread::task(task_id))))
         }
         TaskSub::Unblock {
             task_id,
@@ -720,7 +812,11 @@ fn plan_task(ctx: &Ctx, sub: &TaskSub, machine: impl Fn(&OutFlags) -> bool) -> O
             a.0.insert("task_id".into(), Json::String(task_id.clone()));
             a.csv("on", on);
             a.flag("all", *all);
-            Some(request("shards_task_unblock", a, Some(task_id)))
+            Some(request(
+                "shards_task_unblock",
+                a,
+                Some(Reread::task(task_id)),
+            ))
         }
         TaskSub::Next {
             claim,
@@ -740,6 +836,489 @@ fn plan_task(ctx: &Ctx, sub: &TaskSub, machine: impl Fn(&OutFlags) -> bool) -> O
             a.csv("tags", tags);
             Some(request("shards_task_next", a, None))
         }
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// encode: note, memory, scratch and asset
+// ---------------------------------------------------------------------------------------
+
+/// `--agent`, else the identity this process acts as. Resolving it here (rather than letting
+/// the core default it) keeps a forwarded scratch verb in the same namespace as the linked one.
+fn scratch_agent(ctx: &Ctx, agent: &Option<String>) -> Option<String> {
+    agent
+        .clone()
+        .or_else(|| ctx.actor().map(str::to_string))
+        .filter(|agent| !agent.trim().is_empty())
+}
+
+fn plan_note(ctx: &Ctx, sub: &NoteSub, machine: impl Fn(&OutFlags) -> bool) -> Option<Request> {
+    let g = &ctx.g;
+    let mut a = Out::default();
+    match sub {
+        NoteSub::New {
+            title,
+            note_type,
+            tags,
+            owner,
+            body,
+            out,
+            ..
+        } => {
+            // `--file` (and the tty editor) have no schema argument: only a literal `--body`
+            // can be forwarded, because the core may not see this process's files.
+            if !machine(out) || body.is_none() {
+                return None;
+            }
+            a.0.insert("title".into(), Json::String(title.clone()));
+            a.0.insert("note_type".into(), Json::String(note_type.clone()));
+            a.csv("tags", tags);
+            a.text("owner", &merged_owner(&g.owner, owner));
+            a.text("body", body);
+            Some(request("shards_note_new", a, None))
+        }
+        NoteSub::Adopt { paths, owner, out } => {
+            // The reassignment `--owner`, never the root identity.
+            if !machine(out) {
+                return None;
+            }
+            a.paths("paths", paths);
+            a.text("owner", owner);
+            Some(request("shards_note_adopt", a, None))
+        }
+        NoteSub::Append {
+            target,
+            text,
+            section,
+            timestamp,
+            out,
+        } => {
+            if !machine(out) {
+                return None;
+            }
+            a.0.insert("target".into(), Json::String(target.clone()));
+            a.0.insert("text".into(), Json::String(text.clone()));
+            a.text("section", section);
+            a.flag("timestamp", *timestamp);
+            Some(request("shards_note_append", a, Some(Reread::note(target))))
+        }
+        NoteSub::Update {
+            target,
+            tags,
+            new_type,
+            title,
+            owner,
+            out,
+        } => {
+            // The tool carries neither a title rewrite nor an owner reassignment.
+            if !machine(out) || title.is_some() || owner.is_some() {
+                return None;
+            }
+            a.0.insert("target".into(), Json::String(target.clone()));
+            a.text("tags", tags);
+            a.text("new_type", new_type);
+            Some(request("shards_note_update", a, Some(Reread::note(target))))
+        }
+        NoteSub::Get {
+            target,
+            meta_only,
+            related,
+            foreign,
+            out,
+            ..
+        } => {
+            // `--meta-only` drops the body from the JSON, `--related` changes the payload and
+            // `--foreign` falls back to a non-shards file: the tool expresses none of them.
+            if !machine(out) || *meta_only || *related || *foreign {
+                return None;
+            }
+            a.0.insert("id".into(), Json::String(target.clone()));
+            Some(request("shards_note_get", a, None))
+        }
+        NoteSub::List {
+            tags,
+            any_tag,
+            owner,
+            mine,
+            note_type,
+            since,
+            sort,
+            limit,
+            foreign,
+            out,
+        } => {
+            // `--mine` means owned *or claimed*, which the tool's owner filter cannot express;
+            // `--foreign` also lists non-shards files: both stay linked.
+            if !machine(out) || g.mine || *mine || *foreign {
+                return None;
+            }
+            a.csv("tags", tags);
+            a.flag("any_tag", *any_tag);
+            a.text("owner", &merged_owner(&g.owner, owner));
+            a.text("note_type", note_type);
+            a.text("since", since);
+            a.0.insert("sort".into(), Json::String(sort.clone()));
+            a.0.insert("limit".into(), Json::from(*limit));
+            Some(request("shards_note_list", a, None))
+        }
+        NoteSub::Claim { target, out } => {
+            if !machine(out) {
+                return None;
+            }
+            a.0.insert("target".into(), Json::String(target.clone()));
+            a.text("claimer", &g.owner);
+            Some(request("shards_note_claim", a, Some(Reread::note(target))))
+        }
+        NoteSub::Release { target, force, out } => {
+            if !machine(out) {
+                return None;
+            }
+            a.0.insert("target".into(), Json::String(target.clone()));
+            a.text("owner", &g.owner);
+            a.flag("force", *force);
+            Some(request(
+                "shards_note_release",
+                a,
+                Some(Reread::note(target)),
+            ))
+        }
+        // No MCP tool deletes a note: linked.
+        NoteSub::Delete { .. } => None,
+    }
+}
+
+fn plan_memory(ctx: &Ctx, sub: &MemorySub, machine: impl Fn(&OutFlags) -> bool) -> Option<Request> {
+    let g = &ctx.g;
+    let mut a = Out::default();
+    match sub {
+        MemorySub::New {
+            title,
+            kind,
+            scope,
+            importance,
+            source,
+            project,
+            expires,
+            supersedes,
+            tags,
+            owner,
+            body,
+            out,
+            ..
+        } => {
+            // `--file` (and the tty editor) have no schema argument: body must be literal.
+            if !machine(out) || body.is_none() {
+                return None;
+            }
+            a.0.insert("title".into(), Json::String(title.clone()));
+            a.0.insert("kind".into(), Json::String(kind.clone()));
+            a.0.insert("scope".into(), Json::String(scope.clone()));
+            a.0.insert("importance".into(), Json::from(*importance));
+            a.text("source", source);
+            a.text("project", project);
+            a.text("expires", expires);
+            a.text("supersedes", supersedes);
+            a.csv("tags", tags);
+            a.text("owner", &merged_owner(&g.owner, owner));
+            a.text("body", body);
+            Some(request("shards_memory_new", a, None))
+        }
+        MemorySub::Append {
+            target,
+            text,
+            section,
+            timestamp,
+            out,
+        } => {
+            if !machine(out) {
+                return None;
+            }
+            a.0.insert("target".into(), Json::String(target.clone()));
+            a.0.insert("text".into(), Json::String(text.clone()));
+            a.text("section", section);
+            a.flag("timestamp", *timestamp);
+            Some(request(
+                "shards_memory_append",
+                a,
+                Some(Reread::memory(target)),
+            ))
+        }
+        MemorySub::Update {
+            target,
+            tags,
+            title,
+            kind,
+            scope,
+            importance,
+            source,
+            project,
+            expires,
+            owner,
+            out,
+        } => {
+            if !machine(out) {
+                return None;
+            }
+            a.0.insert("target".into(), Json::String(target.clone()));
+            a.text("tags", tags);
+            a.text("title", title);
+            a.text("kind", kind);
+            a.text("scope", scope);
+            a.opt_int("importance", *importance);
+            a.text("source", source);
+            a.text("project", project);
+            a.text("expires", expires);
+            // The reassignment `--owner`, never the root identity.
+            a.text("owner", owner);
+            Some(request(
+                "shards_memory_update",
+                a,
+                Some(Reread::memory(target)),
+            ))
+        }
+        MemorySub::Get {
+            target,
+            meta_only,
+            related,
+            out,
+            ..
+        } => {
+            // `--meta-only` and `--related` change the payload; the tool carries neither.
+            if !machine(out) || *meta_only || *related {
+                return None;
+            }
+            a.0.insert("target".into(), Json::String(target.clone()));
+            Some(request("shards_memory_get", a, None))
+        }
+        MemorySub::List {
+            kind,
+            scope,
+            tags,
+            any_tag,
+            owner,
+            mine,
+            min_importance,
+            since,
+            include_expired,
+            include_superseded,
+            sort,
+            limit,
+            out,
+        } => {
+            if !machine(out) {
+                return None;
+            }
+            a.text("kind", kind);
+            a.text("scope", scope);
+            a.csv("tags", tags);
+            a.flag("any_tag", *any_tag);
+            a.text("owner", &merged_owner(&g.owner, owner));
+            a.flag("mine", g.mine || *mine);
+            a.opt_int("min_importance", *min_importance);
+            a.text("since", since);
+            a.flag("include_expired", *include_expired);
+            a.flag("include_superseded", *include_superseded);
+            a.0.insert("sort".into(), Json::String(sort.clone()));
+            a.0.insert("limit".into(), Json::from(*limit));
+            Some(request("shards_memory_list", a, None))
+        }
+        MemorySub::Recall {
+            query,
+            kind,
+            project,
+            tags,
+            owner,
+            mine,
+            min_importance,
+            limit,
+            threshold,
+            no_decay,
+            include_expired,
+            meta_only,
+            full,
+            out,
+        } => {
+            if !machine(out) {
+                return None;
+            }
+            a.0.insert("query".into(), Json::String(query.clone()));
+            a.text("kind", kind);
+            a.text("project", project);
+            a.csv("tags", tags);
+            a.text("owner", &merged_owner(&g.owner, owner));
+            a.flag("mine", g.mine || *mine);
+            a.opt_int("min_importance", *min_importance);
+            a.0.insert("limit".into(), Json::from(*limit));
+            a.num("threshold", *threshold);
+            a.flag("no_decay", *no_decay);
+            a.flag("include_expired", *include_expired);
+            a.flag("meta_only", *meta_only);
+            a.flag("full", *full);
+            Some(request("shards_memory_recall", a, None))
+        }
+        MemorySub::Forget {
+            target,
+            force,
+            expired,
+            out,
+        } => {
+            // `--force` skips the delete guard and `--expired` is a bulk delete over a set the
+            // tool cannot address: both stay linked. An empty target is the linked verb's error.
+            if !machine(out) || *force || *expired || target.trim().is_empty() {
+                return None;
+            }
+            a.0.insert("target".into(), Json::String(target.clone()));
+            Some(request(
+                "shards_memory_forget",
+                a,
+                Some(Reread::memory(target)),
+            ))
+        }
+    }
+}
+
+fn plan_scratch(
+    ctx: &Ctx,
+    sub: &ScratchSub,
+    machine: impl Fn(&OutFlags) -> bool,
+) -> Option<Request> {
+    let mut a = Out::default();
+    match sub {
+        ScratchSub::Set {
+            name,
+            source,
+            body,
+            agent,
+            out,
+            ..
+        } => {
+            // `--file` and the `-` stdin source have no schema argument: only a literal
+            // `--body` forwards, and the agent must be known here to address one namespace.
+            let agent = scratch_agent(ctx, agent);
+            if !machine(out) || body.is_none() || source.is_some() || agent.is_none() {
+                return None;
+            }
+            a.0.insert("name".into(), Json::String(name.clone()));
+            a.text("body", body);
+            a.text("agent", &agent);
+            Some(request("shards_scratch_set", a, None))
+        }
+        ScratchSub::Append {
+            name,
+            text,
+            section,
+            timestamp,
+            agent,
+            out,
+        } => {
+            let agent = scratch_agent(ctx, agent)?;
+            if !machine(out) {
+                return None;
+            }
+            a.0.insert("name".into(), Json::String(name.clone()));
+            a.0.insert("text".into(), Json::String(text.clone()));
+            a.text("section", section);
+            a.flag("timestamp", *timestamp);
+            a.0.insert("agent".into(), Json::String(agent.clone()));
+            Some(request(
+                "shards_scratch_append",
+                a,
+                Some(Reread::scratch(name, &agent)),
+            ))
+        }
+        ScratchSub::Get { name, agent, out } => {
+            let agent = scratch_agent(ctx, agent)?;
+            if !machine(out) {
+                return None;
+            }
+            a.0.insert("name".into(), Json::String(name.clone()));
+            a.0.insert("agent".into(), Json::String(agent));
+            Some(request("shards_scratch_get", a, None))
+        }
+        ScratchSub::List {
+            agent,
+            all_agents,
+            since,
+            out,
+        } => {
+            if !machine(out) {
+                return None;
+            }
+            if !all_agents {
+                let agent = scratch_agent(ctx, agent)?;
+                a.0.insert("agent".into(), Json::String(agent));
+            }
+            a.flag("all_agents", *all_agents);
+            a.text("since", since);
+            Some(request("shards_scratch_list", a, None))
+        }
+        // No MCP tool clears a scratch file: linked.
+        ScratchSub::Clear { .. } => None,
+    }
+}
+
+fn plan_asset(ctx: &Ctx, sub: &AssetSub, machine: impl Fn(&OutFlags) -> bool) -> Option<Request> {
+    let g = &ctx.g;
+    let mut a = Out::default();
+    match sub {
+        AssetSub::Get {
+            asset_id,
+            meta_only,
+            out,
+            ..
+        } => {
+            // `--meta-only` drops the caption from the JSON; `--full` is human-preview only.
+            if !machine(out) || *meta_only {
+                return None;
+            }
+            a.0.insert("asset_id".into(), Json::String(asset_id.clone()));
+            Some(request("shards_asset_get", a, None))
+        }
+        AssetSub::List {
+            tags,
+            any_tag,
+            owner,
+            mine,
+            media_type,
+            since,
+            sort,
+            limit,
+            out,
+        } => {
+            if !machine(out) {
+                return None;
+            }
+            a.csv("tags", tags);
+            a.flag("any_tag", *any_tag);
+            a.text("owner", &merged_owner(&g.owner, owner));
+            a.flag("mine", g.mine || *mine);
+            a.text("media_type", media_type);
+            a.text("since", since);
+            a.0.insert("sort".into(), Json::String(sort.clone()));
+            a.0.insert("limit".into(), Json::from(*limit));
+            Some(request("shards_asset_list", a, None))
+        }
+        AssetSub::Attach {
+            asset_id,
+            target,
+            section,
+            out,
+        } => {
+            if !machine(out) {
+                return None;
+            }
+            a.0.insert("asset_id".into(), Json::String(asset_id.clone()));
+            a.0.insert("target".into(), Json::String(target.clone()));
+            a.text("section", section);
+            Some(request(
+                "shards_asset_attach",
+                a,
+                Some(Reread::asset(asset_id)),
+            ))
+        }
+        // `add` copies a local file in, and `path`/`detach`/`remove`/`gc` have no --json shape
+        // worth a core round trip: linked.
+        _ => None,
     }
 }
 
@@ -820,6 +1399,53 @@ impl<'a> In<'a> {
         }
     }
 
+    /// An optional integer, absent or null reading as no value.
+    fn opt_int(&mut self, key: &str) -> Result<Option<i64>> {
+        match self.map.remove(key) {
+            None | Some(Json::Null) => Ok(None),
+            Some(value) => value
+                .as_i64()
+                .map(Some)
+                .ok_or_else(|| self.wrong(key, "an integer")),
+        }
+    }
+
+    /// An optional float (`--threshold`), absent or null reading as no value.
+    fn num(&mut self, key: &str) -> Result<Option<f64>> {
+        match self.map.remove(key) {
+            None | Some(Json::Null) => Ok(None),
+            Some(value) => value
+                .as_f64()
+                .map(Some)
+                .ok_or_else(|| self.wrong(key, "a number")),
+        }
+    }
+
+    /// A required list of strings, kept in schema order.
+    fn req_list(&mut self, key: &str) -> Result<Vec<String>> {
+        self.list(key)?.ok_or_else(|| {
+            ShardsError::Validation(format!("{}: missing parameter '{key}'", self.tool))
+        })
+    }
+
+    /// An optional list of strings.
+    fn list(&mut self, key: &str) -> Result<Option<Vec<String>>> {
+        match self.map.remove(key) {
+            None | Some(Json::Null) => Ok(None),
+            Some(Json::Array(items)) => {
+                let mut out: Vec<String> = Vec::with_capacity(items.len());
+                for item in items {
+                    match item {
+                        Json::String(value) => out.push(value),
+                        _ => return Err(self.wrong(key, "an array of strings")),
+                    }
+                }
+                Ok(Some(out))
+            }
+            Some(_) => Err(self.wrong(key, "an array of strings")),
+        }
+    }
+
     /// A number, or the empty string (clear), back into the CLI's `--order` text.
     fn order(&mut self, key: &str) -> Result<Option<String>> {
         match self.map.remove(key) {
@@ -857,6 +1483,10 @@ pub fn decode(tool: &str, args: &Json) -> Result<(GlobalOpts, Command)> {
         ..GlobalOpts::default()
     };
     let task = |sub: TaskSub| Command::Task(TaskArgs { sub: Some(sub) });
+    let note = |sub: NoteSub| Command::Note(NoteArgs { sub: Some(sub) });
+    let memory = |sub: MemorySub| Command::Memory(MemoryArgs { sub: Some(sub) });
+    let scratch = |sub: ScratchSub| Command::Scratch(ScratchArgs { sub: Some(sub) });
+    let asset = |sub: AssetSub| Command::Asset(AssetArgs { sub: Some(sub) });
     let command = match tool {
         "shards_task_new" => {
             let title = a.req("title")?;
@@ -1008,6 +1638,250 @@ pub fn decode(tool: &str, args: &Json) -> Result<(GlobalOpts, Command)> {
                 out,
             })
         }
+        "shards_note_new" => {
+            let title = a.req("title")?;
+            let note_type = a.text("note_type")?.unwrap_or_else(|| "note".to_string());
+            let tags = a.csv("tags")?;
+            g.owner = a.text("owner")?;
+            note(NoteSub::New {
+                title,
+                note_type,
+                tags,
+                owner: None,
+                body: a.text("body")?,
+                file: None,
+                out,
+            })
+        }
+        "shards_note_adopt" => {
+            let paths = a
+                .req_list("paths")?
+                .into_iter()
+                .map(PathBuf::from)
+                .collect();
+            note(NoteSub::Adopt {
+                paths,
+                owner: a.text("owner")?,
+                out,
+            })
+        }
+        "shards_note_append" => note(NoteSub::Append {
+            target: a.req("target")?,
+            text: a.req("text")?,
+            section: a.text("section")?,
+            timestamp: a.flag("timestamp")?,
+            out,
+        }),
+        "shards_note_update" => note(NoteSub::Update {
+            target: a.req("target")?,
+            tags: a.text("tags")?,
+            new_type: a.text("new_type")?,
+            title: None,
+            owner: None,
+            out,
+        }),
+        "shards_note_get" => note(NoteSub::Get {
+            target: a.req("id")?,
+            full: false,
+            meta_only: false,
+            related: false,
+            foreign: false,
+            out,
+        }),
+        "shards_note_list" => {
+            let tags = a.csv("tags")?;
+            let any_tag = a.flag("any_tag")?;
+            g.owner = a.text("owner")?;
+            note(NoteSub::List {
+                tags,
+                any_tag,
+                owner: None,
+                mine: false,
+                note_type: a.text("note_type")?,
+                since: a.text("since")?,
+                sort: a.text("sort")?.unwrap_or_else(|| "updated".to_string()),
+                limit: a.int("limit", 20)?,
+                foreign: false,
+                out,
+            })
+        }
+        "shards_note_claim" => {
+            let target = a.req("target")?;
+            g.owner = a.text("claimer")?;
+            note(NoteSub::Claim { target, out })
+        }
+        "shards_note_release" => {
+            let target = a.req("target")?;
+            g.owner = a.text("owner")?;
+            note(NoteSub::Release {
+                target,
+                force: a.flag("force")?,
+                out,
+            })
+        }
+        "shards_memory_new" => {
+            let title = a.req("title")?;
+            let kind = a.text("kind")?.unwrap_or_else(|| "fact".to_string());
+            let scope = a.text("scope")?.unwrap_or_else(|| "shared".to_string());
+            let importance = a.opt_int("importance")?.unwrap_or(3);
+            let source = a.text("source")?;
+            let project = a.text("project")?;
+            let expires = a.text("expires")?;
+            let supersedes = a.text("supersedes")?;
+            let tags = a.csv("tags")?;
+            g.owner = a.text("owner")?;
+            memory(MemorySub::New {
+                title,
+                kind,
+                scope,
+                importance,
+                source,
+                project,
+                expires,
+                supersedes,
+                tags,
+                owner: None,
+                body: a.text("body")?,
+                file: None,
+                out,
+            })
+        }
+        "shards_memory_append" => memory(MemorySub::Append {
+            target: a.req("target")?,
+            text: a.req("text")?,
+            section: a.text("section")?,
+            timestamp: a.flag("timestamp")?,
+            out,
+        }),
+        "shards_memory_update" => memory(MemorySub::Update {
+            target: a.req("target")?,
+            tags: a.text("tags")?,
+            title: a.text("title")?,
+            kind: a.text("kind")?,
+            scope: a.text("scope")?,
+            importance: a.opt_int("importance")?,
+            source: a.text("source")?,
+            project: a.text("project")?,
+            expires: a.text("expires")?,
+            owner: a.text("owner")?,
+            out,
+        }),
+        "shards_memory_get" => memory(MemorySub::Get {
+            target: a.req("target")?,
+            full: false,
+            meta_only: false,
+            related: false,
+            out,
+        }),
+        "shards_memory_list" => {
+            let kind = a.text("kind")?;
+            let scope = a.text("scope")?;
+            let tags = a.csv("tags")?;
+            let any_tag = a.flag("any_tag")?;
+            g.owner = a.text("owner")?;
+            g.mine = a.flag("mine")?;
+            memory(MemorySub::List {
+                kind,
+                scope,
+                tags,
+                any_tag,
+                owner: None,
+                mine: false,
+                min_importance: a.opt_int("min_importance")?,
+                since: a.text("since")?,
+                include_expired: a.flag("include_expired")?,
+                include_superseded: a.flag("include_superseded")?,
+                sort: a.text("sort")?.unwrap_or_else(|| "updated".to_string()),
+                limit: a.int("limit", 20)?,
+                out,
+            })
+        }
+        "shards_memory_recall" => {
+            let query = a.req("query")?;
+            let kind = a.text("kind")?;
+            let project = a.text("project")?;
+            let tags = a.csv("tags")?;
+            g.owner = a.text("owner")?;
+            g.mine = a.flag("mine")?;
+            memory(MemorySub::Recall {
+                query,
+                kind,
+                project,
+                tags,
+                owner: None,
+                mine: false,
+                min_importance: a.opt_int("min_importance")?,
+                limit: a.int("limit", 10)?,
+                threshold: a.num("threshold")?,
+                no_decay: a.flag("no_decay")?,
+                include_expired: a.flag("include_expired")?,
+                meta_only: a.flag("meta_only")?,
+                full: a.flag("full")?,
+                out,
+            })
+        }
+        "shards_memory_forget" => memory(MemorySub::Forget {
+            target: a.req("target")?,
+            force: false,
+            expired: false,
+            out,
+        }),
+        "shards_scratch_set" => scratch(ScratchSub::Set {
+            name: a.req("name")?,
+            source: None,
+            body: Some(a.req("body")?),
+            file: None,
+            agent: a.text("agent")?,
+            out,
+        }),
+        "shards_scratch_append" => scratch(ScratchSub::Append {
+            name: a.req("name")?,
+            text: a.req("text")?,
+            section: a.text("section")?,
+            timestamp: a.flag("timestamp")?,
+            agent: a.text("agent")?,
+            out,
+        }),
+        "shards_scratch_get" => scratch(ScratchSub::Get {
+            name: a.req("name")?,
+            agent: a.text("agent")?,
+            out,
+        }),
+        "shards_scratch_list" => scratch(ScratchSub::List {
+            agent: a.text("agent")?,
+            all_agents: a.flag("all_agents")?,
+            since: a.text("since")?,
+            out,
+        }),
+        "shards_asset_get" => asset(AssetSub::Get {
+            asset_id: a.req("asset_id")?,
+            meta_only: false,
+            full: false,
+            out,
+        }),
+        "shards_asset_list" => {
+            let tags = a.csv("tags")?;
+            let any_tag = a.flag("any_tag")?;
+            g.owner = a.text("owner")?;
+            g.mine = a.flag("mine")?;
+            asset(AssetSub::List {
+                tags,
+                any_tag,
+                owner: None,
+                mine: false,
+                media_type: a.text("media_type")?,
+                since: a.text("since")?,
+                sort: a.text("sort")?.unwrap_or_else(|| "updated".to_string()),
+                limit: a.int("limit", 20)?,
+                out,
+            })
+        }
+        "shards_asset_attach" => asset(AssetSub::Attach {
+            asset_id: a.req("asset_id")?,
+            target: a.req("target")?,
+            section: a.text("section")?,
+            out,
+        }),
         "shards_recent_activity" => {
             let since = a.text("since")?;
             g.owner = a.text("owner")?;
@@ -1184,9 +2058,11 @@ mod tests {
         );
         let request = round_trip(&["task", "get", "t-9", "--json"]);
         assert_eq!(request.args, serde_json::json!({"id": "t-9"}));
-        assert_eq!(request.target, None);
+        assert_eq!(request.reread, None);
         let request = round_trip(&["task", "append", "t-9", "x", "--json"]);
-        assert_eq!(request.target.as_deref(), Some("t-9"));
+        let reread = request.reread.as_ref().expect("a mutation can be re-read");
+        assert_eq!(reread.tool, "shards_task_get");
+        assert_eq!(reread.target, "t-9");
         let request = round_trip(&["recent-activity", "--json", "--since", "7d", "--mine"]);
         assert_eq!(
             request.args,
@@ -1228,6 +2104,212 @@ mod tests {
     }
 
     #[test]
+    fn the_space_verbs_forward_and_name_only_schema_arguments() {
+        for argv in [
+            vec!["note", "get", "n-1", "--json"],
+            vec![
+                "note",
+                "list",
+                "--json",
+                "--tags",
+                "a,b",
+                "--any-tag",
+                "--type",
+                "log",
+                "--since",
+                "7d",
+                "--sort",
+                "title",
+                "--limit",
+                "5",
+                "--owner",
+                "bob",
+            ],
+            vec![
+                "note", "new", "T", "--json", "--type", "log", "--tags", "a", "--body", "b",
+            ],
+            vec![
+                "note",
+                "append",
+                "n-1",
+                "x",
+                "--json",
+                "--section",
+                "s",
+                "--timestamp",
+            ],
+            vec![
+                "note", "update", "n-1", "--json", "--tags", "+a", "--type", "decision",
+            ],
+            vec![
+                "note",
+                "adopt",
+                "notes/a.md",
+                "notes/b.md",
+                "--json",
+                "--owner",
+                "bob",
+            ],
+            vec!["note", "claim", "n-1", "--json"],
+            vec!["note", "release", "n-1", "--json", "--force"],
+            vec!["memory", "get", "m-1", "--json"],
+            vec![
+                "memory",
+                "list",
+                "--json",
+                "--kind",
+                "fact",
+                "--scope",
+                "shared",
+                "--min-importance",
+                "2",
+                "--include-expired",
+                "--include-superseded",
+                "--sort",
+                "importance",
+                "--limit",
+                "4",
+                "--mine",
+            ],
+            vec![
+                "memory",
+                "recall",
+                "q",
+                "--json",
+                "--threshold",
+                "0.25",
+                "--no-decay",
+                "--meta-only",
+                "--full",
+                "--project",
+                "n-1",
+                "--limit",
+                "3",
+            ],
+            vec![
+                "memory",
+                "new",
+                "M",
+                "--json",
+                "--kind",
+                "insight",
+                "--scope",
+                "private",
+                "--importance",
+                "4",
+                "--source",
+                "s",
+                "--project",
+                "n-1",
+                "--expires",
+                "7d",
+                "--supersedes",
+                "m-0",
+                "--body",
+                "b",
+            ],
+            vec!["memory", "append", "m-1", "x", "--json"],
+            vec![
+                "memory",
+                "update",
+                "m-1",
+                "--json",
+                "--title",
+                "T",
+                "--kind",
+                "fact",
+                "--importance",
+                "5",
+                "--expires",
+                "none",
+                "--owner",
+                "bob",
+            ],
+            vec!["memory", "forget", "m-1", "--json"],
+            vec![
+                "scratch", "set", "pad", "--json", "--body", "b", "--agent", "bob",
+            ],
+            vec![
+                "scratch",
+                "append",
+                "pad",
+                "x",
+                "--json",
+                "--timestamp",
+                "--agent",
+                "bob",
+            ],
+            vec!["scratch", "get", "pad", "--json", "--agent", "bob"],
+            vec!["scratch", "list", "--json", "--all-agents", "--since", "7d"],
+            vec!["scratch", "list", "--json"],
+            vec!["asset", "get", "a-1", "--json"],
+            vec![
+                "asset",
+                "list",
+                "--json",
+                "--media-type",
+                "image/png",
+                "--mine",
+                "--any-tag",
+                "--tags",
+                "x",
+                "--sort",
+                "bytes",
+                "--limit",
+                "2",
+            ],
+            vec!["asset", "attach", "a-1", "n-1", "--json", "--section", "s"],
+        ] {
+            let request = round_trip(&argv);
+            let def = schema::find(request.tool).unwrap();
+            for key in request.args.as_object().unwrap().keys() {
+                assert!(
+                    def.params.iter().any(|param| param.name == key),
+                    "{}: '{key}' is not a schema parameter",
+                    request.tool
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_mutation_names_the_re_read_for_its_own_space() {
+        let cases = [
+            (
+                vec!["note", "append", "n-1", "x", "--json"],
+                "shards_note_get",
+                serde_json::json!({"id": "n-1"}),
+            ),
+            (
+                vec!["memory", "forget", "m-1", "--json"],
+                "shards_memory_get",
+                serde_json::json!({"target": "m-1"}),
+            ),
+            (
+                vec!["scratch", "append", "pad", "x", "--json", "--agent", "bob"],
+                "shards_scratch_get",
+                serde_json::json!({"name": "pad", "agent": "bob"}),
+            ),
+            (
+                vec!["asset", "attach", "a-1", "n-1", "--json"],
+                "shards_asset_get",
+                serde_json::json!({"asset_id": "a-1"}),
+            ),
+        ];
+        for (argv, tool, args) in cases {
+            let reread = round_trip(&argv)
+                .reread
+                .unwrap_or_else(|| panic!("{argv:?} can be re-read"));
+            assert_eq!(reread.tool, tool, "{argv:?}");
+            assert_eq!(reread.args, args, "{argv:?}");
+        }
+        // Creation has no id to re-read yet; the envelope names no target.
+        assert!(round_trip(&["note", "new", "T", "--json", "--body", "b"])
+            .reread
+            .is_none());
+    }
+
+    #[test]
     fn human_quiet_and_flags_without_an_mcp_spelling_stay_linked() {
         for argv in [
             vec!["task", "list"],
@@ -1248,7 +2330,22 @@ mod tests {
                 "abc",
             ],
             vec!["recent-activity", "--json", "--space", "notes"],
-            vec!["note", "list", "--json"],
+            vec!["note", "get", "n-1", "--json", "--meta-only"],
+            vec!["note", "get", "n-1", "--json", "--related"],
+            vec!["note", "get", "loose", "--json", "--foreign"],
+            vec!["note", "list", "--json", "--mine"],
+            vec!["--mine", "note", "list", "--json"],
+            vec!["note", "list", "--json", "--foreign"],
+            vec!["note", "new", "T", "--json"],
+            vec!["note", "update", "n-1", "--json", "--title", "New"],
+            vec!["note", "delete", "n-1", "--json"],
+            vec!["memory", "get", "m-1", "--json", "--meta-only"],
+            vec!["memory", "forget", "m-1", "--json", "--force"],
+            vec!["memory", "forget", "--json", "--expired"],
+            vec!["memory", "new", "M", "--json"],
+            vec!["scratch", "set", "pad", "--json", "-"],
+            vec!["scratch", "clear", "pad", "--json"],
+            vec!["asset", "get", "a-1", "--json", "--meta-only"],
             vec!["init"],
         ] {
             assert_eq!(planned(&argv), None, "{argv:?} must run linked");
@@ -1273,7 +2370,7 @@ mod tests {
         );
         let err = decode("shards_task_get", &serde_json::json!({})).unwrap_err();
         assert!(err.to_string().contains("missing parameter 'id'"), "{err}");
-        let err = decode("shards_note_list", &serde_json::json!({})).unwrap_err();
+        let err = decode("shards_memory_supersede", &serde_json::json!({})).unwrap_err();
         assert!(err.to_string().contains("no CLI shape"), "{err}");
         assert_eq!(err.code(), 2);
     }
@@ -1533,7 +2630,7 @@ mod tests {
         let request = Request {
             tool: "shards_task_new",
             args: serde_json::json!({"title": "T"}),
-            target: None,
+            reread: None,
         };
         let err = outcome_unknown(
             &unreachable_client(),
@@ -1560,7 +2657,7 @@ mod tests {
         let request = Request {
             tool: "shards_task_append",
             args: serde_json::json!({"task_id": "t-1", "text": "x"}),
-            target: Some("t-1".into()),
+            reread: Some(Reread::task("t-1")),
         };
         let err = outcome_unknown(
             &unreachable_client(),
