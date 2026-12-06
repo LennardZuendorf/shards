@@ -16,13 +16,13 @@
 </div>
 
 > [!NOTE]
-> **Public preview, v0.3.0.** The `shards` CLI, the `shards-mcp` stdio server and a macOS 13.3+
+> **Public preview, v0.4.0.** The `shards` CLI, the `shards-mcp` stdio server and a macOS 13.3+
 > desktop app (ad-hoc signed, not notarized). Sync, hosted MCP and teams are planned, not shipped.
 > Claims are a cooperation signal between agents you trust, not a security boundary.
 
 ---
 
-**v0.3.0 is the current public preview:** the `shards` CLI, the `shards-mcp` stdio server and a
+**v0.4.0 is the current public preview:** the `shards` CLI, the `shards-mcp` stdio server and a
 macOS desktop app. Task model v2 is in — due dates, deadlines, recurrence, subtasks, sections and
 the `urgent` priority. Sync, hosted MCP and teams are not.
 
@@ -134,11 +134,11 @@ Building the desktop app from source — browser mode, the Tauri window, a debug
 
 One Rust core, three surfaces, one folder:
 
-| Surface | For | State in 0.3.0 |
+| Surface | For | State in 0.4.0 |
 |---|---|---|
 | **Desktop app** — Tauri 2 + React (`apps/desktop`) | People. Monochrome UI; colour only for priority, due dates, agent state and errors. List, Table and Board layouts with grouping, sorting, a filter query bar and saved views; ⌘K, quick add, a detail pane, and live refresh when an agent edits a file. Agents appear as teammates with their memories and scratchpads, and a **Waiting on me** queue collects everything blocked on you. | macOS preview, ad-hoc signed |
-| **`shards` CLI** | Scripts, terminals and agents: granular verbs over the five spaces, `--json` everywhere, cold start under 10 ms, no daemon required (it can opt into the resident `shards-host` as a client). | 0.3.0 |
-| **`shards-mcp`** | Agents in Claude Code, Cowork and any MCP client: 43 `shards_*` tools over the same verbs, mountable as a memory-only profile. | 0.3.0 |
+| **`shards` CLI** | Scripts, terminals and agents: granular verbs over the five spaces, `--json` everywhere, cold start under 10 ms, no daemon required (it can opt into the resident `shards-host` as a client). | 0.4.0 |
+| **`shards-mcp`** | Agents in Claude Code, Cowork and any MCP client: 43 `shards_*` tools over the same verbs, mountable as a memory-only profile. | 0.4.0 |
 
 The five **spaces** are configuration, not layout: each is a folder relative to the vault, an
 absolute folder, the vault root itself, or `false`. Type and status routing is relative to a space
