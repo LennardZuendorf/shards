@@ -186,9 +186,26 @@ fn service_pids(vault: &Path) -> Vec<u32> {
         .collect()
 }
 
+/// The same question on macOS: `ps` names every process and its argv.
 #[cfg(not(target_os = "linux"))]
-fn service_pids(_vault: &Path) -> Vec<u32> {
-    Vec::new()
+fn service_pids(vault: &Path) -> Vec<u32> {
+    let needle = vault.to_string_lossy().into_owned();
+    let Ok(output) = std::process::Command::new("ps")
+        .args(["-axo", "pid=,command="])
+        .output()
+    else {
+        return Vec::new();
+    };
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| {
+            let (pid, command) = line.trim().split_once(char::is_whitespace)?;
+            let args: Vec<&str> = command.split_whitespace().collect();
+            (args.contains(&"--service") && args.iter().any(|a| *a == needle))
+                .then(|| pid.parse().ok())
+                .flatten()
+        })
+        .collect()
 }
 
 /// A losing `--service` child lingers until it can name the winner from the manifest, so give
@@ -302,7 +319,7 @@ fn two_threads_racing_on_a_cold_vault_produce_one_core_and_two_handles() {
 fn a_spawn_that_never_becomes_ready_times_out_reaps_the_child_and_frees_the_lock() {
     let fx = Fixture::new();
     // A binary that starts, holds still and never binds anything.
-    let fake = fx.temp_script("fake-shards-host", "#!/bin/sh\nsleep 30\n");
+    let fake = fx.temp_script("fake-shards-host", "#!/bin/sh\nexec sleep 30\n");
     std::env::set_var("SHARDS_CORE_BIN", &fake);
 
     let started = Instant::now();
