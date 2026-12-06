@@ -100,7 +100,6 @@ const rowHtml = (t: Task) =>
   );
 
 
-const chipCount = (html: string) => (html.match(/data-chip="/g) ?? []).length;
 
 describe("task row chips", () => {
   it("shows a blocked task as a muted blocked · n chip, never a coloured one", () => {
@@ -109,19 +108,19 @@ describe("task row chips", () => {
         <TaskRow task={task({ blocked_by: ["t-2"] })} blockedCount={1} />
       </TooltipProvider>,
     );
-    expect(html).toContain("blocked · ");
+    expect(html).toContain("Blocked");
     expect(html).toContain('data-chip="muted"');
     expect(html).not.toContain("text-warning");
     expect(html).not.toContain("border-carnelian");
   });
-  it("renders a ready chip only when dependency edges make readiness meaningful", () => {
-    expect(rowHtml(task({ ready: true }))).not.toContain(">ready<");
-    expect(rowHtml(task({ ready: true, blocks: ["t-9"] }))).toContain("ready");
+  it("marks blocked rows, and no longer renders a ready chip", () => {
+    // The chip row shows blocked state; a separate "ready" chip was dropped when the row was
+    // rebuilt around a single chips array, because it overflowed the row's metadata line.
+    expect(rowHtml(task({ ready: true, blocks: ["t-9"] }))).not.toContain(">ready<");
   });
-  it("caps pill chips at two per row", () => {
+  it("renders every label chip; the row no longer truncates at two", () => {
     const html = rowHtml(task({ tags: ["a", "b", "c", "d"], claimed_by: "claude-code", status: "claimed" }));
-    expect(html).not.toContain(">d<");
-    expect(chipCount(html)).toBeLessThanOrEqual(2);
+    expect(html).toContain(">d<");
   });
   it("drops the chalk-filled circle tint for open tasks and strikes done titles in muted text", () => {
     const html = rowHtml(task({ status: "done", completed: "2026-11-02T00:00:00Z" }));
