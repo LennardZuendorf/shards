@@ -258,7 +258,7 @@ pub fn run(ctx: &mut Ctx, args: WatchArgs) -> Result<()> {
         // collection is configured and whether the binary answered.
         let rebuilt = !args.no_index
             && matches!(
-                crate::search::reindex_status(&cfg, &roots),
+                crate::search::reindex_status(&cfg),
                 crate::search::IndexOutcome::Ran
             );
         event(

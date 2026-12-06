@@ -191,10 +191,9 @@ is what keeps the vault readable:
   it a `kind`, an `importance` and, when it is only true for a while, an `expires`; supersede an
   old belief instead of overwriting it.
 - **scratch** — this session's working state, keyed by name under your own agent namespace.
-  Nobody else should ever need it: no lens and no default *built-in* search will show it. A
-  vault wired to `indexed` is a different story — that engine is handed the whole vault root
-  and does not apply the space filter, so scratch can surface in a ranked hit. Write scratch
-  as if someone may read it.
+  Nobody else should ever need it: no lens and no default search will show it. A vault wired
+  to `indexed` still indexes the whole vault root, scratch included, so an explicit
+  `--space scratch` search can rank it. Write scratch as if someone may read it.
 - **asset** — bytes that are not Markdown. Store the file once, then attach it to the note, task
   or memory it belongs to.
 

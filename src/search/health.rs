@@ -12,8 +12,8 @@ use crate::search::indexed;
 pub const REASON_HYBRID: &str = "hybrid disabled ([search].hybrid = false)";
 /// `[search].collection` unset.
 pub const REASON_COLLECTION: &str = "no collection configured ([search].collection unset)";
-/// No `indexed` on `PATH` and no `$SHARDS_INDEXED_BIN`.
-pub const REASON_BINARY: &str = "indexed binary not found on PATH";
+/// No `indexed` on `PATH` and no usable `$SHARDS_INDEXED_BIN`.
+pub const REASON_BINARY: &str = "indexed binary not found on PATH; set SHARDS_INDEXED_BIN=/path/to/indexed (e.g. a virtualenv's bin/indexed)";
 
 /// The first closed gate, in priority order, or `None` when every gate is open.
 ///
