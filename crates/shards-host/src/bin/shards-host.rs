@@ -49,7 +49,7 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use futures_util::stream::Stream;
+use futures_util::stream::{Stream, StreamExt};
 use serde_json::{json, Value};
 use shards::core_client::{decode_actor, vault_digest, ACTOR_HEADER};
 use shards::spaces::Space;
@@ -60,7 +60,6 @@ use shards_host::{Host, VaultChange};
 use tokio::sync::{broadcast, watch, Notify};
 use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 use tokio_stream::wrappers::BroadcastStream;
-use tokio_stream::StreamExt;
 
 const DEFAULT_PORT: u16 = 7878;
 const CLIENT_HEADER: &str = "x-shards-client";
@@ -75,9 +74,17 @@ const SHUTDOWN_WAIT: Duration = Duration::from_secs(5);
 const POLL: Duration = Duration::from_millis(20);
 /// Overrides where the per-launch token is written (default `~/.shards/run/host-<port>.token`).
 const TOKEN_FILE_ENV: &str = "SHARDS_HOST_TOKEN_FILE";
-/// The idle countdown a core reports until phase 2 enforces it. The field is part of the
-/// phase-0 client's health contract; a core that reports zero would look wedged.
-const IDLE_EXIT_SECS: u64 = 300;
+/// Overrides `[core].idle_timeout_s` for a `--service` core; `--no-idle` overrides both.
+const IDLE_ENV: &str = "SHARDS_CORE_IDLE_TIMEOUT";
+/// A `--service` core's idle timeout when nothing names one.
+const DEFAULT_IDLE_SECS: u64 = 120;
+/// How often the idle condition is evaluated.
+const IDLE_TICK: Duration = Duration::from_millis(200);
+/// How long a shutdown waits for in-flight calls before it exits anyway.
+const DRAIN_BUDGET: Duration = Duration::from_secs(30);
+/// After the drain and the end of every event stream, how long the servers get to close the
+/// connections that remain (idle keep-alives, a response still being written).
+const CLOSE_BUDGET: Duration = Duration::from_secs(5);
 /// Change events buffered per SSE subscriber before it lags (and gets a full refresh).
 const EVENT_BUFFER: usize = 1024;
 
@@ -99,6 +106,7 @@ Options:
                      serving the per-vault socket
                      ~/.shards/run/shards-<hash12>.core.sock (or $SHARDS_CORE_SOCKET)
                      and its token beside it
+  --no-idle          With --service: never exit for idleness (what `shards watch` passes)
   --print-endpoint   Print the running core's endpoint from its core.json
   --shutdown         Ask the running core to exit, or clear a dead core's manifest
   -h, --help         Print this help
@@ -110,6 +118,10 @@ A --service core needs no token on its Unix socket: only the same user can conne
 the per-vault shards-<hash12>.core.token beside its socket for the shared client, and
 core.http-token in its state dir only while it also serves loopback TCP: with --port, or when
 the socket path is too long for the platform.
+A --service core exits on its own after $SHARDS_CORE_IDLE_TIMEOUT seconds (else
+[core].idle_timeout_s, else 120) with no call in flight, no /api/events subscriber and no new
+call; 0 or --no-idle disables that. <state-dir>/core.token, the persistent network bearer, is
+never touched by any exit path, and it also authenticates on the loopback TCP listener.
 ";
 
 #[derive(Clone)]
@@ -129,8 +141,15 @@ struct Core {
     started: Instant,
     started_at: String,
     in_flight: AtomicU64,
-    /// Milliseconds after `started` at which the latest `/api/call` began.
-    last_call_ms: AtomicU64,
+    /// Milliseconds after `started` at which the latest `/api/call` began or the latest
+    /// `/api/events` subscriber attached. An open but silent connection is not activity.
+    last_activity_ms: AtomicU64,
+    /// Attached `/api/events` subscribers; any one of them keeps the core up.
+    subscribers: AtomicU64,
+    /// The idle timeout; `None` never idles (a plain host, `--no-idle`, or a timeout of 0).
+    idle: Option<Duration>,
+    /// Set once in-flight calls have drained: every `/api/events` stream ends on it.
+    closing: watch::Sender<bool>,
     /// `--service` only: the state dir and the manifest kept in it. `None` inside the mutex
     /// once the core is closing, so a late call cannot rewrite a removed manifest.
     manifest: Option<(PathBuf, Mutex<Option<Manifest>>)>,
@@ -158,8 +177,19 @@ impl Core {
             }),
             started_at,
             in_flight: AtomicU64::new(0),
-            last_call_ms: AtomicU64::new(0),
+            last_activity_ms: AtomicU64::new(0),
+            subscribers: AtomicU64::new(0),
+            idle: None,
+            closing: watch::channel(false).0,
             quit: Notify::new(),
+        }
+    }
+
+    /// Idle out after `idle` with nothing to do; `None` or zero never does.
+    fn with_idle(self, idle: Option<Duration>) -> Core {
+        Core {
+            idle: idle.filter(|d| !d.is_zero()),
+            ..self
         }
     }
 
@@ -167,9 +197,43 @@ impl Core {
         u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX)
     }
 
-    fn enter(self: &Arc<Self>) -> InFlight {
-        self.last_call_ms
+    fn touch(&self) {
+        self.last_activity_ms
             .store(self.elapsed_ms(), Ordering::Relaxed);
+    }
+
+    fn idle_ms(&self) -> u64 {
+        self.elapsed_ms()
+            .saturating_sub(self.last_activity_ms.load(Ordering::Relaxed))
+    }
+
+    /// Nothing in flight, nobody subscribed, and no activity for the whole timeout.
+    fn idle_due(&self) -> bool {
+        let Some(idle) = self.idle else {
+            return false;
+        };
+        self.in_flight.load(Ordering::SeqCst) == 0
+            && self.subscribers.load(Ordering::SeqCst) == 0
+            && u128::from(self.idle_ms()) >= idle.as_millis()
+    }
+
+    /// Whole seconds until idle exit, at least 1 while the timer runs; 0 when it is disabled.
+    fn idle_exit_in(&self) -> u64 {
+        let Some(idle) = self.idle else {
+            return 0;
+        };
+        let idle_ms = u64::try_from(idle.as_millis()).unwrap_or(u64::MAX);
+        idle_ms.saturating_sub(self.idle_ms()).div_ceil(1000).max(1)
+    }
+
+    fn subscribe(self: &Arc<Self>) -> Subscriber {
+        self.touch();
+        self.subscribers.fetch_add(1, Ordering::SeqCst);
+        Subscriber { core: self.clone() }
+    }
+
+    fn enter(self: &Arc<Self>) -> InFlight {
+        self.touch();
         let rose = self.in_flight.fetch_add(1, Ordering::SeqCst) == 0;
         InFlight {
             core: self.clone(),
@@ -213,7 +277,7 @@ impl Core {
             "protocol": PROTOCOL,
             "vault": self.vault_digest.clone().or_else(|| self.vault.clone()),
             "pid": self.pid,
-            "idle_exit_in": IDLE_EXIT_SECS,
+            "idle_exit_in": self.idle_exit_in(),
             // Retained for the TCP consumers that predate the client contract: desktop's
             // watchdog only reads the status, and the manifest mirrors the same snapshot.
             "ok": true,
@@ -221,7 +285,7 @@ impl Core {
             "started_at": self.started_at,
             "uptime_ms": now,
             "in_flight": self.in_flight.load(Ordering::SeqCst),
-            "idle_ms": now.saturating_sub(self.last_call_ms.load(Ordering::Relaxed)),
+            "idle_ms": now.saturating_sub(self.last_activity_ms.load(Ordering::Relaxed)),
         })
     }
 }
@@ -248,10 +312,24 @@ impl Drop for InFlight {
     }
 }
 
+/// One attached `/api/events` stream, counted until the stream is dropped.
+struct Subscriber {
+    core: Arc<Core>,
+}
+
+impl Drop for Subscriber {
+    fn drop(&mut self) {
+        self.core.subscribers.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 /// What the guard checks a request against.
 struct Guard {
     token: String,
     token_file: String,
+    /// A `--service` core's persistent network bearer (`<state-dir>/core.token`), read once at
+    /// start, so a consumer holding it can reach a respawned core. Never written here.
+    network: Option<String>,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -261,6 +339,7 @@ struct Cli {
     vault: Option<PathBuf>,
     help: bool,
     service: bool,
+    no_idle: bool,
     print_endpoint: bool,
     shutdown: bool,
 }
@@ -282,6 +361,7 @@ fn parse_args(args: &[String]) -> Result<Cli, String> {
         match flag {
             "-h" | "--help" => cli.help = true,
             "--service" => cli.service = true,
+            "--no-idle" => cli.no_idle = true,
             "--print-endpoint" => cli.print_endpoint = true,
             "--shutdown" => cli.shutdown = true,
             "--port" => {
@@ -309,6 +389,9 @@ fn parse_args(args: &[String]) -> Result<Cli, String> {
     }
     if cli.port.is_some() && (cli.print_endpoint || cli.shutdown) {
         return Err("--port applies only when serving".to_string());
+    }
+    if cli.no_idle && !cli.service {
+        return Err("--no-idle applies only with --service".to_string());
     }
     Ok(cli)
 }
@@ -404,9 +487,15 @@ fn check(headers: &HeaderMap, path: &str, guard: &Guard) -> Result<(), Refusal> 
         }
     }
     if needs_client || path.starts_with("/api/events") {
-        let ok = headers
-            .get(TOKEN_HEADER)
-            .is_some_and(|v| token_matches(v.as_bytes(), guard.token.as_bytes()));
+        let ok = headers.get(TOKEN_HEADER).is_some_and(|v| {
+            // Both compares always run, so the answer's timing does not say which one matched.
+            let launch = token_matches(v.as_bytes(), guard.token.as_bytes());
+            let network = guard
+                .network
+                .as_ref()
+                .is_some_and(|n| token_matches(v.as_bytes(), n.as_bytes()));
+            launch | network
+        });
         if !ok {
             return Err((
                 StatusCode::UNAUTHORIZED,
@@ -639,11 +728,21 @@ async fn shutdown(State(st): State<AppState>) -> Response {
 }
 
 async fn events(State(st): State<AppState>) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
-    let stream = BroadcastStream::new(st.tx.subscribe()).map(|item| {
-        Ok(Event::default()
-            .event("vault-changed")
-            .data(serde_json::to_string(&change_event(item)).unwrap_or_default()))
-    });
+    // An attached subscriber is activity and keeps the core up; the count is held by the
+    // stream itself, so it is released exactly when this response is dropped.
+    let subscriber = st.core.subscribe();
+    let mut closing = st.core.closing.subscribe();
+    let stream = BroadcastStream::new(st.tx.subscribe())
+        .map(move |item| {
+            let _attached = &subscriber;
+            Ok(Event::default()
+                .event("vault-changed")
+                .data(serde_json::to_string(&change_event(item)).unwrap_or_default()))
+        })
+        // End the stream once the core is closing: no subscriber may hold the process open.
+        .take_until(async move {
+            let _ = closing.wait_for(|closing| *closing).await;
+        });
     Sse::new(stream).keep_alive(KeepAlive::default())
 }
 
@@ -809,9 +908,6 @@ async fn shutdown_signal() {
     }
 }
 
-/// How long open connections (SSE streams never end on their own) get after a shutdown signal.
-const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
-
 fn main() {
     let raw: Vec<String> = std::env::args().skip(1).collect();
     let cli = match parse_args(&raw) {
@@ -860,6 +956,16 @@ fn main() {
         ),
     };
 
+    let idle = match idle_timeout(
+        cli.service,
+        cli.no_idle,
+        config.as_deref(),
+        vault.as_deref(),
+    ) {
+        Ok(idle) => idle,
+        Err(code) => std::process::exit(code),
+    };
+
     // Before any thread exists: it sets $SHARDS_AGENT for the whole process.
     let me = shards_host::adopt_configured_identity(config.as_deref());
 
@@ -873,7 +979,7 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let code = runtime.block_on(serve(port, config, vault, me, service));
+    let code = runtime.block_on(serve(port, config, vault, me, service, idle));
     std::process::exit(code);
 }
 
@@ -886,6 +992,40 @@ struct Service {
 enum Claim {
     Serve(Service),
     Exit(i32),
+}
+
+/// The idle timeout a `--service` core runs with: `--no-idle` (never), then
+/// `$SHARDS_CORE_IDLE_TIMEOUT`, then `[core].idle_timeout_s`, else the default. A plain host
+/// never idles.
+fn idle_timeout(
+    service: bool,
+    no_idle: bool,
+    config: Option<&FsPath>,
+    vault: Option<&FsPath>,
+) -> Result<Option<Duration>, i32> {
+    if !service || no_idle {
+        return Ok(None);
+    }
+    if let Some(raw) = std::env::var(IDLE_ENV)
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+    {
+        return match raw.trim().parse::<u64>() {
+            Ok(secs) => Ok(Some(Duration::from_secs(secs))),
+            Err(_) => {
+                eprintln!(
+                    "shards-host: {IDLE_ENV} must be a non-negative integer of seconds (got {raw:?})"
+                );
+                Err(2)
+            }
+        };
+    }
+    match shards::config::load_config(config, vault) {
+        Ok(cfg) => Ok(Some(Duration::from_secs(
+            cfg.core.idle_timeout_s.unwrap_or(DEFAULT_IDLE_SECS),
+        ))),
+        Err(e) => Err(report(&e)),
+    }
 }
 
 /// Print a failure as its text and answer its exit status.
@@ -1217,12 +1357,21 @@ async fn bind_tcp(port: u16, service: Option<&Service>) -> Result<Tcp, String> {
             }
         }
     }
+    // The persistent network bearer authenticates on this loopback listener too, so a consumer
+    // holding `<state-dir>/core.token` still reaches the core after a respawn. It is only ever
+    // read here: no exit path creates, rewrites or removes it.
+    let network = service
+        .map(|s| s.lock.dir().join(core_service::NETWORK_TOKEN_FILE))
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .map(|token| token.trim().to_string())
+        .filter(|token| !token.is_empty());
     Ok(Tcp {
         listener,
         url: format!("http://{addr}"),
         guard: Arc::new(Guard {
             token,
             token_file: token_file.display().to_string(),
+            network,
         }),
         token: token_guard,
     })
@@ -1234,8 +1383,9 @@ async fn serve(
     vault: Option<PathBuf>,
     me: Option<String>,
     mut service: Option<Service>,
+    idle: Option<Duration>,
 ) -> i32 {
-    let host = Host::new(config, vault);
+    let host = Host::new(config.clone(), vault.clone());
     // The same tick the desktop runs: keeping this process up is enough to keep Todoist fresh.
     let _scheduler = shards_host::Scheduler::start(&host);
 
@@ -1305,7 +1455,17 @@ async fn serve(
 
     let (tx, _) = broadcast::channel::<VaultChange>(EVENT_BUFFER);
     let tx2 = tx.clone();
+    // The resident core is the vault's one watcher: a changed path is healed with the same
+    // reconcile `shards watch --once` sweeps with, then reported.
+    let reconcile: std::sync::OnceLock<Option<shards::config::Config>> = std::sync::OnceLock::new();
     let _watcher = match shards_host::watch(&host, Duration::from_millis(150), move |c| {
+        let cfg = reconcile
+            .get_or_init(|| shards::config::load_config(config.as_deref(), vault.as_deref()).ok());
+        if let Some(cfg) = cfg {
+            for path in &c.paths {
+                let _ = shards::cli::watch::reconcile_path(cfg, FsPath::new(path));
+            }
+        }
         eprintln!("vault-changed {} path(s) in {:?}", c.paths.len(), c.spaces);
         let _ = tx2.send(c);
     }) {
@@ -1344,9 +1504,9 @@ async fn serve(
                 vault: vault.clone(),
                 in_flight: 0,
             };
-            Core::new(Some(vault), Some((s.lock.dir().to_path_buf(), manifest)))
+            Core::new(Some(vault), Some((s.lock.dir().to_path_buf(), manifest))).with_idle(idle)
         }
-        None => Core::new(host.vault_root().map(|v| v.display().to_string()), None),
+        None => Core::new(host.vault_root().map(|v| v.display().to_string()), None).with_idle(idle),
     };
     let core = Arc::new(core);
     // Published after the listeners are bound and before they serve: a client that reads the
@@ -1400,26 +1560,82 @@ async fn serve(
         };
         tokio::try_join!(unix, tcp).map(|_| ())
     };
+    // The idle exit: a --service core with nothing to do stops itself. `with_idle(None)` (or a
+    // timeout of 0) never starts this task.
+    if core.idle.is_some() {
+        let core = core.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(IDLE_TICK);
+            loop {
+                tick.tick().await;
+                if core.idle_due() {
+                    eprintln!(
+                        "shards-host: idle for {} ms with no call in flight and no subscriber; exiting",
+                        core.idle_ms()
+                    );
+                    core.quit.notify_one();
+                    return;
+                }
+            }
+        });
+    }
+
+    tokio::pin!(servers);
     let quit = core.clone();
+    let signaled = async {
+        tokio::select! {
+            () = shutdown_signal() => {}
+            () = quit.quit.notified() => {}
+        }
+    };
+    // The one shutdown path — idle exit, SIGINT/SIGTERM and POST /api/shutdown alike.
     let code = tokio::select! {
-        res = servers => match res {
+        res = &mut servers => match res {
             Ok(()) => 0,
             Err(e) => {
                 eprintln!("shards-host: serve: {e}");
                 1
             }
         },
-        () = async {
-            tokio::select! {
-                () = shutdown_signal() => {}
-                () = quit.quit.notified() => {}
-            }
+        () = signaled => {
             eprintln!("shards-host: shutting down");
+            // a. Stop accepting: both servers take the graceful-shutdown signal; requests in
+            //    flight finish.
             stop.send_replace(true);
-            // Graceful shutdown waits for open connections; an SSE stream never closes on
-            // its own, so cap the wait.
-            tokio::time::sleep(SHUTDOWN_GRACE).await;
-        } => 0,
+            // b. Drain the calls in flight, bounded — a stuck call must never hang the exit.
+            let drained = async {
+                let mut tick = tokio::time::interval(IDLE_TICK);
+                loop {
+                    tick.tick().await;
+                    if core.in_flight.load(Ordering::SeqCst) == 0 {
+                        return;
+                    }
+                }
+            };
+            if tokio::time::timeout(DRAIN_BUDGET, drained).await.is_err() {
+                eprintln!(
+                    "shards-host: {} call(s) still in flight after {} s; exiting anyway",
+                    core.in_flight.load(Ordering::SeqCst),
+                    DRAIN_BUDGET.as_secs()
+                );
+            }
+            // c. End every /api/events stream, so no subscriber holds the process open.
+            core.closing.send_replace(true);
+            // The servers then close the connections that remain; bound that wait too.
+            match tokio::time::timeout(CLOSE_BUDGET, &mut servers).await {
+                Ok(Ok(())) => 0,
+                Ok(Err(e)) => {
+                    eprintln!("shards-host: serve: {e}");
+                    1
+                }
+                Err(_) => {
+                    eprintln!(
+                        "shards-host: connections outlived a {CLOSE_BUDGET:?} close; exiting"
+                    );
+                    0
+                }
+            }
+        }
     };
     // `service` drops after this returns: the token guard first, then the lock, which removes
     // the manifest and the socket it bound before it releases the flock.
@@ -1455,6 +1671,7 @@ mod tests {
         Guard {
             token: TOKEN.to_string(),
             token_file: "/run/host-7878.token".to_string(),
+            network: None,
         }
     }
 
@@ -1504,6 +1721,9 @@ mod tests {
 
         let service = a(&["--service", "--vault", "/v"]).unwrap();
         assert!(service.service && service.port.is_none());
+        assert!(a(&["--service", "--no-idle"]).unwrap().no_idle);
+        assert!(a(&["--no-idle"]).is_err(), "--no-idle needs --service");
+        assert!(a(&["--shutdown", "--no-idle"]).is_err());
         assert_eq!(a(&["--service", "--port", "9"]).unwrap().port, Some(9));
         assert!(a(&["--print-endpoint"]).unwrap().print_endpoint);
         assert!(a(&["--shutdown"]).unwrap().shutdown);
@@ -1545,7 +1765,8 @@ mod tests {
             shards::core_client::vault_digest(&vault).unwrap()
         );
         assert_eq!(h["vault_path"], vault.display().to_string());
-        assert_eq!(h["idle_exit_in"], IDLE_EXIT_SECS);
+        // No idle timer: 0 means disabled, and the client must not read it as wedged.
+        assert_eq!(h["idle_exit_in"], 0);
         // And the fields the existing TCP consumers see.
         assert_eq!(h["ok"], true);
         assert_eq!(h["in_flight"], 0);
@@ -1557,6 +1778,27 @@ mod tests {
             core.write_manifest().is_ok(),
             "no manifest outside --service"
         );
+    }
+
+    #[test]
+    fn the_idle_countdown_is_derived_from_the_timeout_and_activity() {
+        let core = Core::new(None, None).with_idle(Some(Duration::from_secs(100)));
+        let left = core.health()["idle_exit_in"].as_u64().unwrap();
+        assert!((99..=100).contains(&left), "{left}");
+        assert!(!core.idle_due(), "a fresh core is not due");
+        // A zero timeout is disabled, and an idle-due core is one full timeout past its last
+        // activity with nothing in flight and no subscriber.
+        let never = Core::new(None, None).with_idle(Some(Duration::ZERO));
+        assert_eq!(never.health()["idle_exit_in"], 0);
+        assert!(!never.idle_due());
+        let core = Arc::new(Core::new(None, None).with_idle(Some(Duration::from_millis(1))));
+        let call = core.enter();
+        assert!(!core.idle_due(), "a call in flight holds the core");
+        drop(call);
+        std::thread::sleep(Duration::from_millis(10));
+        assert!(core.idle_due(), "past the timeout with nothing held");
+        let _subscriber = core.subscribe();
+        assert!(!core.idle_due(), "a subscriber holds the core");
     }
 
     #[tokio::test]
