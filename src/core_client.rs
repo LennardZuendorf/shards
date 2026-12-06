@@ -1243,7 +1243,12 @@ mod tests {
             head.contains(&format!("x-shards-vault: {}", fx.digest)),
             "{head}"
         );
-        assert!(head.contains("x-shards-client: 0.3.0"), "{head}");
+        // The client identifies itself with its own crate version, so this must not hardcode a
+        // literal: a version bump is not a behaviour change and must not redden the suite.
+        assert!(
+            head.contains(&format!("x-shards-client: {}", env!("CARGO_PKG_VERSION"))),
+            "{head}"
+        );
         assert!(head.contains("x-shards-token: tok-good"), "{head}");
     }
 
