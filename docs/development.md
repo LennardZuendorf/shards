@@ -43,3 +43,8 @@ from the config (the demo sets `me = "lennard"`). Point either mode at your own 
 cargo build --release   # ./target/release/{shards,shards-mcp,shards-harness}
 ./scripts/smoke.sh      # verb smoke test against a throwaway vault
 ```
+
+The live `indexed` conformance test runs only where an `indexed` binary resolves; CI has none and
+prints `skipped: indexed binary not found` by design:
+`SHARDS_INDEXED_BIN=/path/to/indexed cargo test --test indexed_conformance -- --nocapture`.
+`scripts/record-indexed-envelope.sh` re-records its fixture.
