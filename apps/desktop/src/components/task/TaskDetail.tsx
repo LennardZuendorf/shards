@@ -2,6 +2,7 @@
  * Task detail pane (registered for `?open=task:<id>`): editable title, Markdown description,
  * a fields grid, subtasks, blockers, activity with comments, and a metadata footer.
  */
+import { HarnessChip } from "@/components/agent/HarnessChip";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   CalendarIcon,
@@ -330,6 +331,7 @@ function StatusLine({ task, actions }: { task: Task; actions: TaskActions }) {
             </span>
           )}
           {task.owner && <span className="inline-flex items-center gap-1.5 font-mono text-muted-foreground"><MemberAvatar id={task.owner} size="xs" />{members.get(task.owner)?.name ?? task.owner}<span aria-hidden>→</span><MemberAvatar id={task.claimed_by} size="xs" />{members.get(task.claimed_by)?.name ?? task.claimed_by}</span>}
+          <HarnessChip task={task} />
           <Button variant="ghost" size="xs" className="text-muted-foreground" onClick={() => actions.release(task)}>
             {handoff.canTakeBack ? "Take back" : "Release"}
           </Button>
@@ -785,6 +787,7 @@ function Fields({ task, actions }: { task: Task; actions: TaskActions }) {
               <MemberAvatar id={task.claimed_by} size="sm" active={sessionState(task) === "working"} />
               <MemberName id={task.claimed_by} />
             </span>
+            <HarnessChip task={task} />
             <Button variant="ghost" size="xs" className="text-muted-foreground" onClick={() => actions.release(task)}>
               Release
             </Button>

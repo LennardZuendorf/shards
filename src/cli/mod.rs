@@ -574,6 +574,15 @@ pub enum TaskSub {
             help = "Take over a claim left untouched for 2 days (a dead owner); a fresher claim still conflicts."
         )]
         takeover: bool,
+        #[arg(
+            long,
+            help = "Harness holding the claim: claude-code, codex, opencode, other:<slug>. Needs --session."
+        )]
+        harness: Option<String>,
+        #[arg(long, help = "Your session id; records the claim to it.")]
+        session: Option<String>,
+        #[arg(long, help = "Short plain-text display label. Needs --session.")]
+        label: Option<String>,
         #[command(flatten)]
         out: OutFlags,
     },
@@ -591,6 +600,10 @@ pub enum TaskSub {
             help = "Break a claim left untouched for 2 days and return the task to open; a fresher claim still conflicts. The audited alternative to --force."
         )]
         takeover: bool,
+        #[arg(long, help = "Harness that holds the claim. Needs --session.")]
+        harness: Option<String>,
+        #[arg(long, help = "Session id the claim was made under.")]
+        session: Option<String>,
         #[arg(
             long,
             value_name = "TEXT",
@@ -2077,6 +2090,35 @@ mod tests {
             },
             other => panic!("wrong command: {other:?}"),
         }
+    }
+
+    #[test]
+    fn task_claim_and_release_parse_session_flags() {
+        let parsed = Cli::try_parse_from([
+            "shards",
+            "task",
+            "claim",
+            "t-1",
+            "--harness",
+            "codex",
+            "--session",
+            "s-1",
+            "--label",
+            "me",
+        ]);
+        assert!(parsed.is_ok());
+        let parsed = Cli::try_parse_from([
+            "shards",
+            "task",
+            "release",
+            "t-1",
+            "--harness",
+            "codex",
+            "--session",
+            "s-1",
+        ]);
+        assert!(parsed.is_ok());
+        assert!(Cli::try_parse_from(["shards", "task", "release", "t-1", "--label", "x"]).is_err());
     }
 
     #[test]
