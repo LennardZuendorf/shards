@@ -1,0 +1,69 @@
+# Opt-in: proves the real payload decoder against the real binary.
+#
+# Every other indexed-path test drives a fake child. This one installs `indexed` at the pinned
+# commit and runs tests/indexed_conformance.rs through SHARDS_INDEXED_BIN (not PATH), so the
+# live test runs instead of printing its skip reason. It downloads an embedding model, so it is
+# never part of the required checks.
+name: Indexed conformance
+on:
+  workflow_dispatch:
+    inputs:
+      indexed_ref:
+        description: indexed commit to install
+        required: false
+        default: f3bf1fd0419f3256e8aba2d709810781c730e1b2
+        type: string
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  conformance:
+    name: "opt-in: proves the real payload decoder against the real binary"
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+
+      - name: Show the pinned toolchain
+        run: rustc --version && cargo --version
+
+      - name: Build the core and its tests
+        run: cargo build --locked -p shards --tests
+
+      # A virtualenv outside PATH: the same install shape the adapter has to find.
+      - name: Install indexed into a virtualenv
+        env:
+          INDEXED_REF: ${{ inputs.indexed_ref }}
+        run: |
+          python3 --version
+          python3 -m venv "$RUNNER_TEMP/indexed-venv"
+          "$RUNNER_TEMP/indexed-venv/bin/pip" install --quiet "indexed-sh @ git+https://github.com/LennardZuendorf/indexed@${INDEXED_REF}"
+          "$RUNNER_TEMP/indexed-venv/bin/indexed" --version || true
+
+      - name: Conformance against the real binary
+        run: |
+          set -o pipefail
+          cargo test --locked -p shards --test indexed_conformance -- --nocapture 2>&1 \
+            | tee "$RUNNER_TEMP/indexed-conformance.log"
+          if grep -qF 'skipped: indexed binary not found' "$RUNNER_TEMP/indexed-conformance.log"; then
+            echo "::error::the live conformance test skipped; indexed was not found"
+            exit 1
+          fi
+        env:
+          SHARDS_INDEXED_BIN: ${{ runner.temp }}/indexed-venv/bin/indexed
+
+      - name: Upload the conformance log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: indexed-conformance-${{ github.run_id }}
+          path: ${{ runner.temp }}/indexed-conformance.log
