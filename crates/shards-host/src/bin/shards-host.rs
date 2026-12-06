@@ -1456,14 +1456,20 @@ async fn serve(
     let (tx, _) = broadcast::channel::<VaultChange>(EVENT_BUFFER);
     let tx2 = tx.clone();
     // The resident core is the vault's one watcher: a changed path is healed with the same
-    // reconcile `shards watch --once` sweeps with, then reported.
+    // reconcile `shards watch --once` sweeps with, then reported. A plain host keeps its passive
+    // watcher (`crates/shards-host/src/lib.rs`): the desktop and Vite dev are not the core, and
+    // moving files under a connected app on someone else's write is not their contract.
+    let heals = service.is_some();
     let reconcile: std::sync::OnceLock<Option<shards::config::Config>> = std::sync::OnceLock::new();
     let _watcher = match shards_host::watch(&host, Duration::from_millis(150), move |c| {
-        let cfg = reconcile
-            .get_or_init(|| shards::config::load_config(config.as_deref(), vault.as_deref()).ok());
-        if let Some(cfg) = cfg {
-            for path in &c.paths {
-                let _ = shards::cli::watch::reconcile_path(cfg, FsPath::new(path));
+        if heals {
+            let cfg = reconcile.get_or_init(|| {
+                shards::config::load_config(config.as_deref(), vault.as_deref()).ok()
+            });
+            if let Some(cfg) = cfg {
+                for path in &c.paths {
+                    let _ = shards::cli::watch::reconcile_path(cfg, FsPath::new(path));
+                }
             }
         }
         eprintln!("vault-changed {} path(s) in {:?}", c.paths.len(), c.spaces);
