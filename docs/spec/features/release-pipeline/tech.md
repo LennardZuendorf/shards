@@ -134,8 +134,9 @@ The runbook points to System Settings → Privacy & Security → Open Anyway aft
 
 Proposed tap: `LennardZuendorf/homebrew-tap` (`LennardZuendorf/tap`). Public search found
 no matching Homebrew repository; activation must recheck before creation.
-Keep reproducible tap templates and tap CI under `packaging/homebrew/` in this repository.
-The generated tap has `Formula/shards-cli.rb`, `Casks/shards.rb`, a README and verification workflow.
+Keep reproducible package templates under `packaging/homebrew/` in this repository. The tap is
+shared with other LennardZuendorf projects, so shards writes only `Formula/shards-cli.rb` and
+`Casks/shards.rb`. The tap's `packages.json`, README and verification workflow belong to the tap.
 
 - Formula `shards-cli` selects the fixed macOS architecture archive and owns public
   `bin/shards`, `bin/shards-mcp` and completions. It declares the executable conflict with

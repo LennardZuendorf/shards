@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { feature, workspace, put } from './test-support.mjs';
@@ -64,6 +64,12 @@ test('local candidate URLs require explicit mode and loopback or file transport'
   assert.throws(() => renderTap({ ...opts, mode: 'candidate-local', baseUrl: 'https://evil.example' }), /local/);
   const result = renderTap({ ...opts, mode: 'candidate-local', baseUrl: 'http://127.0.0.1:8123' });
   assert.match(read(result, 'Formula/shards-cli.rb'), /http:\/\/127\.0\.0\.1:8123\/shards-cli/);
-  assert.ok(result.files.includes('README.md'));
-  assert.ok(result.files.includes('.github/workflows/verify.yml'));
+  assert.deepEqual(result.files, ['Formula/shards-cli.rb', 'Casks/shards.rb']);
+});
+
+test('the renderer writes only shards-owned package files, never tap-level README or CI', async t => {
+  const { renderTap } = await feature('homebrew');
+  const result = renderTap(options(t, candidate(t)));
+  assert.deepEqual(result.files.slice().sort(), ['Casks/shards.rb', 'Formula/shards-cli.rb']);
+  for (const path of ['README.md', '.github', 'packages.json']) assert.equal(existsSync(join(result.directory, path)), false, path);
 });
