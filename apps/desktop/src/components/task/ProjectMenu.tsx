@@ -1,5 +1,5 @@
 /** Project "…" / context menu items and the rename + delete dialogs (see project-actions.ts). */
-import { ArchiveIcon, ArchiveRestoreIcon, CheckIcon, PaletteIcon, PencilIcon, Trash2Icon } from "lucide-react";
+import { ArchiveIcon, ArchiveRestoreIcon, CheckIcon, PencilIcon, Trash2Icon } from "lucide-react";
 import { useState, type ComponentType, type ReactNode } from "react";
 import {
   AlertDialog,
@@ -28,11 +28,13 @@ import {
   DropdownMenuSubTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import { entityColor } from "@/lib/color";
+import { ProjectShardIcon } from "@/components/shared/ShardsIcon";
 import { useProjectMetaSupported } from "@/lib/hooks";
+import { PROJECT_ICONS } from "@/lib/shards-icons";
+import { resolveProjectIcon } from "@/lib/identity";
 import type { Project } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { NEEDS_HOST, PROJECT_COLORS, useArchiveProject, useDeleteProject, useUpdateProject, type ProjectDialog } from "./project-actions";
+import { NEEDS_HOST, useArchiveProject, useDeleteProject, useUpdateProject, type ProjectDialog } from "./project-actions";
 
 /* ------------------------------------------------------------------ menus */
 
@@ -72,7 +74,7 @@ export function ProjectMenuItems({
   const supported = useProjectMetaSupported();
   const update = useUpdateProject();
   const archive = useArchiveProject();
-  const current = (project.color ?? "").toLowerCase();
+  const current = project.icon ?? null;
   return (
     <>
       <K.Item className="gap-2" disabled={!supported} onSelect={() => onDialog({ kind: "rename", project })}>
@@ -80,16 +82,24 @@ export function ProjectMenuItems({
       </K.Item>
       <K.Sub>
         <K.SubTrigger className={cn("gap-2", !supported && "pointer-events-none opacity-50")} disabled={!supported}>
-          <PaletteIcon /> Color
+          <ProjectShardIcon name={resolveProjectIcon(project.id, project.icon)} /> Change icon
         </K.SubTrigger>
         <K.SubContent className="w-44">
-          {PROJECT_COLORS.map((c) => (
-            <K.Item key={c} className="gap-2 capitalize" onSelect={() => update.mutate({ id: project.id, set: { color: c } })}>
-              <span className="size-3 rounded-full" style={{ background: entityColor(project.id, c) }} />
-              {c}
-              {current === c && <CheckIcon className="ml-auto" />}
+          {PROJECT_ICONS.map((name) => (
+            <K.Item key={name} className="gap-2 capitalize" onSelect={() => update.mutate({ id: project.id, set: { icon: name } })}>
+              <ProjectShardIcon name={name} />
+              {name}
+              {current === name && <CheckIcon className="ml-auto" />}
             </K.Item>
           ))}
+          {current && (
+            <>
+              <K.Sep />
+              <K.Item className="gap-2" onSelect={() => update.mutate({ id: project.id, set: { icon: "" } })}>
+                Default shard
+              </K.Item>
+            </>
+          )}
         </K.SubContent>
       </K.Sub>
       <K.Item className="gap-2" disabled={!supported} onSelect={() => archive(project, !project.archived)}>

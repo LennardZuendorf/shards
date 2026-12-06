@@ -170,7 +170,7 @@ export function MemoryDialog({
                       key={s}
                       type="button"
                       onClick={() => setScope(s)}
-                      className={cn("rounded-md px-3 text-xs font-medium capitalize", scope === s ? "bg-background text-foreground shadow-sm" : "text-muted-foreground")}
+                      className={cn("rounded-md px-3 text-xs font-medium capitalize", scope === s ? "bg-background text-foreground ring-1 ring-border" : "text-muted-foreground")}
                     >
                       {s}
                     </button>
@@ -187,7 +187,7 @@ export function MemoryDialog({
                     <SelectItem value={NONE}>Default (me)</SelectItem>
                     {ownerOptions.map((m) => (
                       <SelectItem key={m.id} value={m.id}>
-                        <Avatar id={m.id} kind={m.kind} name={m.name} size="xs" /> {m.name}
+                        <Avatar id={m.id} kind={m.kind} name={m.name} avatar={m.avatar} size="xs" /> {m.name}
                       </SelectItem>
                     ))}
                   </SelectContent>

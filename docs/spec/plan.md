@@ -1,6 +1,6 @@
 ---
 type: hub
-updated: 2026-11-30
+updated: 2026-12-05
 ---
 
 # Shards — Plan
@@ -25,6 +25,7 @@ Current plan contracts, decisions and navigation.
 | desktop-app | [Product](features/desktop-app/product.md) | [Plan](features/desktop-app/plan.md) |
 | task-table-views (DONE) | [Product (R43, R44)](features/desktop-app/product.md) | [Engine decision](decisions/task-views-engine.md), [view state](concepts/view-state-v2.md), [saved view](concepts/saved-view.md) |
 | private-remote-mcp | [Contract](tech/surfaces/tech-surfaces-private-remote-mcp-1.md#private-remote-mcp) | [Deployment acceptance](flows/delivery/plan-private-mcp-deployment-acceptance.md#private-mcp-deployment-acceptance) |
+| brand-v3 (ACTIVE, shard icons, empty-state art and carnelian budget follow-up) | [Design system](tech/design-system/README.md) | [Row 16b](flows/delivery/plan-feature-sequence-1.md) |
 | release-pipeline | [Product](features/release-pipeline/product.md) | [Plan](features/release-pipeline/plan.md) |
 | sync | [Product](features/sync/product.md) | [Gates](flows/delivery/plan-feature-sequence-1.md) |
 | remote-mcp | [Product](features/remote-mcp/product.md) | [Gates](flows/delivery/plan-feature-sequence-1.md) |

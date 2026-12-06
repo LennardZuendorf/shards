@@ -63,24 +63,25 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
     return data;
   };
 
-  for (const stone of ["flint", "jade", "moonstone", "sandstone"]) for (const mode of ["light", "dark"]) {
-    await check(`${stone}/${mode}: local fonts, active tokens and AA`, async () => {
+  for (const mode of ["light", "dark"]) {
+    await check(`${mode}: local fonts, active tokens and AA`, async () => {
       const data = structuredClone(fixtures);
       data.tasks.push({ ...data.tasks[0], id: "t-neutral", title: "Neutral priority control", priority: "low", status: "open", claimed_by: null });
-      const { context, page } = await create({ data, storage: { "shards-theme": mode, "shards-stone": stone } });
+      const { context, page } = await create({ data, storage: { "shards-theme": mode, "shards-stone": "jade" } });
       try {
         await page.locator("#main h1").waitFor();
         const appearance = await page.evaluate(() => {
           const root = document.documentElement;
           const style = getComputedStyle(root);
           const heading = document.querySelector("#main h1");
-          return { stone: root.dataset.stone, dark: root.classList.contains("dark"), card: style.getPropertyValue("--sh-card").trim(), bodyFont: getComputedStyle(document.body).fontFamily, headingFont: heading && getComputedStyle(heading).fontFamily, loaded: ["Newsreader", "Hanken Grotesk", "JetBrains Mono"].every(font => document.fonts.check(`14px "${font}"`)), fonts: performance.getEntriesByType("resource").filter(entry => /\.woff2(?:\?|$)/.test(entry.name)).map(entry => entry.name) };
+          return { stone: root.dataset.stone ?? null, stored: localStorage.getItem("shards-stone"), dark: root.classList.contains("dark"), card: style.getPropertyValue("--sh-card").trim(), bodyFont: getComputedStyle(document.body).fontFamily, headingFont: heading && getComputedStyle(heading).fontFamily, loaded: ["Geist", "Geist Mono"].every(font => document.fonts.check(`14px "${font}"`)), fonts: performance.getEntriesByType("resource").filter(entry => /\.woff2(?:\?|$)/.test(entry.name)).map(entry => entry.name) };
         });
-        assert.equal(appearance.stone, stone);
+        assert.equal(appearance.stone, null, "the retired stone attribute must not be set");
+        assert.equal(appearance.stored, null, "a stored retired stone must be cleared");
         assert.equal(appearance.dark, mode === "dark");
-        assert.ok(appearance.card.startsWith("oklch("), "active card color must resolve from the stone tokens");
-        assert.match(appearance.bodyFont, /Hanken Grotesk/);
-        assert.match(appearance.headingFont, /Newsreader/);
+        assert.equal(appearance.card.toUpperCase().replace(/^#FFF$/, "#FFFFFF"), mode === "dark" ? "#171614" : "#FFFFFF", "active card color must resolve from the brand tokens");
+        assert.match(appearance.bodyFont, /Geist/);
+        assert.match(appearance.headingFont, /Geist/);
         assert.ok(appearance.loaded, "bundled font families must load");
         assert.ok(appearance.fonts.length >= 2, "the page must request bundled font resources");
         assert.ok(appearance.fonts.every(url => new URL(url).origin === new URL(baseUrl).origin), "fonts must work without a remote origin");
@@ -101,8 +102,8 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
         });
         assert.ok(boundary.width > 0 && boundary.contrast >= 3, `rendered neutral checkbox boundary must reach 3:1; received ${boundary.contrast.toFixed(2)}`);
         const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
-        assert.deepEqual(results.violations.map(v => ({ rule: v.id, nodes: v.nodes.map(node => ({ target: node.target, detail: node.failureSummary, html: node.html })) })), [], "each stone must pass the actual rendered AA scan");
-        if (screenshotDir) await page.screenshot({ path: path.join(screenshotDir, `flint-today-${stone}-${mode}.png`), fullPage: true });
+        assert.deepEqual(results.violations.map(v => ({ rule: v.id, nodes: v.nodes.map(node => ({ target: node.target, detail: node.failureSummary, html: node.html })) })), [], "each mode must pass the actual rendered AA scan");
+        if (screenshotDir) await page.screenshot({ path: path.join(screenshotDir, `flint-today-${mode}.png`), fullPage: true });
       } finally { await context.close(); }
     });
   }

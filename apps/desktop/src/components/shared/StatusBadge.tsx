@@ -1,15 +1,17 @@
-import { CheckIcon, CircleAlertIcon, CircleDashedIcon, HandIcon, LoaderIcon, MoonIcon } from "lucide-react";
+import { ShardsGlyph, type IconComponent } from "./ShardsIcon";
+import { Chip, type ChipTone } from "./Chip";
 import { cn } from "@/lib/utils";
 import { SESSION_LABEL } from "@/lib/status";
 import type { AgentSessionState } from "@/lib/types";
 
-const STYLE: Record<AgentSessionState, { cls: string; dot: string; Icon: typeof CheckIcon }> = {
-  queued: { cls: "text-muted-foreground bg-muted ring-border", dot: "bg-muted-foreground/40", Icon: CircleDashedIcon },
-  working: { cls: "text-status-working bg-status-working/10 ring-status-working/25", dot: "bg-status-working", Icon: LoaderIcon },
-  awaiting: { cls: "text-status-awaiting bg-status-awaiting/12 ring-status-awaiting/30", dot: "bg-status-awaiting", Icon: HandIcon },
-  done: { cls: "text-status-done bg-status-done/10 ring-status-done/25", dot: "bg-status-done", Icon: CheckIcon },
-  error: { cls: "text-status-error bg-status-error/10 ring-status-error/25", dot: "bg-status-error", Icon: CircleAlertIcon },
-  idle: { cls: "text-muted-foreground bg-muted ring-border", dot: "bg-muted-foreground/50", Icon: MoonIcon },
+/** Agent session state as a chip. Only an input request or an error takes the carnelian outline. */
+const STYLE: Record<AgentSessionState, { tone: ChipTone; dot: string; Icon: IconComponent | null }> = {
+  queued: { tone: "muted", dot: "bg-muted-foreground/60", Icon: null },
+  working: { tone: "default", dot: "bg-foreground", Icon: null },
+  awaiting: { tone: "needs", dot: "bg-carnelian", Icon: null },
+  done: { tone: "muted", dot: "bg-muted-foreground", Icon: ShardsGlyph.done },
+  error: { tone: "needs", dot: "bg-carnelian", Icon: null },
+  idle: { tone: "muted", dot: "bg-muted-foreground/60", Icon: null },
 };
 
 export interface StatusBadgeProps {
@@ -20,27 +22,17 @@ export interface StatusBadgeProps {
   label?: string;
 }
 
-/** Agent session state: working / awaiting input / done / error (D4). */
+/** Agent session state: working / needs you / done / error (D4). */
 export function StatusBadge({ state, className, compact, label }: StatusBadgeProps) {
   const s = STYLE[state];
   const text = label ?? SESSION_LABEL[state];
   if (compact) {
-    return (
-      <span title={text} className={cn("relative inline-flex size-2 shrink-0 rounded-full", s.dot, className)}>
-        {state === "working" && <span className="absolute inset-0 animate-ping rounded-full bg-status-working/60" />}
-      </span>
-    );
+    return <span title={text} className={cn("inline-flex size-2 shrink-0 rounded-full", s.dot, className)} />;
   }
   return (
-    <span
-      className={cn(
-        "inline-flex h-5 items-center gap-1 rounded-full px-2 text-xs font-medium whitespace-nowrap ring-1 ring-inset",
-        s.cls,
-        className,
-      )}
-    >
-      <s.Icon className={cn("size-3", state === "working" && "animate-spin [animation-duration:2s]")} strokeWidth={2.4} />
+    <Chip tone={s.tone} className={className}>
+      {s.Icon && <s.Icon aria-hidden className="size-3" />}
       {text}
-    </span>
+    </Chip>
   );
 }

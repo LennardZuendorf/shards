@@ -3,7 +3,8 @@
  * other editors wrote alike. Writing happens in the operator's editor ("Open in", R41).
  */
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { FileTextIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, SearchIcon, TriangleAlertIcon, XIcon } from "lucide-react";
+import { PanelLeftCloseIcon, PanelLeftOpenIcon, TriangleAlertIcon, XIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isSpaceDisabled } from "@/components/agent/host-safe";
 import { ListSkeleton, useNow } from "@/components/agent/primitives";
@@ -168,7 +169,7 @@ export function NotesView() {
         <div className={cn("flex min-h-0 flex-col bg-muted/15", twoPane ? "w-[280px] shrink-0 border-r" : "flex-1")}>
           <div className="space-y-2 px-3 pb-2.5 pt-4">
             <label className="relative block">
-              <SearchIcon className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <ShardsGlyph.search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
               <input
                 ref={searchRef}
                 value={text}
@@ -217,17 +218,26 @@ export function NotesView() {
               </div>
             ) : files.error ? (
               isSpaceDisabled(files.error) ? (
-                <EmptyState compact icon={FileTextIcon} tone="muted" title="Notes are turned off in this vault" />
+                <EmptyState compact icon={ShardsGlyph.note} tone="muted" title="Notes are turned off in this vault" />
               ) : (
                 <EmptyState compact icon={TriangleAlertIcon} tone="muted" title="Couldn’t load notes" description={(files.error as Error).message} />
               )
             ) : all.length === 0 ? (
-              <EmptyState compact icon={FileTextIcon} title="No Markdown files yet" description="Notes are the Markdown files in your vault. Write them in your editor; Shards shows them here." />
+              <EmptyState
+                compact
+                art="notes"
+                title="No Markdown files in notes"
+                description="Notes you write in any editor appear here."
+                action={
+                  <Button asChild variant="outline" size="sm">
+                    <a href={`#${paths.settings()}`}>Open Settings</a>
+                  </Button>
+                }
+              />
             ) : rows.length === 0 ? (
               <EmptyState
                 compact
-                icon={SearchIcon}
-                tone="muted"
+                art="search"
                 title="No files match"
                 action={
                   <Button variant="outline" size="sm" onClick={clearFilters}>
@@ -248,10 +258,10 @@ export function NotesView() {
                         onClick={() => goFile(f.path, query)}
                         className={cn(
                           "relative flex h-full w-full items-center gap-2.5 overflow-hidden rounded-[10px] px-2.5 text-left outline-none transition-colors hover:bg-muted/70 focus-visible:ring-2 focus-visible:ring-ring",
-                          sel && "bg-muted shadow-sm",
+                          sel && "bg-muted ring-1 ring-border",
                         )}
                       >
-                        <FileTextIcon className={cn("mt-0.5 size-4 shrink-0", f.id ? "text-foreground" : "text-muted-foreground")} />
+                        <ShardsGlyph.note className={cn("mt-0.5 size-4 shrink-0", f.id ? "text-foreground" : "text-muted-foreground")} />
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-[13px] leading-[18px] font-medium">{f.title}</span>
                           {snippet ? (
@@ -281,7 +291,7 @@ export function NotesView() {
       ) : (
         twoPane && (
           <div className="grid min-w-0 flex-1 place-items-center">
-            {!files.isLoading && all.length > 0 && <EmptyState compact icon={FileTextIcon} tone="muted" title="Select a file" description="Use J / K to move through the list." />}
+            {!files.isLoading && all.length > 0 && <EmptyState compact icon={ShardsGlyph.note} tone="muted" title="Select a file" description="Use J / K to move through the list." />}
           </div>
         )
       )}

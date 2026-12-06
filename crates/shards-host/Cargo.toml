@@ -4,7 +4,7 @@ version = "0.3.0"
 edition = "2021"
 rust-version = "1.94"
 description = "Host glue shared by the Shards desktop app and the browser-mode local server"
-license = "MIT"
+license-file = "../../LICENSE"
 publish = false
 
 [lib]

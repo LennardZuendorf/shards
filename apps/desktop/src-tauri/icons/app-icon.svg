@@ -1,16 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
-  <title>Shards</title>
-  <desc>A two-facet flint pebble on a neutral charcoal app tile.</desc>
-  <defs>
-    <linearGradient id="tile" x1="512" y1="64" x2="512" y2="960" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#25282b" />
-      <stop offset="1" stop-color="#151719" />
-    </linearGradient>
-  </defs>
-  <rect x="64" y="64" width="896" height="896" rx="200" fill="url(#tile)" />
-  <rect x="65" y="65" width="894" height="894" rx="199" stroke="#ffffff" stroke-opacity=".1" stroke-width="2" />
-  <g transform="translate(192 176) scale(6.4)">
-    <polygon points="32,8 82,22 92,62 52,94 10,56" fill="#eff0f1" stroke="#eff0f1" stroke-width="9" stroke-linejoin="round" />
-    <polygon points="32,8 82,22 92,62 54,52" fill="#a9afb4" stroke="#a9afb4" stroke-width="9" stroke-linejoin="round" />
-  </g>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<rect width="1024" height="1024" rx="230" fill="#171614"/>
+<rect x="5" y="5" width="1014" height="1014" rx="226" fill="none" stroke="#3A3733" stroke-width="10"/>
+<g transform="translate(180 224) scale(5.87)">
+<path d="M70.0 2.0L73.5 13.2Q67.6 31.2 82.8 42.6L92.0 72.0L12.0 96.0L26.0 44.0L70.0 2.0Z" fill="none" stroke="#ECE9E3" stroke-width="2.6" stroke-linejoin="round"/>
+<path d="M85.9 9.3Q80.0 27.3 95.2 38.7L100.6 19.2Z" fill="#E8622C" stroke="#E8622C" stroke-width="2.6" stroke-linejoin="round"/></g></svg>

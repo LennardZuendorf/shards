@@ -1,7 +1,7 @@
 ---
 name: using-shards
 description: Use when starting, resuming, delegating or yielding substantive work in an operator-enrolled Shards project, including research and review.
-license: MIT
+license: Sustainable Use License (see LICENSE)
 compatibility: Requires the shards MCP server (shards-mcp) or the shards CLI, connected to a configured Markdown vault folder; this plugin bundles the MCP server via its own .mcp.json.
 metadata:
   plugin: shards

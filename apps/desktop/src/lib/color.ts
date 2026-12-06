@@ -19,20 +19,20 @@ export function hueFromString(s: string): number {
   return HUES[hashString(s) % HUES.length];
 }
 
-/** Named project colors (Todoist-ish palette) → oklch. Unknown names pass through as CSS. */
+/** Named project colors (Todoist-ish palette) → CSS vars defined in flint.css. Unknown names pass through as CSS. */
 const NAMED: Record<string, string> = {
-  red: "oklch(0.63 0.21 25)",
-  orange: "oklch(0.7 0.17 52)",
-  yellow: "oklch(0.8 0.15 90)",
-  green: "oklch(0.65 0.16 150)",
-  teal: "oklch(0.66 0.11 190)",
-  sky: "oklch(0.7 0.13 228)",
-  blue: "oklch(0.6 0.16 255)",
-  violet: "oklch(0.58 0.22 293)",
-  purple: "oklch(0.58 0.22 293)",
-  pink: "oklch(0.68 0.19 350)",
-  gray: "oklch(0.65 0.01 286)",
-  grey: "oklch(0.65 0.01 286)",
+  red: "var(--project-red)",
+  orange: "var(--project-orange)",
+  yellow: "var(--project-yellow)",
+  green: "var(--project-green)",
+  teal: "var(--project-teal)",
+  sky: "var(--project-sky)",
+  blue: "var(--project-blue)",
+  violet: "var(--project-violet)",
+  purple: "var(--project-purple)",
+  pink: "var(--project-pink)",
+  gray: "var(--project-gray)",
+  grey: "var(--project-grey)",
 };
 
 const PROJECT_PALETTE = ["blue", "green", "orange", "violet", "pink", "teal", "red", "yellow"] as const;
@@ -58,7 +58,7 @@ export function withProjectColors<T extends { id: string; color?: string | null 
 /** CSS color for a project (user data keeps its colour): explicit color (named or CSS) wins, else a hashed hue. */
 export function entityColor(id: string, color?: string | null): string {
   if (color) return NAMED[color.toLowerCase()] ?? color;
-  return `oklch(0.64 0.15 ${hueFromString(id)})`;
+  return `oklch(var(--project-l) var(--project-c) ${hueFromString(id)})`;
 }
 
 /** Fill and text colour for an avatar (CSS values). */
@@ -68,21 +68,18 @@ export interface AvatarFill {
 }
 
 /**
- * Avatar colours (design.md § Colors, Identity): shape is the signal, not hue. A human is a
- * neutral circle (`--identity-human-fill`, foreground initials); an agent is inverted
- * (`--identity-agent-fill` = primary, primary-foreground glyph). A `[[members]].color` overrides
- * the fill for operators who want colour; nothing is derived from the id any more.
+ * Avatar colours (brand v3): neutrals only, never a coloured fill. Shape is the signal (people are
+ * circles, agents are r6 tiles). A `[[members]].color` survives only as an outline ring: it is
+ * returned as `outline`, never as `background`.
  */
-export function avatarFill(member: { kind?: MemberKind | null; color?: string | null }): AvatarFill {
-  if (member.color) return { background: NAMED[member.color.toLowerCase()] ?? member.color, foreground: "oklch(1 0 0)" };
-  return member.kind === "agent"
-    ? { background: "var(--identity-agent-fill)", foreground: "var(--primary-foreground)" }
-    : { background: "var(--identity-human-fill)", foreground: "var(--foreground)" };
+export function avatarFill(member: { kind?: MemberKind | null; color?: string | null }): AvatarFill & { outline: string | null } {
+  const outline = member.color ? (NAMED[member.color.toLowerCase()] ?? member.color) : null;
+  return { background: "var(--muted)", foreground: member.kind === "agent" ? "var(--muted-foreground)" : "var(--foreground)", outline };
 }
 
-/** Avatar shape class: humans are circles, agents rounded squares (shape is the identity signal). */
+/** Avatar shape class: people are circles, agents are r6 tiles (shape is the identity signal). */
 export function avatarShape(kind?: MemberKind | null): string {
-  return kind === "agent" ? "rounded-sm" : "rounded-full";
+  return kind === "agent" ? "rounded-[6px]" : "rounded-full";
 }
 
 /** Initials from a display name or id: two words → two letters ("claude-code" → "CC"), one word → one ("lennard" → "L"). */

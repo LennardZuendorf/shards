@@ -4,14 +4,14 @@
   "actual_source_target": "/tmp/shards-final-artifact/shards-codex",
   "read_alias_target_verified": true,
   "source_file_sha256": {
-    ".codex-plugin/plugin.json": "2ce717d7eaa62606229dbafd9e18479140d8c432ec8c9ecce26363a46bdcf226",
+    ".codex-plugin/plugin.json": "4b599a94201e5836fbe1238390354d375905adfe15ab55c14ea6806066bcf101",
     "hooks/codex.json": "897c0057da181cfb037278972caad06a4bce9df78d4f895d47fec2abd440b2bd",
     "mcp.json": "1638c5873d107c96eba3f70d1298c83f2531c25006c89c2480d1256bfd4a97b2",
     "scripts/harness.py": "3c8a68fac67744dd974a275cd0f2471e63251555a836cdb4a7d4e72316b1dd06",
     "scripts/harness_hosts.py": "bfb268040f5f9278c7e249c0b310bfa6bba82eb703a7fbc6ec1628230ed6a077",
     "scripts/harness_state.py": "df150c3726dcec06f713589951db88acd50628a4b1a90acf9cc79451883abb6d",
-    "skills/shards/SKILL.md": "6d5d0a0d6f3ce7aa8ef3df75aeb22b94b2e1b5d95b629fe83e4e48c2b41ed8a1",
-    "skills/using-shards/SKILL.md": "6dad0b82cf27db52a23cb1ea3019c069a7a5d161b8d689806b809da729643087"
+    "skills/shards/SKILL.md": "a5333a533916f151d79e72c1bef121cf68d95dfdd9bdaf75c12bf642b8cbaba8",
+    "skills/using-shards/SKILL.md": "fd497311d395dc4ac53144c7238984dc6befccabe07b9fb87bea245046b5f7f0"
   },
   "legacy_manifest": {
     "author": {
@@ -28,7 +28,7 @@
       "markdown",
       "coordination"
     ],
-    "license": "MIT",
+    "license": "SEE LICENSE IN LICENSE",
     "mcpServers": "./mcp.json",
     "name": "shards",
     "repository": "https://github.com/LennardZuendorf/shards",

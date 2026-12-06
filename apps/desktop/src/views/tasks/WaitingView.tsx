@@ -16,8 +16,11 @@
  * body, where the stamped question and its exact time live.
  */
 import { useQueries } from "@tanstack/react-query";
-import { HourglassIcon, SendIcon } from "lucide-react";
-import { useMemo, useState, type FormEvent } from "react";
+import { SendIcon } from "lucide-react";
+import { useMemo, useRef, useState, type FormEvent } from "react";
+import { Chip, type ChipTone } from "@/components/shared/Chip";
+import { Button } from "@/components/ui/button";
+import { paths } from "@/lib/router";
 import { toast } from "sonner";
 import { useDetail } from "@/app/detail";
 import { EmptyState } from "@/components/shared/EmptyState";
@@ -39,16 +42,18 @@ const KIND_LABEL: Record<WaitKind, string> = {
   blocked: "Blocked",
 };
 
-const KIND_CLASS: Record<WaitKind, string> = {
-  "needs-input": "text-status-awaiting bg-status-awaiting/10",
-  error: "text-due-overdue bg-due-overdue/10",
-  blocked: "text-muted-foreground bg-muted",
+/** Kind badges are neutral outline chips; the carnelian needs-you chip lives on rows and the nav dot. */
+const KIND_TONE: Record<WaitKind, ChipTone> = {
+  "needs-input": "default",
+  error: "default",
+  blocked: "muted",
 };
 
 /** The answer box: one comment plus the labels the agent raised, gone in one action. */
 function AnswerBox({ row }: { row: WaitingTask }) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   const raised = row.task.tags.filter((t) => NEEDS_INPUT_LABELS.includes(t) || ERROR_LABELS.includes(t));
 
@@ -72,16 +77,29 @@ function AnswerBox({ row }: { row: WaitingTask }) {
   return (
     <form onSubmit={submit} className="flex items-center gap-2">
       <input
+        ref={inputRef}
         value={text}
         onChange={(e) => setText(e.target.value)}
         aria-label={`Answer ${row.task.title}`}
         placeholder="Answer and send it back"
-        className="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-2 text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="h-8 min-w-0 flex-1 rounded-full border border-input bg-background px-3 text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring"
       />
+      {/* Never disabled-looking: with text it is the fg-filled primary pill; empty, a readable ghost pill that focuses the field. */}
       <button
         type="submit"
-        disabled={!text.trim() || sending}
-        className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-primary px-2.5 text-[13px] font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50"
+        aria-disabled={sending || undefined}
+        onClick={(e) => {
+          if (!text.trim()) {
+            e.preventDefault();
+            inputRef.current?.focus();
+          }
+        }}
+        className={cn(
+          "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium transition-colors duration-(--dur-quick)",
+          text.trim()
+            ? "bg-primary text-primary-foreground hover:opacity-90"
+            : "border border-(--sh-line-strong) bg-transparent text-foreground hover:bg-row-hover",
+        )}
       >
         <SendIcon className="size-3.5" />
         Answer &amp; resume
@@ -107,14 +125,9 @@ function WaitingRow({ row, now, project, agent, onOpen, onOpenBlocker }: Waiting
         <button type="button" onClick={() => onOpen(row.task.id)} className="min-w-0 flex-1 text-left">
           <span className="block text-[14px] leading-5 font-medium break-words hover:underline">{row.task.title}</span>
         </button>
-        <span
-          className={cn(
-            "shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap",
-            KIND_CLASS[row.kind],
-          )}
-        >
+        <Chip tone={KIND_TONE[row.kind]} className="shrink-0">
           {KIND_LABEL[row.kind]}
-        </span>
+        </Chip>
       </div>
       <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
         {project ? <span className="truncate">{project}</span> : <span>No project</span>}
@@ -202,10 +215,14 @@ export function WaitingView() {
         </WorkingSetPending>
       ) : rows.length === 0 ? (
         <EmptyState
-          icon={HourglassIcon}
-          tone="muted"
+          art="waiting"
           title="Nothing is waiting on you"
-          description="Tasks whose agent asked a question, hit an error, or sit behind one of your own tasks appear here — across every project, longest wait first."
+          description="A task lands here when its agent asks a question, reports an error or sits behind one of your tasks."
+          action={
+            <Button asChild variant="outline" size="sm">
+              <a href={`#${paths.agents()}`}>Open Agents</a>
+            </Button>
+          }
         />
       ) : (
         <ul className="divide-y divide-border/60">

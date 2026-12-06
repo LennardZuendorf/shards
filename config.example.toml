@@ -132,3 +132,15 @@ strict = false
 # `watch` with no token skips the sync, records state `no_token` and keeps reconciling.
 # interval_secs = 300
 # background = true
+
+# Host-only roster rows for the desktop app (`host_members`). The CLI and MCP core ignore
+# this table. `id` is the identity; `kind` is `human` or `agent`; `name` and `color` are
+# display hints. `avatar` is an optional PNG (.png, at most 512 KiB): a path relative to
+# this file's folder (then to vault_path), or an absolute path inside either. Anything
+# else (missing, not a PNG, too big, outside those folders) is ignored silently.
+# [[members]]
+# id = "my-agent"
+# kind = "agent"
+# name = "My Agent"
+# color = "#7c3aed"
+# avatar = "avatars/my-agent.png"

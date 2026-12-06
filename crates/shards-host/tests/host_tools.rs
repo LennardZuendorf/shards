@@ -814,6 +814,7 @@ fn projects_shape_counts_and_orders_sections() {
             "title": "Shards Launch",
             "slug": "shards-launch",
             "color": null,
+            "icon": null,
             "order": null,
             "from_note": true,
             "sections": ["Now", "Next", "Later"],
@@ -1102,6 +1103,55 @@ fn project_update_validates_everything_before_writing() {
     assert_eq!(row["color"], json!("#0ea5e9"));
 }
 
+#[test]
+fn project_icon_writes_validates_reads_back_clears_and_keeps_unknown_keys() {
+    let v = vault();
+    let pid = project(&v, "Iconic");
+    let path = v.root.join(format!("notes/projects/{pid}.md"));
+    // Absent by default.
+    assert_eq!(project_row(&v, &pid)["icon"], json!(null));
+    let row = v.value("host_project_update", json!({ "id": pid, "icon": "facet" }));
+    assert_eq!(row["icon"], json!("facet"));
+    assert!(read(&path).contains("icon: facet"));
+    assert_eq!(project_row(&v, &pid)["icon"], json!("facet"));
+
+    // Invalid is a validation error and writes nothing.
+    let before = read(&path);
+    for bad in ["Facet", "star", " nope "] {
+        v.err("host_project_update", json!({ "id": pid, "icon": bad }));
+    }
+    v.err("host_project_update", json!({ "id": pid, "icon": 3 }));
+    v.err(
+        "host_project_update",
+        json!({ "id": pid, "title": "X", "icon": "star" }),
+    );
+    assert_eq!(read(&path), before);
+
+    // A no-op write does not rewrite the file.
+    v.value("host_project_update", json!({ "id": pid, "icon": "facet" }));
+    assert_eq!(read(&path), before);
+
+    // Unknown frontmatter keys round-trip through an icon change.
+    let text = before.replacen("icon: facet", "icon: facet\nx_custom: keep me", 1);
+    std::fs::write(&path, text).unwrap();
+    v.value("host_project_update", json!({ "id": pid, "icon": "chip" }));
+    let after = read(&path);
+    assert!(after.contains("x_custom: keep me"), "{after}");
+    assert!(after.contains("icon: chip"), "{after}");
+
+    // An unknown stored value reads back as absent.
+    std::fs::write(&path, after.replacen("icon: chip", "icon: star", 1)).unwrap();
+    assert_eq!(project_row(&v, &pid)["icon"], json!(null));
+
+    // The empty string removes the key.
+    v.value("host_project_update", json!({ "id": pid, "icon": "edge" }));
+    let row = v.value("host_project_update", json!({ "id": pid, "icon": "" }));
+    assert_eq!(row["icon"], json!(null));
+    let text = read(&path);
+    assert!(!text.contains("icon:"), "{text}");
+    assert!(text.contains("x_custom: keep me"), "{text}");
+}
+
 // ---------------------------------------------------------------------------------------
 // shards_scratch_list scope (regression: `{}` returned [] while the app listed 4 pads)
 // ---------------------------------------------------------------------------------------
@@ -1314,4 +1364,170 @@ fn status_reports_the_obsidian_vault_at_or_above_the_vault() {
         v.value("host_status", json!({}))["obsidian_vault"],
         json!(v.root.display().to_string())
     );
+}
+
+// ---- [[members]] avatar -------------------------------------------------------------------
+
+/// A 1x1 PNG: signature plus a few chunk-shaped bytes; the host checks the signature only.
+fn tiny_png() -> Vec<u8> {
+    let mut b = vec![0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+    b.extend_from_slice(&[
+        0, 0, 0, 13, b'I', b'H', b'D', b'R', 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0,
+    ]);
+    b
+}
+
+fn png_url(bytes: &[u8]) -> String {
+    // Independent of the host encoder: shell out is overkill, so use a tiny reference impl.
+    const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut s = String::from("data:image/png;base64,");
+    for c in bytes.chunks(3) {
+        let n = (u32::from(c[0]) << 16)
+            | (u32::from(*c.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*c.get(2).unwrap_or(&0));
+        for (i, sh) in [18, 12, 6, 0].iter().enumerate() {
+            if i <= c.len() {
+                s.push(T[((n >> sh) & 63) as usize] as char);
+            } else {
+                s.push('=');
+            }
+        }
+    }
+    s
+}
+
+/// A vault whose config has one extra member `pic` with the given avatar value.
+fn avatar_vault(avatar: &str) -> Vault {
+    let v = vault();
+    let mut text = std::fs::read_to_string(&v.cfg).unwrap();
+    text.push_str(&format!(
+        "\n[[members]]\nid = \"pic\"\nkind = \"agent\"\navatar = '{avatar}'\n"
+    ));
+    std::fs::write(&v.cfg, text).unwrap();
+    v
+}
+
+fn pic(v: &Vault) -> Value {
+    let members = v.value("host_members", json!({}));
+    members
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == json!("pic"))
+        .expect("member still listed")
+        .clone()
+}
+
+fn assert_no_avatar(v: &Vault) {
+    let m = pic(v);
+    assert!(m.get("avatar").is_none(), "avatar must be dropped: {m}");
+    assert_eq!(m["kind"], json!("agent"));
+}
+
+#[test]
+fn avatar_relative_to_config_dir_is_a_data_url() {
+    let v = avatar_vault("pic.png");
+    let dir = v.cfg.parent().unwrap();
+    std::fs::write(dir.join("pic.png"), tiny_png()).unwrap();
+    assert_eq!(pic(&v)["avatar"], json!(png_url(&tiny_png())));
+}
+
+#[test]
+fn avatar_relative_falls_back_to_vault_and_uppercase_ext() {
+    let v = avatar_vault("faces/PIC.PNG");
+    std::fs::create_dir_all(v.root.join("faces")).unwrap();
+    std::fs::write(v.root.join("faces/PIC.PNG"), tiny_png()).unwrap();
+    assert_eq!(pic(&v)["avatar"], json!(png_url(&tiny_png())));
+}
+
+#[test]
+fn avatar_absolute_inside_vault_is_allowed() {
+    let v = avatar_vault("x");
+    let p = v.root.join("abs.png");
+    std::fs::write(&p, tiny_png()).unwrap();
+    let mut text = std::fs::read_to_string(&v.cfg).unwrap();
+    text = text.replace("avatar = 'x'", &format!("avatar = '{}'", p.display()));
+    std::fs::write(&v.cfg, text).unwrap();
+    assert!(pic(&v)["avatar"]
+        .as_str()
+        .unwrap()
+        .starts_with("data:image/png;base64,"));
+}
+
+#[test]
+fn avatar_missing_file_is_dropped() {
+    assert_no_avatar(&avatar_vault("nope.png"));
+}
+
+#[test]
+fn avatar_wrong_extension_is_dropped() {
+    let v = avatar_vault("pic.jpg");
+    std::fs::write(v.cfg.parent().unwrap().join("pic.jpg"), tiny_png()).unwrap();
+    assert_no_avatar(&v);
+}
+
+#[test]
+fn avatar_non_png_bytes_are_dropped() {
+    let v = avatar_vault("pic.png");
+    std::fs::write(v.cfg.parent().unwrap().join("pic.png"), b"GIF89a not a png").unwrap();
+    assert_no_avatar(&v);
+}
+
+#[test]
+fn avatar_oversized_is_dropped() {
+    let v = avatar_vault("pic.png");
+    let mut big = tiny_png();
+    big.resize(512 * 1024 + 1, 0);
+    std::fs::write(v.cfg.parent().unwrap().join("pic.png"), big).unwrap();
+    assert_no_avatar(&v);
+    // Exactly at the cap is still accepted.
+    let mut ok = tiny_png();
+    ok.resize(512 * 1024, 0);
+    std::fs::write(v.cfg.parent().unwrap().join("pic.png"), ok).unwrap();
+    assert!(pic(&v).get("avatar").is_some());
+}
+
+#[test]
+fn avatar_dotdot_escape_is_dropped() {
+    let v = avatar_vault("../outside.png");
+    // config dir is the tempdir; its parent is outside both roots.
+    let outside = v
+        .cfg
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("outside.png");
+    std::fs::write(&outside, tiny_png()).unwrap();
+    let res = pic(&v);
+    let _ = std::fs::remove_file(&outside);
+    assert!(res.get("avatar").is_none(), "{res}");
+}
+
+#[cfg(unix)]
+#[test]
+fn avatar_symlink_escape_is_dropped() {
+    let elsewhere = tempfile::tempdir().unwrap();
+    let target = elsewhere.path().join("real.png");
+    std::fs::write(&target, tiny_png()).unwrap();
+    let v = avatar_vault("link.png");
+    std::os::unix::fs::symlink(&target, v.cfg.parent().unwrap().join("link.png")).unwrap();
+    assert_no_avatar(&v);
+}
+
+#[test]
+fn avatar_absolute_outside_roots_is_dropped() {
+    let elsewhere = tempfile::tempdir().unwrap();
+    let target = elsewhere.path().join("real.png");
+    std::fs::write(&target, tiny_png()).unwrap();
+    assert_no_avatar(&avatar_vault(&target.display().to_string()));
+}
+
+#[test]
+fn member_without_avatar_has_no_avatar_key() {
+    let v = vault();
+    let members = v.value("host_members", json!({}));
+    for m in members.as_array().unwrap() {
+        assert!(m.as_object().unwrap().get("avatar").is_none());
+    }
 }

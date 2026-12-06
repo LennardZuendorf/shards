@@ -2,7 +2,8 @@
  * Agent overview: needs-you tasks, compact crew rows, people and recent memories. Member detail
  * keeps the full queues and activity timeline.
  */
-import { ArrowLeftIcon, BotIcon, PlugIcon, TriangleAlertIcon, UserPlusIcon } from "lucide-react";
+import { ArrowLeftIcon, TriangleAlertIcon, UserPlusIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useMemo, useState } from "react";
 import { HeaderActions, useHeaderTitle } from "@/app/header";
 import { AgentCard } from "@/components/agent/AgentCard";
@@ -47,7 +48,7 @@ export function AgentsView() {
 
   if (id) {
     return (
-      <div className={PAGE_WIDTH.list}>
+      <div className={PAGE_WIDTH.task}>
         <Link to={paths.agents()} className="mb-4 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
           <ArrowLeftIcon className="size-3.5" /> All agents & people
         </Link>
@@ -56,7 +57,7 @@ export function AgentsView() {
         ) : focused ? (
           <AgentCard card={focused} now={now} readyIds={readyIds} projectTitle={projectTitle} expanded isMe={focused.member.id === me} onAssign={setAssignTo} />
         ) : (
-          <EmptyState compact icon={BotIcon} tone="muted" title={`No one called “${id}”`} description="They may not own or have touched anything in this vault yet." />
+          <EmptyState compact icon={ShardsGlyph.agent} tone="muted" title={`No one called “${id}”`} description="They may not own or have touched anything in this vault yet." />
         )}
         <AssignTaskDialog member={assignTo} open={!!assignTo} onOpenChange={(o) => !o && setAssignTo(null)} />
       </div>
@@ -64,7 +65,7 @@ export function AgentsView() {
   }
 
   return (
-    <div className={PAGE_WIDTH.wide}>
+    <div className={PAGE_WIDTH.task}>
       <PageHeader
         title="Agents"
         subtitle={
@@ -87,7 +88,7 @@ export function AgentsView() {
               <DropdownMenuLabel className="text-xs text-muted-foreground">Hand a task to…</DropdownMenuLabel>
               {board.agents.map((c) => (
                 <DropdownMenuItem key={c.member.id} onSelect={() => setAssignTo(c.member)}>
-                  <Avatar id={c.member.id} kind={c.member.kind} name={c.member.name} color={c.member.color} size="xs" />
+                  <Avatar id={c.member.id} kind={c.member.kind} name={c.member.name} color={c.member.color} avatar={c.member.avatar} size="xs" />
                   <span className="truncate">{c.member.name}</span>
                   <StatusBadge state={c.state} compact className="ml-auto" />
                 </DropdownMenuItem>
@@ -97,12 +98,12 @@ export function AgentsView() {
         )}
       </HeaderActions>
 
-      <div className="mx-auto max-w-5xl space-y-8 pb-8">
+      <div className="space-y-8 pb-8">
         {!loading && <NeedsYouSection agents={board.agents} />}
 
         <section aria-labelledby="agents-heading">
           <div className="mb-3 flex items-center gap-2">
-            <BotIcon className="size-4 text-muted-foreground" />
+            <ShardsGlyph.agent className="size-4 text-muted-foreground" />
             <h2 id="agents-heading" className="text-sm font-semibold">Crew</h2>
             <span className="font-mono text-xs text-muted-foreground tabular-nums">{board.agents.length}</span>
           </div>
@@ -114,9 +115,14 @@ export function AgentsView() {
           ) : board.agents.length === 0 ? (
             <div className="rounded-xl border border-dashed">
               <EmptyState
-                icon={PlugIcon}
+                art="agents"
                 title="No agents yet"
-                description={<>Connect an agent through your Shards MCP configuration. Agents appear here when they own or claim work, write a memory or keep a scratchpad.</>}
+                description={<>Agents appear once they own or claim a task, write a memory or keep a scratchpad; connect one through <code className="font-mono text-xs">shards-mcp</code>.</>}
+                action={
+                  <Button asChild variant="outline" size="sm">
+                    <a href={`#${paths.settings()}`}>Open Settings</a>
+                  </Button>
+                }
               />
             </div>
           ) : (
@@ -137,7 +143,7 @@ export function AgentsView() {
             </div>
             <div className="flex flex-wrap gap-2">
               {board.agents.map((card) => (
-                <Link key={card.member.id} to={paths.agents(card.member.id)} className="rounded-full border px-3 py-1.5 text-xs text-muted-foreground hover:bg-row-hover hover:text-foreground">
+                <Link key={card.member.id} to={paths.agents(card.member.id)} className="rounded-full border border-(--sh-line-strong) px-3 py-1.5 text-xs text-muted-foreground hover:bg-row-hover hover:text-foreground">
                   {card.member.name} <span className="font-mono">· {card.claimed.length} working · {card.queue.length} queued</span>
                 </Link>
               ))}

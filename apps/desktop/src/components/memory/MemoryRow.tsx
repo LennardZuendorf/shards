@@ -1,5 +1,6 @@
 /** One memory in the list: kind tile, title, importance, provenance and state badges. */
-import { ArrowRightIcon, FolderIcon, LinkIcon } from "lucide-react";
+import { ArrowRightIcon, LinkIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { forwardRef } from "react";
 import { MemberAvatar } from "@/components/shared/Avatar";
 import { useMemberMap } from "@/lib/hooks";
@@ -32,7 +33,7 @@ export const MemoryRow = forwardRef<HTMLButtonElement, MemoryRowProps>(function 
       className={cn(
         "group/row relative flex w-full items-start gap-3 rounded-xl px-3.5 py-3 text-left outline-none transition-colors",
         "hover:bg-muted/65 focus-visible:ring-2 focus-visible:ring-ring",
-        selected && "bg-muted shadow-sm",
+        selected && "bg-muted ring-1 ring-border",
         (superseded || expired) && "opacity-70",
       )}
     >
@@ -56,7 +57,7 @@ export const MemoryRow = forwardRef<HTMLButtonElement, MemoryRowProps>(function 
           <ExpiryBadge expires={m.expires} now={now} hideFuture />
           {projectTitle && (
             <span className="inline-flex max-w-36 items-center gap-1 truncate">
-              <FolderIcon className="size-3 shrink-0" />
+              <ShardsGlyph.project className="size-3 shrink-0" />
               <span className="truncate">{projectTitle}</span>
             </span>
           )}

@@ -8,7 +8,8 @@
  * The Inbox has no note (nor do older hosts have the tool): there sections come from task values
  * and an empty one lives in memory only (see `useSectionStore`). Collapsed state is per viewer.
  */
-import { ArrowDownIcon, ArrowUpIcon, CheckIcon, EllipsisIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import { ArrowDownIcon, ArrowUpIcon, CheckIcon, EllipsisIcon, PencilIcon, Trash2Icon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -149,7 +150,7 @@ export function SectionedList({ project, tasks, completed, storageKey, options, 
           >
             <span className="h-px flex-1 bg-border" />
             <span className="inline-flex items-center gap-1.5">
-              <PlusIcon className="size-3.5" /> Add section
+              <ShardsGlyph.add className="size-3.5" /> Add section
             </span>
             <span className="h-px flex-1 bg-border" />
           </button>

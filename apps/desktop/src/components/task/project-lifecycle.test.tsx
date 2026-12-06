@@ -284,6 +284,30 @@ describe("P6 — archiving a project", () => {
   });
 });
 
+describe("project shard icon", () => {
+  it("lists the eight shards and writes {icon} through host_project_update, optimistically", async () => {
+    const client = warmClient();
+    render(<ProjectMenuItems project={project} kind="dropdown" onDialog={() => {}} />, client);
+
+    const keys = [...rec.menu.keys()];
+    for (const name of ["whole", "scar", "split", "flake", "facet", "cluster", "edge", "chip"]) expect(keys).toContain(name);
+    expect(keys).not.toContain("Default shard");
+
+    press("split");
+    await vi.waitFor(() => expect(updates()).toHaveLength(1));
+    expect(updates()[0]).toEqual(["n-launch", { icon: "split" }]);
+    await vi.waitFor(() => expect(cachedRows(client)[0].icon).toBe("split"));
+  });
+
+  it("offers Default shard once an icon is stored, and it clears the key", async () => {
+    const client = warmClient();
+    render(<ProjectMenuItems project={{ ...project, icon: "edge" }} kind="dropdown" onDialog={() => {}} />, client);
+    press("Default shard");
+    await vi.waitFor(() => expect(updates()).toHaveLength(1));
+    expect(updates()[0]).toEqual(["n-launch", { icon: "" }]);
+  });
+});
+
 describe("P6 — deleting a project", () => {
   it("names the open-task count, moves each open task to the Inbox, then deletes the note", async () => {
     rec.open = [

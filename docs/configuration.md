@@ -76,6 +76,21 @@ collections = ["my-agent", "peer"]   # roster of valid --owner values; [] = open
 strict      = false                  # default for `task claim --strict`
 ```
 
+**`[[members]]` (desktop app only).** Optional rows that describe who appears in the app's
+roster. The CLI and MCP core ignore the table; only `shards-host` (`host_members`) reads it.
+
+| Key | Meaning |
+|---|---|
+| `id` | the identity, as written in `owner` / `claimed_by` (required; duplicates keep the first row) |
+| `kind` | `human` or `agent` (guessed from the id when omitted) |
+| `name` | display name (defaults to the id) |
+| `color` | display colour hint |
+| `avatar` | a PNG path: relative to the config file's folder, then to `vault_path`; absolute only inside either. Must end in `.png`, start with the PNG signature and be at most 512 KiB. |
+
+An unusable `avatar` (missing, wrong type, too large, or resolving outside the config folder
+and the vault, including through `..` or a symlink) is dropped silently: the member is still
+listed, without an avatar. The host returns a valid one as a `data:image/png;base64,...` URL.
+
 **`[spaces]` semantics**, per key, in order:
 
 | Value | Meaning |

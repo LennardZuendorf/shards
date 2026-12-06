@@ -5,7 +5,8 @@
  * and, on a regular list, Save view. The applied query is always one that parses; text that does
  * not parse stays a local draft next to its error.
  */
-import { CircleAlertIcon, CodeIcon, ListFilterIcon, TagIcon, XIcon } from "lucide-react";
+import { CircleAlertIcon, CodeIcon, ListFilterIcon, XIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { useViewQueryContext } from "@/components/views/use-view-query";
@@ -308,10 +309,10 @@ export function QueryBar({ view, defaultMode = "chips", showSave = true }: { vie
                 onClick={() => setMode(m)}
                 className={cn(
                   "inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  mode === m ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                  mode === m ? "bg-background text-foreground ring-1 ring-border" : "text-muted-foreground hover:text-foreground",
                 )}
               >
-                {m === "chips" ? <TagIcon className="size-3" aria-hidden /> : <CodeIcon className="size-3" aria-hidden />}
+                {m === "chips" ? <ShardsGlyph.label className="size-3" aria-hidden /> : <CodeIcon className="size-3" aria-hidden />}
                 {m === "chips" ? "Chips" : "Query"}
               </button>
             ))}
@@ -319,7 +320,7 @@ export function QueryBar({ view, defaultMode = "chips", showSave = true }: { vie
           {showSave && canSaveAsView(view) && !view.startsWith("view:") && <SaveViewPopover view={view} state={state} />}
         </div>
         {mode === "query" && listOpen && (
-          <div className="absolute top-full left-0 z-30 mt-1.5 w-[min(30rem,100%)] overflow-hidden rounded-[var(--radius-tray)] bg-popover text-popover-foreground shadow-(--sh-shadow-lift)">
+          <div className="absolute top-full left-0 z-30 mt-1.5 w-[min(30rem,100%)] overflow-hidden rounded-[var(--radius-tray)] bg-popover text-popover-foreground ring-1 ring-border">
             <ul id={listId} role="listbox" aria-label="Filter suggestions" className="max-h-80 overflow-y-auto p-2">
               {suggestions.map((s, i) => (
                 <li

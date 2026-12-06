@@ -1,5 +1,6 @@
 /** The bottom action bar while several tasks are selected (Shift/⌘-click, Shift+J/K). Esc clears. */
-import { CalendarIcon, CheckIcon, FlagIcon, HashIcon, TagIcon, Trash2Icon, UserIcon, XIcon } from "lucide-react";
+import { CheckIcon, FlagIcon, Trash2Icon, XIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useState, type ReactNode } from "react";
 import { Kbd } from "@/components/shared/Kbd";
 import { Button } from "@/components/ui/button";
@@ -35,10 +36,10 @@ export function BulkBar() {
       role="toolbar"
       aria-label={`${count} tasks selected`}
       data-bulk-bar=""
-      className="sticky bottom-6 z-40 mx-auto mt-2 flex w-fit max-w-full items-center gap-1 overflow-x-auto rounded-(--radius-sheet) bg-popover px-3 py-2 whitespace-nowrap text-popover-foreground shadow-(--sh-shadow-lift)"
+      className="sticky bottom-6 z-40 mx-auto mt-2 flex w-fit max-w-full items-center gap-1 overflow-x-auto rounded-(--radius-sheet) bg-popover px-3 py-2 whitespace-nowrap text-popover-foreground ring-1 ring-border"
     >
       <span className="pr-3.5 pl-2 text-[13px] font-medium tabular-nums">{count} selected</span>
-      <Pop icon={<CalendarIcon />} label="Schedule">
+      <Pop icon={<ShardsGlyph.due />} label="Schedule">
         {(close) => <ScheduleContent due={null} onPick={(d) => (bulk.schedule(d), close())} onDone={close} />}
       </Pop>
       <DropdownMenu>
@@ -52,13 +53,13 @@ export function BulkBar() {
           <PriorityItems value={null} onPick={bulk.setPriority} />
         </DropdownMenuContent>
       </DropdownMenu>
-      <Pop icon={<HashIcon />} label="Move">
+      <Pop icon={<ShardsGlyph.project />} label="Move">
         {(close) => <ProjectPickerContent project={undefined} onPick={(p, s) => (bulk.moveTo(p, s), close())} />}
       </Pop>
-      <Pop icon={<TagIcon />} label="Label">
+      <Pop icon={<ShardsGlyph.label />} label="Label">
         {(close) => <LabelPickerContent value={[]} onChange={(ls) => (ls[0] && bulk.addLabel(ls[0]), close())} />}
       </Pop>
-      <Pop icon={<UserIcon />} label="Assign">
+      <Pop icon={<ShardsGlyph.human />} label="Assign">
         {(close) => <MemberPickerContent value={null} onPick={(id) => (bulk.assign(id), close())} />}
       </Pop>
       <Button variant="ghost" size="sm" className="gap-1.5" onClick={bulk.complete} aria-label="Complete" title="Complete">

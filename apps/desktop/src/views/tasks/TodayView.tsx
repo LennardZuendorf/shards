@@ -1,8 +1,9 @@
 import { startOfDay } from "date-fns";
-import { CalendarClockIcon, PartyPopperIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useMemo, useState } from "react";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { Button } from "@/components/ui/button";
+import { openQuickAdd } from "@/app/quickadd-store";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { usePatchMany } from "@/components/task/actions";
 import { ScheduleContent } from "@/components/task/pickers";
@@ -88,8 +89,8 @@ export function TodayView() {
           {counted && <span className="text-muted-foreground/40">·</span>}
           {counted && (
             <span className="inline-flex items-center gap-1">
-              {total ? `${total} task${total > 1 ? "s" : ""}` : "All clear"}
-              {overdue.length > 0 && <span className="text-due-overdue">({overdue.length} overdue)</span>}
+              {total ? `${total} task${total > 1 ? "s" : ""}` : "No tasks"}
+              {overdue.length > 0 && <span className="text-foreground">({overdue.length} overdue)</span>}
               {others.length > 0 && <span className="text-muted-foreground">· {others.length} delegated</span>}
             </span>
           )}
@@ -106,10 +107,10 @@ export function TodayView() {
         <>
           <TaskComposer defaults={{ due: todayKey }} />
           <EmptyState
-            icon={PartyPopperIcon}
-            tone="success"
-            title="You’re all done for today"
-            description="Enjoy the rest of your day. Anything new you add here is due today."
+            art="today"
+            title="Nothing due today"
+            description={<>Tasks with today’s date show here; agents pick ready work with <code className="font-mono text-xs">shards task next</code>.</>}
+            action={<Button size="sm" onClick={() => openQuickAdd({ due: todayKey })}>Add task</Button>}
           />
         </>
       ) : layout === "table" ? (
@@ -142,7 +143,7 @@ function RescheduleOverdue({ tasks }: { tasks: Task[] }) {
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button variant="ghost" size="xs" className="text-foreground">
-          <CalendarClockIcon /> Reschedule
+          <ShardsGlyph.due /> Reschedule
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-auto p-0">

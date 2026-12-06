@@ -5,6 +5,7 @@ use std::process::ExitCode;
 use clap::Parser;
 
 use shards::cli::globals::GlobalOpts;
+use shards::cli::style::Caps;
 use shards::cli::{self, Cli};
 use shards::ctx::Ctx;
 
@@ -29,11 +30,27 @@ fn main() -> ExitCode {
     ExitCode::from(u8::try_from(code).unwrap_or(1))
 }
 
+/// `-h`/`--help` with no subcommand named: the request is for the root help.
+fn is_root_help_request() -> bool {
+    use clap::CommandFactory;
+    let root = Cli::command();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    args.iter().any(|a| a == "-h" || a == "--help")
+        && !args.iter().any(|a| root.find_subcommand(a).is_some())
+}
+
 fn run() -> i32 {
     let parsed = match Cli::try_parse() {
         Ok(cli) => cli,
         Err(e) => {
             let code = if e.use_stderr() { 2 } else { 0 };
+            if e.kind() == clap::error::ErrorKind::DisplayHelp && is_root_help_request() {
+                let style = Caps::detect().stdout(false, false);
+                if style.enabled {
+                    println!("{}", cli::root_help(&style).trim_end());
+                    return code;
+                }
+            }
             let _ = e.print();
             return code;
         }
@@ -55,7 +72,7 @@ fn run() -> i32 {
     let mut ctx = Ctx::new(globals);
 
     let Some(command) = parsed.command else {
-        return cli::help_to_stdout(&[]);
+        return cli::help_to_stdout(&[], &ctx.style());
     };
 
     match cli::forward::run(&mut ctx, command) {

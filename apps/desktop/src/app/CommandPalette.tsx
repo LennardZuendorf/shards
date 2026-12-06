@@ -1,19 +1,5 @@
-import {
-  BookmarkIcon,
-  CircleIcon,
-  FolderPlusIcon,
-  HandIcon,
-  MaximizeIcon,
-  KeyboardIcon,
-  MonitorIcon,
-  MoonIcon,
-  PanelLeftIcon,
-  PlusIcon,
-  SearchIcon,
-  SlidersHorizontalIcon,
-  SunIcon,
-  TagIcon,
-} from "lucide-react";
+import { FolderPlusIcon, KeyboardIcon, MonitorIcon, MoonIcon, PanelLeftIcon, SlidersHorizontalIcon, SunIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useMemo, useState } from "react";
 import { defaultFilter } from "cmdk";
 import { MemberAvatar } from "@/components/shared/Avatar";
@@ -23,7 +9,7 @@ import { rowTask, useSelectedId, visibleRowIds } from "@/components/task/selecti
 import { DueChip } from "@/components/shared/DueChip";
 import { Kbd } from "@/components/shared/Kbd";
 import { PriorityFlag } from "@/components/shared/PriorityFlag";
-import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator } from "@/components/ui/command";
+import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator, CommandShortcut } from "@/components/ui/command";
 import { useSidebar } from "@/components/ui/sidebar";
 import { openManageViews, openNewView } from "@/components/views/dialog-store";
 import { handoffContext } from "@/lib/handoff-context";
@@ -33,6 +19,7 @@ import { useSavedViews } from "@/lib/saved-views";
 import { openTask, useDetail } from "./detail";
 import { focusModeStore } from "./focus-mode";
 import { PALETTE_ROUTES } from "./nav-lists";
+import { PALETTE_CLI, ROUTE_CLI } from "./palette-cli";
 import { openQuickAdd } from "./quickadd-store";
 import { openAddProject } from "./project-dialog-store";
 import { ROUTES } from "./routes";
@@ -42,6 +29,15 @@ import { openShortcuts, paletteStore } from "./ui-store";
 const NAV = PALETTE_ROUTES;
 
 const ITEM = "gap-2.5 [&>svg:last-child]:hidden";
+
+/** The CLI equivalent of a command, right-aligned in mono. */
+function Cli({ cmd }: { cmd: string }) {
+  return (
+    <CommandShortcut data-cli="" className="font-mono tracking-normal">
+      {cmd}
+    </CommandShortcut>
+  );
+}
 
 /** ⌘K: navigate, create, toggle theme, jump to a task by title. */
 export function CommandPalette() {
@@ -115,6 +111,7 @@ export function CommandPalette() {
                 <CommandItem key={member.id} value={`handoff:${member.id}`} keywords={["hand", "handoff", "assign", member.name, member.id]} onSelect={run(() => actions.setOwner(contextTask, member.id))} className={ITEM}>
                   <MemberAvatar id={member.id} size="xs" />
                   Hand off to {member.name}
+                  <Cli cmd={PALETTE_CLI.handoff} />
                 </CommandItem>
               ))}
             </CommandGroup>
@@ -124,7 +121,7 @@ export function CommandPalette() {
             <CommandGroup heading="Tasks">
               {taskHits.map((t) => (
                 <CommandItem key={t.id} value={`task ${t.title} ${t.id}`} onSelect={run(() => openTask(t.id))} className={ITEM}>
-                  <CircleIcon className="text-muted-foreground" />
+                  <ShardsGlyph.task className="text-muted-foreground" />
                   <span className="truncate">{t.title}</span>
                   <span className="ml-auto flex shrink-0 items-center gap-2">
                     <DueChip due={t.due} recur={t.recur} />
@@ -136,15 +133,16 @@ export function CommandPalette() {
           )}
 
           <CommandGroup heading="Actions">
-            {contextTask && handoff.canTakeBack && <CommandItem value="take back release handoff" onSelect={run(() => actions.release(contextTask))} className={ITEM}><HandIcon />Take back</CommandItem>}
-            {focusEligible && <CommandItem value="focus mode toggle" onSelect={run(() => focusModeStore.toggle())} className={ITEM}><MaximizeIcon />Toggle Focus<Kbd keys={"mod+\\"} className="ml-auto" /></CommandItem>}
+            {contextTask && handoff.canTakeBack && <CommandItem value="take back release handoff" onSelect={run(() => actions.release(contextTask))} className={ITEM}><ShardsGlyph.release />Take back<Cli cmd={PALETTE_CLI.takeBack} /></CommandItem>}
+            {focusEligible && <CommandItem value="focus mode toggle" onSelect={run(() => focusModeStore.toggle())} className={ITEM}><ShardsGlyph.focus />Toggle Focus<Kbd keys={"mod+\\"} className="ml-auto" /></CommandItem>}
             <CommandItem value="add task create new" onSelect={run(() => openQuickAdd())} className={ITEM}>
-              <PlusIcon />
+              <ShardsGlyph.add />
               Add task
-              <Kbd keys="q" className="ml-auto" />
+              <Cli cmd={PALETTE_CLI.addTask} />
+              <Kbd keys="q" />
             </CommandItem>
             <CommandItem value="save current view as saved view" keywords={["save", "view", "filter", "query"]} onSelect={run(() => openNewView({ fromCurrent: true }))} className={ITEM}>
-              <BookmarkIcon />
+              <ShardsGlyph.view />
               Save current view
             </CommandItem>
             <CommandItem value="manage views saved views" keywords={["manage", "views", "import", "export"]} onSelect={run(openManageViews)} className={ITEM}>
@@ -157,8 +155,9 @@ export function CommandPalette() {
             </CommandItem>
             {needle && (
               <CommandItem value={`search everywhere ${q}`} onSelect={run(() => navigate(paths.search(q.trim())))} className={ITEM}>
-                <SearchIcon />
+                <ShardsGlyph.search />
                 Search everywhere for “{q.trim()}”
+                <Cli cmd={PALETTE_CLI.searchEverywhere} />
               </CommandItem>
             )}
             <CommandItem value={`theme toggle dark light system ${theme.next}`} onSelect={run(theme.cycle)} className={ITEM}>
@@ -185,7 +184,8 @@ export function CommandPalette() {
                 <CommandItem key={n} value={`go ${r.title}`} onSelect={run(() => navigate((paths[n as "inbox"] as () => string)()))} className={ITEM}>
                   <r.icon />
                   {r.title}
-                  {r.hotkey && <Kbd keys={r.hotkey} className="ml-auto" />}
+                  {ROUTE_CLI[n] ? <Cli cmd={ROUTE_CLI[n]} /> : null}
+                  {r.hotkey && <Kbd keys={r.hotkey} className={ROUTE_CLI[n] ? undefined : "ml-auto"} />}
                 </CommandItem>
               );
             })}
@@ -195,7 +195,7 @@ export function CommandPalette() {
             <CommandGroup heading="Views">
               {savedViews.views.map((v, i) => (
                 <CommandItem key={v.id} value={`go view ${v.name} ${v.id}`} keywords={["view", "saved", v.name]} onSelect={run(() => navigate(paths.view(v.id)))} className={ITEM}>
-                  <BookmarkIcon className="text-muted-foreground" />
+                  <ShardsGlyph.view className="text-muted-foreground" />
                   Go to view: {v.name}
                   {i === 0 && <Kbd keys="g v" className="ml-auto" />}
                 </CommandItem>
@@ -207,7 +207,7 @@ export function CommandPalette() {
             <CommandGroup heading="Projects">
               {projects.map((p) => (
                 <CommandItem key={p.id} value={`project ${p.title} ${p.id}`} onSelect={run(() => navigate(paths.project(p.id)))} className={ITEM}>
-                  <ProjectDot id={p.id} />
+                  <ProjectDot id={p.id} icon={p.icon ?? null} />
                   {p.title}
                   <span className="ml-auto text-xs text-muted-foreground tabular-nums">{(counts ? counts.get(p.id) : p.open_count) || ""}</span>
                 </CommandItem>
@@ -219,7 +219,7 @@ export function CommandPalette() {
             <CommandGroup heading="Labels">
               {labels.map((l) => (
                 <CommandItem key={l.name} value={`label ${l.name}`} onSelect={run(() => navigate(paths.label(l.name)))} className={ITEM}>
-                  <TagIcon className="text-muted-foreground" />
+                  <ShardsGlyph.label className="text-muted-foreground" />
                   {l.name}
                   <span className="ml-auto text-xs text-muted-foreground tabular-nums">{l.count}</span>
                 </CommandItem>

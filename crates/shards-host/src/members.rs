@@ -14,6 +14,10 @@ pub struct Member {
     /// Display name (the id when none is configured).
     pub name: String,
     pub color: Option<String>,
+    /// Host-only `avatar` path from `[[members]]`; `host_members` swaps it for a `data:` URL
+    /// (or drops it) before the row leaves the host.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
 }
 
 /// What the host needs from the raw config file beyond the core `Config`.
@@ -80,11 +84,18 @@ pub fn parse_host_config(text: &str) -> HostConfig {
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(str::to_string);
+            let avatar = row
+                .get("avatar")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
             members.push(Member {
                 id: id.to_string(),
                 kind,
                 name,
                 color,
+                avatar,
             });
         }
     }

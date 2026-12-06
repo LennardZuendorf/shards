@@ -11,6 +11,7 @@ pub struct CallCtx {
 }
 
 use crate::cli::globals::GlobalOpts;
+use crate::cli::style::{Caps, Style};
 use crate::config::{load_config, Config};
 use crate::error::{Result, ShardsError};
 
@@ -23,6 +24,7 @@ pub struct Ctx {
     cfg: OnceCell<Config>,
     pub g: GlobalOpts,
     pub tty: bool,
+    caps: Caps,
 }
 
 impl Ctx {
@@ -35,6 +37,7 @@ impl Ctx {
             cfg: OnceCell::new(),
             g,
             tty,
+            caps: Caps::detect(),
         }
     }
 
@@ -44,7 +47,12 @@ impl Ctx {
         let _ = cell.set(config);
         let mut g = g;
         g.normalize();
-        Ctx { cfg: cell, g, tty }
+        Ctx {
+            cfg: cell,
+            g,
+            tty,
+            caps: Caps::OFF,
+        }
     }
 
     /// The effective config, loading it on first use.
@@ -67,6 +75,22 @@ impl Ctx {
     /// OR a subcommand's local `--mine` into the global one.
     pub fn coalesce_mine(&mut self, mine: bool) {
         self.g.mine = self.g.mine || mine;
+    }
+
+    /// The styling for stdout under the current flags (disabled for tests and machine output).
+    pub fn style(&self) -> Style {
+        self.caps.stdout(self.g.json, self.g.quiet)
+    }
+
+    /// The styling for stderr under the current flags.
+    pub fn style_err(&self) -> Style {
+        self.caps.stderr(self.g.json, self.g.quiet)
+    }
+
+    /// Test seam: replace the detected terminal capabilities.
+    pub fn with_caps(mut self, caps: Caps) -> Ctx {
+        self.caps = caps;
+        self
     }
 
     /// `--json` or `--quiet`.

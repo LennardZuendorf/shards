@@ -1,5 +1,6 @@
 /** Left facet rail for the memory list. Filters live in the route query (deep-linkable). */
-import { EyeOffIcon, FilterXIcon, SearchIcon } from "lucide-react";
+import { EyeOffIcon, FilterXIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useMemo, type ReactNode } from "react";
 import { Avatar } from "@/components/shared/Avatar";
 import { Kbd } from "@/components/shared/Kbd";
@@ -106,7 +107,7 @@ export function FilterRail({ all, filters, className }: { all: Memory[]; filters
   return (
     <nav aria-label="Memory filters" className={cn("flex flex-col gap-4 overflow-y-auto px-2 py-3", className)}>
       <label className="relative mx-0.5 block">
-        <SearchIcon className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+        <ShardsGlyph.search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
         <input
           id="memory-filter-text"
           aria-label="Filter memories"
@@ -159,7 +160,7 @@ export function FilterRail({ all, filters, className }: { all: Memory[]; filters
               const m = members.get(id);
               return (
                 <FacetItem key={id} active={filters.owner === id} onClick={() => setRouteQuery({ owner: filters.owner === id ? null : id })} count={c}>
-                  <Avatar id={id} kind={m?.kind} name={m?.name} color={m?.color} size="xs" />
+                  <Avatar id={id} kind={m?.kind} name={m?.name} color={m?.color} avatar={m?.avatar} size="xs" />
                   <span className="truncate">{m?.name ?? id}</span>
                 </FacetItem>
               );

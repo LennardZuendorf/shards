@@ -30,7 +30,7 @@ export function sessionState(
 export const SESSION_LABEL: Record<AgentSessionState, string> = {
   queued: "Queued",
   working: "Working",
-  awaiting: "Awaiting input",
+  awaiting: "Needs you",
   done: "Done",
   error: "Error",
   idle: "Idle",

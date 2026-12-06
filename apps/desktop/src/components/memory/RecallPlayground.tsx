@@ -3,7 +3,8 @@
  * `shards_memory_recall` and backs the score breakdown out of the documented formula.
  */
 import { useQuery } from "@tanstack/react-query";
-import { CircleSlashIcon, InfoIcon, SearchIcon, SparklesIcon, XIcon } from "lucide-react";
+import { CircleSlashIcon, InfoIcon, SparklesIcon, XIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useEffect, useMemo, useState } from "react";
 import { Avatar } from "@/components/shared/Avatar";
 import { EmptyState } from "@/components/shared/EmptyState";
@@ -130,13 +131,13 @@ export function RecallPlayground({ all, onOpen }: { all: Memory[]; onOpen: (id: 
   return (
     <div className="mx-auto w-full max-w-3xl px-6 py-5">
       <div className="relative">
-        <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+        <ShardsGlyph.search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
         <input
           autoFocus
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="What would an agent recall for…"
-          className="h-11 w-full rounded-xl border border-input bg-card pr-10 pl-9 text-[15px] shadow-xs outline-none placeholder:text-muted-foreground focus:border-ring focus:ring-3 focus:ring-ring"
+          className="h-11 w-full rounded-xl border border-input bg-card pr-10 pl-9 text-[15px]  outline-none placeholder:text-muted-foreground focus:border-ring focus:ring-3 focus:ring-ring"
         />
         {query && (
           <button type="button" aria-label="Clear" onClick={() => setQuery("")} className="absolute top-1/2 right-3 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground">
@@ -155,7 +156,7 @@ export function RecallPlayground({ all, onOpen }: { all: Memory[]; onOpen: (id: 
             <SelectItem value={ANY}>Anyone</SelectItem>
             {owners.map((o) => (
               <SelectItem key={o} value={o}>
-                <Avatar id={o} kind={members.get(o)?.kind} name={members.get(o)?.name} size="xs" /> {members.get(o)?.name ?? o}
+                <Avatar id={o} kind={members.get(o)?.kind} name={members.get(o)?.name} avatar={members.get(o)?.avatar} size="xs" /> {members.get(o)?.name ?? o}
               </SelectItem>
             ))}
           </SelectContent>
@@ -312,7 +313,7 @@ function ScoreBar({ b, max }: { b: RecallBreakdown; max: number }) {
   const pct = Math.max(2, Math.min(100, (b.final / max) * 100));
   return (
     <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-muted" title={`final ${formatScore(b.final)}`}>
-      <div className="h-full rounded-full bg-gradient-to-r from-primary/70 to-primary transition-[width] duration-300" style={{ width: `${pct}%` }} />
+      <div className="h-full rounded-full bg-primary transition-[width] duration-300" style={{ width: `${pct}%` }} />
     </div>
   );
 }

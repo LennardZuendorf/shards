@@ -1,15 +1,16 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-11-02
+updated: 2026-12-04
 ---
 
 # design: Motion
 
 ## Motion
 
-Reuse the existing motion and animate-ui primitives and their license. Quiet/Focus transitions
-are functional and brief. Only working agents may pulse. Reduced motion removes pulse, blur,
-sliding highlights and animated layout. Motion never provides the only state signal.
+Hover and selection change in 120ms ease-out; sheets move in 200ms. Reduced motion removes all
+of it, including sliding highlights and animated layout. Completion has no overshoot, no check
+pop and no celebratory motion. Only working agents may pulse. Motion never provides the only
+state signal. The animate-ui primitives and their licence stay vendored.
 
 Parent: [Section index](README.md).

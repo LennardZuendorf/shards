@@ -1,8 +1,10 @@
-import { ArrowUpRightIcon, BrainIcon, HandIcon, NotebookPenIcon } from "lucide-react";
+import { ArrowUpRightIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { HarnessChip } from "./HarnessChip";
 import { openTask } from "@/app/detail";
 import { Avatar } from "@/components/shared/Avatar";
 import { Link } from "@/components/shared/Link";
+import { Chip } from "@/components/shared/Chip";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { paths } from "@/lib/router";
@@ -14,20 +16,20 @@ export function NeedsYouSection({ agents }: { agents: IdentityCard[] }) {
   const items = getNeedsYouItems({ agents });
   if (!items.length) return null;
   return (
-    <section aria-labelledby="needs-you-heading" className="rounded-2xl border border-status-awaiting/30 bg-status-awaiting/8 p-4 sm:p-5">
+    <section aria-labelledby="needs-you-heading" className="rounded-[22px] border border-(--sh-line-strong) p-4 sm:p-5">
       <div className="mb-3 flex items-center gap-2">
-        <HandIcon className="size-4 text-status-awaiting" />
+        <ShardsGlyph.waiting className="size-4 text-foreground" />
         <h2 id="needs-you-heading" className="text-sm font-semibold">Needs you</h2>
         <span className="font-mono text-xs text-muted-foreground tabular-nums">{items.length}</span>
       </div>
-      <ul className="divide-y divide-status-awaiting/15">
+      <ul className="divide-y divide-(--sh-line)">
         {items.map(({ member, task }) => (
           <li key={`${member.id}:${task.id}`} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-3 first:pt-0 last:pb-0">
-            <Avatar id={member.id} kind={member.kind} name={member.name} color={member.color} size="md" />
+            <Avatar id={member.id} kind={member.kind} name={member.name} color={member.color} avatar={member.avatar} size="md" />
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-[13px] font-medium">{member.name}</span>
-                <StatusBadge state="awaiting" label="Needs input" />
+                <Chip tone="default">Needs input</Chip>
               </div>
               <button type="button" onClick={() => openTask(task.id)} className="mt-1 block max-w-full truncate text-left text-sm hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" title={task.title}>
                 {task.title || "Untitled task"}
@@ -65,7 +67,7 @@ export function AgentCrewRow({ card, isMe, onAssign }: { card: IdentityCard; isM
   const m = card.member;
   return (
     <article className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-3 border-b border-border/70 px-3 py-3 last:border-b-0 xl:grid-cols-[auto_minmax(140px,0.8fr)_minmax(140px,1.3fr)_auto] xl:gap-4 xl:px-4">
-      <Avatar id={m.id} kind={m.kind} name={m.name} color={m.color} size="lg" active={card.state === "working"} />
+      <Avatar id={m.id} kind={m.kind} name={m.name} color={m.color} avatar={m.avatar} size="lg" active={card.state === "working"} />
       <div className="min-w-0">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <Link to={paths.agents(m.id)} className="truncate text-sm font-semibold hover:underline">{m.name}</Link>
@@ -80,10 +82,10 @@ export function AgentCrewRow({ card, isMe, onAssign }: { card: IdentityCard; isM
       </div>
       <div className="col-span-2 flex flex-wrap items-center gap-x-3 gap-y-2 pl-1 xl:col-span-1 xl:justify-end xl:pl-0">
         <Link to={`${paths.memories()}?owner=${encodeURIComponent(m.id)}`} className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
-          <BrainIcon className="size-3.5" /> {card.memories} memories
+          <ShardsGlyph.memory className="size-3.5" /> {card.memories} memories
         </Link>
         <Link to={paths.scratch(m.id)} className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
-          <NotebookPenIcon className="size-3.5" /> {card.scratch} scratchpads
+          <ShardsGlyph.scratch className="size-3.5" /> {card.scratch} scratchpads
         </Link>
         <Button variant="ghost" size="sm" onClick={() => onAssign(m)}>Assign</Button>
       </div>
@@ -102,7 +104,7 @@ export function PeopleSection({ people, me }: { people: IdentityCard[]; me: stri
       <div className="flex flex-wrap gap-2">
         {people.map((card) => (
           <Link key={card.member.id} to={paths.agents(card.member.id)} className="inline-flex min-w-0 items-center gap-2 rounded-full border bg-card py-1.5 pr-3 pl-1.5 text-sm hover:bg-row-hover">
-            <Avatar id={card.member.id} kind="human" name={card.member.name} color={card.member.color} size="md" />
+            <Avatar id={card.member.id} kind="human" name={card.member.name} color={card.member.color} avatar={card.member.avatar} size="md" />
             <span className="max-w-40 truncate font-medium">{card.member.name}</span>
             {card.member.id === me && <span className="text-xs text-muted-foreground">You</span>}
             <span className="font-mono text-xs text-muted-foreground">{card.doneToday} today</span>
@@ -132,7 +134,7 @@ export function RecentMemoriesSection({ memories }: { memories: Memory[] }) {
             </li>
           ))}
         </ul>
-      ) : <p className="rounded-xl border border-dashed px-4 py-5 text-sm text-muted-foreground">No memories available yet.</p>}
+      ) : <p className="rounded-xl border border-dashed px-4 py-5 text-sm text-muted-foreground">No memories yet</p>}
     </section>
   );
 }

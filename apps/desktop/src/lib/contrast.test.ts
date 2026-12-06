@@ -1,5 +1,5 @@
 /// <reference types="node" />
-/** Verify occupied foreground/surface pairs across all Flint palettes, not the old ratios. */
+/** Verify every text pair and control boundary against every surface, in both modes. Tokens may be hex or oklch. */
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 type Rgb = [number, number, number];
@@ -8,8 +8,8 @@ function cssSource(url: URL): string {
   return readFileSync(url, "utf8").replace(/@import "(\.\/[^";]+)";/g, (_all, relative: string) => cssSource(new URL(relative, url)));
 }
 const css = cssSource(entry).replace(/\/\*[\s\S]*?\*\//g, "");
-function palette(stone: string, dark: boolean) {
-  const active = new Set([":root", ...(dark ? [".dark"] : []), `:root[data-stone="${stone}"]`, ...(dark ? [`:root.dark[data-stone="${stone}"]`] : [])]);
+function palette(dark: boolean) {
+  const active = new Set([":root", ...(dark ? [".dark"] : [])]);
   const vars = new Map<string, string>();
   for (const block of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     if (!block[1].trim().split(/,\s*/).some((selector) => active.has(selector.trim()))) continue;
@@ -18,7 +18,7 @@ function palette(stone: string, dark: boolean) {
   function resolve(key: string, depth = 0): string {
     if (depth > 12) throw new Error(`Token alias cycle: ${key}`);
     const value = vars.get(key);
-    if (!value) throw new Error(`Missing token ${key} in ${stone}/${dark ? "dark" : "light"}`);
+    if (!value) throw new Error(`Missing token ${key} in ${dark ? "dark" : "light"}`);
     const alias = /^var\((--[\w-]+)\)$/.exec(value);
     return alias ? resolve(alias[1], depth + 1) : value;
   }
@@ -47,37 +47,53 @@ function luminance([r, g, b]: Rgb): number {
 }
 
 
+function toRgb(value: string, token: string): Rgb {
+  const hex = /^#([0-9a-f]{6})$/i.exec(value);
+  if (hex) return [0, 2, 4].map((i) => parseInt(hex[1].slice(i, i + 2), 16) / 255) as Rgb;
+  const match = /^oklch\(\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*\)$/.exec(value);
+  if (!match) throw new Error(`Expected opaque hex or oklch token: ${token}=${value}`);
+  return oklchToSrgb(Number(match[1]), Number(match[2]), Number(match[3]));
+}
+
 function contrast(resolve: (key: string) => string, a: string, b: string) {
-  const light = (token: string) => {
-    const value = resolve(`--${token}`);
-    const match = /^oklch\(\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*\)$/.exec(value);
-    if (!match) throw new Error(`Expected opaque token: ${token}=${value}`);
-    return luminance(oklchToSrgb(Number(match[1]), Number(match[2]), Number(match[3])));
-  };
+  const light = (token: string) => luminance(toRgb(resolve(`--${token}`), token));
   const x = light(a), y = light(b);
   return (Math.max(x,y) + 0.05) / (Math.min(x,y) + 0.05);
 }
 it("uses WCAG reference luminance", () => {
   expect(luminance(oklchToSrgb(1, 0, 0))).toBeCloseTo(1, 3);
   expect(luminance(oklchToSrgb(0, 0, 0))).toBeCloseTo(0, 3);
+  expect(luminance(toRgb("#FFFFFF", "white"))).toBeCloseTo(1, 5);
 });
-for (const stone of ["flint", "jade", "moonstone", "sandstone"]) {
-  for (const dark of [false, true]) {
-    describe(`${stone}/${dark ? "dark" : "light"}`, () => {
-      const resolve = palette(stone, dark);
-      for (const surface of ["sh-card", "sh-tray", "sh-raise", "sh-sheet", "sh-frame"]) {
-        for (const text of ["foreground", "muted-foreground", "due-overdue", "status-working", "status-awaiting", "danger"]) {
-          it(`${text} is readable on ${surface}`, () => expect(contrast(resolve, text, surface)).toBeGreaterThanOrEqual(4.5));
-        }
-        it(`focus and input are visible on ${surface}`, () => {
-          expect(contrast(resolve, "ring", surface)).toBeGreaterThanOrEqual(3);
-          expect(contrast(resolve, "input", surface)).toBeGreaterThanOrEqual(3);
-        });
+const SURFACES = ["sh-card", "sh-tray", "sh-raise", "sh-sheet", "sh-frame"];
+// Every text colour that can sit on a surface. Carnelian is the one accent; the aliases resolve to it.
+const TEXT = ["foreground", "muted-foreground", "sh-carnelian", "due-overdue", "status-awaiting", "warning", "danger", "destructive", "status-error"];
+for (const dark of [false, true]) {
+  describe(dark ? "dark" : "light", () => {
+    const resolve = palette(dark);
+    for (const surface of SURFACES) {
+      for (const text of TEXT) {
+        it(`${text} is readable on ${surface} (>= 4.5:1)`, () => expect(contrast(resolve, text, surface)).toBeGreaterThanOrEqual(4.5));
       }
-      it("keeps inverted buttons and needs-you panels readable", () => {
-        expect(contrast(resolve, "primary-foreground", "primary")).toBeGreaterThanOrEqual(4.5);
-        expect(contrast(resolve, "sh-ember-fg", "sh-ember-bg")).toBeGreaterThanOrEqual(4.5);
+      it(`focus ring and input boundary are visible on ${surface} (>= 3:1)`, () => {
+        expect(contrast(resolve, "ring", surface)).toBeGreaterThanOrEqual(3);
+        expect(contrast(resolve, "input", surface)).toBeGreaterThanOrEqual(3);
       });
+    }
+    it("keeps inverted buttons readable", () => {
+      expect(contrast(resolve, "primary-foreground", "primary")).toBeGreaterThanOrEqual(4.5);
     });
-  }
+    it("draws the needs-you outline chip: carnelian text and outline on a transparent fill over the card", () => {
+      expect(resolve("--sh-carnelian-bg")).toBe("transparent");
+      expect(contrast(resolve, "sh-carnelian", "sh-card")).toBeGreaterThanOrEqual(4.5);
+    });
+    it("keeps the line-strong ring a decorative hairline distinct from every surface", () => {
+      // line-strong outlines selected rows and chips beside text and icons; it is never the only
+      // control boundary (input is, at >= 3:1), so it only has to be distinguishable.
+      for (const surface of SURFACES) expect(contrast(resolve, "sh-line-strong", surface)).toBeGreaterThan(1.1);
+    });
+    it("keeps danger the same colour as carnelian", () => {
+      expect(resolve("--danger")).toBe(resolve("--sh-carnelian"));
+    });
+  });
 }

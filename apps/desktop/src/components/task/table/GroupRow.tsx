@@ -1,5 +1,6 @@
 /** A Table group row (ttv/15): a sticky row header; level 1 is an inset pill with roll-ups. */
-import { ChevronRightIcon, HandIcon } from "lucide-react";
+import { ChevronRightIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import type { ReactNode } from "react";
 import type { GroupRow as PipelineGroupRow } from "@/lib/task-pipeline";
 import { cn } from "@/lib/utils";
@@ -61,7 +62,7 @@ export function GroupRow({ row, colSpan, level, top, aria, onToggle }: GroupRowP
             {heading}
             <span className="ml-auto flex shrink-0 items-center gap-4 font-mono text-xs">
               {r && r.overdue > 0 && (
-                <span className="inline-flex items-center gap-1.5 text-due-overdue">
+                <span className="inline-flex items-center gap-1.5 text-muted-foreground">
                   <span aria-hidden className="size-1.5 rounded-full bg-current" />
                   {r.overdue} overdue
                 </span>
@@ -73,8 +74,8 @@ export function GroupRow({ row, colSpan, level, top, aria, onToggle }: GroupRowP
                 </span>
               )}
               {r && r.needs > 0 && (
-                <span className="inline-flex items-center gap-1 text-status-awaiting">
-                  <HandIcon aria-hidden className="size-3" />
+                <span className="inline-flex items-center gap-1 text-muted-foreground">
+                  <ShardsGlyph.waiting aria-hidden className="size-3" />
                   {r.needs} needs you
                 </span>
               )}

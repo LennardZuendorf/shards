@@ -133,7 +133,7 @@ describe("deadline chip on a task row (P12)", () => {
     const due = chip(html, `title="${NEXT_WEEK}"`);
     const deadline = chip(html, `title="Deadline ${TODAY}"`);
 
-    expect(due).toContain("lucide-calendar");
+    expect(due).toContain('data-icon="due"');
     expect(deadline).toContain("lucide-target");
     // Visually distinct: the deadline chip is an outline (ring), the due chip is bare text.
     expect(deadline).toMatch(/ring-1/);
@@ -156,24 +156,24 @@ describe("deadline chip on a task row (P12)", () => {
     expect(deadline).not.toContain(">Today<");
   });
 
-  it("turns the deadline chip danger-red once the deadline has passed", () => {
+  it("keeps an overdue deadline chip neutral chalk (no carnelian)", () => {
     const deadline = chip(rowHtml(task({ due: NEXT_WEEK, deadline: YESTERDAY })), `title="Deadline ${YESTERDAY}"`);
-    expect(deadline).toContain("text-due-overdue");
+    expect(deadline).toContain("text-foreground");
+    expect(deadline).not.toContain("carnelian");
     expect(deadline).toContain("lucide-target");
   });
 
-  it("warns (semantic.warning) within two days, not before", () => {
-    expect(chip(rowHtml(task({ deadline: TOMORROW })), `title="Deadline ${TOMORROW}"`)).toContain("text-warning");
+  it("shows chalk within two days and muted before, never carnelian", () => {
+    expect(chip(rowHtml(task({ deadline: TOMORROW })), `title="Deadline ${TOMORROW}"`)).toContain("text-foreground");
     const later = toDateKey(addYears(NOW, 1));
     const muted = chip(rowHtml(task({ deadline: later })), `title="Deadline ${later}"`);
     expect(muted).toContain("text-muted-foreground");
-    expect(muted).not.toContain("text-warning");
-    expect(muted).not.toContain("text-due-overdue");
+    expect(muted).not.toContain("text-foreground");
   });
 
   it("shows no deadline chip when the task has no deadline", () => {
     const html = rowHtml(task({ due: TODAY }));
     expect(html).not.toContain('title="Deadline');
-    expect(chip(html, `title="${TODAY}"`)).toContain("lucide-calendar");
+    expect(chip(html, `title="${TODAY}"`)).toContain('data-icon="due"');
   });
 });

@@ -301,7 +301,7 @@ fn both_hook_files_are_byte_identical() {
 fn the_plugin_manifest_is_well_formed() {
     let json = read_json(PLUGIN_JSON);
     assert_eq!(json["name"], "shards");
-    assert_eq!(json["license"], "MIT");
+    assert_eq!(json["license"], "SEE LICENSE IN LICENSE");
     assert_eq!(
         json["version"],
         shards::VERSION,

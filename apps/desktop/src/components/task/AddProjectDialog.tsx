@@ -1,4 +1,4 @@
-/** "Add project" dialog: creates a `type: project` note (with an optional colour), then opens it. */
+/** "Add project" dialog: creates a `type: project` note (with an optional shard icon), then opens it. */
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -6,16 +6,16 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { ORDER_STEP } from "@/components/task/model";
-import { PROJECT_COLORS } from "@/components/task/project-actions";
+import { ShardPicker } from "@/components/shared/ShardPicker";
 import { hostProjectUpdate, noteNew } from "@/lib/api";
-import { entityColor } from "@/lib/color";
 import { qk } from "@/lib/query";
 import { navigate, paths } from "@/lib/router";
+import type { ProjectIcon } from "@/lib/shards-icons";
 import type { Project } from "@/lib/types";
 
 export function AddProjectDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (v: boolean) => void }) {
   const [title, setTitle] = useState("");
-  const [color, setColor] = useState<string | null>(null);
+  const [icon, setIcon] = useState<ProjectIcon | null>(null);
   const [busy, setBusy] = useState(false);
   const client = useQueryClient();
   const submit = async () => {
@@ -24,9 +24,9 @@ export function AddProjectDialog({ open, onOpenChange }: { open: boolean; onOpen
     setBusy(true);
     try {
       const note = await noteNew({ title: t, note_type: "project" });
-      // The colour and the sidebar `order` are frontmatter keys, so they land as two more writes.
-      // Neither may lose the new project: a host without `host_project_update` keeps it colourless.
-      if (color) await hostProjectUpdate(note.id, { color }).catch(() => {});
+      // The icon and the sidebar `order` are frontmatter keys, so they land as two more writes.
+      // Neither may lose the new project: a host without `host_project_update` keeps the default shard.
+      if (icon) await hostProjectUpdate(note.id, { icon }).catch(() => {});
       // A ranked sidebar sorts unranked rows last, so a new project lands at the bottom of a
       // list somebody has already dragged; an unranked list keeps the host's title order. Only a
       // fully ranked list is extended — with an unranked (or note-less) row present, a fresh
@@ -40,7 +40,7 @@ export function AddProjectDialog({ open, onOpenChange }: { open: boolean; onOpen
       toast.success(`Project “${t}” created`);
       onOpenChange(false);
       setTitle("");
-      setColor(null);
+      setIcon(null);
       navigate(paths.project(note.id));
     } catch (e) {
       toast.error((e as Error).message);
@@ -67,24 +67,7 @@ export function AddProjectDialog({ open, onOpenChange }: { open: boolean; onOpen
             }
           }}
         />
-        <fieldset className="flex flex-wrap items-center gap-2">
-          <legend className="sr-only">Colour</legend>
-          {PROJECT_COLORS.map((c) => (
-            <button
-              key={c}
-              type="button"
-              aria-label={c}
-              aria-pressed={color === c}
-              onClick={() => setColor(color === c ? null : c)}
-              className={
-                color === c
-                  ? "size-5 rounded-full ring-2 ring-ring ring-offset-2 ring-offset-background"
-                  : "size-5 rounded-full ring-1 ring-border hover:ring-ring"
-              }
-              style={{ background: entityColor(title || "project", c) }}
-            />
-          ))}
-        </fieldset>
+        <ShardPicker value={icon} onChange={setIcon} label="Icon" />
         <DialogFooter>
           <Button variant="ghost" onClick={() => onOpenChange(false)}>
             Cancel

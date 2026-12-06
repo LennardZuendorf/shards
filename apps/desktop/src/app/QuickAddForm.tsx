@@ -1,25 +1,9 @@
+import type { IconComponent } from "@/components/shared/ShardsIcon";
 import { ProjectDot } from "@/components/shared/ProjectDot";
 import { addDays, nextSaturday, startOfDay } from "date-fns";
 import { useLocaleChanges, useLocalePrefs } from "@/lib/locale";
-import {
-  CalendarIcon,
-  CalendarOffIcon,
-  CalendarRangeIcon,
-  ChevronDownIcon,
-  CornerDownLeftIcon,
-  FlagIcon,
-  InboxIcon,
-  LayoutListIcon,
-  TagIcon,
-  RepeatIcon,
-  SofaIcon,
-  SunIcon,
-  SunriseIcon,
-  TextIcon,
-  TriangleAlertIcon,
-  UserXIcon,
-  XIcon,
-} from "lucide-react";
+import { CalendarOffIcon, CalendarRangeIcon, ChevronDownIcon, CornerDownLeftIcon, FlagIcon, InboxIcon, LayoutListIcon, SofaIcon, TextIcon, TriangleAlertIcon, UserXIcon, XIcon } from "lucide-react";
+import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Avatar } from "@/components/shared/Avatar";
@@ -66,7 +50,7 @@ function Chip({ children, onRemove, className, title }: { children: ReactNode; o
     <span
       title={title}
       className={cn(
-        "group/chip inline-flex h-7 items-center gap-1.5 rounded-md border bg-background px-2 text-xs text-foreground/90 shadow-xs",
+        "group/chip inline-flex h-6 items-center gap-1.5 rounded-full border border-(--sh-line-strong) px-2 font-mono text-xs text-foreground",
         className,
       )}
     >
@@ -95,9 +79,9 @@ function DatePicker({ due, onPick }: { due: string | null; onPick: (due: string 
     if (!d) return onPick(null);
     onPick(p?.hasTime ? formatDue(new Date(d.getFullYear(), d.getMonth(), d.getDate(), p.date.getHours(), p.date.getMinutes()), true) : toDateKey(d));
   };
-  const quick: [string, Date | null, typeof SunIcon, string][] = [
-    ["Today", today, SunIcon, "text-due-today"],
-    ["Tomorrow", addDays(today, 1), SunriseIcon, "text-due-tomorrow"],
+  const quick: [string, Date | null, IconComponent, string][] = [
+    ["Today", today, ShardsGlyph.today, "text-due-today"],
+    ["Tomorrow", addDays(today, 1), ShardsGlyph.upcoming, "text-due-tomorrow"],
     ["This weekend", nextSaturday(today), SofaIcon, "text-priority-normal"],
     ["Next week", addDays(startOfLocaleWeek(today), 7), CalendarRangeIcon, "text-due-week"],
     ["No date", null, CalendarOffIcon, "text-muted-foreground"],
@@ -108,7 +92,7 @@ function DatePicker({ due, onPick }: { due: string | null; onPick: (due: string 
         <Button variant="outline" size="sm" className={cn("h-7 gap-1.5 font-normal", !due && "text-muted-foreground")}>
           {due ? <DueChip due={due} /> : (
             <>
-              <CalendarIcon /> Date
+              <ShardsGlyph.due /> Date
             </>
           )}
         </Button>
@@ -164,7 +148,7 @@ function ProjectPicker({ value, projects, onPick }: { value: Project | null; pro
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" size="sm" className="h-7 gap-1.5 px-2 font-medium">
-          {value ? <ProjectDot id={value.id} /> : <InboxIcon className="text-foreground" />}
+          {value ? <ProjectDot id={value.id} icon={value.icon ?? null} /> : <InboxIcon className="text-foreground" />}
           <span className="max-w-48 truncate">{value?.title ?? "Inbox"}</span>
           <ChevronDownIcon className="opacity-50" />
         </Button>
@@ -181,7 +165,7 @@ function ProjectPicker({ value, projects, onPick }: { value: Project | null; pro
         )}
         {projects.map((p) => (
           <DropdownMenuItem key={p.id} onSelect={() => onPick(p.id)} className="gap-2">
-            <ProjectDot id={p.id} />
+            <ProjectDot id={p.id} icon={p.icon ?? null} />
             <span className="truncate">{p.title}</span>
           </DropdownMenuItem>
         ))}
@@ -366,6 +350,7 @@ export function QuickAddForm({ defaults, onDone }: { defaults: QuickAddDefaults;
         {/* highlighted input: overlay renders colored tokens, textarea on top has transparent text */}
         <Popover open={suggestOpen} onOpenChange={(o) => !o && setDismissedAt(trigger?.start ?? null)}>
         <PopoverAnchor asChild>
+          <div data-qa-field="" className="rounded-[22px] border border-input px-4 py-2 transition-shadow duration-(--dur-quick) focus-within:ring-1 focus-within:ring-input">
           <div className="relative text-[15px] leading-6 font-medium">
             <div aria-hidden className="pointer-events-none absolute inset-0 break-words whitespace-pre-wrap">
               {segs.map((s, i) =>
@@ -428,6 +413,7 @@ export function QuickAddForm({ defaults, onDone }: { defaults: QuickAddDefaults;
               className="relative block w-full resize-none overflow-hidden bg-transparent break-words whitespace-pre-wrap text-transparent caret-foreground outline-none selection:bg-primary/25 selection:text-transparent placeholder:font-normal placeholder:text-muted-foreground/70"
             />
           </div>
+          </div>
         </PopoverAnchor>
         {suggestOpen && trigger && (
           <PopoverContent
@@ -487,7 +473,7 @@ export function QuickAddForm({ defaults, onDone }: { defaults: QuickAddDefaults;
         />
         {parsed.recur && (
           <Chip onRemove={() => removeToken(["recur"])} title={parsed.recur} className="text-due-today">
-            <RepeatIcon className="size-3" />
+            <ShardsGlyph.recur className="size-3" />
             {describeRecur(parsed.recur, parsed.recur_from)}
           </Chip>
         )}
@@ -504,13 +490,13 @@ export function QuickAddForm({ defaults, onDone }: { defaults: QuickAddDefaults;
         )}
         {owner ? (
           <Chip onRemove={() => removeToken(["owner"])}>
-            <Avatar id={owner.id} kind={owner.kind} name={owner.name} color={owner.color} size="xs" />
+            <Avatar id={owner.id} kind={owner.kind} name={owner.name} color={owner.color} avatar={owner.avatar} size="xs" />
             {owner.name}
           </Chip>
         ) : ownerProblem ? (
           <Chip
             onRemove={() => removeToken(["owner"])}
-            className="border-destructive/40 bg-destructive/8 text-destructive"
+            className="border-destructive text-destructive"
             title={ownerProblem.status === "ambiguous" ? ownerProblem.matches.map((m) => m.name || m.id).join(", ") : "Members come from the Shards config"}
           >
             <UserXIcon className="size-3.5" />
@@ -582,7 +568,7 @@ function SuggestList({
   onHover: (i: number) => void;
   onPick: (c: Candidate) => void;
   projects: Project[];
-  members: { id: string; kind: "human" | "agent"; name: string; color?: string | null }[];
+  members: { id: string; kind: "human" | "agent"; name: string; color?: string | null; avatar?: string | null }[];
 }) {
   const listRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -614,10 +600,10 @@ function SuggestList({
             }}
             className={cn("flex cursor-default items-center gap-2 rounded-md px-2 py-1.5", i === active && "bg-accent text-accent-foreground")}
           >
-            {kind === "project" && <ProjectDot id={p?.id ?? c.key} className="size-3 shrink-0" />}
+            {kind === "project" && <ProjectDot id={p?.id ?? c.key} icon={p ? (p.icon ?? null) : undefined} size={14} />}
             {kind === "section" && <LayoutListIcon className="size-4 shrink-0 text-muted-foreground" />}
-            {kind === "label" && <TagIcon className="size-4 shrink-0 text-muted-foreground" />}
-            {kind === "owner" && <Avatar id={c.key} kind={m?.kind} name={m?.name} color={m?.color} size="xs" />}
+            {kind === "label" && <ShardsGlyph.label className="size-4 shrink-0 text-muted-foreground" />}
+            {kind === "owner" && <Avatar id={c.key} kind={m?.kind} name={m?.name} color={m?.color} avatar={m?.avatar} size="xs" />}
             <span className="min-w-0 flex-1 truncate">{c.label}</span>
             {c.hint && <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{c.hint}</span>}
           </div>

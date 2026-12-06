@@ -81,7 +81,7 @@ export function UpcomingView() {
   };
 
   const strip = (
-    <div className="sticky top-0 z-10 -mx-2 mb-2 border-b border-border/70 bg-background px-2 pt-1 pb-2 shadow-[0_6px_12px_-10px_rgb(0_0_0/0.25)]">
+    <div className="sticky top-0 z-10 -mx-2 mb-2 border-b border-border/70 bg-background px-2 pt-1 pb-2 ">
       <div className="mb-2 flex items-center gap-1">
         <span className="text-[13px] font-semibold">
           {format(weekStart, "MMMM yyyy")}
@@ -120,7 +120,7 @@ export function UpcomingView() {
               onClick={() => jump(d)}
               className={cn(
                 "flex flex-col items-center rounded-lg py-1.5 text-xs transition-colors",
-                past ? "cursor-default text-muted-foreground/40" : "hover:bg-accent",
+                past ? "cursor-default text-muted-foreground" : "text-foreground hover:bg-accent",
                 isActive && !past && "bg-accent text-foreground",
               )}
             >

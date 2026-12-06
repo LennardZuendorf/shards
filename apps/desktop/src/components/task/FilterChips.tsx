@@ -1,5 +1,4 @@
 /** The filter strip under a task view's header (R44): the query bar with its chips, and the "filtered to zero" state (R28). */
-import { FilterXIcon } from "lucide-react";
 import { useEffect } from "react";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { Button } from "@/components/ui/button";
@@ -40,8 +39,7 @@ export function FilteredToZero({ filters, onChange }: FilteredToZeroProps) {
   useEffect(() => enterFilteredToZero(), []);
   return (
     <EmptyState
-      icon={FilterXIcon}
-      tone="muted"
+      art="filters"
       title="No tasks match these filters"
       description={names.join(" · ")}
       action={
