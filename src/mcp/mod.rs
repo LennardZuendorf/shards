@@ -1,12 +1,13 @@
 //! The stdio MCP server: JSON-RPC 2.0 over newline-delimited stdin/stdout.
 //!
-//! Forty-two tools over the same domain seams the CLI calls, an instructions block built
+//! Forty-three tools over the same domain seams the CLI calls, an instructions block built
 //! once from the config, and a hand-rolled protocol loop — no MCP crate, no async runtime, and
 //! nothing that can make a tool failure kill the process. A client may mount a subset of the
 //! table through a [`ToolProfile`] (`shards mcp --tools memory`), so one server can be handed to
 //! a session that is only allowed to remember.
 
 pub mod errors;
+pub mod guide;
 pub mod instructions;
 pub mod proto;
 pub mod remote;
@@ -22,8 +23,8 @@ use crate::error::ShardsError;
 /// The server name every client sees.
 pub const SERVER_NAME: &str = "shards";
 
-/// The 42 registered tools, in registration order (final.md §10).
-pub const TOOL_NAMES: [&str; 42] = [
+/// The 43 registered tools, in registration order (final.md §10).
+pub const TOOL_NAMES: [&str; 43] = [
     "shards_note_get",
     "shards_note_list",
     "shards_task_get",
@@ -66,6 +67,7 @@ pub const TOOL_NAMES: [&str; 42] = [
     "shards_task_block",
     "shards_task_unblock",
     "shards_task_next",
+    "shards_guide",
 ];
 
 /// The tools carrying `destructiveHint: true`. Pinned by the plugin-bundle test: cancelling a
@@ -193,7 +195,15 @@ pub fn serve(
 fn handle(server: &tools::Server, request: &proto::Request) -> Option<serde_json::Value> {
     let id = request.reply_id();
     let result = match request.method.as_str() {
-        "initialize" => Ok(initialize_result(server)),
+        "initialize" => {
+            let name = request
+                .params
+                .pointer("/clientInfo/name")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string);
+            server.set_client_name(name);
+            Ok(initialize_result(server))
+        }
         "notifications/initialized" => return None,
         "ping" => Ok(serde_json::json!({})),
         "tools/list" => Ok(serde_json::json!({
@@ -281,13 +291,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_tool_table_is_forty_two_unique_names() {
+    fn the_tool_table_is_forty_three_unique_names() {
         let mut sorted = TOOL_NAMES.to_vec();
         sorted.sort();
         sorted.dedup();
-        assert_eq!(sorted.len(), 42);
+        assert_eq!(sorted.len(), 43);
         assert_eq!(TOOL_NAMES.first(), Some(&"shards_note_get"));
-        assert_eq!(TOOL_NAMES.last(), Some(&"shards_task_next"));
+        assert_eq!(TOOL_NAMES.last(), Some(&"shards_guide"));
     }
 
     #[test]

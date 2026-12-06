@@ -1,4 +1,4 @@
-//! Tool dispatch: the 42 names, wired to the same domain seams the CLI calls.
+//! Tool dispatch: the 43 names, wired to the same domain seams the CLI calls.
 //!
 //! Every tool builds a `Ctx` (never a tty, always machine mode) around a freshly loaded
 //! config, so a config that appears after startup is picked up on the next call and a missing
@@ -14,6 +14,7 @@ use crate::cli::task::TASK_SORT_KEYS;
 use crate::config::{load_config, Config};
 use crate::ctx::CallCtx;
 use crate::ctx::Ctx;
+use crate::domain::claim_session::ClaimSession;
 use crate::domain::deps;
 use crate::domain::memories::{self, ListMemoryOpts, NewMemory, RecallOpts, UpdateMemory};
 use crate::domain::notes::{self, NewNote, UpdateNote};
@@ -26,7 +27,7 @@ use crate::domain::{activity, assets, context, lenses};
 use crate::domain::{AppendOpts, Filter, SortKey};
 use crate::error::{Result, ShardsError};
 use crate::fm::View;
-use crate::mcp::{errors, instructions, schema, ToolProfile};
+use crate::mcp::{errors, guide, instructions, schema, ToolProfile};
 use crate::model::asset::ASSET_FIELDS;
 use crate::model::memory::MEMORY_FIELDS;
 use crate::model::note::NOTE_FIELDS;
@@ -35,7 +36,7 @@ use crate::model::task::{Task, TASK_FIELDS};
 use crate::render::entry;
 use crate::search::{self, Engine, SearchFilter};
 use crate::spaces::Space;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 /// How many memories `session-start` picks.
 const SESSION_MEMORY_CAP: usize = 5;
@@ -225,6 +226,8 @@ pub struct Server {
     profile: ToolProfile,
     instructions: String,
     bound_config: Option<Config>,
+    /// `clientInfo.name` from `initialize`: the default harness for a session-owned claim.
+    client_name: Mutex<Option<String>>,
 }
 
 impl Server {
@@ -248,7 +251,38 @@ impl Server {
             profile,
             instructions,
             bound_config: None,
+            client_name: Mutex::new(None),
         }
+    }
+
+    /// Record the MCP client's self-reported name from `initialize`.
+    pub fn set_client_name(&self, name: Option<String>) {
+        if let Ok(mut slot) = self.client_name.lock() {
+            *slot = name;
+        }
+    }
+
+    fn default_harness(&self) -> Option<String> {
+        let name = self.client_name.lock().ok()?.clone()?;
+        Some(crate::domain::claim_session::harness_from_client(&name))
+    }
+
+    /// The claim identity the call's `harness`, `session` and `label` arguments name, if any.
+    fn claim_identity(&self, a: &Args, with_label: bool) -> Result<Option<ClaimSession>> {
+        let harness = a.str("harness")?;
+        let session = a.str("session")?;
+        let label = if with_label { a.str("label")? } else { None };
+        let default = if session.is_some() && harness.is_none() {
+            self.default_harness()
+        } else {
+            None
+        };
+        ClaimSession::from_args(
+            harness.as_deref(),
+            session.as_deref(),
+            label.as_deref(),
+            default.as_deref(),
+        )
     }
 
     /// The tool profile this server mounts.
@@ -283,6 +317,10 @@ impl Server {
         // A tool outside the mounted profile is unknown here, exactly like an unregistered one.
         if schema::find(name).is_none() || !self.profile.mounts(name) {
             return Err(errors::unknown_tool(name));
+        }
+        // The guide reads no vault: it answers even when no config can be loaded.
+        if name == "shards_guide" {
+            return self.dispatch(name, arguments);
         }
         self.call_with(
             load_config(self.config_flag.as_deref(), self.vault_flag.as_deref())?,
@@ -332,6 +370,12 @@ impl Server {
             profile: self.profile,
             instructions: String::new(),
             bound_config: Some(cfg.clone()),
+            // A remote caller gets no client-name default: its identity is its token.
+            client_name: Mutex::new(if ctx.principal.is_none() {
+                self.client_name.lock().ok().and_then(|g| g.clone())
+            } else {
+                None
+            }),
         };
         let result = bound.dispatch(name, &arguments);
         if ctx.principal.is_none() {
@@ -393,6 +437,7 @@ impl Server {
             "shards_task_block" => self.task_block(&a),
             "shards_task_unblock" => self.task_unblock(&a),
             "shards_task_next" => self.task_next(&a),
+            "shards_guide" => self.guide(&a),
             other => Err(errors::unknown_tool(other)),
         }
     }
@@ -741,7 +786,9 @@ impl Server {
         })?;
         let strict = a.flag("strict")? || cfg.tasks.strict;
         let takeover = a.flag("takeover")?;
-        let (task, unsatisfied) = tasks::claim_with(cfg, &id, &who, strict, takeover)?;
+        let session = self.claim_identity(a, true)?;
+        let (task, unsatisfied) =
+            tasks::claim_session_with(cfg, &id, &who, strict, takeover, session.as_ref())?;
         let mut payload = entry(&task.meta, TASK_FIELDS.fields(), None, None);
         if !unsatisfied.is_empty() {
             if let Some(map) = payload.as_object_mut() {
@@ -758,12 +805,14 @@ impl Server {
         })?;
         // No `force`: breaking a peer's live claim stays a human, CLI-only act. `takeover`
         // is the one override this surface carries, and only past the stale window.
+        let session = self.claim_identity(a, false)?;
         let task = tasks::release_with(
             ctx.cfg()?,
             &a.req_str("task_id")?,
             &who,
             false,
             a.flag("takeover")?,
+            session.as_ref(),
         )?;
         Ok(object(entry(&task.meta, TASK_FIELDS.fields(), None, None)))
     }
@@ -864,7 +913,19 @@ impl Server {
             None
         };
         let strict = a.flag("strict")? || cfg.tasks.strict;
-        let picked = deps::next(cfg, &filter, claim, strict, claimer.as_deref())?;
+        let session = if claim {
+            self.claim_identity(a, true)?
+        } else {
+            None
+        };
+        let picked = deps::next(
+            cfg,
+            &filter,
+            claim,
+            strict,
+            claimer.as_deref(),
+            session.as_ref(),
+        )?;
         let Some(view) = picked else {
             return Err(ShardsError::Empty(
                 crate::cli::task_dep::NO_READY_TASK.to_string(),
@@ -1266,6 +1327,21 @@ impl Server {
         Ok(rows(payload))
     }
 
+    fn guide(&self, a: &Args) -> Result<Outcome> {
+        let topic = a.str("topic")?;
+        let client = self
+            .client_name
+            .lock()
+            .ok()
+            .and_then(|slot| slot.clone())
+            .unwrap_or_default();
+        Ok(object(guide::guide(
+            topic.as_deref(),
+            &client,
+            env!("CARGO_PKG_VERSION"),
+        )))
+    }
+
     fn health(&self) -> Result<Outcome> {
         let ctx = self.ctx(None)?;
         Ok(object(search::health(ctx.cfg()?)))
@@ -1516,6 +1592,11 @@ mod tests {
         let server = Server::new(Some(PathBuf::from("/definitely/not/here.toml")), None);
         assert!(server.instructions().contains("shards init"));
         for name in crate::mcp::TOOL_NAMES {
+            if name == "shards_guide" {
+                // The guide reads no vault, so it answers without a config.
+                assert!(server.call(name, &serde_json::json!({})).is_ok());
+                continue;
+            }
             let err = server.call(name, &serde_json::json!({})).unwrap_err();
             assert_eq!(err.kind(), "config_missing", "{name}");
             assert_eq!(err.code(), 2);

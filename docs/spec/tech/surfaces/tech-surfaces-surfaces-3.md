@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-11-02
+updated: 2026-11-29
 ---
 
 # tech-surfaces: Surfaces (3/4)
@@ -24,7 +24,7 @@ agent census counts only a real `<agent>/<name>.md` pair. `scratch list` with no
   is a Drop guard; no tty → exit 2 `dashboard needs a terminal`. Keys: `q`/Ctrl-C, `r`, `m`,
   `Tab`, arrows. Not exposed over MCP (asserted). Pinned by `src/cli/dashboard.rs` unit tests,
   `tests/dashboard_cli.rs`, and the cold-start pin.
-- **MCP** — stdio JSON-RPC, server name `shards`, **42 `shards_*` tools** (`TOOL_NAMES` in
+- **MCP** — stdio JSON-RPC, server name `shards`, **43 `shards_*` tools** (`TOOL_NAMES` in
   `src/mcp/mod.rs`) mirroring the safe verbs plus the read-only lenses, each with explicit
   read-only/idempotent/destructive hints and exactly **two** destructive tools —
   `shards_task_cancel` and `shards_memory_forget`.

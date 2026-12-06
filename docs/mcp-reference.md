@@ -16,7 +16,7 @@ roster, the vault path, the current search mode and which-space-wins guidance â€
 oriented before making any tool call, with no separate skill required. A config that fails to
 load is never fatal: tools then fail per call with a structured `config_missing` error.
 
-**42 tools**, each carrying explicit `readOnlyHint` / `idempotentHint` / `destructiveHint`
+**43 tools**, each carrying explicit `readOnlyHint` / `idempotentHint` / `destructiveHint`
 annotations (RO = read-only, IDEM = idempotent):
 
 | Family | Tools |
@@ -27,6 +27,7 @@ annotations (RO = read-only, IDEM = idempotent):
 | scratch | `shards_scratch_set` (IDEM), `shards_scratch_append`, `shards_scratch_get` (RO), `shards_scratch_list` (RO) |
 | assets | `shards_asset_get` (RO), `shards_asset_list` (RO), `shards_asset_attach` (IDEM) |
 | search + lenses | `shards_search` (RO), `shards_health` (RO), `shards_recent_activity` (RO), `shards_build_context` (RO), `shards_graph` (RO), `shards_project` (RO), `shards_session_start` (RO) |
+| guide | `shards_guide` (RO): the claim protocol and playbook, served from the shipped skills; local only, not exposed remotely |
 
 `shards_task_finish` carries no `idempotentHint`: a recurring finish advances the series, so a
 repeat is not a no-op.
@@ -133,7 +134,7 @@ Before supported work tools run, the agent must verify its claim and append a st
 record. Shards orientation, skill loading, clarification and bounded connection
 repair remain possible before binding. A shell command does not bypass the guard
 merely because it contains `shards`. The skills allow the observed safe MCP
-namespace aliases; their `allowed-tools` list the 40 non-destructive tools, with
+namespace aliases; their `allowed-tools` list the 41 non-destructive tools, with
 `shards_task_cancel` and `shards_memory_forget` withheld so they always ask first.
 A passing guard returns `{}` and leaves the host's native approval policy in force.
 

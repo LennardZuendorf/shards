@@ -46,6 +46,14 @@ impl HookResult {
         self
     }
 }
+/// Harness slug the shards MCP tools use for a hook host.
+pub fn host_slug(host: &str) -> Option<&'static str> {
+    match host {
+        "claude" => Some("claude-code"),
+        "codex" => Some("codex"),
+        _ => None,
+    }
+}
 fn host_ok(host: &str) -> Result<(), String> {
     if matches!(host, "claude" | "codex") {
         Ok(())

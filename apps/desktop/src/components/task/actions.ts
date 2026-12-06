@@ -36,7 +36,7 @@ import {
 import type { Priority, Task } from "@/lib/types";
 import { duplicateArgs } from "./duplicate";
 import { openDescendants } from "./model";
-import { droppedFields, errorText, inverseOf, isUnknownTool, toPreview, toWire } from "./patch";
+import { droppedFields, errorText, inverseOf, optimisticClaim, isUnknownTool, toPreview, toWire } from "./patch";
 
 /** Every task the caches hold (open lists, done lists, details), one per id. */
 function cachedTasks(client: QueryClient): Task[] {
@@ -301,9 +301,7 @@ export function useTaskActions() {
       // convention, and the core refuses a release by anyone but the holder.
       release ? taskRelease(task.id, task.claimed_by ?? undefined) : taskClaim(task.id, me ? { claimer: me } : {}),
     onMutate: async ({ task, release }) => ({
-      snap: await patchTaskCaches(client, task.id, (x) =>
-        release ? { ...x, status: "open", claimed_by: null } : { ...x, status: "claimed", claimed_by: me ?? x.claimed_by ?? "me" },
-      ),
+      snap: await patchTaskCaches(client, task.id, (x) => optimisticClaim(x, release, me ?? null)),
     }),
     onError: (e, _v, ctx) => {
       restoreSnap(client, ctx?.snap);

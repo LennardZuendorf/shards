@@ -434,7 +434,7 @@ fn allowed_tools_is_every_non_destructive_tool_and_nothing_else() {
             "allowed-tools must be exactly the non-destructive tools"
         );
         assert_eq!(allowed.len(), 2 * (shards::mcp::TOOL_NAMES.len() - 2));
-        assert_eq!(allowed.len(), 80);
+        assert_eq!(allowed.len(), 82);
         for prefix in ["mcp__shards__", "mcp__plugin_shards_shards__"] {
             let profile: BTreeSet<_> = skill
                 .frontmatter
@@ -747,6 +747,23 @@ fn the_example_config_documents_every_key_the_loader_reads() {
         assert!(
             text.contains(key),
             "config.example.toml never mentions {key}"
+        );
+    }
+}
+
+#[test]
+fn skill_documents_session_args_and_guide_tool() {
+    for rel in [
+        "plugins/shards/skills/shards/SKILL.md",
+        "plugins/shards/skills/using-shards/SKILL.md",
+    ] {
+        let text = read(rel);
+        for needle in ["harness", "session", "shards_guide"] {
+            assert!(text.contains(needle), "{rel} never mentions {needle}");
+        }
+        assert!(
+            !text.contains("can be a no-op across different sessions"),
+            "{rel} still carries the outdated same-actor no-op sentence"
         );
     }
 }

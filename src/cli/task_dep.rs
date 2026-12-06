@@ -158,7 +158,7 @@ fn next(
     .with_extra("project", project.as_deref());
 
     let claimer = if claim { Some(identity(ctx)?) } else { None };
-    let picked = deps::next(cfg, &filter, claim, strict, claimer.as_deref())?;
+    let picked = deps::next(cfg, &filter, claim, strict, claimer.as_deref(), None)?;
     let Some(view) = picked else {
         return Err(ShardsError::Empty(NO_READY_TASK.into()));
     };

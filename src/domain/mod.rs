@@ -2,6 +2,7 @@
 
 pub mod activity;
 pub mod assets;
+pub mod claim_session;
 pub mod context;
 pub mod deps;
 pub mod lenses;

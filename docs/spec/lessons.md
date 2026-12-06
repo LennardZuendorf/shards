@@ -1080,6 +1080,18 @@ after credential repair. Never print the secret while diagnosing repository perm
 **Tags:** fixtures, tooling, patches, tests, verification
 **Date:** 2026-11-02
 
+### Hook post-checks must run on real domain output
+**Pattern:** the guard's PostToolUse check demanded `claim_session` in a claim result, but the claim of a task held by the same actor without a session was a write-less no-op that wrote no keys. Per-task tests passed because the harness fixture hard-coded the result keys, so the guard could never bind such a task and release was denied without a receipt. A same-actor conflict also returned before the stale-takeover gate was read, so the documented 2-day takeover never worked for one actor running many harnesses.
+**Rule:** build guard and hook fixtures from the real claim or release output, not literals. When a new check consumes domain output, list every state of that output, including no-op, adopt, retry and takeover, and test each. Read every override flag before the early conflict return that would make it dead.
+**Tags:** harness, guard, claims, fixtures, takeover, review
+**Date:** 2026-11-29
+
+### Cargo 1.100 moves test executables out of target/debug
+**Pattern:** `tests/bundle.rs::all_native_binaries_are_built` failed before any change: it resolves `shards`, `shards-mcp` and `shards-harness` next to the test executable, and cargo 1.100 puts test executables under `target/debug/build/<pkg>/<hash>/`. Clippy also failed under rustc 1.100 (pinned 1.94.1, rustup absent), which hid the harness binary from the lint gate until the two baseline lints were allowed by name.
+**Rule:** record the baseline test and lint failures before editing, judge by the delta, and lint with `-A <baseline lint>` so new code is still checked. Pin the toolchain or resolve binaries through `CARGO_BIN_EXE_*` before relying on this test.
+**Tags:** cargo, toolchain, baseline, clippy, tests
+**Date:** 2026-11-29
+
 ### A missing linked file must not become a create or a remote delete
 **Pattern:** a pull that creates a task for every Todoist id without a vault file would re-create a task whose file was deleted or truncated, and a sync that reads "no file" as "deleted" would close the remote task.
 **Rule:** treat a base with no readable file as unresolved: skip creation for it, scan task folders for unreadable files that might hold the link (default to yes when frontmatter is not closed), and only a clean absence ends the link. Tell deleted from completed-long-ago with `GET /tasks/<id>` (404 is a delete); any other error changes nothing.

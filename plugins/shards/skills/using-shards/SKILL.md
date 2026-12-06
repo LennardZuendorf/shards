@@ -47,6 +47,7 @@ allowed-tools:
   - mcp__shards__shards_task_block
   - mcp__shards__shards_task_unblock
   - mcp__shards__shards_task_next
+  - mcp__shards__shards_guide
   - mcp__plugin_shards_shards__shards_note_get
   - mcp__plugin_shards_shards__shards_note_list
   - mcp__plugin_shards_shards__shards_task_get
@@ -87,6 +88,7 @@ allowed-tools:
   - mcp__plugin_shards_shards__shards_task_block
   - mcp__plugin_shards_shards__shards_task_unblock
   - mcp__plugin_shards_shards__shards_task_next
+  - mcp__plugin_shards_shards__shards_guide
 ---
 
 # using-shards
@@ -118,9 +120,20 @@ In unenrolled projects, use `shards` only for requested vault operations.
    Otherwise search with `shards_search`, then create one deliverable through `shards_task_new {title,body,project?,parent?,owner?}`.
    Read any duplicate warning's task before proceeding.
    Ask before attaching to an ambiguous existing task.
-3. Call `shards_task_claim {task_id,strict:true}`.
+3. Call `shards_task_claim {task_id,strict:true,harness,session,label?}`.
+   `harness` is your host slug: `claude-code`, `claude-desktop`, `cowork`, `codex`, `opencode` or `other:<slug>`.
+   Pass `harness` AND `session` together, or neither. `harness` without `session` is rejected.
+   Never invent a session id. Never copy one from a teammate's tip or another task.
+   On Claude Code and Codex, `session` is the `Session:` line of the SessionStart context, verbatim.
+   On other hosts, use the host's own session id if it exposes one. If it shows none, omit both and say so in the step 4 append.
+   `label` is optional: your role or name (for example "reviewer"), max 60 chars, no markdown or links. Never the task title.
+   On Claude Code and Codex the guard denies a `harness`/`session` that differs from the hook-observed values. Its reason shows the exact call; use it.
+   Call `shards_guide` once at session start if available. It returns the claim template and these skills for hosts without the plugin.
    Inspect the actual task result. Require `status:"claimed"` and `claimed_by` equal to the resolved actor.
-   Tool success alone is insufficient. A terminal claim or same-actor reclaim can be a no-op.
+   Tool success alone is insufficient. A terminal claim can be a no-op.
+   A `claim_conflict` naming another session of the same actor means a live session holds it.
+   Do not release, re-claim or take over. Tell the operator, then pick other work or wait.
+   Take over only after the 2-day stale window.
    Require the participating adapter's validated session binding before work.
    Reconcile an interrupted binding with current Shards and host session state.
    Elapsed time does not prove another execution stopped.

@@ -100,7 +100,10 @@ impl Fixture {
     }
     fn task_result(&self) -> Value {
         let t = tasks::get(self.deps.reader.config().unwrap(), &self.task).unwrap();
-        json!({"type":"task","id":self.task,"status":t.item.status,"claimed_by":t.item.claimed_by})
+        json!({"type":"task","id":self.task,"status":t.item.status,"claimed_by":t.item.claimed_by,"claim_harness":"codex","claim_session":"s"})
+    }
+    fn claim_args(&self) -> Value {
+        json!({"task_id":self.task,"strict":true,"harness":"codex","session":"s"})
     }
     fn post(&self, verb: &str, args: Value, call: &str) -> HookResult {
         let mut e = self.event(
@@ -113,7 +116,7 @@ impl Fixture {
         runtime::run_event(&e, &self.deps)
     }
     fn claim(&self, call: &str) {
-        let args = json!({"task_id":self.task,"strict":true});
+        let args = self.claim_args();
         assert_eq!(
             self.run(
                 "PreToolUse",
@@ -508,14 +511,14 @@ fn fork_and_delegate_cannot_inherit_binding_or_claim_coordinator() {
     e.agent_id = Some("child".into());
     assert_eq!(runtime::run_event(&e, &f.deps).action, "deny");
     e.tool_name = Some("mcp__shards__shards_task_claim".into());
-    e.tool_input = Some(json!({"task_id":f.task,"strict":true}));
+    e.tool_input = Some(f.claim_args());
     assert_eq!(runtime::run_event(&e, &f.deps).action, "deny");
 }
 #[test]
 fn another_same_actor_session_cannot_bind() {
     let f = Fixture::new();
     f.start();
-    let args = json!({"task_id":f.task,"strict":true});
+    let args = f.claim_args();
     let mut pre = f.event(
         "PreToolUse",
         "mcp__shards__shards_task_claim",
@@ -628,11 +631,7 @@ fn external_terminal_blocks_work_then_exact_handoff_retires() {
 fn postclaim_without_pre_cannot_bind() {
     let f = Fixture::new();
     tasks::claim(f.deps.reader.config().unwrap(), &f.task, "worker", true).unwrap();
-    f.post(
-        "task_claim",
-        json!({"task_id":f.task,"strict":true}),
-        "missing",
-    );
+    f.post("task_claim", f.claim_args(), "missing");
     assert_eq!(f.work("a").action, "deny");
 }
 #[test]
@@ -747,7 +746,7 @@ fn mcp_runs_in_process_and_ambient_disagreement_is_rejected() {
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
-    assert_eq!(lines[1]["result"]["tools"].as_array().unwrap().len(), 42);
+    assert_eq!(lines[1]["result"]["tools"].as_array().unwrap().len(), 43);
     let other = f._tmp.path().join("other");
     fs::create_dir(&other).unwrap();
     let out = f
@@ -1192,5 +1191,191 @@ fn finish_rejects_clean_continuing_checkpoint() {
             .item
             .status,
         "claimed"
+    );
+}
+
+fn claim_call(f: &Fixture, args: Value, call: &str) -> HookResult {
+    f.run("PreToolUse", "mcp__shards__shards_task_claim", args, call)
+}
+#[test]
+fn claim_without_session_args_is_denied_with_exact_call() {
+    let f = Fixture::new();
+    for args in [
+        json!({"task_id":f.task,"strict":true}),
+        json!({"task_id":f.task,"strict":true,"harness":"codex"}),
+        json!({"task_id":f.task,"strict":true,"session":"s"}),
+        json!({"task_id":f.task,"strict":true,"harness":"claude-code","session":"s"}),
+    ] {
+        let r = claim_call(&f, args.clone(), "c");
+        assert_eq!(r.action, "deny", "{args}");
+        assert!(
+            r.reason.contains(
+                r#"shards_task_claim {task_id, strict:true, harness:"codex", session:"s"}"#
+            ),
+            "{}",
+            r.reason
+        );
+    }
+    assert_eq!(claim_call(&f, f.claim_args(), "ok").action, "allow");
+}
+#[test]
+fn claim_with_foreign_session_is_denied() {
+    let f = Fixture::new();
+    let mut args = f.claim_args();
+    args["session"] = json!("other");
+    assert_eq!(claim_call(&f, args, "c").action, "deny");
+}
+#[test]
+fn claim_with_matching_session_is_allowed_and_reserved() {
+    let f = Fixture::new();
+    f.claim("claim");
+    f.append(START, "start");
+    assert_eq!(f.work("w").action, "allow");
+}
+#[test]
+fn label_is_not_checked_against_hook() {
+    let f = Fixture::new();
+    let mut args = f.claim_args();
+    args["label"] = json!("anything at all");
+    assert_eq!(claim_call(&f, args, "c").action, "allow");
+}
+#[test]
+fn post_claim_result_must_carry_observed_session() {
+    for (key, value) in [
+        ("claim_session", json!("other")),
+        ("claim_harness", json!("claude-code")),
+        ("claim_session", Value::Null),
+    ] {
+        let f = Fixture::new();
+        let args = f.claim_args();
+        assert_eq!(claim_call(&f, args.clone(), "c").action, "allow");
+        tasks::claim(f.deps.reader.config().unwrap(), &f.task, "worker", true).unwrap();
+        let mut e = f.event("PostToolUse", "mcp__shards__shards_task_claim", args, "c");
+        let mut result = f.task_result();
+        result[key] = value;
+        e.tool_result = Some(result);
+        runtime::run_event(&e, &f.deps);
+        // Binding must not have happened: no receipt exists.
+        let sk = state::SessionKey::new(
+            f.deps.reader.config().unwrap().vault().into(),
+            "codex".into(),
+            "s".into(),
+            None,
+        )
+        .unwrap();
+        assert!(
+            state::load_receipt(&f.deps.state_root, &sk)
+                .unwrap()
+                .is_none(),
+            "{key}"
+        );
+    }
+}
+/// The structured result of a real `shards_task_claim` call through the in-process MCP server.
+fn real_claim_result(f: &Fixture, args: Value) -> Value {
+    let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+        "params":{"name":"shards_task_claim","arguments":args}})
+    .to_string()
+        + "\n";
+    let mut input = io::Cursor::new(request.into_bytes());
+    let mut out = Vec::new();
+    shards::mcp::serve(
+        &mut input,
+        &mut out,
+        Some(f.config.clone()),
+        None,
+        shards::mcp::ToolProfile::All,
+    );
+    let frame: Value = serde_json::from_slice(&out).unwrap();
+    assert!(frame["result"].get("isError").is_none(), "{frame}");
+    frame["result"]["structuredContent"].clone()
+}
+
+/// Pre-hook, real MCP claim, then the Post-hook on that real result.
+fn pre_real_post(f: &Fixture, call: &str) -> Value {
+    let args = f.claim_args();
+    assert_eq!(claim_call(f, args.clone(), call).action, "allow");
+    let result = real_claim_result(f, args.clone());
+    let mut e = f.event("PostToolUse", "mcp__shards__shards_task_claim", args, call);
+    e.tool_result = Some(result.clone());
+    assert_eq!(runtime::run_event(&e, &f.deps).action, "allow");
+    result
+}
+
+#[test]
+fn post_check_accepts_real_claim_results_fresh_adopt_and_retry() {
+    // Fresh claim.
+    let f = Fixture::new();
+    let result = pre_real_post(&f, "c1");
+    assert_eq!(result["claim_session"], json!("s"));
+    assert_eq!(result["claim_harness"], json!("codex"));
+    assert_eq!(f.receipt().task_id, f.task);
+    // Same-session retry stays accepted and keeps the binding.
+    let again = pre_real_post(&f, "c2");
+    assert_eq!(again["claim_session"], json!("s"));
+    assert_eq!(f.receipt().task_id, f.task);
+
+    // Adopt: a session-less holder of the same actor, then the session claim.
+    let f = Fixture::new();
+    tasks::claim(f.deps.reader.config().unwrap(), &f.task, "worker", true).unwrap();
+    let result = pre_real_post(&f, "c1");
+    assert_eq!(result["claim_session"], json!("s"), "{result}");
+    assert_eq!(result["claim_harness"], json!("codex"));
+    assert_eq!(f.receipt().task_id, f.task);
+}
+
+#[test]
+fn guide_is_allowed_before_any_claim() {
+    let f = Fixture::new();
+    assert_eq!(
+        f.run("PreToolUse", "mcp__shards__shards_guide", json!({}), "g")
+            .action,
+        "allow"
+    );
+}
+#[test]
+fn task_next_claim_without_session_is_denied() {
+    let f = Fixture::new();
+    let next = |args: Value| f.run("PreToolUse", "mcp__shards__shards_task_next", args, "n");
+    assert_eq!(next(json!({})).action, "allow");
+    assert_eq!(next(json!({"claim":false})).action, "allow");
+    for args in [
+        json!({"claim":true}),
+        json!({"claim":true,"harness":"codex"}),
+        json!({"claim":true,"harness":"codex","session":"other"}),
+    ] {
+        let r = next(args);
+        assert_eq!(r.action, "deny");
+        assert!(
+            r.reason.contains(r#"harness:"codex", session:"s""#),
+            "{}",
+            r.reason
+        );
+    }
+    assert_eq!(
+        next(json!({"claim":true,"harness":"codex","session":"s"})).action,
+        "allow"
+    );
+}
+#[test]
+fn task_release_session_args_must_match_hook_when_supplied() {
+    let f = Fixture::new();
+    f.start();
+    f.append(CP, "cp");
+    let release = |extra: Value, call: &str| {
+        let mut args = json!({"task_id":f.task});
+        for (k, v) in extra.as_object().unwrap() {
+            args[k] = v.clone();
+        }
+        f.run("PreToolUse", "mcp__shards__shards_task_release", args, call)
+    };
+    assert_eq!(release(json!({"session":"other"}), "r1").action, "deny");
+    assert_eq!(
+        release(json!({"harness":"claude-code"}), "r2").action,
+        "deny"
+    );
+    assert_eq!(
+        release(json!({"harness":"codex","session":"s"}), "r3").action,
+        "allow"
     );
 }

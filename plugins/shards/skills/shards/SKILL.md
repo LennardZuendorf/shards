@@ -47,6 +47,7 @@ allowed-tools:
   - mcp__shards__shards_task_block
   - mcp__shards__shards_task_unblock
   - mcp__shards__shards_task_next
+  - mcp__shards__shards_guide
   - mcp__plugin_shards_shards__shards_note_get
   - mcp__plugin_shards_shards__shards_note_list
   - mcp__plugin_shards_shards__shards_task_get
@@ -87,6 +88,7 @@ allowed-tools:
   - mcp__plugin_shards_shards__shards_task_block
   - mcp__plugin_shards_shards__shards_task_unblock
   - mcp__plugin_shards_shards__shards_task_next
+  - mcp__plugin_shards_shards__shards_guide
 ---
 
 # shards: vault coherence and coordination
@@ -135,10 +137,16 @@ the body; it populates `related`, which is exactly what `shards_graph`/`shards_b
 `direction: "in"` for backlinks) walk. An unlinked continuation is invisible to everyone but you.
 
 **5. Claim before you work.** Read the task with `shards_task_get`.
-Check its `status` and `claimed_by` before `shards_task_claim {task_id, strict:true}`.
+Check its `status` and `claimed_by` before `shards_task_claim {task_id, strict:true, harness, session, label?}`.
+Pass `harness` (your host slug, e.g. `claude-code`, `opencode`) and `session` together, or neither.
+Never invent a session id. On Claude Code and Codex use the `Session:` line of the SessionStart context verbatim.
+On other hosts use the host's own session id, or omit both if it shows none and say so in the intent append.
+`label` is your role (e.g. "reviewer"), never the task title.
+`shards_guide` (read-only) returns the claim template and the skills; call it at session start if available.
 Inspect the claim result. Require `status:"claimed"` and `claimed_by` equal to the resolved actor.
 A successful call can leave a terminal task unchanged.
-A same-actor reclaim can be a no-op across different sessions.
+A `claim_conflict` naming another session of the same actor means that session is live.
+Do not release, re-claim or take over: tell the operator, then pick other work or wait.
 In enrolled projects, also validate this execution's adapter binding through `using-shards`.
 Ask when concurrent ownership is unresolved. Never take a live claim; one untouched for two days
 is abandoned, and `takeover: true` is how you recover it (see "Ownership is a cooperation
@@ -229,8 +237,10 @@ for you. Reaching for it is choosing to override a peer, never something the sys
 someone else from doing in the first place.
 
 A claim whose holder is gone is not a peer to route around. The claim moves `updated` and stamps
-`updated_by`, so that stamp is its age: once the file has not been touched for two days, a different actor
-recovers the work with `shards_task_claim {task_id, takeover:true}` (take it) or
+`updated_by`, so that stamp is its age: once the file has not been touched for two days, a different actor or session
+recovers the work with
+`shards_task_claim {task_id, strict:true, harness, session, takeover:true}` (take it) — on a hook
+host `harness` and `session` are required on every claim — or
 `shards_task_release {task_id, takeover:true}` (put it back in the open queue). Either way the
 previous holder and their last `updated` are recorded under `## Claim history` in the task body,
 and `task list` marks the row `claim_recoverable` while it is waiting. A fresher claim still fails
@@ -293,7 +303,7 @@ folder routing fresh; shards has no daemon, and every command works without a wa
 `+x,-y` is a delta — `-y` removes exactly the tags you name; `=x,y` replaces the whole list, so
 anything left out of the new list is discarded).
 
-MCP mirrors the safe subset as 42 typed `shards_*` tools — this skill's `allowed-tools` list, plus
+MCP mirrors the safe subset as 43 typed `shards_*` tools — this skill's `allowed-tools` list, plus
 `shards_task_cancel` and `shards_memory_forget`, which are destructive and left out of that
 pre-approved list on purpose so they always ask first. The note verbs carry the same annotations as
 the task verbs: `shards_note_adopt` (idempotent) brings an existing Markdown file into the vault by

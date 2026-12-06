@@ -337,7 +337,7 @@ fn the_shim_binary_speaks_the_same_protocol() {
     let f = VaultFixture::new();
     let out = shim_session(&f, &[initialize(), request(2, "tools/list", json!({}))]);
     assert_eq!(out[0]["result"]["serverInfo"]["name"], json!("shards"));
-    assert_eq!(out[1]["result"]["tools"].as_array().map(Vec::len), Some(42));
+    assert_eq!(out[1]["result"]["tools"].as_array().map(Vec::len), Some(43));
 }
 
 // ---------------------------------------------------------------------------------------
@@ -345,11 +345,11 @@ fn the_shim_binary_speaks_the_same_protocol() {
 // ---------------------------------------------------------------------------------------
 
 #[test]
-fn the_tool_list_is_forty_two_names_in_registration_order() {
+fn the_tool_list_is_forty_three_names_in_registration_order() {
     let f = VaultFixture::new();
     let all = tools(&f);
     let names: Vec<&str> = all.iter().filter_map(|t| t["name"].as_str()).collect();
-    assert_eq!(names.len(), 42);
+    assert_eq!(names.len(), 43);
     assert_eq!(
         names,
         vec![
@@ -395,6 +395,7 @@ fn the_tool_list_is_forty_two_names_in_registration_order() {
             "shards_task_block",
             "shards_task_unblock",
             "shards_task_next",
+            "shards_guide",
         ]
     );
 }
@@ -523,7 +524,7 @@ fn the_serialised_tool_list_fits_forty_kilobytes() {
     let text = serde_json::to_string(&out[0]).expect("serialise the frame");
     // Raised 32 -> 40 KiB by note-adoption/6 (three tools); see the schema-side test.
     assert!(
-        text.len() <= 40 * 1024,
+        text.len() <= 44 * 1024,
         "tools/list is {} bytes",
         text.len()
     );
@@ -598,7 +599,10 @@ fn health_takes_nothing_and_release_never_grows_a_force_flag() {
         .unwrap_or_default();
     let names: Vec<&String> = release.keys().collect();
     // `takeover` is the staleness-gated override the fleet gets; `force` still never appears.
-    assert_eq!(names, vec!["task_id", "owner", "takeover"]);
+    assert_eq!(
+        names,
+        vec!["task_id", "owner", "takeover", "harness", "session"]
+    );
 }
 
 #[test]
@@ -1199,6 +1203,35 @@ fn task_next_can_claim_what_it_picks() {
     assert_eq!(payload["claimed_by"], json!("test-agent"));
 }
 
+#[test]
+fn task_next_claim_from_a_second_session_never_steals_a_held_task() {
+    let f = VaultFixture::new();
+    let id = seed_task(&f, "Only one");
+    let held = structured(&tool(
+        &f,
+        "shards_task_claim",
+        json!({"task_id": &id, "harness": "codex", "session": "s-1"}),
+    ));
+    assert_eq!(held["claim_session"], json!("s-1"));
+    // The held task is not ready, so the second session finds nothing and claims nothing.
+    let env = envelope(&tool(
+        &f,
+        "shards_task_next",
+        json!({"claim": true, "harness": "codex", "session": "s-2"}),
+    ));
+    assert_eq!(env["kind"], json!("not_found"), "{env}");
+    // And a direct claim from the second session of the same actor is a conflict.
+    let env = envelope(&tool(
+        &f,
+        "shards_task_claim",
+        json!({"task_id": &id, "harness": "codex", "session": "s-2"}),
+    ));
+    assert_eq!(env["kind"], json!("claim_conflict"), "{env}");
+    let after = structured(&tool(&f, "shards_task_get", json!({"id": &id})));
+    assert_eq!(after["claim_session"], json!("s-1"));
+    assert_eq!(after["updated"], held["updated"]);
+}
+
 // ---------------------------------------------------------------------------------------
 // memories, scratch, search, health
 // ---------------------------------------------------------------------------------------
@@ -1413,7 +1446,7 @@ fn the_shim_reads_its_profile_from_the_environment() {
     assert_eq!(out[0]["result"]["tools"].as_array().map(Vec::len), Some(8));
     // An unset variable keeps the whole surface mounted.
     let out = shim_session(&f, &[request(1, "tools/list", json!({}))]);
-    assert_eq!(out[0]["result"]["tools"].as_array().map(Vec::len), Some(42));
+    assert_eq!(out[0]["result"]["tools"].as_array().map(Vec::len), Some(43));
 }
 
 #[test]
@@ -2244,4 +2277,274 @@ fn note_memory_and_asset_blank_filters_and_titles_are_validation_errors() {
         "a rejected tool call wrote {:?}",
         f.files()
     );
+}
+
+// ---------------------------------------------------------------------------------------
+// session-owned claims (agent work tracking)
+// ---------------------------------------------------------------------------------------
+
+fn initialize_as(name: &str) -> String {
+    request(
+        1,
+        "initialize",
+        json!({"protocolVersion": "2025-06-18", "capabilities": {},
+               "clientInfo": {"name": name, "version": "1"}}),
+    )
+}
+
+#[test]
+fn mcp_claim_with_session_returns_keys() {
+    let f = VaultFixture::new();
+    let id = seed_task(&f, "Do a thing");
+    let payload = structured(&tool(
+        &f,
+        "shards_task_claim",
+        json!({"task_id": &id, "harness": "codex", "session": "s-1", "label": "reviewer"}),
+    ));
+    assert_eq!(payload["claim_harness"], json!("codex"));
+    assert_eq!(payload["claim_session"], json!("s-1"));
+    assert_eq!(payload["claim_label"], json!("reviewer"));
+    assert!(payload["claim_link"].is_null());
+    // A release under the same session clears the keys.
+    let out = structured(&tool(
+        &f,
+        "shards_task_release",
+        json!({"task_id": &id, "harness": "codex", "session": "s-1"}),
+    ));
+    assert_eq!(out["status"], json!("open"));
+    assert!(out["claim_session"].is_null());
+}
+
+#[test]
+fn mcp_claim_bad_label_error_contains_corrected_call() {
+    let f = VaultFixture::new();
+    let id = seed_task(&f, "Do a thing");
+    let env = envelope(&tool(
+        &f,
+        "shards_task_claim",
+        json!({"task_id": &id, "harness": "codex", "session": "s-1", "label": "[x](http://e.com)"}),
+    ));
+    let text = env.to_string();
+    assert!(text.contains("shards_task_claim("), "{text}");
+    assert!(text.contains("session=\\\"s-1\\\""), "{text}");
+    assert!(!text.contains("<session-id>"), "{text}");
+    // The rejected input is not echoed back.
+    assert!(!text.contains("http://e.com"), "{text}");
+}
+
+#[test]
+fn mcp_claim_harness_without_session_is_a_validation_error() {
+    let f = VaultFixture::new();
+    let id = seed_task(&f, "Do a thing");
+    let env = envelope(&tool(
+        &f,
+        "shards_task_claim",
+        json!({"task_id": &id, "harness": "codex"}),
+    ));
+    assert!(env.to_string().contains("session"), "{env}");
+    assert!(env.to_string().contains("shards_task_claim("), "{env}");
+}
+
+#[test]
+fn mcp_claim_harness_defaults_from_client_info() {
+    for (client, want) in [
+        ("claude-code", "claude-code"),
+        ("codex", "codex"),
+        ("opencode", "opencode"),
+        ("claude-ai", "claude-desktop"),
+        ("claude-desktop", "claude-desktop"),
+        ("My Tool!", "other:my-tool"),
+    ] {
+        let f = VaultFixture::new();
+        let id = seed_task(&f, "Do a thing");
+        let out = session(
+            &f,
+            &[
+                initialize_as(client),
+                call(
+                    2,
+                    "shards_task_claim",
+                    json!({"task_id": &id, "session": "s-9"}),
+                ),
+            ],
+        );
+        let result = out[1]["result"].clone();
+        let payload = structured(&result);
+        assert_eq!(payload["claim_harness"], json!(want), "{client}");
+        assert_eq!(payload["claim_session"], json!("s-9"));
+    }
+    // No clientInfo and no harness: a teaching error, not a guess.
+    let f = VaultFixture::new();
+    let id = seed_task(&f, "Do a thing");
+    let env = envelope(&tool(
+        &f,
+        "shards_task_claim",
+        json!({"task_id": &id, "session": "s-9"}),
+    ));
+    assert!(env.to_string().contains("harness"), "{env}");
+}
+
+#[test]
+fn schema_and_instruction_budgets_hold() {
+    let f = VaultFixture::new();
+    let out = session(&f, &[initialize(), request(2, "tools/list", json!({}))]);
+    let text = out[0]["result"]["instructions"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(text.len() <= BUDGET_BYTES, "instructions {} B", text.len());
+    let list = serde_json::to_string(&out[1]).expect("serialise");
+    assert!(list.len() <= 44 * 1024, "tools/list {} B", list.len());
+    let all = out[1]["result"]["tools"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let props = |n: &str| -> Vec<String> {
+        all.iter()
+            .find(|t| t["name"] == json!(n))
+            .and_then(|t| t["inputSchema"]["properties"].as_object().cloned())
+            .map(|m| m.keys().cloned().collect())
+            .unwrap_or_default()
+    };
+    for n in ["shards_task_claim", "shards_task_next"] {
+        let p = props(n);
+        for k in ["harness", "session", "label"] {
+            assert!(p.contains(&k.to_string()), "{n} lacks {k}");
+        }
+        assert!(!p.contains(&"claim_link".to_string()));
+    }
+    assert!(!props("shards_task_release").contains(&"label".to_string()));
+}
+
+// ---------------------------------------------------------------------------------------
+// shards_guide
+// ---------------------------------------------------------------------------------------
+
+fn skill_file(name: &str) -> String {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("plugins/shards/skills")
+        .join(name)
+        .join("SKILL.md");
+    std::fs::read_to_string(path).expect("read the skill source")
+}
+
+fn skill_body(name: &str) -> String {
+    let text = skill_file(name);
+    let rest = text.strip_prefix("---\n").expect("frontmatter opens");
+    let (_, body) = rest.split_once("\n---\n").expect("frontmatter closes");
+    body.trim_start_matches('\n').to_string()
+}
+
+#[test]
+fn guide_returns_claim_template_for_client() {
+    let f = VaultFixture::new();
+    let out = session(
+        &f,
+        &[
+            initialize_as("claude-code"),
+            call(2, "shards_guide", json!({})),
+        ],
+    );
+    let payload = structured(&out[1]["result"]);
+    let template = payload["claim_template"].as_str().expect("template");
+    assert!(template.contains("shards_task_claim"), "{template}");
+    assert!(
+        template.contains("\"harness\":\"claude-code\""),
+        "{template}"
+    );
+    assert!(template.contains("\"strict\":true"), "{template}");
+    assert!(template.contains("\"session\""), "{template}");
+    assert!(template.contains("\"label\""), "{template}");
+    assert_eq!(payload["version"], json!(env!("CARGO_PKG_VERSION")));
+    assert_eq!(payload["topic"], json!("claim"));
+    assert!(payload["text"].as_str().is_some_and(|t| !t.is_empty()));
+    // A client that did not initialize as a known host gets a placeholder, not a guess.
+    let unknown = structured(&tool(&f, "shards_guide", json!({"topic": "claim"})));
+    let template = unknown["claim_template"].as_str().expect("template");
+    assert!(template.contains("<harness>"), "{template}");
+}
+
+#[test]
+fn guide_unknown_topic_lists_topics() {
+    let f = VaultFixture::new();
+    let payload = structured(&tool(&f, "shards_guide", json!({"topic": "nonsense"})));
+    assert_eq!(payload["topic"], json!("nonsense"));
+    assert_eq!(
+        payload["topics"],
+        json!([
+            "claim",
+            "workflow",
+            "install",
+            "skill:shards",
+            "skill:using-shards"
+        ])
+    );
+    let text = payload["text"].as_str().expect("text");
+    assert!(text.contains("skill:using-shards"), "{text}");
+}
+
+#[test]
+fn guide_works_without_vault() {
+    let f = VaultFixture::new();
+    let out = bare_session(&f, &[call(1, "shards_guide", json!({"topic": "workflow"}))]);
+    let payload = structured(&out[0]["result"]);
+    assert_eq!(payload["topic"], json!("workflow"));
+    assert!(payload["text"].as_str().is_some_and(|t| !t.is_empty()));
+}
+
+#[test]
+fn guide_text_matches_skill_source() {
+    let workflow = shards::mcp::guide::guide(Some("workflow"), "claude-code", "9.9.9");
+    assert_eq!(workflow["text"], json!(skill_body("using-shards")));
+    assert_eq!(workflow["version"], json!("9.9.9"));
+    let claim = shards::mcp::guide::guide(Some("claim"), "claude-code", "9.9.9");
+    let body = skill_body("using-shards");
+    let start = body.find("## Start or resume").expect("section");
+    let end = body
+        .find("## Record material changes")
+        .expect("next section");
+    let section = body[start..end].trim_end();
+    let text = claim["text"].as_str().expect("text");
+    assert!(text.contains(section), "claim text lost the skill section");
+    assert!(text.contains("different session"), "{text}");
+    let install = shards::mcp::guide::guide(Some("install"), "claude-code", "9.9.9");
+    assert!(install["text"]
+        .as_str()
+        .is_some_and(|t| t.contains("Command surface")));
+    let default = shards::mcp::guide::guide(None, "", "9.9.9");
+    assert_eq!(default["topic"], json!("claim"));
+}
+
+#[test]
+fn guide_skill_topics_return_full_skill_files() {
+    for name in ["shards", "using-shards"] {
+        let payload =
+            shards::mcp::guide::guide(Some(&format!("skill:{name}")), "claude-code", "1.0.0");
+        assert_eq!(payload["text"], json!(skill_file(name)), "{name}");
+        assert!(payload["text"]
+            .as_str()
+            .is_some_and(|t| t.starts_with("---\nname:")));
+    }
+}
+
+#[test]
+fn tool_names_include_guide_and_count_is_43() {
+    let f = VaultFixture::new();
+    let all = tools(&f);
+    let names: Vec<&str> = all.iter().filter_map(|t| t["name"].as_str()).collect();
+    assert_eq!(names.len(), 43);
+    assert_eq!(names.last(), Some(&"shards_guide"));
+    let guide = all
+        .iter()
+        .find(|t| t["name"] == "shards_guide")
+        .expect("guide tool");
+    assert_eq!(guide["annotations"]["readOnlyHint"], json!(true));
+    // The memory profile stays memory-only.
+    let out = profile_session(&f, "memory", &[request(1, "tools/list", json!({}))]);
+    let memory: Vec<&str> = out[0]["result"]["tools"]
+        .as_array()
+        .expect("tools")
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    assert!(!memory.contains(&"shards_guide"));
 }

@@ -16,6 +16,7 @@ import {
 import type { ReactNode } from "react";
 import { openTask } from "@/app/detail";
 import { openQuickAdd } from "@/app/quickadd-store";
+import { HarnessChip } from "./HarnessChip";
 import { Avatar, MemberAvatar } from "@/components/shared/Avatar";
 import { DueChip } from "@/components/shared/DueChip";
 import { Link } from "@/components/shared/Link";
@@ -98,6 +99,7 @@ export function TaskMini({ task, variant, ready, projectTitle }: { task: Task; v
       <button type="button" onClick={() => openTask(task.id)} className={cn("min-w-0 flex-1 truncate text-left text-[13px] hover:underline", blocked && "text-muted-foreground")} title={task.title}>
         {task.title}
       </button>
+      <HarnessChip task={task} className="max-w-[45%] shrink group-hover/task:hidden" />
       <span className="flex shrink-0 items-center gap-1.5 group-hover/task:hidden">
         {projectTitle && <span className="hidden max-w-24 truncate text-xs text-muted-foreground sm:inline">{projectTitle}</span>}
         <DueChip due={task.due} />

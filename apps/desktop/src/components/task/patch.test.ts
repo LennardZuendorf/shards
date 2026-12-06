@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Task } from "@/lib/types";
-import { droppedFields, inverseOf, toPreview, toWire, undoFor } from "./patch";
+import { droppedFields, inverseOf, optimisticClaim, toPreview, toWire, undoFor } from "./patch";
 
 function task(over: Partial<Task> = {}): Task {
   return {
@@ -62,5 +62,18 @@ describe("undoFor (owner cannot be cleared through the core)", () => {
   });
   it("keeps the restorable part of a mixed drop", () => {
     expect(undoFor(task({ owner: null, due: "2026-10-15" }), { owner: "ann", due: null })).toEqual({ due: "2026-10-15" });
+  });
+});
+
+describe("optimisticClaim", () => {
+  const base = { claim_harness: "opencode", claim_session: "s1", claim_label: "x", claim_link: "l" };
+  const cleared = { claim_harness: null, claim_session: null, claim_label: null, claim_link: null };
+  it("release clears claim_* keys", () => {
+    const x = optimisticClaim({ ...task(), status: "claimed", claimed_by: "a", ...base } as Task, true, null);
+    expect(x).toMatchObject({ status: "open", claimed_by: null, ...cleared });
+  });
+  it("claim sets claim_* keys to null", () => {
+    const x = optimisticClaim({ ...task(), status: "open", ...base } as Task, false, "me");
+    expect(x).toMatchObject({ status: "claimed", claimed_by: "me", ...cleared });
   });
 });

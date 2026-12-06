@@ -1,5 +1,5 @@
 use super::{
-    hosts::{HookResult, NormalizedEvent},
+    hosts::{host_slug, HookResult, NormalizedEvent},
     json::{digest, text_digest},
     reader::Reader,
     shell,
@@ -12,7 +12,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const READS: &str = "note_get note_list task_get task_list task_next search health recent_activity build_context graph project session_start memory_get memory_list memory_recall scratch_get scratch_list asset_get asset_list";
+const READS: &str = "note_get note_list task_get task_list task_next guide search health recent_activity build_context graph project session_start memory_get memory_list memory_recall scratch_get scratch_list asset_get asset_list";
 const WRITES: &str = "task_new task_claim task_append task_update task_release task_finish scratch_set scratch_append note_new note_append note_update note_adopt note_claim note_release memory_new memory_append memory_update asset_attach task_block task_unblock task_cancel";
 pub struct Dependencies {
     pub state_root: PathBuf,
@@ -64,7 +64,18 @@ fn namespace(event: &NormalizedEvent) -> Option<&str> {
         None
     }
 }
+fn claims_via_next(event: &NormalizedEvent) -> bool {
+    namespace(event) == Some("task_next")
+        && event
+            .tool_input
+            .as_ref()
+            .and_then(|a| a.get("claim"))
+            .is_some_and(|v| v != &Value::Bool(false) && !v.is_null())
+}
 fn orientation(event: &NormalizedEvent, package: &Path) -> bool {
+    if claims_via_next(event) {
+        return false;
+    }
     if namespace(event).is_some_and(|v| READS.split_whitespace().any(|r| r == v)) {
         return true;
     }
@@ -163,6 +174,24 @@ fn tags_only(args: &Value) -> bool {
                     )
                 })
         })
+}
+/// Bind a claim call to the observed host and session. `required` demands both
+/// args; otherwise only supplied values must match. `label` is display-only.
+fn check_session_args(event: &NormalizedEvent, args: &Value, required: bool) -> Result<()> {
+    let slug = host_slug(&event.host).ok_or("unsupported host")?;
+    let get = |k: &str| args.get(k).filter(|v| !v.is_null());
+    let (harness, session) = (get("harness"), get("session"));
+    let ok = |v: Option<&Value>, want: &str| match v {
+        None => !required,
+        Some(v) => v.as_str() == Some(want),
+    };
+    if ok(harness, slug) && ok(session, &event.session_id) {
+        return Ok(());
+    }
+    Err(format!(
+        "harness and session must match this host session. Call shards_task_claim {{task_id, strict:true, harness:\"{slug}\", session:\"{}\"}} (for task_next use claim:true with the same harness and session)",
+        event.session_id
+    ))
 }
 fn required<'a>(args: &'a Value, key: &str) -> Result<&'a str> {
     args.get(key)
@@ -292,7 +321,15 @@ fn policy(
             return Ok(allow(event));
         }
         deps.reader.check_ambient(&enrollment.config_path)?;
+        if claims_via_next(event) {
+            check_session_args(event, args, true)?;
+            return Ok(allow(event));
+        }
+        if verb == "task_release" {
+            check_session_args(event, args, false)?;
+        }
         if verb == "task_claim" {
+            check_session_args(event, args, true)?;
             let task_id = required(args, "task_id")?;
             let task = deps.reader.task(task_id)?;
             if args.get("strict") != Some(&Value::Bool(true))
@@ -506,6 +543,12 @@ fn policy(
                 || observed.get("claimed_by").and_then(Value::as_str) != Some(&actor)
             {
                 return Err("claim result must show claimed by enrolled actor".into());
+            }
+            if observed.get("claim_harness").and_then(Value::as_str) != host_slug(&event.host)
+                || observed.get("claim_session").and_then(Value::as_str)
+                    != Some(event.session_id.as_str())
+            {
+                return Err("claim result must carry the observed session".into());
             }
             state::bind_task(
                 root,

@@ -4,6 +4,7 @@ use serde_json::Value as Json;
 
 use crate::cli::{out, TaskSub};
 use crate::ctx::Ctx;
+use crate::domain::claim_session::ClaimSession;
 use crate::domain::recur::parse_filter_date;
 use crate::domain::tasks::{
     self, Availability, DueFilter, NewTask, Sel, TaskQuery, Terminal, UpdateTask,
@@ -156,15 +157,38 @@ fn dispatch(ctx: &Ctx, sub: TaskSub) -> Result<()> {
             strict,
             no_strict,
             takeover,
+            harness,
+            session,
+            label,
             ..
-        } => claim(ctx, &task_id, strict, no_strict, takeover),
+        } => {
+            let who = ClaimSession::from_args(
+                harness.as_deref(),
+                session.as_deref(),
+                label.as_deref(),
+                None,
+            )?;
+            claim(ctx, &task_id, strict, no_strict, takeover, who.as_ref())
+        }
         TaskSub::Release {
             task_id,
             force,
             takeover,
+            harness,
+            session,
             note,
             ..
-        } => release(ctx, &task_id, force, takeover, note.as_deref()),
+        } => {
+            let who = ClaimSession::from_args(harness.as_deref(), session.as_deref(), None, None)?;
+            release(
+                ctx,
+                &task_id,
+                force,
+                takeover,
+                note.as_deref(),
+                who.as_ref(),
+            )
+        }
         TaskSub::Finish {
             task_id,
             outcome,
@@ -290,7 +314,14 @@ fn set_body(ctx: &Ctx, id: &str, text: &str, expect_sha256: Option<&str>) -> Res
     Ok(())
 }
 
-fn claim(ctx: &Ctx, id: &str, strict: bool, no_strict: bool, takeover: bool) -> Result<()> {
+fn claim(
+    ctx: &Ctx,
+    id: &str,
+    strict: bool,
+    no_strict: bool,
+    takeover: bool,
+    session: Option<&ClaimSession>,
+) -> Result<()> {
     let cfg = ctx.cfg()?;
     // `--no-strict` overrides `--strict`, and both override `[tasks].strict`.
     let strict = if no_strict {
@@ -299,7 +330,8 @@ fn claim(ctx: &Ctx, id: &str, strict: bool, no_strict: bool, takeover: bool) -> 
         strict || cfg.tasks.strict
     };
     let claimer = identity(ctx)?;
-    let (task, unsatisfied) = tasks::claim_with(cfg, id, &claimer, strict, takeover)?;
+    let (task, unsatisfied) =
+        tasks::claim_session_with(cfg, id, &claimer, strict, takeover, session)?;
     if !unsatisfied.is_empty() {
         out::notice(
             ctx,
@@ -315,10 +347,17 @@ fn claim(ctx: &Ctx, id: &str, strict: bool, no_strict: bool, takeover: bool) -> 
     Ok(())
 }
 
-fn release(ctx: &Ctx, id: &str, force: bool, takeover: bool, note: Option<&str>) -> Result<()> {
+fn release(
+    ctx: &Ctx,
+    id: &str,
+    force: bool,
+    takeover: bool,
+    note: Option<&str>,
+    session: Option<&ClaimSession>,
+) -> Result<()> {
     let cfg = ctx.cfg()?;
     let releaser = identity(ctx)?;
-    let mut task = tasks::release_with(cfg, id, &releaser, force, takeover)?;
+    let mut task = tasks::release_with(cfg, id, &releaser, force, takeover, session)?;
     if let Some(text) = note {
         // A second call: always timestamped, always attributed to the releaser, and its
         // returned task is what gets reported.

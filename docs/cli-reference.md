@@ -123,8 +123,11 @@ goes to stderr (`showing 20 of 41 tasks — use --all`, suppressed by `--quiet`)
 always answers `{"tasks": [...], "total": N}` where `total` is the true match count before the
 cap. `--all` and an uncapped result keep that same shape with `total` equal to `len(tasks)`.
 
-`claim` is an atomic test-and-set under an `O_EXCL` lock: reclaiming your own task is a no-op
-that does not rewrite the file, and another agent's claim is exit 4. `release`, `cancel` and a
+`claim` is an atomic test-and-set under an `O_EXCL` lock: reclaiming your own task from the same
+session is a no-op that does not rewrite the file (a session-less claim by the same actor is
+adopted: the session keys are written once), and another agent's claim — or a second live
+session of the same actor (`--harness` and `--session` together) — is exit 4 unless `--takeover`
+applies to a claim untouched for two days. `release`, `cancel` and a
 non-recurring `finish` are idempotent the same way — a second `finish` adds no second
 `## Outcome` section and does not bump `updated`; a recurring `finish` advances `due` each time,
 so it is not idempotent. `--since` is a recency floor, `--stale` its exact inverse.

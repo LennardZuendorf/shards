@@ -144,3 +144,30 @@ describe("2026-12-03 renders in the setting's order everywhere (R38)", () => {
     expect(html).not.toContain("2:30 PM");
   });
 });
+
+describe("harness chip on a claimed task row", () => {
+  it("renders for a claimed task with session keys, label as plain text", () => {
+    const html = rowHtml(
+      task({ status: "claimed", claimed_by: "claude", claim_harness: "opencode", claim_session: "abcdef1234567890", claim_label: "<b>x</b>" }),
+    );
+    expect(html).toContain('data-testid="harness-chip"');
+    expect(html).toContain("OC");
+    expect(html).toContain("abcdef12");
+    expect(html).toContain("self-reported");
+    expect(html).toContain("&lt;b&gt;x&lt;/b&gt;");
+    expect(html).not.toContain("<b>x</b>");
+  });
+  it("does not render for claimed_by only", () => {
+    expect(rowHtml(task({ status: "claimed", claimed_by: "claude" }))).not.toContain("harness-chip");
+  });
+  it("renders on the board card variant too, with the label in its title", () => {
+    const html = renderToStaticMarkup(
+      <TooltipProvider>
+        <TaskRow variant="card" task={task({ status: "claimed", claimed_by: "claude", claim_harness: "codex", claim_session: "abcdef1234567890", claim_label: "reviewer" })} />
+      </TooltipProvider>,
+    );
+    expect(html).toContain('data-testid="harness-chip"');
+    expect(html).toContain("CX");
+    expect(html).toContain('title="codex · reviewer · abcdef12"');
+  });
+});

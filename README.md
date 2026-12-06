@@ -134,7 +134,7 @@ One Rust core, three surfaces, one folder:
 |---|---|---|
 | **Desktop app** — Tauri 2 + React (`apps/desktop`) | People. Monochrome UI; colour only for priority, due dates, agent state and errors. List, Table and Board layouts with grouping, sorting, a filter query bar and saved views; ⌘K, quick add, a detail pane, and live refresh when an agent edits a file. Agents appear as teammates with their memories and scratchpads, and a **Waiting on me** queue collects everything blocked on you. | macOS preview, ad-hoc signed |
 | **`shards` CLI** | Scripts, terminals and agents: granular verbs over the five spaces, `--json` everywhere, cold start under 10 ms, no daemon required (it can opt into the resident `shards-host` as a client). | 0.3.0 |
-| **`shards-mcp`** | Agents in Claude Code, Cowork and any MCP client: 42 `shards_*` tools over the same verbs, mountable as a memory-only profile. | 0.3.0 |
+| **`shards-mcp`** | Agents in Claude Code, Cowork and any MCP client: 43 `shards_*` tools over the same verbs, mountable as a memory-only profile. | 0.3.0 |
 
 The five **spaces** are configuration, not layout: each is a folder relative to the vault, an
 absolute folder, the vault root itself, or `false`. Type and status routing is relative to a space
@@ -230,7 +230,7 @@ Six things to know before you point it at a folder you care about.
 ## Docs
 
 - [CLI reference](docs/cli-reference.md) — every verb, flag, output class and exit code.
-- [MCP reference](docs/mcp-reference.md) — the 42 tools, annotations, the local agent harness.
+- [MCP reference](docs/mcp-reference.md) — the 43 tools, annotations, the local agent harness.
 - [Configuration](docs/configuration.md) — spaces, search, identity, attaching an existing vault.
 - [Compatibility](docs/compatibility.md) — Python-era vaults and the mesh → Shards rename.
 - [Development](docs/development.md) — building and running the desktop app from source.

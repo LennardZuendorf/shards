@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, Utc};
 
 use crate::config::Config;
+use crate::domain::claim_session::{held_from_meta, ClaimSession, HeldSession};
 use crate::domain::recur::{self, Due, Rule};
 use crate::domain::taskline;
 use crate::domain::{deps, validate_owner, AppendOpts, Filter};
@@ -1237,6 +1238,7 @@ fn reopen(meta: &mut Meta, id: &str) -> Result<()> {
     if is_terminal(&status) {
         meta.insert("status".into(), Value::str("open"));
         meta.insert("claimed_by".into(), Value::Null);
+        clear_claim_session(meta);
     }
     meta.shift_remove("completed");
     Ok(())
@@ -1286,7 +1288,66 @@ pub fn claim_with(
     strict: bool,
     takeover: bool,
 ) -> Result<(Task, Vec<String>)> {
-    claim_view(cfg, id, claimer, strict, takeover).map(|(view, blockers)| (view.item, blockers))
+    claim_session_with(cfg, id, claimer, strict, takeover, None)
+}
+
+/// [`claim_with`] plus the session identity the claim is held under.
+///
+/// A same-actor reclaim from a different live session is a `claim_conflict`; the same session,
+/// or either side carrying no session, stays the no-write no-op. The session keys are written
+/// beside `claimed_by` in the same single write.
+pub fn claim_session_with(
+    cfg: &Config,
+    id: &str,
+    claimer: &str,
+    strict: bool,
+    takeover: bool,
+    session: Option<&ClaimSession>,
+) -> Result<(Task, Vec<String>)> {
+    claim_view(cfg, id, claimer, strict, takeover, session)
+        .map(|(view, blockers)| (view.item, blockers))
+}
+
+/// The frontmatter keys a session-owned claim adds beside `claimed_by`.
+const CLAIM_SESSION_KEYS: [&str; 4] = [
+    "claim_harness",
+    "claim_session",
+    "claim_label",
+    "claim_link",
+];
+
+/// Drop every session key; called wherever `claimed_by` stops naming a holder.
+pub(crate) fn clear_claim_session(meta: &mut Meta) {
+    for key in CLAIM_SESSION_KEYS {
+        meta.shift_remove(key);
+    }
+}
+
+/// Replace the session keys with `session`'s (none when absent; the label only when set).
+fn write_claim_session(meta: &mut Meta, session: Option<&ClaimSession>) {
+    clear_claim_session(meta);
+    if let Some(s) = session {
+        meta.insert("claim_harness".into(), Value::str(&s.harness));
+        meta.insert("claim_session".into(), Value::str(&s.session));
+        if let Some(label) = &s.label {
+            meta.insert("claim_label".into(), Value::str(label));
+        }
+    }
+}
+
+/// `<actor> (<harness> session <first 8 chars>)` for a session-aware conflict message.
+fn held_owner_label(actor: &str, held: &HeldSession) -> String {
+    match (&held.harness, &held.session) {
+        (Some(h), Some(s)) => {
+            let short: String = s.chars().take(8).collect();
+            format!("{actor} ({h} session {short})")
+        }
+        (None, Some(s)) => {
+            let short: String = s.chars().take(8).collect();
+            format!("{actor} (session {short})")
+        }
+        _ => actor.to_string(),
+    }
 }
 
 /// Retain the exact authorized document used by the claim for body-returning callers.
@@ -1296,6 +1357,7 @@ pub(crate) fn claim_view(
     claimer: &str,
     strict: bool,
     takeover: bool,
+    session: Option<&ClaimSession>,
 ) -> Result<(View<Task>, Vec<String>)> {
     // Resolve first, so a missing task is not-found rather than "unblocked".
     resolve(cfg, id)?;
@@ -1337,8 +1399,45 @@ pub(crate) fn claim_view(
     } else {
         let existing = meta_str(&doc.meta, "claimed_by").map(str::to_string);
         match existing {
-            // 2. Same-owner reclaim: no write, `updated` untouched.
-            Some(ref who) if who == claimer => validated(&doc.meta, id)?,
+            // 2. Same-owner reclaim: no write, `updated` untouched — unless the caller carries a
+            //    session and the holder carries none (adopt: one write binds the session), or
+            //    the caller is a different session of that owner (conflict; only a stale claim
+            //    with `takeover` is replaced, and the previous session is recorded).
+            Some(ref who) if who == claimer => {
+                let held = held_from_meta(&doc.meta);
+                let conflict = session.is_some_and(|s| s.conflicts(&held));
+                let adopt = session.is_some() && held.session.is_none();
+                if !conflict && !adopt {
+                    validated(&doc.meta, id)?
+                } else {
+                    let now = now_utc();
+                    if conflict {
+                        let previous_updated = meta_time(&doc.meta, "updated");
+                        if !(takeover && claim_is_stale(previous_updated)) {
+                            return Err(ShardsError::ClaimConflict {
+                                noun: "task",
+                                task_id: id.to_string(),
+                                existing_owner: held_owner_label(who, &held),
+                            });
+                        }
+                        record_takeover(
+                            cfg,
+                            &mut doc,
+                            claimer,
+                            &held_owner_label(who, &held),
+                            previous_updated,
+                            "took over",
+                            now,
+                        );
+                    }
+                    write_claim_session(&mut doc.meta, session);
+                    doc.meta.insert("status".into(), Value::str("claimed"));
+                    doc.meta.insert("updated".into(), ts_value(&now));
+                    let task = validated(&doc.meta, id)?;
+                    persist(cfg, &path, &doc, cfg.agent())?;
+                    task
+                }
+            }
             // 3. Someone else holds it. `takeover` is the only way through, and only once the
             //    claim is provably stale.
             Some(who) => {
@@ -1361,6 +1460,7 @@ pub(crate) fn claim_view(
                     now,
                 );
                 doc.meta.insert("claimed_by".into(), Value::str(claimer));
+                write_claim_session(&mut doc.meta, session);
                 doc.meta.insert("status".into(), Value::str("claimed"));
                 doc.meta.insert("updated".into(), ts_value(&now));
                 let task = validated(&doc.meta, id)?;
@@ -1370,6 +1470,7 @@ pub(crate) fn claim_view(
             // 4. Take it. `open` and `claimed` share a folder, so a claim never moves the file.
             None => {
                 doc.meta.insert("claimed_by".into(), Value::str(claimer));
+                write_claim_session(&mut doc.meta, session);
                 doc.meta.insert("status".into(), Value::str("claimed"));
                 let now = now_utc();
                 doc.meta.insert("updated".into(), ts_value(&now));
@@ -1390,7 +1491,7 @@ pub(crate) fn claim_view(
 }
 
 pub fn release(cfg: &Config, id: &str, releaser: &str, force: bool) -> Result<Task> {
-    release_with(cfg, id, releaser, force, false)
+    release_with(cfg, id, releaser, force, false, None)
 }
 
 /// [`release`] plus the staleness-gated takeover.
@@ -1404,6 +1505,7 @@ pub fn release_with(
     releaser: &str,
     force: bool,
     takeover: bool,
+    session: Option<&ClaimSession>,
 ) -> Result<Task> {
     let _guard = lock_entity(cfg, id)?;
     let path = resolve(cfg, id)?;
@@ -1418,6 +1520,30 @@ pub fn release_with(
         return validated(&doc.meta, id);
     };
     let now = now_utc();
+    // The same actor releasing from a different live session is refused unless the claim is
+    // stale and `takeover` is set; absent session on either side stays compatible.
+    if holder == releaser && !force {
+        let held = held_from_meta(&doc.meta);
+        if session.is_some_and(|s| s.conflicts(&held)) {
+            let previous_updated = meta_time(&doc.meta, "updated");
+            if !(takeover && claim_is_stale(previous_updated)) {
+                return Err(ShardsError::ClaimConflict {
+                    noun: "task",
+                    task_id: id.to_string(),
+                    existing_owner: held_owner_label(&holder, &held),
+                });
+            }
+            record_takeover(
+                cfg,
+                &mut doc,
+                releaser,
+                &held_owner_label(&holder, &held),
+                previous_updated,
+                "released",
+                now,
+            );
+        }
+    }
     // `force` is a cooperation override and an audit affordance, never an auth check;
     // `takeover` is the narrow, staleness-gated override the MCP surface does carry.
     if holder != releaser && !force {
@@ -1440,6 +1566,7 @@ pub fn release_with(
         );
     }
     doc.meta.insert("claimed_by".into(), Value::Null);
+    clear_claim_session(&mut doc.meta);
     doc.meta.insert("status".into(), Value::str("open"));
     doc.meta.insert("updated".into(), ts_value(&now));
     let task = validated(&doc.meta, id)?;
@@ -1612,6 +1739,7 @@ pub fn terminate_with(
             }
             doc.meta.insert("status".into(), Value::str("open"));
             doc.meta.insert("claimed_by".into(), Value::Null);
+            clear_claim_session(&mut doc.meta);
             doc.meta.insert("completed".into(), ts_value(&now));
             doc.meta.insert("updated".into(), ts_value(&now));
             let task = validated(&doc.meta, id)?;
@@ -2141,7 +2269,7 @@ mod tests {
         ));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
 
-        let err = release_with(&cfg, &t.id, "bob", false, true).unwrap_err();
+        let err = release_with(&cfg, &t.id, "bob", false, true, None).unwrap_err();
         assert_eq!(err.code(), 4);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
         assert_eq!(
@@ -2195,7 +2323,7 @@ mod tests {
         claim(&cfg, &t.id, "alice", false).unwrap();
         age(&cfg, &t.id, "2020-01-01T00:00:00Z");
 
-        let task = release_with(&cfg, &t.id, "bob", false, true).unwrap();
+        let task = release_with(&cfg, &t.id, "bob", false, true, None).unwrap();
         assert_eq!(task.status, "open");
         assert_eq!(task.claimed_by, None);
         let path = resolve(&cfg, &t.id).unwrap();
@@ -2207,8 +2335,108 @@ mod tests {
 
         // Nothing holds it now, so a second takeover-release is the unclaimed no-op.
         let before = std::fs::read_to_string(&path).unwrap();
-        release_with(&cfg, &t.id, "bob", false, true).unwrap();
+        release_with(&cfg, &t.id, "bob", false, true, None).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+    }
+
+    fn sess(id: &str) -> ClaimSession {
+        ClaimSession::parse("claude-code", id, Some("reviewer")).unwrap()
+    }
+
+    #[test]
+    fn adopting_a_session_less_claim_writes_the_keys_once() {
+        let (_d, cfg) = vault();
+        let t = new_task(&cfg, "T", NewTask::default());
+        claim(&cfg, &t.id, "alice", false).unwrap();
+        let path = resolve(&cfg, &t.id).unwrap();
+        let before = std::fs::read_to_string(&path).unwrap();
+        assert!(!before.contains("claim_session"));
+
+        let (task, _) =
+            claim_session_with(&cfg, &t.id, "alice", false, false, Some(&sess("s-1"))).unwrap();
+        assert_eq!(task.claimed_by.as_deref(), Some("alice"));
+        let after = std::fs::read_to_string(&path).unwrap();
+        assert!(after.contains("claim_harness: claude-code"), "{after}");
+        assert!(after.contains("claim_session: s-1"), "{after}");
+        assert!(after.contains("claim_label: reviewer"), "{after}");
+
+        // The identical retry is a byte-for-byte no-op.
+        claim_session_with(&cfg, &t.id, "alice", false, false, Some(&sess("s-1"))).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), after);
+
+        // A different session of the same actor now conflicts.
+        let err =
+            claim_session_with(&cfg, &t.id, "alice", false, false, Some(&sess("s-2"))).unwrap_err();
+        assert_eq!(err.code(), 4);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), after);
+
+        // A session-less caller against the held session stays a write-less no-op.
+        claim(&cfg, &t.id, "alice", false).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), after);
+    }
+
+    #[test]
+    fn a_stale_same_actor_session_is_taken_over_only_with_takeover() {
+        let (_d, cfg) = vault();
+        let t = new_task(&cfg, "T", NewTask::default());
+        claim_session_with(&cfg, &t.id, "alice", false, false, Some(&sess("s-1"))).unwrap();
+        let path = resolve(&cfg, &t.id).unwrap();
+
+        // Fresh + takeover still conflicts.
+        let before = std::fs::read_to_string(&path).unwrap();
+        let err =
+            claim_session_with(&cfg, &t.id, "alice", false, true, Some(&sess("s-2"))).unwrap_err();
+        assert_eq!(err.code(), 4);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+
+        // Stale without takeover conflicts.
+        age(&cfg, &t.id, "2020-01-01T00:00:00Z");
+        let before = std::fs::read_to_string(&path).unwrap();
+        let err =
+            claim_session_with(&cfg, &t.id, "alice", false, false, Some(&sess("s-2"))).unwrap_err();
+        assert_eq!(err.code(), 4);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+
+        // Stale + takeover replaces the session keys and records the previous session.
+        let (task, _) =
+            claim_session_with(&cfg, &t.id, "alice", false, true, Some(&sess("s-2"))).unwrap();
+        assert_eq!(task.claim_session.as_deref(), Some("s-2"));
+        let body = body_at(&path);
+        assert!(body.contains("## Claim history"), "{body}");
+        assert!(
+            body.contains("took over alice (claude-code session s-1)'s claim"),
+            "{body}"
+        );
+    }
+
+    #[test]
+    fn a_stale_same_actor_session_is_released_only_with_takeover() {
+        let (_d, cfg) = vault();
+        let t = new_task(&cfg, "T", NewTask::default());
+        claim_session_with(&cfg, &t.id, "alice", false, false, Some(&sess("s-1"))).unwrap();
+        let path = resolve(&cfg, &t.id).unwrap();
+
+        let before = std::fs::read_to_string(&path).unwrap();
+        let err = release_with(&cfg, &t.id, "alice", false, true, Some(&sess("s-2"))).unwrap_err();
+        assert_eq!(err.code(), 4);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+
+        age(&cfg, &t.id, "2020-01-01T00:00:00Z");
+        let before = std::fs::read_to_string(&path).unwrap();
+        let err = release_with(&cfg, &t.id, "alice", false, false, Some(&sess("s-2"))).unwrap_err();
+        assert_eq!(err.code(), 4);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+
+        let task = release_with(&cfg, &t.id, "alice", false, true, Some(&sess("s-2"))).unwrap();
+        assert_eq!(task.claimed_by, None);
+        assert_eq!(task.status, "open");
+        let after = std::fs::read_to_string(&path).unwrap();
+        assert!(!after.contains("claim_session"), "{after}");
+        let body = body_at(&path);
+        assert!(
+            body.contains("released alice (claude-code session s-1)'s claim"),
+            "{body}"
+        );
     }
 
     #[test]
@@ -2706,9 +2934,11 @@ mod tests {
             },
         );
         // `task next` reads the same Ready slice, so it inherits the rule.
-        assert!(deps::next(&cfg, &Filter::unbounded(), false, false, None)
-            .unwrap()
-            .is_none());
+        assert!(
+            deps::next(&cfg, &Filter::unbounded(), false, false, None, None)
+                .unwrap()
+                .is_none()
+        );
         let plain = new_task(
             &cfg,
             "plain tomorrow",
@@ -2718,7 +2948,7 @@ mod tests {
             },
         );
         assert_eq!(
-            deps::next(&cfg, &Filter::unbounded(), false, false, None)
+            deps::next(&cfg, &Filter::unbounded(), false, false, None, None)
                 .unwrap()
                 .map(|v| v.item.id),
             Some(plain.id)
