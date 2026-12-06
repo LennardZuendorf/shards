@@ -55,6 +55,8 @@ impl Fixture {
         command
             .current_dir(&self.project)
             .env("SHARDS_CONFIG_PATH", &self.config)
+            // The real `HOME` is in play here: never leave a resident core behind in it.
+            .env("SHARDS_CORE", "off")
             .env("XDG_RUNTIME_DIR", self.root.join("runtime"));
         command
     }
