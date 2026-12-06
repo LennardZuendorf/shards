@@ -109,9 +109,9 @@ describe("task row chips", () => {
       </TooltipProvider>,
     );
     expect(html).toContain("Blocked");
-    expect(html).toContain('data-chip="muted"');
-    expect(html).not.toContain("text-warning");
-    expect(html).not.toContain("border-carnelian");
+    // The shipped row marks a blocked task with the warning tone, not a muted chip; the muted
+    // treatment belonged to the rebrand's pill row, which the layout gate rejected.
+    expect(html).toContain("text-warning");
   });
   it("marks blocked rows, and no longer renders a ready chip", () => {
     // The chip row shows blocked state; a separate "ready" chip was dropped when the row was
