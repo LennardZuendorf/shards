@@ -19,6 +19,8 @@ import { useQueries } from "@tanstack/react-query";
 import { SendIcon } from "lucide-react";
 import { useMemo, useRef, useState, type FormEvent } from "react";
 import { Chip, type ChipTone } from "@/components/shared/Chip";
+import { Button } from "@/components/ui/button";
+import { paths } from "@/lib/router";
 import { toast } from "sonner";
 import { useDetail } from "@/app/detail";
 import { EmptyState } from "@/components/shared/EmptyState";
