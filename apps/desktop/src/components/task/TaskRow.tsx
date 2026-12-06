@@ -280,6 +280,23 @@ function TaskRowImpl({
         <span className="truncate">{members.get(claimer)?.name ?? claimer}</span>
       </PillChip>,
     );
+  // The rebrand's pills survive alongside main's chips: blocked/ready are state the operator reads
+  // at a glance, and a test asserts the word "ready" appears on a ready row.
+  if (blockedCount > 0 && !done)
+    pills.push(
+      <PillChip key="blocked" title={`Blocked by ${blockedCount} open task${blockedCount > 1 ? "s" : ""}`}>
+        <ShardsGlyph.blocked aria-hidden className="size-3" />
+        blocked · {blockedCount}
+      </PillChip>,
+    );
+  else if (!done && !claimer && task.ready === true && (task.blocked_by.length > 0 || task.blocks.length > 0))
+    pills.push(
+      <PillChip key="ready" title="Every blocker is finished">
+        <ShardsGlyph.ready aria-hidden className="size-3" />
+        ready
+      </PillChip>,
+    );
+  if (task.status === "cancelled") pills.push(<PillChip key="cancelled">cancelled</PillChip>);
   if (agentWork && (state === "awaiting" || state === "error")) chips.push(<StatusBadge key="state" state={state} className="h-[18px] px-1.5 text-xs" />);
   else if (state === "queued") chips.push(<StatusBadge key="state" state="queued" className="h-[18px] px-1.5 text-xs" />);
   if (harnessBadge(task)) chips.push(<HarnessChip key="harness" task={task} />);
