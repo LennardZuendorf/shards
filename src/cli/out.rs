@@ -1,5 +1,6 @@
 //! Every byte shards prints goes through here: payloads, notices, prompts and errors.
 
+use std::cell::RefCell;
 use std::io::{BufRead, Write};
 
 use chrono::{DateTime, Utc};
@@ -19,13 +20,85 @@ pub fn json_line(value: &Json) -> String {
     )
 }
 
+thread_local! {
+    /// Set only inside [`capture`]: the resident core runs a forwarded verb on a worker thread
+    /// and sends what it printed back to the client, which prints it.
+    static CAPTURE: RefCell<Option<Captured>> = const { RefCell::new(None) };
+}
+
+/// What one verb printed while [`capture`] was active.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Captured {
+    pub stdout: String,
+    pub stderr: String,
+}
+
+/// Restores the previous capture state even when the verb unwinds, so a pooled worker thread
+/// never keeps capturing into a buffer nobody reads.
+struct CaptureGuard {
+    previous: Option<Option<Captured>>,
+}
+
+impl Drop for CaptureGuard {
+    fn drop(&mut self) {
+        if let Some(previous) = self.previous.take() {
+            CAPTURE.with(|cell| {
+                cell.replace(previous);
+            });
+        }
+    }
+}
+
+/// Run `f` with every byte this module would print collected instead, and return both.
+pub fn capture<T>(f: impl FnOnce() -> T) -> (T, Captured) {
+    let previous = CAPTURE.with(|cell| cell.replace(Some(Captured::default())));
+    let mut guard = CaptureGuard {
+        previous: Some(previous),
+    };
+    let value = f();
+    let captured = CAPTURE
+        .with(|cell| cell.replace(guard.previous.take().unwrap_or_default()))
+        .unwrap_or_default();
+    (value, captured)
+}
+
+/// Append to the active capture; `false` when nothing is capturing.
+fn captured(text: &str, stderr: bool) -> bool {
+    CAPTURE.with(|cell| match cell.borrow_mut().as_mut() {
+        Some(capture) if stderr => {
+            capture.stderr.push_str(text);
+            true
+        }
+        Some(capture) => {
+            capture.stdout.push_str(text);
+            true
+        }
+        None => false,
+    })
+}
+
+/// Write bytes the resident core rendered, verbatim: stderr first, as the linked verb's notices
+/// precede its payload.
+pub fn emit_rendered(stdout: &str, stderr: &str) {
+    if !stderr.is_empty() {
+        err(stderr);
+    }
+    out(stdout);
+}
+
 fn out(text: &str) {
+    if captured(text, false) {
+        return;
+    }
     let stdout = std::io::stdout();
     let mut handle = stdout.lock();
     let _ = handle.write_all(text.as_bytes());
 }
 
 fn err(text: &str) {
+    if captured(text, true) {
+        return;
+    }
     let stderr = std::io::stderr();
     let mut handle = stderr.lock();
     let _ = handle.write_all(text.as_bytes());
@@ -205,6 +278,10 @@ pub fn delete_guard(ctx: &Ctx, id: &str, force: bool) -> Result<()> {
 /// The JSON error envelope: `kind`, `message`, `next_action`, structured fields, then the
 /// two additions.
 pub fn error_envelope(e: &ShardsError) -> Json {
+    // A core-reported failure is already this envelope, rendered by this function in the core.
+    if let ShardsError::Remote { envelope, .. } = e {
+        return envelope.clone();
+    }
     let mut payload = Map::new();
     payload.insert("kind".to_string(), Json::String(e.kind().to_string()));
     payload.insert("message".to_string(), Json::String(e.to_string()));
@@ -260,6 +337,39 @@ mod tests {
             ..GlobalOpts::default()
         };
         Ctx::with_config(g, config_for(dir.path()), false)
+    }
+
+    #[test]
+    fn capture_collects_both_streams_and_restores_on_return() {
+        let ((), captured) = capture(|| {
+            line("{\"a\":1}");
+            notice(&ctx(true, false), "a notice");
+        });
+        assert_eq!(captured.stdout, "{\"a\":1}\n");
+        assert_eq!(captured.stderr, "a notice\n");
+        // Nested captures do not leak into the outer one.
+        let (inner, outer) = capture(|| {
+            let ((), inner) = capture(|| line("inner"));
+            line("outer");
+            inner
+        });
+        assert_eq!(inner.stdout, "inner\n");
+        assert_eq!(outer.stdout, "outer\n");
+        assert!(CAPTURE.with(|cell| cell.borrow().is_none()));
+    }
+
+    #[test]
+    fn a_remote_failure_renders_its_envelope_verbatim() {
+        let envelope = serde_json::json!({"kind": "not_found", "message": "task not found: t-x",
+            "next_action": "n", "task_id": "t-x"});
+        let e = ShardsError::Remote {
+            message: "task not found: t-x".into(),
+            code: 3,
+            envelope: envelope.clone(),
+        };
+        assert_eq!(error_envelope(&e), envelope);
+        assert_eq!(e.code(), 3);
+        assert_eq!(e.kind(), "not_found");
     }
 
     #[test]

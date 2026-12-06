@@ -1,34 +1,62 @@
-//! Opt-in client for a resident core: `SHARDS_HOST_URL`.
+//! Route one CLI invocation to the vault's resident core, or run it linked.
 //!
-//! Spike contract, documented in `docs/spec/tech/architecture/tech-core-service-decision.md`:
-//! when `SHARDS_HOST_URL` names a running `shards-host`, one machine-readable read verb is
-//! answered by that process over `POST /api/call/{tool}` instead of reading the vault here.
-//! Unset (or a verb this module does not cover) keeps the linked-core path byte-identical.
+//! Resolution, in the order `tech-resident-core-transport.md` fixes:
 //!
-//! Deliberately narrow:
+//! 1. `SHARDS_CORE=off` → the linked core for every verb. No state dir, no socket, no spawn.
+//! 2. `SHARDS_HOST_URL` → that pinned loopback endpoint, with `SHARDS_CORE_TOKEN`, else
+//!    `SHARDS_CORE_TOKEN_FILE`, else the legacy `SHARDS_HOST_TOKEN_FILE` /
+//!    `~/.shards/run/host-<port>.token`. Discovery and spawn are suppressed.
+//! 3. Otherwise → [`ensure_core`]: connect to the per-vault socket, spawning the core when none
+//!    serves the vault. Only "no core can exist" (`shards-host` is not installed) falls back to
+//!    the linked core, after one stderr notice; a core that exists but refuses, mismatches or
+//!    wedges fails closed with exit 1, because reading the vault here would be a second writer.
 //!
-//! - loopback over plain HTTP only, because the token is a bearer secret;
-//! - the same 0600 token file the host writes, read from `$SHARDS_HOST_TOKEN_FILE` or
-//!   `~/.shards/run/host-<port>.token`; a CLI never talks to a core it cannot authenticate to;
-//! - a 5 s wall clock, so a wedged core fails the client instead of hanging it;
-//! - no fallback when the core is down. A read-only verb could fall back, but one path is easier
-//!   to reason about, and a fallback for a write verb would be the split brain a resident core
-//!   exists to prevent.
+//! Only machine output moves: a verb forwards when it renders `--json` without `--quiet` and
+//! every flag it was given has a spelling in its MCP tool's schema. The request names the tool
+//! and its schema arguments; the core decodes them back into the same parsed command
+//! ([`decode`]) and runs the linked verb under `shape=cli`, so the bytes it sends back are the
+//! bytes this process would have printed. Everything else (`--help`, `--version`, `init`,
+//! `mcp`, `watch`, the dashboard, human and `--quiet` output) never reaches this module's
+//! network path.
+//!
+//! Deadlines: reads 5 s, mutating verbs 30 s, both overridden by `SHARDS_CORE_TIMEOUT_MS`. A read
+//! past its deadline is `core_timeout`; a mutation past it is `outcome_unknown`, reconciled by a
+//! re-read and never resent. Only a connection that failed before a byte was written is retried,
+//! once.
 
 use std::path::PathBuf;
 use std::time::Duration;
 
-use serde_json::Value as Json;
+use serde_json::{Map, Value as Json};
 
-use crate::error::{Result, ShardsError};
+use crate::cli::globals::GlobalOpts;
+use crate::cli::{out, Command, OutFlags, RecentActivityArgs, TaskArgs, TaskSub};
+use crate::config::resolve_config_path;
+use crate::core_client::{vault_digest, CoreClient, CoreClientError, Shape};
+use crate::core_spawn::{ensure_core, CoreSpawnError};
+use crate::ctx::Ctx;
+use crate::domain::select::parse_csv;
+use crate::domain::tasks::parse_order;
+use crate::error::{exit_code_for_kind, Result, ShardsError};
+use crate::mcp::schema::{self, Ann};
 
-/// The env var naming the resident core, e.g. `http://127.0.0.1:7878`.
+/// The env var pinning an explicit core endpoint, e.g. `http://127.0.0.1:7878`.
 pub const ENV_URL: &str = "SHARDS_HOST_URL";
-/// The env var overriding where the host token is read from.
+/// The legacy env var naming the host token file for [`ENV_URL`].
 pub const ENV_TOKEN_FILE: &str = "SHARDS_HOST_TOKEN_FILE";
+/// The bearer token for [`ENV_URL`], given directly.
+pub const ENV_CORE_TOKEN: &str = "SHARDS_CORE_TOKEN";
+/// The file holding the bearer token for [`ENV_URL`].
+pub const ENV_CORE_TOKEN_FILE: &str = "SHARDS_CORE_TOKEN_FILE";
+/// `off` runs every verb linked.
+pub const ENV_CORE: &str = "SHARDS_CORE";
+/// One deadline, in milliseconds, for every forwarded call.
+pub const ENV_TIMEOUT_MS: &str = "SHARDS_CORE_TIMEOUT_MS";
 
-/// A wedged core must not hang a client forever.
-const TIMEOUT: Duration = Duration::from_secs(5);
+/// A read waits at most this long for the core.
+pub const READ_DEADLINE: Duration = Duration::from_secs(5);
+/// A mutation may legitimately wait out the 15 s entity-lock budget inside the core.
+pub const WRITE_DEADLINE: Duration = Duration::from_secs(30);
 
 /// The resident core this process was told to use, if any.
 pub fn url() -> Option<String> {
@@ -38,20 +66,284 @@ pub fn url() -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-/// `POST /api/call/{tool}` and return the `value` half of the host envelope.
-pub fn call(url: &str, tool: &str, args: &Json) -> Result<Json> {
-    let (host, port) = parse_url(url).ok_or_else(|| {
-        ShardsError::Validation(format!(
-            "invalid {ENV_URL}: '{url}' (expected http://127.0.0.1:<port>)"
-        ))
-    })?;
-    let token = token(port)?;
-    let base = if host == "::1" {
-        format!("http://[::1]:{port}")
-    } else {
-        format!("http://{host}:{port}")
+/// `SHARDS_CORE=off`, the operator's linked mode.
+fn core_off() -> bool {
+    std::env::var(ENV_CORE).is_ok_and(|value| value.trim().eq_ignore_ascii_case("off"))
+}
+
+/// One forwardable invocation: the MCP tool and its schema-named arguments.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Request {
+    pub tool: &'static str,
+    pub args: Json,
+    /// The task a mutation addresses, re-read when its outcome is unknown.
+    pub target: Option<String>,
+}
+
+/// Run one parsed command: through the resident core when it is a forwardable `--json` verb,
+/// else linked in this process.
+pub fn run(ctx: &mut Ctx, command: Command) -> Result<i32> {
+    if core_off() {
+        return crate::cli::dispatch(ctx, command);
+    }
+    let Some(request) = plan(ctx, &command) else {
+        return crate::cli::dispatch(ctx, command);
     };
-    post(&base, &token, tool, args)
+    // A local `--json` is folded into the root flags only by the linked verb's coalesce; a
+    // forwarded failure must still render as the JSON envelope.
+    ctx.g.json = true;
+    match resolve(ctx)? {
+        Some(route) => forward(ctx, &route, &request),
+        None => crate::cli::dispatch(ctx, command),
+    }
+}
+
+/// Where a forwarded call goes, and how to reach it again for the one permitted retry.
+struct Route {
+    client: CoreClient,
+    pid: Option<u32>,
+    /// `(vault, config)` to re-run the spawn protocol with; `None` for a pinned endpoint.
+    spawn: Option<(PathBuf, PathBuf)>,
+}
+
+/// Pick the endpoint, or `None` for the linked core.
+fn resolve(ctx: &Ctx) -> Result<Option<Route>> {
+    // A config that does not load is the linked verb's own error, printed by the linked verb.
+    let Ok(cfg) = ctx.cfg() else {
+        return Ok(None);
+    };
+    let vault = cfg.vault().to_path_buf();
+    if let Some(url) = url() {
+        let (host, port) = parse_url(&url).ok_or_else(|| {
+            ShardsError::Validation(format!(
+                "invalid {ENV_URL}: '{url}' (expected http://127.0.0.1:<port>)"
+            ))
+        })?;
+        let inline = std::env::var(ENV_CORE_TOKEN)
+            .ok()
+            .filter(|value| !value.trim().is_empty());
+        let client = CoreClient::loopback(
+            &host,
+            port,
+            inline,
+            token_path(port),
+            vault_digest(&vault).unwrap_or_default(),
+        );
+        return Ok(Some(Route {
+            client,
+            pid: None,
+            spawn: None,
+        }));
+    }
+    let config = resolve_config_path(ctx.g.config.as_deref());
+    match ensure_core(&vault, Some(&config)) {
+        Ok(handle) => Ok(Some(Route {
+            client: handle.client().clone(),
+            pid: Some(handle.pid()),
+            spawn: Some((vault, config)),
+        })),
+        Err(CoreSpawnError::Disabled) => Ok(None),
+        Err(error @ CoreSpawnError::HostMissing { .. }) => {
+            // The one fallback: no core can exist, so the linked core is the only writer.
+            out::err_line(&format!(
+                "shards: no resident core ({error}); running this command in-process"
+            ));
+            Ok(None)
+        }
+        Err(error) => Err(spawn_error(error)),
+    }
+}
+
+/// Send the request, retrying once only when nothing was sent, and print the core's bytes.
+fn forward(ctx: &Ctx, route: &Route, request: &Request) -> Result<i32> {
+    let deadline = deadline(request.tool, timeout_override().as_deref());
+    let actor = ctx.actor().map(str::to_string);
+    let send = |client: &CoreClient| {
+        client.clone().with_deadline(deadline).call_shaped(
+            request.tool,
+            &request.args,
+            Shape::Cli,
+            actor.as_deref(),
+        )
+    };
+    let mut client = route.client.clone();
+    let mut result = send(&client);
+    if result.as_ref().is_err_and(CoreClientError::before_send) {
+        // The core may have exited between its health answer and this connect. The request
+        // never left this process, so one fresh pass of the spawn protocol is safe.
+        if let Some((vault, config)) = &route.spawn {
+            client = ensure_core(vault, Some(config))
+                .map_err(spawn_error)?
+                .client()
+                .clone();
+        }
+        result = send(&client);
+    }
+    match result {
+        Ok(reply) => {
+            let stdout = reply.stdout.unwrap_or_else(|| out::json_line(&reply.value));
+            out::emit_rendered(&stdout, &reply.stderr);
+            Ok(reply.exit)
+        }
+        Err(CoreClientError::Timeout { deadline }) if mutating(request.tool) => Err(
+            outcome_unknown(&client, request, actor.as_deref(), deadline),
+        ),
+        Err(CoreClientError::Timeout { deadline }) => Err(ShardsError::CoreTimeout(format!(
+            "resident core at {} (pid {}) did not answer {} within {} ms; stop it with \
+             `shards-host --shutdown`, then retry",
+            client.endpoint().display(),
+            route
+                .pid
+                .map_or_else(|| "unknown".to_string(), |pid| pid.to_string()),
+            request.tool,
+            deadline.as_millis()
+        ))),
+        Err(error) => Err(client_error(error)),
+    }
+}
+
+/// A mutation the core did not answer in time may have landed. Re-read the task it addressed
+/// so the caller sees what the vault holds now, and never claim the write did not happen.
+fn outcome_unknown(
+    client: &CoreClient,
+    request: &Request,
+    actor: Option<&str>,
+    deadline: Duration,
+) -> ShardsError {
+    let target = request.target.as_deref();
+    let message = format!(
+        "resident core did not answer {} within {} ms; the write may have landed{}",
+        request.tool,
+        deadline.as_millis(),
+        target
+            .map(|id| format!("; re-read {id} before retrying"))
+            .unwrap_or_default()
+    );
+    let mut envelope = Map::new();
+    envelope.insert("kind".into(), Json::String("outcome_unknown".into()));
+    envelope.insert("message".into(), Json::String(message.clone()));
+    envelope.insert(
+        "next_action".into(),
+        Json::String(
+            ShardsError::OutcomeUnknown(String::new())
+                .next_action()
+                .to_string(),
+        ),
+    );
+    envelope.insert("tool".into(), Json::String(request.tool.to_string()));
+    if let Some(id) = target {
+        envelope.insert("target".into(), Json::String(id.to_string()));
+        let reread = client
+            .clone()
+            .with_deadline(deadline_for_read(timeout_override().as_deref()))
+            .call_shaped(
+                "shards_task_get",
+                &serde_json::json!({ "id": id }),
+                Shape::Cli,
+                actor,
+            );
+        match reread {
+            Ok(reply) => {
+                envelope.insert("observed".into(), reply.value);
+            }
+            Err(error) => {
+                envelope.insert("observed_error".into(), Json::String(error.to_string()));
+            }
+        }
+    }
+    ShardsError::Remote {
+        message,
+        code: 1,
+        envelope: Json::Object(envelope),
+    }
+}
+
+/// A core-side failure as the CLI reports it. Only a core-rendered envelope keeps its own kind
+/// and code; every transport failure is an environment error, exit 1.
+fn client_error(error: CoreClientError) -> ShardsError {
+    match error {
+        CoreClientError::Refused { envelope, code, .. } => {
+            let kind = envelope
+                .get("kind")
+                .and_then(Json::as_str)
+                .unwrap_or("error")
+                .to_string();
+            let message = envelope
+                .get("message")
+                .and_then(Json::as_str)
+                .unwrap_or("the resident core refused the call")
+                .to_string();
+            ShardsError::Remote {
+                message,
+                code: code.unwrap_or_else(|| exit_code_for_kind(&kind)),
+                envelope,
+            }
+        }
+        CoreClientError::VersionMismatch {
+            core_version,
+            core_protocol,
+            client_version,
+            client_protocol,
+        } => {
+            if core_protocol == client_protocol {
+                ShardsError::CoreVersionMismatch {
+                    core: core_version,
+                    client: client_version,
+                }
+            } else {
+                ShardsError::ProtocolMismatch {
+                    core: core_protocol,
+                    client: client_protocol,
+                }
+            }
+        }
+        CoreClientError::Timeout { deadline } => ShardsError::CoreTimeout(format!(
+            "resident core did not answer within {} ms; stop it with `shards-host --shutdown`, \
+             then retry",
+            deadline.as_millis()
+        )),
+        other => ShardsError::CoreUnavailable(other.to_string()),
+    }
+}
+
+fn spawn_error(error: CoreSpawnError) -> ShardsError {
+    match error {
+        CoreSpawnError::Core(error) => client_error(error),
+        other => ShardsError::CoreSpawn(other.to_string()),
+    }
+}
+
+/// `SHARDS_CORE_TIMEOUT_MS`, when set.
+fn timeout_override() -> Option<String> {
+    std::env::var(ENV_TIMEOUT_MS).ok()
+}
+
+/// Whether `tool` may write: every tool but the read-only ones.
+fn mutating(tool: &str) -> bool {
+    schema::find(tool).is_none_or(|def| def.ann != Ann::ReadOnly)
+}
+
+/// The deadline one call gets: the override, else 5 s for a read and 30 s for a mutation.
+fn deadline(tool: &str, override_ms: Option<&str>) -> Duration {
+    if let Some(ms) = parse_override(override_ms) {
+        return ms;
+    }
+    if mutating(tool) {
+        WRITE_DEADLINE
+    } else {
+        READ_DEADLINE
+    }
+}
+
+fn deadline_for_read(override_ms: Option<&str>) -> Duration {
+    parse_override(override_ms).unwrap_or(READ_DEADLINE)
+}
+
+fn parse_override(value: Option<&str>) -> Option<Duration> {
+    value
+        .and_then(|raw| raw.trim().parse::<u64>().ok())
+        .filter(|ms| *ms > 0)
+        .map(Duration::from_millis)
 }
 
 /// Parse `http://<loopback>:<port>`, rejecting anything that would leak the token off-box.
@@ -69,205 +361,991 @@ fn parse_url(url: &str) -> Option<(String, u16)> {
     }
 }
 
-/// The host token: `$SHARDS_HOST_TOKEN_FILE`, else `~/.shards/run/host-<port>.token`.
-fn token(port: u16) -> Result<String> {
-    let path = token_path(port);
-    let text = std::fs::read_to_string(&path).map_err(|e| {
-        ShardsError::Io(std::io::Error::new(
-            e.kind(),
-            format!(
-                "no resident core token at {} ({e}); is `shards-host` running on port {port}?",
-                path.display()
-            ),
-        ))
-    })?;
-    Ok(text.trim().to_string())
-}
-
+/// The token file for a pinned endpoint: `$SHARDS_CORE_TOKEN_FILE`, else the legacy
+/// `$SHARDS_HOST_TOKEN_FILE`, else `~/.shards/run/host-<port>.token`.
 fn token_path(port: u16) -> PathBuf {
-    if let Ok(path) = std::env::var(ENV_TOKEN_FILE) {
-        if !path.is_empty() {
-            return PathBuf::from(path);
+    for var in [ENV_CORE_TOKEN_FILE, ENV_TOKEN_FILE] {
+        if let Ok(path) = std::env::var(var) {
+            if !path.trim().is_empty() {
+                return PathBuf::from(path);
+            }
         }
     }
-    let home = dirs::home_dir().unwrap_or_default();
-    home.join(".shards")
+    dirs::home_dir()
+        .unwrap_or_default()
+        .join(".shards")
         .join("run")
         .join(format!("host-{port}.token"))
 }
 
-/// One bounded JSON request against the core.
-fn post(base: &str, token: &str, tool: &str, args: &Json) -> Result<Json> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(TIMEOUT))
-        .http_status_as_error(false)
-        .build()
-        .into();
-    let target = format!("{base}/api/call/{tool}");
-    let payload = serde_json::to_string(args).unwrap_or_else(|_| "{}".to_string());
-    let response = agent
-        .post(&target)
-        .header("x-shards-client", "1")
-        .header("x-shards-token", token)
-        .header("content-type", "application/json")
-        .send(payload.as_str());
-    let mut response = response.map_err(|e| {
-        ShardsError::Io(std::io::Error::other(format!(
-            "resident core at {base} is unreachable ({e}); start `shards-host` or unset {ENV_URL}"
-        )))
-    })?;
-    let status = response.status().as_u16();
-    let text = response.body_mut().read_to_string().map_err(|e| {
-        ShardsError::Io(std::io::Error::other(format!(
-            "resident core at {base} sent no readable body ({e})"
-        )))
-    })?;
-    let body: Json = serde_json::from_str(&text).map_err(|e| {
-        ShardsError::Validation(format!("resident core at {base} sent invalid JSON: {e}"))
-    })?;
-    match status {
-        200 => body.get("value").cloned().ok_or_else(|| {
-            ShardsError::Validation("resident core response has no 'value'".to_string())
-        }),
-        401 | 403 => Err(ShardsError::Validation(format!(
-            "resident core refused the CLI token (HTTP {status}); restart shards-host"
-        ))),
-        422 => {
-            let message = body
-                .get("message")
-                .and_then(Json::as_str)
-                .unwrap_or("the resident core rejected the call");
-            // The host wraps the CLI error envelope in `message`; surface its inner text.
-            let inner = serde_json::from_str::<Json>(message).ok();
-            let text = inner
-                .as_ref()
-                .and_then(|value| value.get("message"))
-                .and_then(Json::as_str)
-                .unwrap_or(message);
-            Err(ShardsError::Validation(text.to_string()))
+// ---------------------------------------------------------------------------------------
+// encode: the parsed command → the tool and its schema arguments
+// ---------------------------------------------------------------------------------------
+
+/// Schema-named arguments under construction.
+#[derive(Default)]
+struct Out(Map<String, Json>);
+
+impl Out {
+    fn text(&mut self, key: &str, value: &Option<String>) {
+        if let Some(value) = value {
+            self.0.insert(key.into(), Json::String(value.clone()));
         }
-        other => Err(ShardsError::Validation(format!(
-            "resident core returned HTTP {other}"
-        ))),
+    }
+    fn flag(&mut self, key: &str, value: bool) {
+        if value {
+            self.0.insert(key.into(), Json::Bool(true));
+        }
+    }
+    fn csv(&mut self, key: &str, value: &Option<String>) {
+        if let Some(value) = value {
+            self.0.insert(key.into(), strings(&parse_csv(value)));
+        }
+    }
+    fn json(self) -> Json {
+        Json::Object(self.0)
     }
 }
 
+fn strings(items: &[String]) -> Json {
+    Json::Array(items.iter().map(|s| Json::String(s.clone())).collect())
+}
+
+/// `--owner` as the verb's coalesce pass leaves it: a local value wins (blank reads as absent),
+/// else the root flag.
+fn merged_owner(root: &Option<String>, local: &Option<String>) -> Option<String> {
+    let owner = if local.is_some() { local } else { root };
+    owner.clone().filter(|owner| !owner.trim().is_empty())
+}
+
+/// The forwardable request for `command`, or `None` when it runs linked.
+///
+/// A verb forwards only when its effective output is `--json` without `--quiet`, and only with
+/// flags its MCP tool can express. Each linked fallback below names the flag that forces it.
+pub fn plan(ctx: &Ctx, command: &Command) -> Option<Request> {
+    let g = &ctx.g;
+    let machine = |out: &OutFlags| (g.json || out.json) && !(g.quiet || out.quiet);
+    match command {
+        Command::Task(TaskArgs { sub: Some(sub) }) => plan_task(ctx, sub, machine),
+        Command::RecentActivity(args) => {
+            // `--space` narrows to a space set the MCP tool does not take: linked.
+            if !machine(&args.out) || args.space.is_some() {
+                return None;
+            }
+            let mut a = Out::default();
+            a.text("since", &args.since);
+            a.text("owner", &merged_owner(&g.owner, &args.owner));
+            a.flag("mine", g.mine || args.mine);
+            a.0.insert("limit".into(), Json::from(args.limit));
+            Some(request("shards_recent_activity", a, None))
+        }
+        // Every other verb has no forwarded `--json` shape yet, or is in-process by design.
+        _ => None,
+    }
+}
+
+fn request(tool: &'static str, args: Out, target: Option<&str>) -> Request {
+    Request {
+        tool,
+        args: args.json(),
+        target: target.map(str::to_string),
+    }
+}
+
+fn plan_task(ctx: &Ctx, sub: &TaskSub, machine: impl Fn(&OutFlags) -> bool) -> Option<Request> {
+    let g = &ctx.g;
+    let mut a = Out::default();
+    match sub {
+        TaskSub::New {
+            title,
+            priority,
+            tags,
+            owner,
+            body,
+            project,
+            blocks,
+            blocked_by,
+            due,
+            deadline,
+            recur,
+            recur_from,
+            parent,
+            section,
+            order,
+            out,
+        } => {
+            if !machine(out) {
+                return None;
+            }
+            a.0.insert("title".into(), Json::String(title.clone()));
+            a.text("priority", priority);
+            a.csv("tags", tags);
+            a.text("owner", &merged_owner(&g.owner, owner));
+            a.text("body", body);
+            a.text("project", project);
+            a.csv("blocks", blocks);
+            a.csv("blocked_by", blocked_by);
+            a.text("due", due);
+            a.text("deadline", deadline);
+            a.text("recur", recur);
+            a.text("recur_from", recur_from);
+            a.text("parent", parent);
+            a.text("section", section);
+            if let Some(order) = order {
+                // An unparseable order is the linked verb's own validation error.
+                if let Some(value) = parse_order(order).ok()? {
+                    a.0.insert("order".into(), Json::from(value));
+                }
+            }
+            Some(request("shards_task_new", a, None))
+        }
+        TaskSub::Update {
+            task_id,
+            priority,
+            tags,
+            title,
+            project,
+            owner,
+            blocks,
+            blocked_by,
+            status,
+            due,
+            deadline,
+            recur,
+            recur_from,
+            parent,
+            section,
+            order,
+            out,
+        } => {
+            if !machine(out) {
+                return None;
+            }
+            a.0.insert("task_id".into(), Json::String(task_id.clone()));
+            a.text("priority", priority);
+            a.text("tags", tags);
+            a.text("title", title);
+            a.text("project", project);
+            // The reassignment `--owner`, never the root identity.
+            a.text("owner", owner);
+            a.csv("blocks", blocks);
+            a.csv("blocked_by", blocked_by);
+            a.text("status", status);
+            a.text("due", due);
+            a.text("deadline", deadline);
+            a.text("recur", recur);
+            a.text("recur_from", recur_from);
+            a.text("parent", parent);
+            a.text("section", section);
+            if let Some(order) = order {
+                let value = match parse_order(order).ok()? {
+                    Some(value) => Json::from(value),
+                    None => Json::String(String::new()),
+                };
+                a.0.insert("order".into(), value);
+            }
+            Some(request("shards_task_update", a, Some(task_id)))
+        }
+        TaskSub::Append {
+            task_id,
+            text,
+            section,
+            timestamp,
+            out,
+        } => {
+            if !machine(out) {
+                return None;
+            }
+            a.0.insert("task_id".into(), Json::String(task_id.clone()));
+            a.0.insert("text".into(), Json::String(text.clone()));
+            a.text("section", section);
+            a.flag("timestamp", *timestamp);
+            Some(request("shards_task_append", a, Some(task_id)))
+        }
+        // No MCP tool replaces a description against a sha: linked.
+        TaskSub::SetBody { .. } => None,
+        TaskSub::Claim {
+            task_id,
+            strict,
+            no_strict,
+            takeover,
+            out,
+        } => {
+            if !machine(out) {
+                return None;
+            }
+            // The tool has no `no_strict`; the effective gate is what the linked verb computes.
+            let strict = !*no_strict && (*strict || ctx.cfg().ok()?.tasks.strict);
+            a.0.insert("task_id".into(), Json::String(task_id.clone()));
+            a.text("claimer", &g.owner);
+            a.flag("strict", strict);
+            a.flag("takeover", *takeover);
+            Some(request("shards_task_claim", a, Some(task_id)))
+        }
+        TaskSub::Release {
+            task_id,
+            force,
+            takeover,
+            note,
+            out,
+        } => {
+            // `--force` has no MCP analogue (the tool carries no force override), and `--note`
+            // is a second write the tool does not make: both stay linked.
+            if !machine(out) || *force || note.is_some() {
+                return None;
+            }
+            a.0.insert("task_id".into(), Json::String(task_id.clone()));
+            a.text("owner", &g.owner);
+            a.flag("takeover", *takeover);
+            Some(request("shards_task_release", a, Some(task_id)))
+        }
+        TaskSub::Finish {
+            task_id,
+            outcome,
+            expected_due,
+            r#final,
+            out,
+        } => {
+            if !machine(out) {
+                return None;
+            }
+            a.0.insert("task_id".into(), Json::String(task_id.clone()));
+            a.text("outcome", outcome);
+            a.text("expected_due", expected_due);
+            a.flag("final", *r#final);
+            Some(request("shards_task_finish", a, Some(task_id)))
+        }
+        TaskSub::Cancel {
+            task_id,
+            reason,
+            out,
+        } => {
+            if !machine(out) {
+                return None;
+            }
+            a.0.insert("task_id".into(), Json::String(task_id.clone()));
+            a.text("reason", reason);
+            Some(request("shards_task_cancel", a, Some(task_id)))
+        }
+        TaskSub::Get {
+            task_id,
+            meta_only,
+            out,
+            ..
+        } => {
+            // `--meta-only` drops the body from the JSON; the tool has no such argument.
+            // `--full` changes only the human preview.
+            if !machine(out) || *meta_only {
+                return None;
+            }
+            a.0.insert("id".into(), Json::String(task_id.clone()));
+            Some(request("shards_task_get", a, None))
+        }
+        TaskSub::List {
+            status,
+            owner,
+            mine,
+            tags,
+            any_tag,
+            project,
+            since,
+            stale,
+            available,
+            ready,
+            blocked,
+            due_before,
+            due_after,
+            overdue,
+            has_due,
+            parent,
+            section,
+            sort,
+            limit,
+            all,
+            out,
+        } => {
+            // `--all` lifts the cap; the tool's `limit` always caps.
+            if !machine(out) || *all {
+                return None;
+            }
+            a.text("status", status);
+            a.text("owner", &merged_owner(&g.owner, owner));
+            a.flag("mine", g.mine || *mine);
+            a.csv("tags", tags);
+            a.flag("any_tag", *any_tag);
+            a.text("project", project);
+            a.text("since", since);
+            a.text("stale", stale);
+            a.flag("available", *available);
+            a.flag("ready", *ready);
+            a.flag("blocked", *blocked);
+            a.text("due_before", due_before);
+            a.text("due_after", due_after);
+            a.flag("overdue", *overdue);
+            a.flag("has_due", *has_due);
+            a.text("parent", parent);
+            a.text("section", section);
+            a.text("sort", sort);
+            a.0.insert("limit".into(), Json::from(*limit));
+            Some(request("shards_task_list", a, None))
+        }
+        // Delete moves the file to a Trash this process's environment names (`XDG_DATA_HOME`,
+        // `SHARDS_TRASH`), and no MCP tool deletes: linked.
+        TaskSub::Delete { .. } => None,
+        TaskSub::Block { task_id, on, out } => {
+            if !machine(out) {
+                return None;
+            }
+            a.0.insert("task_id".into(), Json::String(task_id.clone()));
+            a.0.insert("on".into(), strings(&parse_csv(on)));
+            Some(request("shards_task_block", a, Some(task_id)))
+        }
+        TaskSub::Unblock {
+            task_id,
+            on,
+            all,
+            out,
+        } => {
+            if !machine(out) {
+                return None;
+            }
+            a.0.insert("task_id".into(), Json::String(task_id.clone()));
+            a.csv("on", on);
+            a.flag("all", *all);
+            Some(request("shards_task_unblock", a, Some(task_id)))
+        }
+        TaskSub::Next {
+            claim,
+            strict,
+            mine,
+            project,
+            tags,
+            out,
+        } => {
+            if !machine(out) {
+                return None;
+            }
+            a.flag("claim", *claim);
+            a.flag("strict", *strict);
+            a.flag("mine", g.mine || *mine);
+            a.text("project", project);
+            a.csv("tags", tags);
+            Some(request("shards_task_next", a, None))
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// decode: the tool and its schema arguments → the parsed command, inside the core
+// ---------------------------------------------------------------------------------------
+
+/// Schema-named arguments being read back. Every key must be consumed: an argument this side
+/// does not understand is refused rather than silently dropped.
+struct In<'a> {
+    tool: &'a str,
+    map: Map<String, Json>,
+}
+
+impl<'a> In<'a> {
+    fn new(tool: &'a str, args: &Json) -> Result<Self> {
+        let map = match args {
+            Json::Object(map) => map.clone(),
+            Json::Null => Map::new(),
+            _ => {
+                return Err(ShardsError::Validation(format!(
+                    "{tool}: arguments must be a JSON object"
+                )))
+            }
+        };
+        Ok(Self { tool, map })
+    }
+
+    fn wrong(&self, key: &str, what: &str) -> ShardsError {
+        ShardsError::Validation(format!("{}: parameter '{key}' must be {what}", self.tool))
+    }
+
+    fn text(&mut self, key: &str) -> Result<Option<String>> {
+        match self.map.remove(key) {
+            None | Some(Json::Null) => Ok(None),
+            Some(Json::String(value)) => Ok(Some(value)),
+            Some(_) => Err(self.wrong(key, "a string")),
+        }
+    }
+
+    fn req(&mut self, key: &str) -> Result<String> {
+        self.text(key)?.ok_or_else(|| {
+            ShardsError::Validation(format!("{}: missing parameter '{key}'", self.tool))
+        })
+    }
+
+    fn flag(&mut self, key: &str) -> Result<bool> {
+        match self.map.remove(key) {
+            None | Some(Json::Null) => Ok(false),
+            Some(Json::Bool(value)) => Ok(value),
+            Some(_) => Err(self.wrong(key, "a boolean")),
+        }
+    }
+
+    /// A string list, rejoined into the comma form the CLI flag takes; `parse_csv` reads it back
+    /// to the same list because every element came out of `parse_csv`.
+    fn csv(&mut self, key: &str) -> Result<Option<String>> {
+        match self.map.remove(key) {
+            None | Some(Json::Null) => Ok(None),
+            Some(Json::Array(items)) => {
+                let mut out: Vec<String> = Vec::new();
+                for item in items {
+                    match item {
+                        Json::String(value) => out.push(value),
+                        _ => return Err(self.wrong(key, "an array of strings")),
+                    }
+                }
+                Ok(Some(out.join(",")))
+            }
+            Some(_) => Err(self.wrong(key, "an array of strings")),
+        }
+    }
+
+    fn int(&mut self, key: &str, default: i64) -> Result<i64> {
+        match self.map.remove(key) {
+            None | Some(Json::Null) => Ok(default),
+            Some(value) => value.as_i64().ok_or_else(|| self.wrong(key, "an integer")),
+        }
+    }
+
+    /// A number, or the empty string (clear), back into the CLI's `--order` text.
+    fn order(&mut self, key: &str) -> Result<Option<String>> {
+        match self.map.remove(key) {
+            None | Some(Json::Null) => Ok(None),
+            Some(Json::String(value)) if value.is_empty() => Ok(Some(value)),
+            Some(Json::Number(n)) => n
+                .as_f64()
+                .map(|value| Some(value.to_string()))
+                .ok_or_else(|| self.wrong(key, "a number")),
+            Some(_) => Err(self.wrong(key, "a number or an empty string")),
+        }
+    }
+
+    fn done(self) -> Result<()> {
+        match self.map.keys().next() {
+            Some(key) => Err(ShardsError::Validation(format!(
+                "{}: unknown parameter '{key}' for the CLI shape",
+                self.tool
+            ))),
+            None => Ok(()),
+        }
+    }
+}
+
+/// Rebuild the parsed command [`plan`] encoded, with the root flags it folded in. The flags are
+/// machine output: `--json` on, `--quiet` off.
+pub fn decode(tool: &str, args: &Json) -> Result<(GlobalOpts, Command)> {
+    let mut a = In::new(tool, args)?;
+    let out = OutFlags {
+        json: true,
+        quiet: false,
+    };
+    let mut g = GlobalOpts {
+        json: true,
+        ..GlobalOpts::default()
+    };
+    let task = |sub: TaskSub| Command::Task(TaskArgs { sub: Some(sub) });
+    let command = match tool {
+        "shards_task_new" => {
+            let title = a.req("title")?;
+            let priority = a.text("priority")?;
+            let tags = a.csv("tags")?;
+            g.owner = a.text("owner")?;
+            task(TaskSub::New {
+                title,
+                priority,
+                tags,
+                owner: None,
+                body: a.text("body")?,
+                project: a.text("project")?,
+                blocks: a.csv("blocks")?,
+                blocked_by: a.csv("blocked_by")?,
+                due: a.text("due")?,
+                deadline: a.text("deadline")?,
+                recur: a.text("recur")?,
+                recur_from: a.text("recur_from")?,
+                parent: a.text("parent")?,
+                section: a.text("section")?,
+                order: a.order("order")?,
+                out,
+            })
+        }
+        "shards_task_update" => task(TaskSub::Update {
+            task_id: a.req("task_id")?,
+            priority: a.text("priority")?,
+            tags: a.text("tags")?,
+            title: a.text("title")?,
+            project: a.text("project")?,
+            owner: a.text("owner")?,
+            blocks: a.csv("blocks")?,
+            blocked_by: a.csv("blocked_by")?,
+            status: a.text("status")?,
+            due: a.text("due")?,
+            deadline: a.text("deadline")?,
+            recur: a.text("recur")?,
+            recur_from: a.text("recur_from")?,
+            parent: a.text("parent")?,
+            section: a.text("section")?,
+            order: a.order("order")?,
+            out,
+        }),
+        "shards_task_append" => task(TaskSub::Append {
+            task_id: a.req("task_id")?,
+            text: a.req("text")?,
+            section: a.text("section")?,
+            timestamp: a.flag("timestamp")?,
+            out,
+        }),
+        "shards_task_claim" => {
+            let task_id = a.req("task_id")?;
+            g.owner = a.text("claimer")?;
+            let strict = a.flag("strict")?;
+            task(TaskSub::Claim {
+                task_id,
+                strict,
+                no_strict: !strict,
+                takeover: a.flag("takeover")?,
+                out,
+            })
+        }
+        "shards_task_release" => {
+            let task_id = a.req("task_id")?;
+            g.owner = a.text("owner")?;
+            task(TaskSub::Release {
+                task_id,
+                force: false,
+                takeover: a.flag("takeover")?,
+                note: None,
+                out,
+            })
+        }
+        "shards_task_finish" => task(TaskSub::Finish {
+            task_id: a.req("task_id")?,
+            outcome: a.text("outcome")?,
+            expected_due: a.text("expected_due")?,
+            r#final: a.flag("final")?,
+            out,
+        }),
+        "shards_task_cancel" => task(TaskSub::Cancel {
+            task_id: a.req("task_id")?,
+            reason: a.text("reason")?,
+            out,
+        }),
+        "shards_task_get" => task(TaskSub::Get {
+            task_id: a.req("id")?,
+            full: false,
+            meta_only: false,
+            out,
+        }),
+        "shards_task_list" => {
+            let status = a.text("status")?;
+            g.owner = a.text("owner")?;
+            g.mine = a.flag("mine")?;
+            task(TaskSub::List {
+                status,
+                owner: None,
+                mine: false,
+                tags: a.csv("tags")?,
+                any_tag: a.flag("any_tag")?,
+                project: a.text("project")?,
+                since: a.text("since")?,
+                stale: a.text("stale")?,
+                available: a.flag("available")?,
+                ready: a.flag("ready")?,
+                blocked: a.flag("blocked")?,
+                due_before: a.text("due_before")?,
+                due_after: a.text("due_after")?,
+                overdue: a.flag("overdue")?,
+                has_due: a.flag("has_due")?,
+                parent: a.text("parent")?,
+                section: a.text("section")?,
+                sort: a.text("sort")?,
+                limit: a.int("limit", 20)?,
+                all: false,
+                out,
+            })
+        }
+        "shards_task_block" => task(TaskSub::Block {
+            task_id: a.req("task_id")?,
+            on: a.csv("on")?.ok_or_else(|| {
+                ShardsError::Validation(format!("{tool}: missing parameter 'on'"))
+            })?,
+            out,
+        }),
+        "shards_task_unblock" => task(TaskSub::Unblock {
+            task_id: a.req("task_id")?,
+            on: a.csv("on")?,
+            all: a.flag("all")?,
+            out,
+        }),
+        "shards_task_next" => {
+            let claim = a.flag("claim")?;
+            let strict = a.flag("strict")?;
+            g.mine = a.flag("mine")?;
+            task(TaskSub::Next {
+                claim,
+                strict,
+                mine: false,
+                project: a.text("project")?,
+                tags: a.csv("tags")?,
+                out,
+            })
+        }
+        "shards_recent_activity" => {
+            let since = a.text("since")?;
+            g.owner = a.text("owner")?;
+            g.mine = a.flag("mine")?;
+            Command::RecentActivity(RecentActivityArgs {
+                since,
+                owner: None,
+                mine: false,
+                limit: a.int("limit", 20)?,
+                space: None,
+                out,
+            })
+        }
+        other => {
+            return Err(ShardsError::Validation(format!(
+                "{other} has no CLI shape; call it without shape=cli"
+            )))
+        }
+    };
+    a.done()?;
+    Ok((g, command))
+}
+
 #[cfg(test)]
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::string_slice
-)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
-    use std::io::{BufRead, BufReader, Read, Write};
-    use std::net::TcpListener;
+    use crate::cli::Cli;
+    use crate::config::test_support::config_for;
+    use clap::Parser;
 
-    /// Serve exactly one request and return the request head to the test.
-    fn serve_once(status: &str, body: &str) -> (String, std::thread::JoinHandle<String>) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        let status = status.to_string();
-        let body = body.to_string();
-        let handle = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut reader = BufReader::new(stream.try_clone().unwrap());
-            let mut head = String::new();
-            loop {
-                let mut line = String::new();
-                reader.read_line(&mut line).unwrap();
-                if line.trim().is_empty() {
-                    break;
-                }
-                head.push_str(&line);
+    /// Parse `argv` as `main` does, with a config for `dir`.
+    fn parsed(dir: &std::path::Path, argv: &[&str]) -> (Ctx, Command) {
+        let cli =
+            Cli::try_parse_from(std::iter::once("shards").chain(argv.iter().copied())).unwrap();
+        let g = GlobalOpts {
+            json: cli.json,
+            quiet: cli.quiet,
+            owner: cli.owner,
+            mine: cli.mine,
+            config: cli.config,
+            vault: cli.vault,
+        };
+        (
+            Ctx::with_config(g, config_for(dir), false),
+            cli.command.unwrap(),
+        )
+    }
+
+    fn planned(argv: &[&str]) -> Option<Request> {
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, command) = parsed(dir.path(), argv);
+        plan(&ctx, &command)
+    }
+
+    /// Encode, decode inside the "core", and encode again: the request is a fixpoint, so no
+    /// flag was lost on the way.
+    fn round_trip(argv: &[&str]) -> Request {
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, command) = parsed(dir.path(), argv);
+        let request = plan(&ctx, &command).unwrap_or_else(|| panic!("{argv:?} forwards"));
+        let (g, decoded) = decode(request.tool, &request.args).unwrap();
+        let again = Ctx::with_config(g, config_for(dir.path()), false);
+        let second = plan(&again, &decoded).unwrap_or_else(|| panic!("{argv:?} re-forwards"));
+        assert_eq!(second, request, "{argv:?}");
+        request
+    }
+
+    #[test]
+    fn every_forwarded_verb_survives_the_core_round_trip() {
+        for argv in [
+            vec!["task", "list", "--json"],
+            vec![
+                "task",
+                "list",
+                "--json",
+                "--status",
+                "open",
+                "--tags",
+                "a, b",
+                "--any-tag",
+                "--project",
+                "p",
+                "--ready",
+                "--sort",
+                "due",
+                "--limit",
+                "7",
+                "--owner",
+                "bob",
+            ],
+            vec!["--mine", "task", "list", "--json", "--overdue", "--has-due"],
+            vec![
+                "task",
+                "new",
+                "T",
+                "--json",
+                "--priority",
+                "high",
+                "--tags",
+                "x,y",
+                "--owner",
+                "bob",
+                "--blocks",
+                "t-1",
+                "--due",
+                "2026-01-02",
+                "--order",
+                "3.5",
+            ],
+            vec!["--owner", "carol", "task", "new", "T", "--json"],
+            vec![
+                "task",
+                "update",
+                "t-1",
+                "--json",
+                "--priority",
+                "low",
+                "--tags",
+                "+a,-b",
+                "--owner",
+                "bob",
+                "--order",
+                "",
+            ],
+            vec!["task", "append", "t-1", "text", "--json", "--timestamp"],
+            vec!["task", "claim", "t-1", "--json", "--strict", "--takeover"],
+            vec!["task", "claim", "t-1", "--json", "--no-strict"],
+            vec!["--owner", "bob", "task", "release", "t-1", "--json"],
+            vec![
+                "task",
+                "finish",
+                "t-1",
+                "--json",
+                "--outcome",
+                "done",
+                "--final",
+            ],
+            vec!["task", "cancel", "t-1", "--json", "--reason", "dup"],
+            vec!["task", "get", "t-1", "--json"],
+            vec!["task", "block", "t-1", "--on", "t-2,t-3", "--json"],
+            vec!["task", "unblock", "t-1", "--all", "--json"],
+            vec![
+                "task",
+                "next",
+                "--json",
+                "--claim",
+                "--strict",
+                "--project",
+                "p",
+            ],
+            vec![
+                "recent-activity",
+                "--json",
+                "--since",
+                "2d",
+                "--mine",
+                "--limit",
+                "3",
+            ],
+            vec!["--json", "task", "list"],
+        ] {
+            round_trip(&argv);
+        }
+    }
+
+    #[test]
+    fn the_request_uses_the_schema_argument_names() {
+        let request = round_trip(&["task", "list", "--json", "--tags", "a,b", "--owner", "bob"]);
+        assert_eq!(request.tool, "shards_task_list");
+        assert_eq!(
+            request.args,
+            serde_json::json!({"owner": "bob", "tags": ["a", "b"], "limit": 20})
+        );
+        let request = round_trip(&["task", "get", "t-9", "--json"]);
+        assert_eq!(request.args, serde_json::json!({"id": "t-9"}));
+        assert_eq!(request.target, None);
+        let request = round_trip(&["task", "append", "t-9", "x", "--json"]);
+        assert_eq!(request.target.as_deref(), Some("t-9"));
+        let request = round_trip(&["recent-activity", "--json", "--since", "7d", "--mine"]);
+        assert_eq!(
+            request.args,
+            serde_json::json!({"since": "7d", "mine": true, "limit": 20})
+        );
+        // Every key the plan writes is a property of the tool's schema.
+        for argv in [
+            vec![
+                "task",
+                "list",
+                "--json",
+                "--stale",
+                "3d",
+                "--due-before",
+                "2026-01-01",
+            ],
+            vec!["task", "next", "--json", "--claim", "--tags", "a"],
+            vec![
+                "task",
+                "update",
+                "t-1",
+                "--json",
+                "--status",
+                "open",
+                "--recur",
+                "every day",
+            ],
+        ] {
+            let request = round_trip(&argv);
+            let def = schema::find(request.tool).unwrap();
+            for key in request.args.as_object().unwrap().keys() {
+                assert!(
+                    def.params.iter().any(|param| param.name == key),
+                    "{key} is a parameter of {}",
+                    request.tool
+                );
             }
-            let len = head
-                .lines()
-                .find_map(|line| {
-                    line.to_ascii_lowercase()
-                        .strip_prefix("content-length:")
-                        .map(|value| value.trim().to_string())
-                })
-                .map(|value| value.parse::<usize>().unwrap())
-                .unwrap_or(0);
-            let mut sent = vec![0u8; len];
-            reader.read_exact(&mut sent).unwrap();
-            let response = format!(
-                "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            stream.write_all(response.as_bytes()).unwrap();
-            head
-        });
-        (base, handle)
+        }
     }
 
     #[test]
-    fn the_client_posts_the_tool_with_its_token_and_unwraps_value() {
-        let (base, request) = serve_once("200 OK", r#"{"value":[{"id":"n-a"}],"list":true}"#);
-        let value = post(&base, "tok-123", "shards_recent_activity", &Json::Null)
-            .expect("the call succeeds");
-        assert_eq!(value, serde_json::json!([{"id": "n-a"}]));
-        let head = request.join().unwrap().to_ascii_lowercase();
+    fn human_quiet_and_flags_without_an_mcp_spelling_stay_linked() {
+        for argv in [
+            vec!["task", "list"],
+            vec!["task", "list", "--json", "--quiet"],
+            vec!["--quiet", "task", "get", "t-1", "--json"],
+            vec!["task", "list", "--json", "--all"],
+            vec!["task", "get", "t-1", "--json", "--meta-only"],
+            vec!["task", "release", "t-1", "--json", "--force"],
+            vec!["task", "release", "t-1", "--json", "--note", "why"],
+            vec!["task", "delete", "t-1", "--json"],
+            vec![
+                "task",
+                "set-body",
+                "t-1",
+                "x",
+                "--json",
+                "--expect-sha256",
+                "abc",
+            ],
+            vec!["recent-activity", "--json", "--space", "notes"],
+            vec!["note", "list", "--json"],
+            vec!["init"],
+        ] {
+            assert_eq!(planned(&argv), None, "{argv:?} must run linked");
+        }
+    }
+
+    #[test]
+    fn decode_refuses_arguments_it_would_otherwise_drop() {
+        let err = decode(
+            "shards_task_get",
+            &serde_json::json!({"id": "t-1", "extra": 1}),
+        )
+        .unwrap_err();
         assert!(
-            head.starts_with("post /api/call/shards_recent_activity "),
-            "{head}"
+            err.to_string().contains("unknown parameter 'extra'"),
+            "{err}"
         );
-        assert!(head.contains("x-shards-client: 1"), "{head}");
-        assert!(head.contains("x-shards-token: tok-123"), "{head}");
-    }
-
-    #[test]
-    fn a_422_is_the_core_message_and_not_a_hang() {
-        let (base, _request) = serve_once(
-            "422 Unprocessable Entity",
-            r#"{"kind":"domain","message":"no such task: t-x"}"#,
+        let err = decode("shards_task_list", &serde_json::json!({"limit": "ten"})).unwrap_err();
+        assert!(
+            err.to_string().contains("'limit' must be an integer"),
+            "{err}"
         );
-        let err = post(&base, "tok", "shards_task_get", &Json::Null).unwrap_err();
-        assert_eq!(err.to_string(), "no such task: t-x");
+        let err = decode("shards_task_get", &serde_json::json!({})).unwrap_err();
+        assert!(err.to_string().contains("missing parameter 'id'"), "{err}");
+        let err = decode("shards_note_list", &serde_json::json!({})).unwrap_err();
+        assert!(err.to_string().contains("no CLI shape"), "{err}");
         assert_eq!(err.code(), 2);
     }
 
     #[test]
-    fn a_nested_error_envelope_keeps_its_inner_message() {
-        let (base, _request) = serve_once(
-            "422 Unprocessable Entity",
-            r#"{"kind":"domain","message":"{\"kind\":\"validation\",\"message\":\"unknown tool: 'x'\",\"next_action\":\"fix the input and retry\"}"}"#,
+    fn reads_get_five_seconds_and_mutations_thirty_unless_overridden() {
+        assert_eq!(deadline("shards_task_list", None), READ_DEADLINE);
+        assert_eq!(deadline("shards_task_get", None), Duration::from_secs(5));
+        assert_eq!(deadline("shards_task_append", None), WRITE_DEADLINE);
+        assert_eq!(deadline("shards_task_claim", None), Duration::from_secs(30));
+        assert_eq!(
+            deadline("shards_task_claim", Some("250")),
+            Duration::from_millis(250)
         );
-        let err = post(&base, "tok", "shards_nope", &Json::Null).unwrap_err();
-        assert_eq!(err.to_string(), "unknown tool: 'x'");
+        assert_eq!(
+            deadline("shards_task_get", Some(" 900 ")),
+            Duration::from_millis(900)
+        );
+        // A malformed or zero override is ignored, never a zero deadline.
+        assert_eq!(deadline("shards_task_get", Some("soon")), READ_DEADLINE);
+        assert_eq!(deadline("shards_task_new", Some("0")), WRITE_DEADLINE);
+        assert!(mutating("shards_task_next"), "task next may claim");
+        assert!(!mutating("shards_recent_activity"));
     }
 
     #[test]
-    fn only_loopback_plain_http_is_accepted() {
+    fn a_pinned_endpoint_must_be_loopback_http() {
         assert_eq!(
-            parse_url("http://127.0.0.1:7878/"),
+            parse_url("http://127.0.0.1:7878"),
             Some(("127.0.0.1".to_string(), 7878))
         );
         assert_eq!(
-            parse_url("http://localhost:9000"),
-            Some(("localhost".to_string(), 9000))
+            parse_url(" http://localhost:9/ "),
+            Some(("localhost".to_string(), 9))
         );
         assert_eq!(
-            parse_url("http://[::1]:7878"),
-            Some(("::1".to_string(), 7878))
+            parse_url("http://[::1]:8080"),
+            Some(("::1".to_string(), 8080))
         );
-        assert_eq!(parse_url("https://127.0.0.1:7878"), None);
-        assert_eq!(parse_url("http://10.0.0.5:7878"), None);
-        assert_eq!(parse_url("http://127.0.0.1"), None);
+        for bad in [
+            "https://127.0.0.1:7878",
+            "http://10.0.0.1:7878",
+            "http://example.com:80",
+            "http://127.0.0.1",
+            "http://127.0.0.1:0",
+            "127.0.0.1:7878",
+        ] {
+            assert_eq!(parse_url(bad), None, "{bad}");
+        }
     }
 
     #[test]
-    fn a_missing_token_names_the_fix() {
-        std::env::set_var(ENV_TOKEN_FILE, "/nonexistent/shards/host.token");
-        let err = token(7878).unwrap_err();
-        std::env::remove_var(ENV_TOKEN_FILE);
-        assert_eq!(err.code(), 1);
-        assert!(
-            err.to_string()
-                .contains("is `shards-host` running on port 7878?"),
-            "{err}"
-        );
+    fn a_core_envelope_keeps_its_kind_and_exit_status() {
+        let cases = [
+            ("not_found", None, 3),
+            ("claim_conflict", None, 4),
+            ("lock_conflict", None, 4),
+            ("blocked", None, 5),
+            ("core_busy", None, 1),
+            ("payload_too_large", Some(2), 2),
+            ("validation", Some(2), 2),
+        ];
+        for (kind, code, exit) in cases {
+            let envelope = serde_json::json!({"kind": kind, "message": "m", "next_action": "n"});
+            let err = client_error(CoreClientError::Refused {
+                status: 422,
+                envelope: envelope.clone(),
+                code,
+            });
+            assert_eq!(err.code(), exit, "{kind}");
+            assert_eq!(err.kind(), kind);
+            assert_eq!(out::error_envelope(&err), envelope, "verbatim envelope");
+        }
+        let timeout = client_error(CoreClientError::Timeout {
+            deadline: Duration::from_millis(10),
+        });
+        assert_eq!((timeout.kind(), timeout.code()), ("core_timeout", 1));
+        let mismatch = client_error(CoreClientError::VersionMismatch {
+            core_version: "1.0.0".into(),
+            core_protocol: 1,
+            client_version: "0.3.0".into(),
+            client_protocol: 1,
+        });
+        assert_eq!(mismatch.code(), 1);
+        let gone = client_error(CoreClientError::Protocol("x".into()));
+        assert_eq!((gone.kind(), gone.code()), ("core_unavailable", 1));
     }
 }

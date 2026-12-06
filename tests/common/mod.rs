@@ -64,6 +64,11 @@ impl VaultFixture {
 
     /// The same command as [`Self::cmd`], as a plain [`std::process::Command`], for the tests that
     /// run two writers at once and need both statuses rather than an assertion on one.
+    ///
+    /// The resident core is off unless the suite itself runs under `SHARDS_CORE` (for example
+    /// `SHARDS_CORE=auto`, with `shards-host` built beside `shards`); then every `--json` verb
+    /// forwards to a core keyed on this fixture's own `HOME` and `XDG_RUNTIME_DIR`, stopped
+    /// when the fixture drops.
     pub fn std_cmd(&self) -> std::process::Command {
         let mut cmd = std::process::Command::new(assert_cmd::cargo::cargo_bin("shards"));
         cmd.env_remove("SHARDS_CONFIG_PATH")
@@ -75,10 +80,19 @@ impl VaultFixture {
             // No test reads or writes the developer's keychain or `~/.shards/secrets`.
             .env("SHARDS_KEYCHAIN", "none")
             .env("HOME", self.dir.path().join("home"))
+            .env("XDG_RUNTIME_DIR", self.runtime_dir())
+            .env("SHARDS_CORE", suite_core_mode())
+            .env_remove("SHARDS_HOST_URL")
+            .env_remove("SHARDS_CORE_TIMEOUT_MS")
             .env("PATH", self.path_env())
             .arg("--config")
             .arg(&self.config);
         cmd
+    }
+
+    /// The fixture's own `XDG_RUNTIME_DIR`, where a resident core keeps its state dir.
+    pub fn runtime_dir(&self) -> PathBuf {
+        self.dir.path().join("run")
     }
 
     /// The `shards` binary with no `--config`, for the missing-config paths.
@@ -87,6 +101,8 @@ impl VaultFixture {
         cmd.env_remove("SHARDS_AGENT")
             .env_remove("SHARDS_VAULT")
             .env_remove("SHARDS_INDEXED_BIN")
+            .env_remove("SHARDS_HOST_URL")
+            .env("SHARDS_CORE", "off")
             .env("SHARDS_CONFIG_PATH", self.dir.path().join("missing.toml"))
             .env("PATH", self.path_env());
         cmd
@@ -193,6 +209,44 @@ impl VaultFixture {
         let existing = std::env::var("PATH").unwrap_or_default();
         format!("{}:{existing}", self.bin_dir.display())
     }
+}
+
+impl Drop for VaultFixture {
+    /// Stop the core a `SHARDS_CORE=auto` run spawned for this vault, so no core outlives
+    /// the temp dir it serves.
+    fn drop(&mut self) {
+        if !self.runtime_dir().join("shards").exists() {
+            return;
+        }
+        let host = host_bin();
+        if !host.is_file() {
+            return;
+        }
+        let _ = std::process::Command::new(host)
+            .env("HOME", self.dir.path().join("home"))
+            .env("XDG_RUNTIME_DIR", self.runtime_dir())
+            .env_remove("SHARDS_CONFIG_PATH")
+            .env_remove("SHARDS_VAULT")
+            .arg("--shutdown")
+            .arg("--config")
+            .arg(&self.config)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
+}
+
+/// `SHARDS_CORE` for the binaries under test: the suite's own value when set, else `off`.
+pub fn suite_core_mode() -> String {
+    std::env::var("SHARDS_CORE")
+        .ok()
+        .filter(|mode| !mode.trim().is_empty())
+        .unwrap_or_else(|| "off".to_string())
+}
+
+/// `shards-host` beside the `shards` binary under test, where the CLI looks for it.
+pub fn host_bin() -> PathBuf {
+    assert_cmd::cargo::cargo_bin("shards").with_file_name("shards-host")
 }
 
 impl Default for VaultFixture {

@@ -1,15 +1,17 @@
 //! Shared client for the resident core over its per-vault Unix socket.
 //!
-//! Phase 0 of the resident-core rollout: connect to `~/.shards/run/shards-<hash12>.core.sock`,
-//! check that the socket belongs to this uid, speak HTTP/1.1 over it, carry the
-//! `x-shards-protocol` handshake and parse the `GET /api/health` reply. One typed error
+//! Connect to `~/.shards/run/shards-<hash12>.core.sock`, check that the socket belongs to this
+//! uid, speak HTTP/1.1 over it, carry the `x-shards-protocol` handshake, parse the
+//! `GET /api/health` reply and run `POST /api/call/{tool}`. One typed error
 //! ([`CoreClientError`]) covers a foreign socket owner, a missing or rejected token, a version
-//! mismatch and the 5 s wall clock, so every later consumer maps the same outcomes the same way.
+//! mismatch, a core-reported error envelope and the wall clock, so every consumer maps the same
+//! outcomes the same way.
 //!
-//! `src/cli/forward.rs` (the opt-in `SHARDS_HOST_URL` TCP client) is deliberately untouched;
-//! a later phase may fold it onto this module.
+//! The same client also speaks to a pinned loopback TCP endpoint (`SHARDS_HOST_URL`), which
+//! `src/cli/forward.rs` resolves; only the connection and the guard header differ.
 
 use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::os::unix::net::UnixStream;
@@ -23,6 +25,9 @@ use crate::VERSION;
 
 /// The wire protocol integer this client speaks. Additive fields do not bump it.
 pub const PROTOCOL: u32 = 1;
+
+/// The header naming the acting identity of a `shape=cli` call, percent-encoded.
+pub const ACTOR_HEADER: &str = "x-shards-actor";
 
 /// A wedged core must fail a consumer instead of hanging it.
 pub const DEFAULT_DEADLINE: Duration = Duration::from_secs(5);
@@ -75,12 +80,14 @@ pub enum CoreClientError {
         "resident core did not answer within {deadline:?}; run `shards core stop`, then retry"
     )]
     Timeout { deadline: Duration },
-    /// The socket is missing, not connectable or not readable.
+    /// The socket is missing, not connectable or not readable. `sent` is false only when the
+    /// failure came before a single request byte was written, the one case a retry is safe.
     #[error("resident core at {} is unreachable: {source}", path.display())]
     Unreachable {
         path: PathBuf,
         #[source]
         source: std::io::Error,
+        sent: bool,
     },
     /// The vault path cannot be canonicalised for the per-vault digest.
     #[error("cannot resolve vault {}: {source}", path.display())]
@@ -95,7 +102,71 @@ pub enum CoreClientError {
     /// Any other HTTP refusal, carrying the envelope `kind` when the core sent one.
     #[error("resident core returned HTTP {status}{}", kind.as_deref().map(|k| format!(" ({k})")).unwrap_or_default())]
     Http { status: u16, kind: Option<String> },
+    /// The core answered a call with its own error envelope: a domain failure (422, the
+    /// envelope the verb rendered) or a transport refusal such as `core_busy` or
+    /// `payload_too_large`. `code` is the exit status the core named, when it named one.
+    #[error("{}", envelope_message(envelope))]
+    Refused {
+        status: u16,
+        envelope: serde_json::Value,
+        code: Option<i32>,
+    },
 }
+
+impl CoreClientError {
+    /// Whether the request never left this process, so sending it again cannot double a write.
+    pub fn before_send(&self) -> bool {
+        matches!(self, CoreClientError::Unreachable { sent: false, .. })
+            || matches!(self, CoreClientError::TokenMissing { .. })
+    }
+}
+
+fn envelope_message(envelope: &serde_json::Value) -> String {
+    envelope
+        .get("message")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("the resident core refused the call")
+        .to_string()
+}
+
+/// Which serialisation the core applies to a call's result.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shape {
+    /// The agent MCP tool's own result, as `Host::call` returns it.
+    Mcp,
+    /// The bytes the linked CLI prints for `--json`, rendered by the same code in the core.
+    Cli,
+}
+
+/// One `POST /api/call/{tool}` reply.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CallReply {
+    /// The `value` half of the envelope.
+    pub value: serde_json::Value,
+    /// The `list` half of the envelope.
+    pub list: bool,
+    /// What the verb wrote to stdout, verbatim, for a `shape=cli` call.
+    pub stdout: Option<String>,
+    /// What the verb wrote to stderr, for a `shape=cli` call; empty otherwise.
+    pub stderr: String,
+    /// The exit status the linked verb returned, for a `shape=cli` call; 0 otherwise.
+    pub exit: i32,
+}
+
+/// A token held in memory (`SHARDS_CORE_TOKEN`); its `Debug` never prints the value.
+#[derive(Clone)]
+struct Secret(String);
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Secret(<redacted>)")
+    }
+}
+
+/// Either stream the client can speak HTTP/1.1 over.
+trait Duplex: Read + Write {}
+impl Duplex for UnixStream {}
+impl Duplex for TcpStream {}
 
 /// The `GET /api/health` body.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -113,6 +184,10 @@ pub struct Health {
 pub struct CoreClient {
     socket: PathBuf,
     token: PathBuf,
+    /// A pinned loopback endpoint instead of the socket, for `SHARDS_HOST_URL`.
+    tcp: Option<(String, u16)>,
+    /// A token given directly rather than read from `token`.
+    inline_token: Option<Secret>,
     vault: String,
     /// The uid a socket must belong to. Only tests move it, to prove the refusal without root.
     peer_uid: u32,
@@ -131,10 +206,38 @@ impl CoreClient {
         Ok(Self {
             socket: run_dir.join(format!("shards-{digest}.core.sock")),
             token: run_dir.join(format!("shards-{digest}.core.token")),
+            tcp: None,
+            inline_token: None,
             vault: digest,
             peer_uid: rustix::process::geteuid().as_raw(),
             deadline: DEFAULT_DEADLINE,
         })
+    }
+
+    /// A client for an explicit loopback endpoint (`SHARDS_HOST_URL`) and its token: the token
+    /// is `token` when given, else read from `token_file`. `vault` is the per-vault digest the
+    /// `x-shards-vault` header carries.
+    pub fn loopback(
+        host: &str,
+        port: u16,
+        token: Option<String>,
+        token_file: PathBuf,
+        vault: String,
+    ) -> Self {
+        Self {
+            socket: PathBuf::from(format!("http://{}:{port}", url_host(host))),
+            token: token_file,
+            tcp: Some((host.to_string(), port)),
+            inline_token: token.map(Secret),
+            vault,
+            peer_uid: rustix::process::geteuid().as_raw(),
+            deadline: DEFAULT_DEADLINE,
+        }
+    }
+
+    /// The socket (or the pinned endpoint) this client dials, for messages.
+    pub fn endpoint(&self) -> &Path {
+        &self.socket
     }
 
     /// Test-only seam: expect another uid, so the refusal path runs without a second user or
@@ -186,8 +289,108 @@ impl CoreClient {
         }
     }
 
+    /// `POST /api/call/{tool}` with the agent-MCP shape; returns the `value` half.
+    pub fn call(
+        &self,
+        tool: &str,
+        args: &serde_json::Value,
+    ) -> Result<serde_json::Value, CoreClientError> {
+        self.call_shaped(tool, args, Shape::Mcp, None)
+            .map(|reply| reply.value)
+    }
+
+    /// `POST /api/call/{tool}` in either shape. `actor` is the acting identity of a
+    /// `shape=cli` call: the core runs the verb as it, never as the identity it was spawned with.
+    pub fn call_shaped(
+        &self,
+        tool: &str,
+        args: &serde_json::Value,
+        shape: Shape,
+        actor: Option<&str>,
+    ) -> Result<CallReply, CoreClientError> {
+        if tool.is_empty() || !tool.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            return Err(CoreClientError::Protocol(format!(
+                "not a tool name: '{tool}'"
+            )));
+        }
+        if self.tcp.is_none() {
+            self.check_socket_owner()?;
+        }
+        let token = self.read_token()?;
+        let body = serde_json::to_vec(args).map_err(|error| {
+            CoreClientError::Protocol(format!("arguments do not serialise: {error}"))
+        })?;
+        let mut path = format!("/api/call/{tool}");
+        let mut extra = String::from("content-type: application/json\r\n");
+        if shape == Shape::Cli {
+            path.push_str("?shape=cli");
+            if let Some(actor) = actor {
+                extra.push_str(&format!("{ACTOR_HEADER}: {}\r\n", encode_actor(actor)));
+            }
+        }
+        let (status, reply) = self.send("POST", &path, &token, &extra, &body)?;
+        match status {
+            200 => {
+                let value: serde_json::Value = serde_json::from_slice(&reply).map_err(|error| {
+                    CoreClientError::Protocol(format!("call reply is not valid JSON: {error}"))
+                })?;
+                if shape == Shape::Cli
+                    && value.get("shape").and_then(serde_json::Value::as_str) != Some("cli")
+                {
+                    return Err(CoreClientError::Protocol(
+                        "the core does not render shape=cli; it predates this client".to_string(),
+                    ));
+                }
+                let Some(result) = value.get("value") else {
+                    return Err(CoreClientError::Protocol(
+                        "call reply has no 'value'".to_string(),
+                    ));
+                };
+                Ok(CallReply {
+                    value: result.clone(),
+                    list: value
+                        .get("list")
+                        .and_then(serde_json::Value::as_bool)
+                        .unwrap_or(false),
+                    stdout: value
+                        .get("stdout")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_string),
+                    stderr: value
+                        .get("stderr")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default()
+                        .to_string(),
+                    exit: value
+                        .get("exit")
+                        .and_then(serde_json::Value::as_i64)
+                        .and_then(|code| i32::try_from(code).ok())
+                        .unwrap_or(0),
+                })
+            }
+            401 => Err(CoreClientError::TokenRejected),
+            413 => Err(CoreClientError::Refused {
+                status,
+                envelope: serde_json::json!({
+                    "kind": "payload_too_large",
+                    "message": format!("request body is {} bytes, over the resident core's wire cap", body.len()),
+                    "next_action": "send a smaller payload; the vault's own document limit is 4 MiB",
+                }),
+                code: Some(2),
+            }),
+            other => Err(refusal(other, &reply)),
+        }
+    }
+
     /// Read the per-vault token. Its value never enters an error message.
     fn read_token(&self) -> Result<String, CoreClientError> {
+        if let Some(Secret(token)) = &self.inline_token {
+            let token = token.trim();
+            if token.is_empty() || !token.chars().all(|c| c.is_ascii_graphic()) {
+                return Err(CoreClientError::TokenRejected);
+            }
+            return Ok(token.to_string());
+        }
         let text =
             std::fs::read_to_string(&self.token).map_err(|_| CoreClientError::TokenMissing {
                 path: self.token.clone(),
@@ -205,6 +408,7 @@ impl CoreClient {
             CoreClientError::Unreachable {
                 path: self.socket.clone(),
                 source,
+                sent: false,
             }
         })?;
         if !metadata.file_type().is_socket() {
@@ -217,39 +421,86 @@ impl CoreClient {
         peer_decision(&self.socket, metadata.uid(), expected)
     }
 
-    /// One bounded `GET /api/health` over the socket, returning the status and body bytes.
+    /// One bounded `GET /api/health`, returning the status and body bytes.
     fn exchange(&self, token: &str) -> Result<(u16, Vec<u8>), CoreClientError> {
-        let started = Instant::now();
-        let mut stream = UnixStream::connect(&self.socket)
-            .map_err(|source| self.io_failure("connect", source))?;
+        self.send("GET", "/api/health", token, "", &[])
+    }
+
+    /// Open the socket (or the pinned TCP endpoint) with the wall clock set on it.
+    fn connect(&self) -> Result<Box<dyn Duplex>, CoreClientError> {
+        let not_sent = |source: std::io::Error| match self.io_failure("connect", source) {
+            CoreClientError::Unreachable { path, source, .. } => CoreClientError::Unreachable {
+                path,
+                source,
+                sent: false,
+            },
+            other => other,
+        };
         // One timeout, set while the peer is still open: macOS rejects a later `SO_RCVTIMEO`
         // on a socket whose peer has already closed. The total wall clock is checked separately.
-        stream
-            .set_read_timeout(Some(self.deadline))
-            .and_then(|()| stream.set_write_timeout(Some(self.deadline)))
-            .map_err(|source| self.io_failure("socket timeout", source))?;
+        match &self.tcp {
+            Some((host, port)) => {
+                let stream = TcpStream::connect((host.as_str(), *port)).map_err(not_sent)?;
+                stream
+                    .set_read_timeout(Some(self.deadline))
+                    .and_then(|()| stream.set_write_timeout(Some(self.deadline)))
+                    .map_err(not_sent)?;
+                Ok(Box::new(stream))
+            }
+            None => {
+                let stream = UnixStream::connect(&self.socket).map_err(not_sent)?;
+                stream
+                    .set_read_timeout(Some(self.deadline))
+                    .and_then(|()| stream.set_write_timeout(Some(self.deadline)))
+                    .map_err(not_sent)?;
+                Ok(Box::new(stream))
+            }
+        }
+    }
 
-        let request = format!(
-            "GET /api/health HTTP/1.1\r\n\
+    /// One bounded request: connect, write head and body, read the reply.
+    fn send(
+        &self,
+        method: &str,
+        path: &str,
+        token: &str,
+        extra_headers: &str,
+        body: &[u8],
+    ) -> Result<(u16, Vec<u8>), CoreClientError> {
+        let started = Instant::now();
+        let mut stream = self.connect()?;
+        // The loopback TCP guard admits exactly `x-shards-client: 1`; the socket has no guard
+        // and takes the client version, which a 409 names back.
+        let client = if self.tcp.is_some() { "1" } else { VERSION };
+        let length = if method == "GET" {
+            String::new()
+        } else {
+            format!("content-length: {}\r\n", body.len())
+        };
+        let mut request = format!(
+            "{method} {path} HTTP/1.1\r\n\
              host: localhost\r\n\
              x-shards-protocol: {PROTOCOL}\r\n\
-             x-shards-client: {VERSION}\r\n\
+             x-shards-client: {client}\r\n\
              x-shards-vault: {}\r\n\
              x-shards-token: {token}\r\n\
+             {extra_headers}{length}\
              connection: close\r\n\
              \r\n",
             self.vault
-        );
+        )
+        .into_bytes();
+        request.extend_from_slice(body);
         stream
-            .write_all(request.as_bytes())
+            .write_all(&request)
             .map_err(|source| self.io_failure("write", source))?;
-        self.read_reply(&mut stream, started)
+        self.read_reply(&mut *stream, started)
     }
 
     /// HTTP/1.1 status line, headers and a body capped at [`MAX_REPLY_BYTES`].
     fn read_reply(
         &self,
-        stream: &mut UnixStream,
+        stream: &mut dyn Read,
         started: Instant,
     ) -> Result<(u16, Vec<u8>), CoreClientError> {
         let mut reader = BufReader::new(stream);
@@ -383,9 +634,109 @@ impl CoreClient {
             _ => CoreClientError::Unreachable {
                 path: self.socket.clone(),
                 source: std::io::Error::new(source.kind(), format!("{stage}: {source}")),
+                sent: true,
             },
         }
     }
+}
+
+/// A host as it appears in a URL: an IPv6 literal is bracketed.
+fn url_host(host: &str) -> String {
+    if host.contains(':') {
+        format!("[{host}]")
+    } else {
+        host.to_string()
+    }
+}
+
+/// Read a non-2xx call reply into the typed error. A 422 carries the verb's own envelope as
+/// text in `message`; every other refusal is the envelope itself.
+fn refusal(status: u16, body: &[u8]) -> CoreClientError {
+    let value: serde_json::Value = serde_json::from_slice(body).unwrap_or(serde_json::Value::Null);
+    let code = value
+        .get("code")
+        .and_then(serde_json::Value::as_i64)
+        .and_then(|code| i32::try_from(code).ok());
+    if status == 409
+        && value.get("kind").and_then(serde_json::Value::as_str) == Some("version_mismatch")
+    {
+        return version_mismatch(body);
+    }
+    if status == 422 && value.get("kind").and_then(serde_json::Value::as_str) == Some("domain") {
+        let inner = value
+            .get("message")
+            .and_then(serde_json::Value::as_str)
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
+            .filter(|inner| {
+                inner
+                    .get("kind")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some()
+            });
+        if let Some(envelope) = inner {
+            return CoreClientError::Refused {
+                status,
+                envelope,
+                code,
+            };
+        }
+        let message = value
+            .get("message")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("the resident core rejected the call");
+        return CoreClientError::Refused {
+            status,
+            envelope: serde_json::json!({"kind": "error", "message": message, "next_action": "fix the input and retry"}),
+            code,
+        };
+    }
+    if value
+        .get("kind")
+        .and_then(serde_json::Value::as_str)
+        .is_some()
+        && value.get("message").is_some()
+    {
+        return CoreClientError::Refused {
+            status,
+            envelope: value,
+            code,
+        };
+    }
+    CoreClientError::Http {
+        status,
+        kind: body_kind(body),
+    }
+}
+
+/// Percent-encode an identity for [`ACTOR_HEADER`]: every byte outside RFC 3986 "unreserved".
+pub fn encode_actor(actor: &str) -> String {
+    let mut out = String::new();
+    for byte in actor.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// The inverse of [`encode_actor`]; `None` for a malformed or non-UTF-8 value.
+pub fn decode_actor(header: &str) -> Option<String> {
+    let bytes = header.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while let Some(&byte) = bytes.get(index) {
+        if byte == b'%' {
+            let hex = std::str::from_utf8(bytes.get(index + 1..index + 3)?).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            index += 3;
+        } else {
+            out.push(byte);
+            index += 1;
+        }
+    }
+    String::from_utf8(out).ok()
 }
 
 /// The peer-uid decision: a socket owned by any uid but this process is refused.
@@ -894,5 +1245,178 @@ mod tests {
         );
         assert!(head.contains("x-shards-client: 0.3.0"), "{head}");
         assert!(head.contains("x-shards-token: tok-good"), "{head}");
+    }
+
+    #[test]
+    fn a_cli_call_sends_the_shape_and_the_actor_and_reads_the_rendered_bytes() {
+        let fx = Fixture::new();
+        fx.write_token("tok-call");
+        let request = fx.serve_once(
+            "200 OK",
+            r#"{"value":{"tasks":[],"total":0},"list":false,"shape":"cli","stdout":"{\"tasks\":[],\"total\":0}\n","stderr":"note\n","exit":0}"#,
+        );
+        let reply = fx
+            .client()
+            .call_shaped(
+                "shards_task_list",
+                &serde_json::json!({"limit": 20}),
+                Shape::Cli,
+                Some("bob smith/ü"),
+            )
+            .unwrap();
+        assert_eq!(reply.value, serde_json::json!({"tasks": [], "total": 0}));
+        assert_eq!(
+            reply.stdout.as_deref(),
+            Some("{\"tasks\":[],\"total\":0}\n")
+        );
+        assert_eq!(reply.stderr, "note\n");
+        assert_eq!(reply.exit, 0);
+        let head = recv_head(request);
+        let lower = head.to_ascii_lowercase();
+        assert!(
+            lower.starts_with("post /api/call/shards_task_list?shape=cli "),
+            "{head}"
+        );
+        assert!(lower.contains("content-type: application/json"), "{head}");
+        assert!(
+            lower.contains(&format!("x-shards-vault: {}", fx.digest)),
+            "{head}"
+        );
+        assert!(
+            lower.contains(&format!("x-shards-client: {VERSION}")),
+            "{head}"
+        );
+        assert!(lower.contains("x-shards-protocol: 1"), "{head}");
+        assert!(lower.contains("x-shards-token: tok-call"), "{head}");
+        assert!(
+            head.contains("x-shards-actor: bob%20smith%2F%C3%BC"),
+            "the actor is percent-encoded: {head}"
+        );
+        assert_eq!(
+            decode_actor("bob%20smith%2F%C3%BC").as_deref(),
+            Some("bob smith/ü")
+        );
+        assert_eq!(decode_actor("bad%zz"), None);
+        assert_eq!(decode_actor("%FF"), None, "not UTF-8");
+    }
+
+    #[test]
+    fn an_mcp_call_returns_the_value_and_a_core_without_the_cli_shape_is_refused() {
+        let fx = Fixture::new();
+        fx.write_token("tok");
+        let request = fx.serve_once("200 OK", r#"{"value":[1,2],"list":true}"#);
+        let value = fx
+            .client()
+            .call("shards_task_list", &serde_json::json!({}))
+            .unwrap();
+        assert_eq!(value, serde_json::json!([1, 2]));
+        let head = recv_head(request).to_ascii_lowercase();
+        assert!(
+            head.starts_with("post /api/call/shards_task_list "),
+            "{head}"
+        );
+        assert!(!head.contains("x-shards-actor"), "{head}");
+
+        let old = Fixture::new();
+        old.write_token("tok");
+        let _ = old.serve_once("200 OK", r#"{"value":[],"list":true}"#);
+        let err = old
+            .client()
+            .call_shaped("shards_task_list", &serde_json::json!({}), Shape::Cli, None)
+            .unwrap_err();
+        assert!(matches!(err, CoreClientError::Protocol(_)), "{err:?}");
+
+        let err = fx
+            .client()
+            .call("../health", &serde_json::json!({}))
+            .unwrap_err();
+        assert!(matches!(err, CoreClientError::Protocol(_)), "{err:?}");
+    }
+
+    #[test]
+    fn a_422_domain_reply_yields_the_nested_envelope_and_its_code() {
+        let fx = Fixture::new();
+        fx.write_token("tok");
+        let inner = r#"{"kind":"not_found","message":"task not found: t-x","next_action":"check the id","task_id":"t-x"}"#;
+        let body = serde_json::json!({"kind": "domain", "message": inner, "code": 3}).to_string();
+        let _ = fx.serve_once("422 Unprocessable Entity", &body);
+        let err = fx
+            .client()
+            .call_shaped(
+                "shards_task_get",
+                &serde_json::json!({"id": "t-x"}),
+                Shape::Cli,
+                None,
+            )
+            .unwrap_err();
+        match err {
+            CoreClientError::Refused {
+                status,
+                envelope,
+                code,
+            } => {
+                assert_eq!(status, 422);
+                assert_eq!(
+                    envelope,
+                    serde_json::from_str::<serde_json::Value>(inner).unwrap()
+                );
+                assert_eq!(code, Some(3));
+            }
+            other => panic!("expected Refused, got {other:?}"),
+        }
+
+        let busy = Fixture::new();
+        busy.write_token("tok");
+        let _ = busy.serve_once(
+            "503 Service Unavailable",
+            r#"{"kind":"core_busy","code":1,"message":"core has 1 call(s) in flight"}"#,
+        );
+        match busy
+            .client()
+            .call("shards_task_get", &serde_json::json!({}))
+            .unwrap_err()
+        {
+            CoreClientError::Refused { envelope, code, .. } => {
+                assert_eq!(envelope["kind"], "core_busy");
+                assert_eq!(code, Some(1));
+            }
+            other => panic!("expected Refused, got {other:?}"),
+        }
+
+        let big = Fixture::new();
+        big.write_token("tok");
+        let _ = big.serve_once("413 Payload Too Large", "");
+        match big
+            .client()
+            .call("shards_task_new", &serde_json::json!({"title": "t"}))
+            .unwrap_err()
+        {
+            CoreClientError::Refused { envelope, code, .. } => {
+                assert_eq!(envelope["kind"], "payload_too_large");
+                assert_eq!(code, Some(2));
+            }
+            other => panic!("expected Refused, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn only_a_failure_before_any_byte_was_written_is_safe_to_resend() {
+        let fx = Fixture::new();
+        fx.write_token("tok");
+        // No socket: the connect fails, nothing was sent.
+        let err = fx
+            .client()
+            .call("shards_task_new", &serde_json::json!({}))
+            .unwrap_err();
+        assert!(err.before_send(), "{err:?}");
+        // A core that accepted the request and went silent may have acted on it.
+        fx.serve_silence();
+        let err = fx
+            .client()
+            .with_deadline(Duration::from_millis(150))
+            .call("shards_task_new", &serde_json::json!({}))
+            .unwrap_err();
+        assert!(matches!(err, CoreClientError::Timeout { .. }), "{err:?}");
+        assert!(!err.before_send());
     }
 }

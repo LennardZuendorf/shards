@@ -5,7 +5,6 @@
 
 use serde_json::Value as Json;
 
-use crate::cli::forward;
 use crate::cli::out;
 use crate::cli::{BuildContextArgs, GraphArgs, ProjectArgs, RecentActivityArgs, SessionStartArgs};
 use crate::config::Config;
@@ -112,19 +111,6 @@ fn section<'a>(payload: &'a Json, key: &str) -> &'a [Json] {
 pub fn recent_activity(ctx: &mut Ctx, args: RecentActivityArgs) -> Result<()> {
     ctx.coalesce_mine(args.mine);
     ctx.coalesce(args.out.json, args.out.quiet, args.owner.clone());
-    // The resident-core spike verb. `--space` narrows to a space set the MCP tool does not
-    // take, so that shape stays local; everything else forwards and needs no config here.
-    if ctx.g.json && args.space.is_none() {
-        if let Some(url) = forward::url() {
-            let payload = forward::call(
-                &url,
-                "shards_recent_activity",
-                &recent_activity_request(&args),
-            )?;
-            emit_json(&payload);
-            return Ok(());
-        }
-    }
     let owner = ctx.g.owner.clone();
     let mine = ctx.g.mine;
     let cfg = ctx.cfg()?;
@@ -142,22 +128,6 @@ pub fn recent_activity(ctx: &mut Ctx, args: RecentActivityArgs) -> Result<()> {
     )?;
     out::rows(ctx, &entries, activity_row);
     Ok(())
-}
-
-/// The `shards_recent_activity` argument object for one forwarded call.
-fn recent_activity_request(args: &RecentActivityArgs) -> Json {
-    let mut map = serde_json::Map::new();
-    if let Some(since) = &args.since {
-        map.insert("since".to_string(), Json::String(since.clone()));
-    }
-    if let Some(owner) = &args.owner {
-        map.insert("owner".to_string(), Json::String(owner.clone()));
-    }
-    if args.mine {
-        map.insert("mine".to_string(), Json::Bool(true));
-    }
-    map.insert("limit".to_string(), Json::from(args.limit));
-    Json::Object(map)
 }
 
 /// `shards build-context SEED_ID` — forward BFS over `related`.
@@ -321,25 +291,6 @@ pub fn session_start(ctx: &mut Ctx, args: SessionStartArgs) -> Result<()> {
 mod tests {
     use super::*;
     use crate::config::test_support::config_for;
-
-    #[test]
-    fn the_forwarded_recent_activity_request_is_the_mcp_argument_object() {
-        let args = RecentActivityArgs {
-            since: Some("7d".to_string()),
-            owner: None,
-            mine: true,
-            limit: 20,
-            space: None,
-            out: crate::cli::OutFlags {
-                json: true,
-                quiet: false,
-            },
-        };
-        assert_eq!(
-            recent_activity_request(&args),
-            serde_json::json!({"since": "7d", "mine": true, "limit": 20})
-        );
-    }
 
     #[test]
     fn identity_columns_render_a_dash_when_absent() {

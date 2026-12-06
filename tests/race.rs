@@ -11,21 +11,10 @@ use std::time::{Duration, Instant};
 
 use common::VaultFixture;
 
-/// The `shards` binary Cargo built for this integration test.
-fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_shards"))
-}
-
 /// A raw `std::process::Command` with the same clean environment `VaultFixture::cmd` uses.
 fn cmd(f: &VaultFixture, args: &[&str]) -> Command {
-    let mut command = Command::new(bin());
+    let mut command = f.std_cmd();
     command
-        .env_remove("SHARDS_CONFIG_PATH")
-        .env_remove("SHARDS_AGENT")
-        .env_remove("SHARDS_VAULT")
-        .env_remove("SHARDS_INDEXED_BIN")
-        .arg("--config")
-        .arg(&f.config)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
