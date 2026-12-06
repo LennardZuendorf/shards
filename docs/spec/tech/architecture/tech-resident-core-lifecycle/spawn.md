@@ -1,16 +1,18 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-12-05
+updated: 2026-12-06
 ---
 
 # tech: Resident core — spawn and single instance
 ## Spawn
 1. Resolve vault and config as the CLI does, then connect to the core socket; connected → handshake (`GET /api/health` + `x-shards-protocol`), then call.
-2. Absent or refused → take `core.lock` non-blocking. Won: spawn **`shards-host --service`** (the trigger that makes a process bind the socket and take
-   the lock) with the vault the consumer resolved (`--vault <canonical path>`, plus `--config <path>` when one was in play), detached (own session,
-   stdin `/dev/null`, stdout/stderr to `core.log`), then poll readiness. Lost: another consumer is already spawning; poll the same readiness condition —
-   two consumers never produce two cores.
+2. Absent or refused → take `core.lock` non-blocking as a **spawn-decision lock** (`SpawnLock::try_acquire`, `src/core_spawn.rs:163`). It elects the
+   consumer that attempts a spawn; it is not the core's lifetime lock, and it is **released before the child starts** (`drop`, `:191`). Won: spawn
+   **`shards-host --service`** (`spawn_core` `:193`; the `--service` argument at `:365`) — the trigger that makes a process bind the socket and take `core.lock` for
+   life — with the vault the consumer resolved (`--vault <canonical path>`, plus `--config <path>` when one was in play), detached (own session,
+   stdin `/dev/null`, stdout/stderr to `core.log`), then poll readiness. Lost: a core is serving or another consumer is spawning; poll the same readiness
+   condition — the spawn decision and the core's own flock together yield one core.
 3. Readiness budget **2 s**, poll **5 ms** — ~100× the measured 17.9 ms start-to-health ([budgets](../tech-performance-budgets.md)). Ready means the
    socket accepts a connection and health reports our `protocol`.
 4. Timeout → kill only the child this process spawned, never one it did not and never one mid-request; clear its state only while holding `core.lock`;
@@ -28,6 +30,11 @@ Distribution must ship `shards-host` beside `shards`; a CLI-only install stays l
 `core.lock` is held `flock(LOCK_EX|LOCK_NB)` for the process lifetime: the kernel releases it on death, so there is no stale-pid heuristic and no TTL
 that could reap a healthy core. Entity locks (`storage::lock`, O_EXCL + pid + TTL) are **not** reused for it, and the per-vault watch lock stays
 `shards watch`'s — the core owns the watcher and interim Todoist loops, so a long-running `shards watch` cannot coexist with it.
+
+**What the guarantee is.** Exactly one core, not exactly one process spawned. Because the spawn decision is released before the child starts, two
+consumers that race into the gap between that release and the child's `flock` may both spawn; the core's own `flock` elects exactly one, and the loser
+exits 0 without binding a socket. The two-thread race test therefore asserts exactly one core serving the vault, and tolerates a briefly-spawned
+`--service` that exits.
 
 - **Loser semantics.** Neither loser serves, and neither removes anything it does not own (inode CAS; no pid heuristic). A **consumer** that loses the
   spawn race polls the readiness condition and proceeds as a client. A **`--service` invocation** that loses prints the owner pid from the manifest and
