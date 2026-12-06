@@ -303,7 +303,10 @@ function TaskRowImpl({
   // Todoist source and sync state: quiet unless something needs attention. Before the labels.
   if (syncBadge(task)) chips.push(<SyncBadge key="sync" task={task} />);
   for (const l of task.tags) pills.push(<LabelChip key={`l-${l}`} name={l} />);
-  chips.push(...pills.slice(0, MAX_ROW_CHIPS));
+  // The cap is per ROW, not per pills array: state/harness/sync chips are already counted, so
+  // the pills only take whatever is left. Slicing them independently pushed the row past
+  // MAX_ROW_CHIPS and the a11y geometry check caught titles painting over metadata.
+  chips.push(...pills.slice(0, Math.max(0, MAX_ROW_CHIPS - chips.length)));
 
   const hasMeta = chips.length > 0 || !!projectChip;
   const avatars = (size: "xs" | "sm") =>
