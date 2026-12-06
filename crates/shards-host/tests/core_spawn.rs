@@ -164,9 +164,18 @@ fn state_key(vault: &Path) -> String {
 }
 
 /// The `--service` processes that name this vault, when `/proc` can tell us.
+/// The `--vault` argument the spawner passes is canonical (`/private/tmp` on macOS), so the
+/// needle must be canonical too even though the fixture names `/tmp`.
+fn service_needle(vault: &Path) -> String {
+    std::fs::canonicalize(vault)
+        .unwrap_or_else(|_| vault.to_path_buf())
+        .to_string_lossy()
+        .into_owned()
+}
+
 #[cfg(target_os = "linux")]
 fn service_pids(vault: &Path) -> Vec<u32> {
-    let needle = vault.to_string_lossy().into_owned();
+    let needle = service_needle(vault);
     let Ok(entries) = std::fs::read_dir("/proc") else {
         return Vec::new();
     };
@@ -189,7 +198,7 @@ fn service_pids(vault: &Path) -> Vec<u32> {
 /// The same question on macOS: `ps` names every process and its argv.
 #[cfg(not(target_os = "linux"))]
 fn service_pids(vault: &Path) -> Vec<u32> {
-    let needle = vault.to_string_lossy().into_owned();
+    let needle = service_needle(vault);
     let Ok(output) = std::process::Command::new("ps")
         .args(["-axo", "pid=,command="])
         .output()
