@@ -989,18 +989,19 @@ shape; and the tool schemas.
 
 ## 11. Phased implementation — starts only after signoff
 
-Two tracks. **Track A is this design and begins at gate row 1.** Track B is the local adapter repair
-and may proceed independently because it touches no network face.
+Two tracks. **Track A is this design and begins with A0, which is the signature recorded in the spec.**
+Track B is the local adapter repair and may proceed independently because it touches no network face.
 
 | Phase | Goal | Entry criterion | Exit criterion (the gate) | Ships to |
 |---|---|---|---|---|
 | **B (independent)** | Repair the `indexed` adapter: P1 decoder, P2 floor, P3 spaces, P4 collection creation, P5 binary resolution; conformance test against the **real** binary | none — local only, #109 | `shards search --engine indexed` and `memory recall` return the same memories the built-in ranker does on a probe vault | code, no network |
-| **A1 — daemon skeleton, Path A read-only** | Crate reusing `core_client` + `schema`; two loopback listeners; C1 auth before MCP parse; tool table filtered by grant; forwarding; audit; fail-closed errors; `tailscale serve` at `PA` only; internet listener bound but unpublished and `read_only` | gate row 1 | rows 3, 4, 6, 9, 10 pass live; a read-only caller sees 6 tools and gets 403 on the other 7 with no `core-audit.log` line; `shards core stop` → `core_unavailable`, no empty list | code + a local run |
+| **A0 — the signature lands in the spec** | Apply Appendix A to `tech-resident-core-network-threat-model.md`, apply A.9 to `tech-resident-core-transport.md`, bump both `updated:` fields, link this document from the surfaces/architecture hubs, `vibe-spec validate` | this document merged (gate row 1) | gate row 1 is true *in the files*, not only in the PR; validate clean | docs |
+| **A1 — daemon skeleton, Path A read-only** | Crate reusing `core_client` + `schema`; two loopback listeners; C1 auth before MCP parse; tool table filtered by grant; forwarding; audit; fail-closed errors; `tailscale serve` at `PA` only; internet listener bound but unpublished and `read_only` | A0 exit | rows 3, 4, 6, 9, 10 pass live; a read-only caller sees 6 tools and gets 403 on the other 7 with no `core-audit.log` line; `shards core stop` → `core_unavailable`, no empty list | code + a local run |
 | **A2 — Path A writes for codex** | Identity injection + the 18 refusals; codex/tailnet-reader rows of the matrix; `expires_at`; systemd sandbox unit; revocation drill | A1 exit + Q2 answered | rows 1, 3, 4, 6, 8, 9, 10; codex `memory_new` lands `owner = codex`; a dot-shaped call would 401 (dot does not exist yet) | codex, tailnet |
 | **A3 — Path B reads (dot)** | `cloudflared` unit + tunnel + DNS + Access service-token policy; `dot` caller entry, `path = "B"`, reads only | A2 exit + Q4 answered + the owner has signed | rows 1–4, 6, 9, 10 on the live path; gate row 5 live (mutating tool on the internet listener → 403); Path B write attempts refused | dot, read-only |
 | **A4 — Path B writes (dot)** | **Blocked on Q1.** Under the current contract, writes from a separate uid require C2, and C2 forces one `[core.network].actor`, so `owner = dot` can no longer be injected; under the same-uid posture, a parser RCE on the internet-facing process reaches the vault | Q1 answered **and** all ten rows | all ten rows + per-caller ownership preserved in `core-audit.log` | **not scheduled** |
 | **A5 — actor at the core (optional, separate design)** | Accept `x-shards-actor` (or a principal) on `shape=mcp`; per-caller visibility becomes real; record-level authorship enforceable | owner decision + its own spec change | — | unblocks A4 and closes §6.9 limits 1–3 |
-| **A6 — retire the old pair** | Delete `crates/shards-gateway` and `services/shards-remote`; apply Appendix A to the threat model and A.9 to the transport; update the surfaces hub | A3 in use | `vibe-spec validate` clean; no dangling links from the retired docs | docs + tree |
+| **A6 — retire the old pair** | Delete `crates/shards-gateway` and `services/shards-remote`; replace the four `tech-surfaces-private-remote-mcp-*` parts and `docs/private-remote-mcp.md` with a pointer to this design; update the surfaces hub | A3 in use | no dangling links from the retired docs; `vibe-spec validate` clean | docs + tree |
 
 **Do not start A1 before gate row 1.** The two things that look like harmless head starts are the two
 that create the risk: creating the Cloudflare tunnel (it makes the origin reachable, protected only by
