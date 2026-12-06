@@ -40,7 +40,12 @@ impl Fixture {
                 .stderr(std::process::Stdio::null())
                 .status();
         });
-        let root = tempfile::tempdir().unwrap();
+        // A short root under `/tmp`: the core socket must fit `sun_path` (104 bytes on
+        // macOS), and `$TMPDIR` under `/var/folders` leaves no room for the run directory.
+        let root = tempfile::Builder::new()
+            .prefix("sc-")
+            .tempdir_in("/tmp")
+            .unwrap();
         let vault = root.path().join("vault");
         std::fs::create_dir(&vault).unwrap();
         let home = root.path().join("home");
