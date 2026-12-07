@@ -91,6 +91,14 @@ An unusable `avatar` (missing, wrong type, too large, or resolving outside the c
 and the vault, including through `..` or a symlink) is dropped silently: the member is still
 listed, without an avatar. The host returns a valid one as a `data:image/png;base64,...` URL.
 
+**`indexed` version floor.** Shards decodes the `indexed.search/1` payload, so it needs
+`indexed >= v0.0.11`; the previous `results` shape still decodes for one release. `indexed` is
+often installed in a virtualenv, which is not on `PATH` — point `SHARDS_INDEXED_BIN` at its
+`bin/indexed` (`SHARDS_INDEXED_BIN=~/src/indexed/.venv/bin/indexed`). If a future `indexed`
+changes the payload again, Shards answers from the built-in engine and prints
+`search: indexed returned an unrecognised payload (expected indexed.search/1, indexed >= v0.0.11); using the built-in engine`
+— never an empty page reported as `indexed`.
+
 **`[spaces]` semantics**, per key, in order:
 
 | Value | Meaning |
@@ -120,7 +128,7 @@ An omitted `[spaces]` table, or any omitted key, resolves to the layout the Pyth
 | `--vault PATH` | `[core].vault_path` | above `SHARDS_VAULT` |
 | `SHARDS_VAULT` | `[core].vault_path` | above the file |
 | `SHARDS_AGENT` | `[core].agent`, only when non-empty | above the file |
-| `SHARDS_INDEXED_BIN` | the `indexed` binary to invoke | above the `PATH` lookup |
+| `SHARDS_INDEXED_BIN` | the `indexed` binary to invoke, `~`-expanded; used only when it names an existing executable, e.g. `~/src/indexed/.venv/bin/indexed` for a virtualenv install | above the `PATH` lookup |
 | `EDITOR` / `VISUAL` | interactive body for `note new` / `memory new` / `scratch set` | `VISUAL`, then `EDITOR` |
 | `XDG_RUNTIME_DIR` | `shards watch` lock directory, else `~/.shards/run/` | — |
 

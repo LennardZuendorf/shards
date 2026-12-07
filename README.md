@@ -44,8 +44,10 @@ already use.
   stdio MCP server with capability annotations, and the Tauri app — all over the same folder, none
   depending on another running.
 - **Recall without a second store.** Memories rank by match, importance and recency beside notes
-  and search. Point `search` at [`indexed`](https://github.com/LennardZuendorf/indexed) for
-  semantic ranking, or run the built-in BM25-lite engine with nothing installed.
+  and search. Point `search` at [`indexed`](https://github.com/LennardZuendorf/indexed)
+  (`>= v0.0.11`, the `indexed.search/1` payload) for semantic ranking, or run the built-in
+  BM25-lite engine with nothing installed. An `indexed` installed in a virtualenv is not on
+  `PATH`: set `SHARDS_INDEXED_BIN=/path/to/.venv/bin/indexed` (`~` is expanded).
 
 ## Install
 
@@ -110,7 +112,8 @@ search: using substring fallback (indexed unavailable)
 ```
 
 IDs are content-derived hashes, so yours differ. `search` always prints one JSON array line on
-stdout; the engine notice goes to stderr.
+stdout; the engine notice goes to stderr. With `[search].collection` set but no `indexed` found,
+the notice also says `set SHARDS_INDEXED_BIN=/path/to/indexed (e.g. a virtualenv's bin/indexed)`.
 
 **Wire an agent.** Any MCP client takes the stdio server, with no daemon involved:
 
@@ -198,10 +201,11 @@ Six things to know before you point it at a folder you care about.
   - Verified identity arrives with the server (features 18–19): there the actor comes from an
     OAuth token.
 - **Two search engines can answer one query differently.**
-  - The built-in engine applies `--space`. The `indexed` path ignores it.
-  - By default, `shards reindex` hands `indexed` the whole vault root.
-  - So with a collection configured, a search can return rows from spaces you filtered out,
-    including scratch. `shards search --health` tells you which engine would answer.
+  - `shards reindex` creates one `indexed` collection rooted at the vault, and `--space` is
+    applied on both engines, so neither returns rows from spaces you filtered out.
+  - The engines still rank differently: BM25-lite over words versus dense vectors over meaning.
+    The built-in corpus is `[search].spaces`; `shards search --health` tells you which engine
+    would answer.
 - **Lenses read Shards-authored entities only.**
   - Point `notes` at an existing vault, and `shards search` (plus `note get/list --foreign`) sees
     every file in it.

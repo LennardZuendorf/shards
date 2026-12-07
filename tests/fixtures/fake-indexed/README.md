@@ -5,7 +5,8 @@ directory (which the fixture already prepends to `PATH`) by `install_fake` in
 `tests/search_cli.rs`.
 
 `VaultFixture::fake_indexed(payload)` covers the happy path — it writes a script that records
-its argv and echoes a fixed `--simple-output` envelope payload. These two cover the paths it
+its argv and echoes a fixed payload (`envelope_for` in `tests/search_cli.rs` builds the
+`indexed.search/1` shape; `tests/fixtures/indexed/search-1.json` is a real recording). These two cover the paths it
 cannot:
 
 | script | behaviour | what it exercises |
