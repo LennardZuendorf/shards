@@ -852,6 +852,46 @@ fn scratch_agent(ctx: &Ctx, agent: &Option<String>) -> Option<String> {
         .filter(|agent| !agent.trim().is_empty())
 }
 
+/// A blank local `--owner` clears the root identity in the linked path — `normalize` drops it —
+/// but [`forward`] still names the root owner as the core's actor, so the core would apply a
+/// different identity than the linked verb. That one combination stays linked.
+fn clears_owner(local: &Option<String>) -> bool {
+    local
+        .as_deref()
+        .is_some_and(|owner| owner.trim().is_empty())
+}
+
+/// The adopt targets as the core must see them. The linked resolver reads a relative path
+/// against the notes root, then the vault root, then the cwd; the core has its own cwd, so the
+/// third step cannot be reproduced remotely. Resolve that same order here and send an absolute
+/// path. `None` keeps the one case the CLI cannot express on the wire (a non-UTF-8 name) linked.
+fn adopt_paths(ctx: &Ctx, paths: &[PathBuf]) -> Option<Vec<PathBuf>> {
+    let cfg = ctx.cfg().ok()?;
+    let notes = cfg.root(crate::spaces::Space::Notes).ok();
+    let cwd = std::env::current_dir().ok();
+    let mut resolved = Vec::with_capacity(paths.len());
+    for path in paths {
+        let path = if path.is_absolute() {
+            path.clone()
+        } else {
+            [notes, Some(cfg.vault())]
+                .into_iter()
+                .flatten()
+                .map(|base| base.join(path))
+                .find(|joined| joined.is_file())
+                .or_else(|| {
+                    cwd.as_deref()
+                        .map(|cwd| cwd.join(path))
+                        .filter(|joined| joined.is_file())
+                })
+                .unwrap_or_else(|| path.clone())
+        };
+        path.to_str()?;
+        resolved.push(path);
+    }
+    Some(resolved)
+}
+
 fn plan_note(ctx: &Ctx, sub: &NoteSub, machine: impl Fn(&OutFlags) -> bool) -> Option<Request> {
     let g = &ctx.g;
     let mut a = Out::default();
@@ -867,7 +907,7 @@ fn plan_note(ctx: &Ctx, sub: &NoteSub, machine: impl Fn(&OutFlags) -> bool) -> O
         } => {
             // `--file` (and the tty editor) have no schema argument: only a literal `--body`
             // can be forwarded, because the core may not see this process's files.
-            if !machine(out) || body.is_none() {
+            if !machine(out) || body.is_none() || clears_owner(owner) {
                 return None;
             }
             a.0.insert("title".into(), Json::String(title.clone()));
@@ -882,7 +922,8 @@ fn plan_note(ctx: &Ctx, sub: &NoteSub, machine: impl Fn(&OutFlags) -> bool) -> O
             if !machine(out) {
                 return None;
             }
-            a.paths("paths", paths);
+            let paths = adopt_paths(ctx, paths)?;
+            a.paths("paths", &paths);
             a.text("owner", owner);
             Some(request("shards_note_adopt", a, None))
         }
@@ -949,7 +990,7 @@ fn plan_note(ctx: &Ctx, sub: &NoteSub, machine: impl Fn(&OutFlags) -> bool) -> O
         } => {
             // `--mine` means owned *or claimed*, which the tool's owner filter cannot express;
             // `--foreign` also lists non-shards files: both stay linked.
-            if !machine(out) || g.mine || *mine || *foreign {
+            if !machine(out) || g.mine || *mine || *foreign || clears_owner(owner) {
                 return None;
             }
             a.csv("tags", tags);
@@ -1007,7 +1048,7 @@ fn plan_memory(ctx: &Ctx, sub: &MemorySub, machine: impl Fn(&OutFlags) -> bool) 
             ..
         } => {
             // `--file` (and the tty editor) have no schema argument: body must be literal.
-            if !machine(out) || body.is_none() {
+            if !machine(out) || body.is_none() || clears_owner(owner) {
                 return None;
             }
             a.0.insert("title".into(), Json::String(title.clone()));
@@ -1056,7 +1097,10 @@ fn plan_memory(ctx: &Ctx, sub: &MemorySub, machine: impl Fn(&OutFlags) -> bool) 
             owner,
             out,
         } => {
-            if !machine(out) {
+            // A rename rewrites the title a slug was resolved from, so the single permitted
+            // re-read could no longer address it: a slug-addressed rename stays linked. An id
+            // survives the rename, so it keeps the timeout guarantee.
+            if !machine(out) || (title.is_some() && !target.starts_with("m-")) {
                 return None;
             }
             a.0.insert("target".into(), Json::String(target.clone()));
@@ -1105,7 +1149,7 @@ fn plan_memory(ctx: &Ctx, sub: &MemorySub, machine: impl Fn(&OutFlags) -> bool) 
             limit,
             out,
         } => {
-            if !machine(out) {
+            if !machine(out) || clears_owner(owner) {
                 return None;
             }
             a.text("kind", kind);
@@ -1138,7 +1182,7 @@ fn plan_memory(ctx: &Ctx, sub: &MemorySub, machine: impl Fn(&OutFlags) -> bool) 
             full,
             out,
         } => {
-            if !machine(out) {
+            if !machine(out) || clears_owner(owner) {
                 return None;
             }
             a.0.insert("query".into(), Json::String(query.clone()));
@@ -1201,7 +1245,8 @@ fn plan_scratch(
             a.0.insert("name".into(), Json::String(name.clone()));
             a.text("body", body);
             a.text("agent", &agent);
-            Some(request("shards_scratch_set", a, None))
+            let reread = agent.as_deref().map(|agent| Reread::scratch(name, agent));
+            Some(request("shards_scratch_set", a, reread))
         }
         ScratchSub::Append {
             name,
@@ -1285,7 +1330,7 @@ fn plan_asset(ctx: &Ctx, sub: &AssetSub, machine: impl Fn(&OutFlags) -> bool) ->
             limit,
             out,
         } => {
-            if !machine(out) {
+            if !machine(out) || clears_owner(owner) {
                 return None;
             }
             a.csv("tags", tags);
@@ -1374,7 +1419,9 @@ impl<'a> In<'a> {
     }
 
     /// A string list, rejoined into the comma form the CLI flag takes; `parse_csv` reads it back
-    /// to the same list because every element came out of `parse_csv`.
+    /// to the same list because every element came out of `parse_csv`. An element carrying a
+    /// comma cannot round-trip through that form, so it is refused rather than silently split
+    /// into two tags.
     fn csv(&mut self, key: &str) -> Result<Option<String>> {
         match self.map.remove(key) {
             None | Some(Json::Null) => Ok(None),
@@ -1382,6 +1429,9 @@ impl<'a> In<'a> {
                 let mut out: Vec<String> = Vec::new();
                 for item in items {
                     match item {
+                        Json::String(value) if value.contains(',') => {
+                            return Err(self.wrong(key, "an array of strings without commas"))
+                        }
                         Json::String(value) => out.push(value),
                         _ => return Err(self.wrong(key, "an array of strings")),
                     }
@@ -2291,6 +2341,13 @@ mod tests {
                 serde_json::json!({"name": "pad", "agent": "bob"}),
             ),
             (
+                vec![
+                    "scratch", "set", "pad", "--json", "--body", "b", "--agent", "bob",
+                ],
+                "shards_scratch_get",
+                serde_json::json!({"name": "pad", "agent": "bob"}),
+            ),
+            (
                 vec!["asset", "attach", "a-1", "n-1", "--json"],
                 "shards_asset_get",
                 serde_json::json!({"asset_id": "a-1"}),
@@ -2336,6 +2393,8 @@ mod tests {
             vec!["note", "list", "--json", "--mine"],
             vec!["--mine", "note", "list", "--json"],
             vec!["note", "list", "--json", "--foreign"],
+            vec!["--owner", "bob", "note", "list", "--json", "--owner", ""],
+            vec!["memory", "update", "old-title", "--json", "--title", "New"],
             vec!["note", "new", "T", "--json"],
             vec!["note", "update", "n-1", "--json", "--title", "New"],
             vec!["note", "delete", "n-1", "--json"],
@@ -2370,6 +2429,15 @@ mod tests {
         );
         let err = decode("shards_task_get", &serde_json::json!({})).unwrap_err();
         assert!(err.to_string().contains("missing parameter 'id'"), "{err}");
+        let err = decode(
+            "shards_note_list",
+            &serde_json::json!({"tags": ["red,blue"]}),
+        )
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("without commas"),
+            "a comma cannot round-trip a CLI tag list: {err}"
+        );
         let err = decode("shards_memory_supersede", &serde_json::json!({})).unwrap_err();
         assert!(err.to_string().contains("no CLI shape"), "{err}");
         assert_eq!(err.code(), 2);
