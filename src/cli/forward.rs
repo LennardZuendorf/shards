@@ -650,13 +650,14 @@ fn plan_task(ctx: &Ctx, sub: &TaskSub, machine: impl Fn(&OutFlags) -> bool) -> O
             no_strict,
             takeover,
             out,
-            // `harness`, `session` and `label` describe the claim on this side only; no MCP
-            // argument carries them, so a forwarded claim records none of them (linked keeps them).
-            harness: _,
-            session: _,
-            label: _,
+            harness,
+            session,
+            label,
         } => {
-            if !machine(out) {
+            // `harness`, `session` and `label` are recordable only on the linked path: the tool
+            // carries no argument for them, so the verb stays linked rather than forwarding a
+            // claim that loses them.
+            if !machine(out) || harness.is_some() || session.is_some() || label.is_some() {
                 return None;
             }
             // The tool has no `no_strict`; the effective gate is what the linked verb computes.
