@@ -365,9 +365,11 @@ Engines:
 | `builtin` | BM25-lite over the corpus, with the four legacy tiers (title-exact 1.0, title-substring 0.8, tag 0.6, body 0.4) kept as score floors |
 | `substring` | the legacy scoring and head-of-body snippets, byte-for-byte |
 
-`indexed` invocations get a 30-second wall clock; a timeout, a missing binary or a non-zero exit
-degrades to the built-in engine with one stderr notice and is never an error. `--space` defaults
-to `[search].spaces` (notes, tasks, memories, assets — scratch is opt-in). `--health`
+`indexed` invocations get a 30-second wall clock; a timeout, a missing binary, a non-zero exit
+or an unrecognised payload degrades to the built-in engine with one stderr notice and is never an
+error. The effective threshold is sent as `--min-relevance` (`0.1500` for `memory recall`).
+`--space` defaults to `[search].spaces` (notes, tasks, memories, assets — scratch is opt-in)
+and is applied on both engines. `--health`
 short-circuits before everything else, never shells `indexed`, and reports which branch would run
 and why:
 
@@ -384,10 +386,14 @@ writing the nominal `0.65` makes the tag and body tiers unreachable.
 Two commands keep an external index fresh, and both are optional:
 
 ```bash
-shards reindex               # `indexed index create <root> --collection C`; always exit 0
+shards reindex               # `index update C`, else one `index create files --path <vault>`; always exit 0
 shards watch                 # foreground watcher: reconcile misfiled files + incremental index
 shards watch --once          # one sweep and exit
 ```
+
+The collection is vault-wide: `reindex --space X` still parses, but prints
+`reindex: the indexed collection is vault-wide; --space no longer narrows it` and indexes the
+vault root. `search --space` narrows at query time instead.
 
 `shards watch` is an accelerator, never a gatekeeper: every command behaves identically whether or
 not a watcher is running. A second watcher on the same vault exits 4.

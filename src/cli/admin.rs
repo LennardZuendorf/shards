@@ -16,6 +16,9 @@ pub const DAEMON_TABLE_NOTICE: &str =
     "config: [daemon] is ignored — the daemon was removed; see 'shards watch'";
 /// The notice `reindex` prints when `indexed` is missing or fails.
 pub const REINDEX_NOTICE: &str = "search index unavailable (indexed binary missing or failed)";
+/// The notice `reindex --space` prints: the flag still parses but no longer narrows anything.
+pub const REINDEX_SPACE_NOTICE: &str =
+    "reindex: the indexed collection is vault-wide; --space no longer narrows it";
 /// The notice the `daemon start` shim prints before answering.
 pub const DAEMON_SHIM_NOTICE: &str = "daemon: removed — use 'shards watch'";
 
@@ -352,18 +355,24 @@ fn space_roots(cfg: &Config, csv: Option<&str>) -> Result<Vec<PathBuf>> {
     Ok(roots)
 }
 
-/// `shards reindex` — hand the vault (or the named space roots) to `indexed`. Always exit 0.
+/// `shards reindex` — hand the vault to `indexed`. Always exit 0.
+///
+/// `--space` is still parsed and validated, but the collection is vault-wide (one base path),
+/// so it no longer narrows what is indexed; `search --space` filters at query time instead.
 pub fn reindex(ctx: &mut Ctx, args: ReindexArgs) -> Result<()> {
     let cfg = ctx.cfg()?;
-    let roots = space_roots(cfg, args.space.as_deref())?;
+    space_roots(cfg, args.space.as_deref())?;
     // No collection configured: a silent no-op, not even a notice.
     if cfg.search.collection.is_none() {
         return Ok(());
     }
+    if args.space.is_some() {
+        out::notice(ctx, REINDEX_SPACE_NOTICE);
+    }
     // `search::reindex` is infallible by design, so `.is_err()` was statically false and
     // this notice never fired: an operator got no signal at all that the rebuild failed.
     // Read the outcome the rebuild actually produced.
-    if crate::search::reindex_status(cfg, &roots).degraded() {
+    if crate::search::reindex_status(cfg).degraded() {
         out::notice(ctx, REINDEX_NOTICE);
     }
     Ok(())

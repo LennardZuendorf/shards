@@ -4,8 +4,13 @@
 //! argument vector, never a shell string. Machine output is requested through the
 //! `INDEXED_SIMPLE_OUTPUT` environment variable on the child (the CLI's `--simple-output`
 //! flag is global-only), so the argv never carries an output flag. A missing binary, a
-//! non-zero exit or a hung child degrades to the built-in engine with the standard notice;
-//! none of them is an error.
+//! non-zero exit, a hung child or a payload this decoder does not recognise degrades to the
+//! built-in engine with a notice; none of them is an error, and none of them may answer as
+//! an empty indexed page.
+//!
+//! The decoder is coupled to the `indexed.search/1` document (`indexed >= v0.0.11`).
+//! `tests/fixtures/indexed/search-1.json` is a recorded real payload and
+//! `tests/indexed_conformance.rs` pins the decode against it.
 
 use std::cmp::Ordering;
 use std::io::Read;
@@ -65,8 +70,14 @@ pub const MAX_FETCH_DOCS: i64 = 1_000;
 /// A filtered query must not be pre-truncated: the rows that would fill the page are dropped
 /// before the Rust filter sees them. The same applies to an explicit `--limit=-1` and to
 /// `memory recall`, which always asks for every candidate.
-fn indexed_fetch_limit(f: &SearchFilter) -> i64 {
-    if filters_any(f) || f.limit < 0 {
+///
+/// An explicit `--space` narrower than the configured corpus is a post-fetch filter too: the
+/// collection is vault-wide, so a page of `--limit N` can be eaten by hits from the other
+/// spaces. The default corpus is *not* narrow, so a default search still asks for `--limit N`
+/// and can under-return when a file outside `[search].spaces` (a scratch note, say) ranks
+/// above the requested spaces — the same accepted tradeoff as the tag/type/owner filters.
+fn indexed_fetch_limit(cfg: &Config, f: &SearchFilter) -> i64 {
+    if filters_any(f) || narrower_than_corpus(cfg, f) || f.limit < 0 {
         MAX_FETCH_DOCS
     } else {
         f.limit
@@ -88,9 +99,17 @@ pub enum Failure {
     /// `index update <C>` reported the collection absent. The only existence probe the
     /// shipped CLI offers, so it is what routes `shards reindex` to `index create`.
     MissingCollection,
+    /// Exited zero, but stdout is not a payload shape this decoder recognises — most likely
+    /// an `indexed` that moved off `indexed.search/1`. Degrades loudly, never to `[]`.
+    Malformed,
 }
 
-/// One decoded NDJSON line.
+/// `parse_envelope` did not recognise the payload: not JSON, or JSON with neither a
+/// `documents` nor a `results` array.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParseFailure;
+
+/// One decoded document: its path, best relevance and that chunk's text.
 #[derive(Clone, Debug, PartialEq)]
 pub struct IndexedHit {
     pub path: String,
@@ -98,12 +117,18 @@ pub struct IndexedHit {
     pub snippet: Option<String>,
 }
 
-/// The `indexed` binary to run: `$SHARDS_INDEXED_BIN` when non-empty, else a `PATH` lookup.
+/// The `indexed` binary to run: `$SHARDS_INDEXED_BIN` (`~`-expanded) when it names an
+/// executable that exists, else a `PATH` lookup.
 ///
+/// A virtualenv install (`…/.venv/bin/indexed`) is not on `PATH`, so the variable is the
+/// escape hatch; a literal `~/…` value used to reach `execve` unexpanded and always fail.
 /// This never executes the binary — it is the only "is indexed installed" detection there is.
 pub fn binary() -> Option<PathBuf> {
     if let Some(value) = crate::config::env_var(ENV_INDEXED_BIN) {
-        return Some(PathBuf::from(value));
+        let candidate = crate::spaces::expand_user(value.trim());
+        if let Ok(found) = which::which(&candidate) {
+            return Some(found);
+        }
     }
     which::which(INDEXED_BIN).ok()
 }
@@ -133,8 +158,17 @@ fn resolve_timeout(default_ms: u64) -> Duration {
     Duration::from_millis(ms)
 }
 
-/// `indexed index search <query> --collection <C> --limit <N>`.
-pub fn search_argv(query: &str, collection: &str, limit: i64) -> Vec<String> {
+/// `indexed index search <query> --collection <C> --limit <N> --min-relevance <F>`.
+///
+/// `indexed` defaults `--min-relevance` to 0.45, above recall's own 0.15 floor, so the floor
+/// is always sent. The value is clamped to `0..=1` and printed `{:.4}`; the Rust-side
+/// threshold filter stays the authority, this only avoids fetching what it would drop.
+pub fn search_argv(query: &str, collection: &str, limit: i64, min_relevance: f64) -> Vec<String> {
+    let floor = if min_relevance.is_nan() {
+        0.0
+    } else {
+        min_relevance.clamp(0.0, 1.0)
+    };
     vec![
         "index".to_string(),
         "search".to_string(),
@@ -143,6 +177,8 @@ pub fn search_argv(query: &str, collection: &str, limit: i64) -> Vec<String> {
         collection.to_string(),
         "--limit".to_string(),
         limit.to_string(),
+        "--min-relevance".to_string(),
+        format!("{floor:.4}"),
     ]
 }
 
@@ -247,23 +283,91 @@ fn run_with_timeout(argv: &[String], budget: Duration) -> Result<String, Failure
     }
 }
 
-/// Decode the `--simple-output` envelope: one JSON document, chunk-level `results`.
+/// Decode the machine-output payload.
 ///
-/// Tolerantly: a payload that is not a JSON object, or whose `results` is not an array, is
-/// no hits; an entry without a string `document_url` or a numeric score is skipped and
-/// decoding continues; a **boolean score is rejected** (`true` must not become `1.0`); an
-/// integer score coerces to float; unknown keys are ignored; an absent or null `text` is
-/// `None` and a wrong-typed one skips the entry. Scores are normalised to higher-is-better:
-/// a v2 entry's `relevance` is used as-is, a v1 entry carries only `relevance_score`
-/// (squared L2, lower is better) and is mapped through `1/(1+s)` onto the same scale.
-/// Chunks of one document are deduplicated to the best chunk, so one document is one hit.
-pub fn parse_envelope(text: &str) -> Vec<IndexedHit> {
+/// The primary shape is `indexed.search/1` (`indexed >= v0.0.11`): `documents[]`, each with
+/// an absolute `path` (else the collection-relative `id`) and chunk-level `hits[]`. A
+/// document's score is its best `hits[].relevance` (higher is better, 0..1) and its snippet is
+/// that hit's `text`. `hits[].score` is squared L2 — lower is better — and is never read.
+///
+/// `Ok(vec![])` is a recognised empty page (including `abstained: true`); `Err` means the text
+/// is not JSON, or has neither a `documents` nor a `results` array, so the caller must not
+/// report it as an indexed answer. Inside a recognised shape decoding is tolerant: an entry
+/// without a string path or a numeric score is skipped, a **boolean score is rejected**, an
+/// integer score coerces, unknown keys are ignored, an absent or null `text` is `None` and a
+/// wrong-typed one skips that hit. A leading `file://` is stripped. One document is one hit.
+pub fn parse_envelope(text: &str) -> Result<Vec<IndexedHit>, ParseFailure> {
     let Ok(Json::Object(obj)) = serde_json::from_str::<Json>(text) else {
-        return Vec::new();
+        return Err(ParseFailure);
     };
-    let Some(Json::Array(entries)) = obj.get("results") else {
-        return Vec::new();
-    };
+    match (obj.get("documents"), obj.get("results")) {
+        (Some(Json::Array(documents)), _) => {
+            if matches!(obj.get("abstained"), Some(Json::Bool(true))) {
+                return Ok(Vec::new());
+            }
+            Ok(decode_documents(documents))
+        }
+        (Some(_), _) => Err(ParseFailure),
+        (None, Some(Json::Array(entries))) => Ok(decode_legacy_results(entries)),
+        (None, _) => Err(ParseFailure),
+    }
+}
+
+/// `indexed.search/1` `documents[]`.
+fn decode_documents(documents: &[Json]) -> Vec<IndexedHit> {
+    let mut out: Vec<IndexedHit> = Vec::new();
+    for document in documents {
+        let Json::Object(document) = document else {
+            continue;
+        };
+        let Some(raw) = document
+            .get("path")
+            .and_then(Json::as_str)
+            .or_else(|| document.get("id").and_then(Json::as_str))
+        else {
+            continue;
+        };
+        let Some(Json::Array(hits)) = document.get("hits") else {
+            continue;
+        };
+        let mut best: Option<(f64, Option<String>)> = None;
+        for hit in hits {
+            let Json::Object(hit) = hit else {
+                continue;
+            };
+            let Some(relevance) = hit.get("relevance").and_then(Json::as_f64) else {
+                continue;
+            };
+            let snippet = match hit.get("text") {
+                None | Some(Json::Null) => None,
+                Some(Json::String(s)) => Some(s.clone()),
+                Some(_) => continue,
+            };
+            if best.as_ref().is_none_or(|(score, _)| relevance > *score) {
+                best = Some((relevance, snippet));
+            }
+        }
+        if let Some((score, snippet)) = best {
+            keep_best(
+                &mut out,
+                IndexedHit {
+                    path: strip_file_url(raw),
+                    score,
+                    snippet,
+                },
+            );
+        }
+    }
+    out
+}
+
+/// The pre-`indexed.search/1` shape, `{"results":[{document_url, relevance|relevance_score}]}`.
+///
+/// Kept for one release so an `indexed` older than v0.0.11 keeps working; remove this arm
+/// (and `legacy_envelope_for` with its one test) in the release after shards 0.3.
+/// A v1 entry carries only `relevance_score` (squared L2, lower is better), mapped through
+/// `1/(1+s)` onto the higher-is-better scale.
+fn decode_legacy_results(entries: &[Json]) -> Vec<IndexedHit> {
     let mut out: Vec<IndexedHit> = Vec::new();
     for entry in entries {
         let Json::Object(entry) = entry else {
@@ -272,10 +376,6 @@ pub fn parse_envelope(text: &str) -> Vec<IndexedHit> {
         let Some(Json::String(url)) = entry.get("document_url") else {
             continue;
         };
-        let path = url
-            .strip_prefix("file://")
-            .map(str::to_string)
-            .unwrap_or_else(|| url.clone());
         let score = match entry.get("relevance").and_then(Json::as_f64) {
             Some(relevance) => relevance,
             None => {
@@ -293,25 +393,34 @@ pub fn parse_envelope(text: &str) -> Vec<IndexedHit> {
             Some(Json::String(s)) => Some(s.clone()),
             Some(_) => continue,
         };
-        match out.iter_mut().find(|hit| hit.path == path) {
-            // A document may match through several chunks: keep the best one, so one
-            // document is one hit with its strongest score and that chunk's text.
-            Some(existing) => {
-                if score > existing.score {
-                    existing.score = score;
-                    existing.snippet = snippet;
-                }
-            }
-            None => out.push(IndexedHit {
-                path,
+        keep_best(
+            &mut out,
+            IndexedHit {
+                path: strip_file_url(url),
                 score,
                 snippet,
-            }),
-        }
+            },
+        );
     }
     out
 }
 
+fn strip_file_url(raw: &str) -> String {
+    raw.strip_prefix("file://").unwrap_or(raw).to_string()
+}
+
+/// A document may arrive through several chunks or entries: keep the best one, so one
+/// document is one hit with its strongest score and that chunk's text.
+fn keep_best(out: &mut Vec<IndexedHit>, hit: IndexedHit) {
+    match out.iter_mut().find(|existing| existing.path == hit.path) {
+        Some(existing) => {
+            if hit.score > existing.score {
+                *existing = hit;
+            }
+        }
+        None => out.push(hit),
+    }
+}
 /// The epsilon comparator, reproduced literally.
 ///
 /// It is **not** a total order (it is not transitive across chained epsilon bands). That is
@@ -357,6 +466,14 @@ fn filters_any(f: &SearchFilter) -> bool {
         || f.project.is_some()
 }
 
+/// Whether the requested spaces leave out a space of the configured corpus (`[search].spaces`),
+/// i.e. an explicit `--space` that the vault-wide collection cannot honour by itself.
+fn narrower_than_corpus(cfg: &Config, f: &SearchFilter) -> bool {
+    crate::search::configured_spaces(cfg)
+        .iter()
+        .any(|space| !f.spaces.contains(space))
+}
+
 /// Query `indexed`, then sandbox-check, re-read and filter every hit it returned.
 ///
 /// The emitted `path` is the sandbox-resolved realpath, the `score` is `indexed`'s own rank
@@ -373,15 +490,29 @@ pub fn search(
     // page were never fetched. An active filter, an explicit negative limit and `memory
     // recall` all ask for the positive sentinel — `indexed` treats a negative limit as "zero
     // results", not "unbounded" — and the real limit is applied afterwards as a display cap.
-    let raw = run(&search_argv(query, collection, indexed_fetch_limit(f)))?;
+    let raw = run(&search_argv(
+        query,
+        collection,
+        indexed_fetch_limit(cfg, f),
+        threshold,
+    ))?;
+    let decoded = parse_envelope(&raw).map_err(|ParseFailure| Failure::Malformed)?;
     let filter = base_filter(f);
     let fallback = f.spaces.first().copied().unwrap_or(Space::Notes);
     let mut hits: Vec<Hit> = Vec::new();
-    for hit in parse_envelope(&raw) {
+    for hit in decoded {
         if hit.score < threshold {
             continue;
         }
-        let Ok(path) = safe_resolve(&cfg.spaces, Path::new(&hit.path)) else {
+        // A collection-relative `id` is relative to the collection root, which is the vault
+        // root (`reindex` creates it there) — not the first sandbox root `safe_resolve` uses.
+        let candidate = Path::new(&hit.path);
+        let candidate = if candidate.is_relative() {
+            cfg.vault().join(candidate)
+        } else {
+            candidate.to_path_buf()
+        };
+        let Ok(path) = safe_resolve(&cfg.spaces, &candidate) else {
             continue;
         };
         let Some(doc) = read_doc(&path) else {
@@ -391,6 +522,9 @@ pub fn search(
             continue;
         }
         let space = space_of(cfg, &path).unwrap_or(fallback);
+        if !f.spaces.contains(&space) {
+            continue;
+        }
         hits.push(Hit {
             id: meta_str(&doc.meta, "id").map(str::to_string),
             r#type: meta_str(&doc.meta, "type").map(str::to_string),
@@ -417,6 +551,7 @@ pub fn search(
 )]
 mod tests {
     use super::*;
+    use crate::config::test_support::config_for;
     use chrono::{DateTime, Utc};
     use std::path::PathBuf;
 
@@ -448,36 +583,76 @@ mod tests {
 
     #[test]
     fn the_indexed_fetch_limit_is_never_negative() {
-        assert_eq!(indexed_fetch_limit(&SearchFilter::default()), 10);
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = config_for(dir.path());
+        assert_eq!(indexed_fetch_limit(&cfg, &SearchFilter::default()), 10);
         assert_eq!(
-            indexed_fetch_limit(&SearchFilter {
-                limit: 0,
-                ..SearchFilter::default()
-            }),
+            indexed_fetch_limit(
+                &cfg,
+                &SearchFilter {
+                    limit: 0,
+                    ..SearchFilter::default()
+                }
+            ),
             0
         );
         // `memory recall` asks for every candidate and an explicit `--limit=-1` means the
         // same thing; neither may reach `indexed`, which reads a negative as "no results".
         assert_eq!(
-            indexed_fetch_limit(&SearchFilter {
-                limit: -1,
-                ..SearchFilter::default()
-            }),
+            indexed_fetch_limit(
+                &cfg,
+                &SearchFilter {
+                    limit: -1,
+                    ..SearchFilter::default()
+                }
+            ),
             MAX_FETCH_DOCS
         );
         assert_eq!(
-            indexed_fetch_limit(&SearchFilter {
-                tags: vec!["a".into()],
-                ..SearchFilter::default()
-            }),
+            indexed_fetch_limit(
+                &cfg,
+                &SearchFilter {
+                    tags: vec!["a".into()],
+                    ..SearchFilter::default()
+                }
+            ),
             MAX_FETCH_DOCS
+        );
+    }
+
+    #[test]
+    fn an_explicit_narrow_space_fetches_the_sentinel_and_the_default_corpus_does_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = config_for(dir.path());
+        // The collection is vault-wide, so a `--space notes` page would be eaten by the other
+        // spaces' hits if the fetch were pre-truncated.
+        assert_eq!(
+            indexed_fetch_limit(
+                &cfg,
+                &SearchFilter {
+                    spaces: vec![Space::Notes],
+                    ..SearchFilter::default()
+                }
+            ),
+            MAX_FETCH_DOCS
+        );
+        // The configured corpus in another order is not narrower.
+        assert_eq!(
+            indexed_fetch_limit(
+                &cfg,
+                &SearchFilter {
+                    spaces: vec![Space::Assets, Space::Memories, Space::Tasks, Space::Notes],
+                    ..SearchFilter::default()
+                }
+            ),
+            10
         );
     }
 
     #[test]
     fn search_argv_is_byte_exact() {
         assert_eq!(
-            search_argv("hello world", "test-vault", 5),
+            search_argv("hello world", "test-vault", 5, 0.15),
             [
                 "index",
                 "search",
@@ -485,9 +660,20 @@ mod tests {
                 "--collection",
                 "test-vault",
                 "--limit",
-                "5"
+                "5",
+                "--min-relevance",
+                "0.1500"
             ]
         );
+    }
+
+    #[test]
+    fn the_min_relevance_floor_is_clamped_to_the_unit_interval() {
+        let floor = |value: f64| search_argv("q", "c", 1, value)[8].clone();
+        assert_eq!(floor(0.65), "0.6500");
+        assert_eq!(floor(2.0), "1.0000");
+        assert_eq!(floor(-0.5), "0.0000");
+        assert_eq!(floor(f64::NAN), "0.0000");
     }
 
     #[test]
@@ -507,7 +693,86 @@ mod tests {
         );
     }
 
-    /// One chunk entry in `results`, as `--simple-output` prints it.
+    /// An `indexed.search/1` payload carrying `documents`.
+    fn search1(documents: &str) -> String {
+        format!(
+            "{{\"schema\":\"indexed.search/1\",\"query\":\"q\",\"collections\":[\"c\"],\
+              \"collection_errors\":[],\"documents\":[{documents}],\"abstained\":false}}"
+        )
+    }
+
+    fn decode(text: &str) -> Vec<IndexedHit> {
+        parse_envelope(text).expect("a recognised payload")
+    }
+
+    #[test]
+    fn search1_decodes_the_best_hit_per_document() {
+        let hits = decode(&search1(
+            "{\"id\":\"notes/a.md\",\"path\":\"/v/notes/a.md\",\"score_kind\":\"l2_squared\",\
+              \"hits\":[{\"relevance\":0.4,\"score\":1.2,\"text\":\"worse\"},\
+                        {\"relevance\":0.7,\"score\":0.6,\"text\":\"best\"}]}",
+        ));
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].path, "/v/notes/a.md", "path wins over id");
+        assert_eq!(hits[0].score, 0.7, "the max relevance, never the l2 score");
+        assert_eq!(hits[0].snippet.as_deref(), Some("best"));
+    }
+
+    #[test]
+    fn search1_falls_back_to_the_id_and_strips_file_urls() {
+        let hits = decode(&search1(
+            "{\"id\":\"memories/m.md\",\"hits\":[{\"relevance\":0.5}]},\
+             {\"path\":\"file:///v/b.md\",\"hits\":[{\"relevance\":0.5}]},\
+             {\"path\":7,\"id\":\"c.md\",\"hits\":[{\"relevance\":0.5}]},\
+             {\"hits\":[{\"relevance\":0.9}]}",
+        ));
+        let paths: Vec<&str> = hits.iter().map(|h| h.path.as_str()).collect();
+        assert_eq!(paths, ["memories/m.md", "/v/b.md", "c.md"]);
+        assert_eq!(hits[0].snippet, None, "an absent text is None");
+    }
+
+    #[test]
+    fn search1_dedupes_a_document_listed_twice() {
+        let hits = decode(&search1(
+            "{\"path\":\"/v/a.md\",\"hits\":[{\"relevance\":0.3,\"text\":\"low\"}]},\
+             {\"path\":\"/v/a.md\",\"hits\":[{\"relevance\":0.8,\"text\":\"high\"}]}",
+        ));
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].score, 0.8);
+        assert_eq!(hits[0].snippet.as_deref(), Some("high"));
+    }
+
+    #[test]
+    fn search1_skips_a_bad_hit_not_the_document() {
+        let hits = decode(&search1(
+            "{\"path\":\"/v/a.md\",\"hits\":[{\"relevance\":0.9,\"text\":7},\
+                                            {\"relevance\":true},\
+                                            {\"relevance\":\"x\"},\
+                                            {\"relevance\":0.2,\"text\":null}]},\
+             {\"path\":\"/v/b.md\",\"hits\":[]},\
+             {\"path\":\"/v/c.md\",\"hits\":7},\
+             {\"path\":\"/v/d.md\",\"hits\":[{\"relevance\":1}]}",
+        ));
+        assert_eq!(hits.len(), 2, "{hits:?}");
+        assert_eq!(hits[0].path, "/v/a.md");
+        assert_eq!(
+            hits[0].score, 0.2,
+            "the wrong-typed text and the boolean were skipped"
+        );
+        assert_eq!(hits[0].snippet, None);
+        assert_eq!(hits[1].score, 1.0, "an integer relevance coerces");
+    }
+
+    #[test]
+    fn search1_empty_and_abstained_pages_are_recognised() {
+        assert_eq!(parse_envelope(&search1("")), Ok(Vec::new()));
+        let abstained = "{\"schema\":\"indexed.search/1\",\"documents\":\
+                         [{\"path\":\"/v/a.md\",\"hits\":[{\"relevance\":0.9}]}],\
+                         \"abstained\":true}";
+        assert_eq!(parse_envelope(abstained), Ok(Vec::new()));
+    }
+
+    /// One chunk entry in the legacy `results`, as `--simple-output` printed it before v0.0.11.
     fn envelope(entries: &str) -> String {
         format!(
             "{{\"query\":\"q\",\"total_collections_searched\":1,\
@@ -517,8 +782,8 @@ mod tests {
     }
 
     #[test]
-    fn the_envelope_decodes_chunk_entries_to_document_hits() {
-        let hits = parse_envelope(&envelope(
+    fn the_legacy_envelope_decodes_chunk_entries_to_document_hits() {
+        let hits = decode(&envelope(
             "{\"rank\":1,\"relevance\":0.9,\"relevance_score\":0.9,\"collection\":\"c\",\
               \"document_id\":\"x\",\"document_url\":\"file:///v/a.md\",\
               \"chunk_number\":1,\"text\":\"s\"}",
@@ -530,10 +795,10 @@ mod tests {
     }
 
     #[test]
-    fn the_envelope_normalises_v1_scores_to_higher_is_better() {
+    fn the_legacy_envelope_normalises_v1_scores_to_higher_is_better() {
         // v1 carries no `relevance`; `relevance_score` is squared L2 (lower is better), so it
         // is normalised into the same higher-is-better scale the comparator expects.
-        let hits = parse_envelope(&envelope(
+        let hits = decode(&envelope(
             "{\"rank\":1,\"relevance_score\":0.25,\"document_url\":\"/v/a.md\",\"text\":\"t\"}",
         ));
         assert_eq!(hits.len(), 1);
@@ -541,8 +806,8 @@ mod tests {
     }
 
     #[test]
-    fn the_envelope_dedupes_documents_keeping_the_best_chunk() {
-        let hits = parse_envelope(&envelope(
+    fn the_legacy_envelope_dedupes_documents_keeping_the_best_chunk() {
+        let hits = decode(&envelope(
             "{\"rank\":1,\"relevance\":0.9,\"document_url\":\"/v/a.md\",\"text\":\"best\"},\
              {\"rank\":2,\"relevance\":0.5,\"document_url\":\"/v/a.md\",\"text\":\"worse\"}",
         ));
@@ -552,7 +817,7 @@ mod tests {
     }
 
     #[test]
-    fn the_envelope_skips_entries_with_a_missing_or_wrong_typed_url_or_score() {
+    fn the_legacy_envelope_skips_entries_with_a_missing_or_wrong_typed_url_or_score() {
         for entries in [
             "{\"relevance\":0.9}",                                // no url
             "{\"document_url\":7,\"relevance\":0.9}",             // url not a string
@@ -560,17 +825,17 @@ mod tests {
             "{\"document_url\":\"/v/a.md\",\"relevance\":\"x\"}", // score not a number
             "{\"document_url\":\"/v/a.md\",\"relevance\":true}",  // boolean is rejected
         ] {
-            assert!(parse_envelope(&envelope(entries)).is_empty(), "{entries}");
+            assert!(decode(&envelope(entries)).is_empty(), "{entries}");
         }
     }
 
     #[test]
-    fn the_envelope_skips_a_wrong_typed_text_and_tolerates_its_absence() {
-        assert!(parse_envelope(&envelope(
+    fn the_legacy_envelope_skips_a_wrong_typed_text_and_tolerates_its_absence() {
+        assert!(decode(&envelope(
             "{\"relevance\":0.9,\"document_url\":\"/v/a.md\",\"text\":7}"
         ))
         .is_empty());
-        let hits = parse_envelope(&envelope(
+        let hits = decode(&envelope(
             "{\"relevance\":0.9,\"document_url\":\"/v/a.md\"}",
         ));
         assert_eq!(hits.len(), 1);
@@ -578,8 +843,8 @@ mod tests {
     }
 
     #[test]
-    fn the_envelope_coerces_an_integer_score_and_ignores_unknown_keys() {
-        let hits = parse_envelope(&envelope(
+    fn the_legacy_envelope_coerces_an_integer_score_and_ignores_unknown_keys() {
+        let hits = decode(&envelope(
             "{\"rank\":1,\"relevance\":1,\"document_url\":\"/v/a.md\",\"future\":{\"k\":1}}",
         ));
         assert_eq!(hits.len(), 1);
@@ -587,18 +852,29 @@ mod tests {
     }
 
     #[test]
-    fn the_envelope_degrades_to_nothing_on_a_non_json_or_shapeless_payload() {
-        assert!(parse_envelope("").is_empty());
-        assert!(parse_envelope("not json").is_empty());
-        assert!(parse_envelope("[1,2]").is_empty());
-        assert!(parse_envelope("{\"results\":7}").is_empty());
-        assert!(parse_envelope("{}").is_empty());
+    fn an_unrecognised_payload_is_a_parse_failure_never_an_empty_page() {
+        for text in [
+            "",
+            "not json",
+            "[1,2]",
+            "{}",
+            "{\"results\":7}",
+            "{\"documents\":{}}",
+            "{\"documents\":7,\"results\":[]}",
+            "{\"schema\":\"indexed.search/2\",\"matches\":[]}",
+        ] {
+            assert_eq!(parse_envelope(text), Err(ParseFailure), "{text:?}");
+        }
     }
 
     #[test]
     fn collection_errors_never_become_hits() {
-        let hits = parse_envelope(
+        let hits = decode(
             "{\"query\":\"q\",\"results\":[],\"collection_errors\":[{\"collection\":\"c\",\"error\":\"boom\"}]}",
+        );
+        assert!(hits.is_empty());
+        let hits = decode(
+            "{\"schema\":\"indexed.search/1\",\"documents\":[],\"collection_errors\":[{\"collection\":\"c\",\"error\":\"boom\"}]}",
         );
         assert!(hits.is_empty());
     }

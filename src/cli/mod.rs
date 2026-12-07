@@ -1566,7 +1566,7 @@ pub struct ReindexArgs {
     #[arg(
         long,
         value_name = "TEXT",
-        help = "Comma-separated spaces to reindex (default: the whole vault root)."
+        help = "Accepted for compatibility; the indexed collection is vault-wide, so it no longer narrows the rebuild."
     )]
     pub space: Option<String>,
 }

@@ -29,6 +29,13 @@ use crate::spaces::Space;
 /// The stderr line the built-in engine emits when it stands in for `indexed`.
 pub const FALLBACK_NOTICE: &str = "search: using substring fallback (indexed unavailable)";
 
+/// The fallback line when a collection is configured but no `indexed` binary resolves. It
+/// starts with [`FALLBACK_NOTICE`] and names the escape hatch for a virtualenv install.
+pub const MISSING_BINARY_NOTICE: &str = "search: using substring fallback (indexed unavailable); indexed binary not found: set SHARDS_INDEXED_BIN=/path/to/indexed (e.g. a virtualenv's bin/indexed)";
+
+/// The fallback line when `indexed` answered with a payload the decoder does not recognise.
+pub const MALFORMED_NOTICE: &str = "search: indexed returned an unrecognised payload (expected indexed.search/1, indexed >= v0.0.11); using the built-in engine";
+
 /// The stderr line a ranked search emits when `[search].threshold` was written for the
 /// legacy tiers and now also applies to the ranker's normalised score.
 pub const THRESHOLD_ADVISORY: &str = "search: explicit [search].threshold applies to the ranker's normalised score (--engine substring for the legacy tiers)";
@@ -173,29 +180,39 @@ pub(crate) fn query_with_bodies(
     // The `--project` scope resolves here, before any engine I/O: an unresolvable id or a
     // foreign seed is exit 3, never an empty page (product R3/R6).
     let members = project_members(cfg, f)?;
+    let mut failure: Option<indexed::Failure> = None;
     if wants_indexed(cfg, f.engine) {
         if let Some(collection) = cfg.search.collection.clone() {
-            if indexed::available() {
-                // `resolve_effective_threshold` already folded an explicit `[search].threshold`
-                // into `f.threshold`, so this fallback fires exactly when no threshold was
-                // configured — where the nominal 0.65 must NOT apply, or every hit in the
-                // 0.4–0.65 band is dropped at exit 0. Use the same floor the builtin branch
-                // uses below.
-                let threshold = f.threshold.unwrap_or(builtin::DEFAULT_THRESHOLD_FLOOR);
-                if let Ok(mut hits) = indexed::search(cfg, &collection, q, f, threshold) {
+            // `resolve_effective_threshold` already folded an explicit `[search].threshold`
+            // into `f.threshold`, so this fallback fires exactly when no threshold was
+            // configured — where the nominal 0.65 must NOT apply, or every hit in the
+            // 0.4–0.65 band is dropped at exit 0. Use the same floor the builtin branch
+            // uses below.
+            let threshold = f.threshold.unwrap_or(builtin::DEFAULT_THRESHOLD_FLOOR);
+            match indexed::search(cfg, &collection, q, f, threshold) {
+                Ok(mut hits) => {
                     // The scope is an active filter, so the fetch asked for the positive
                     // sentinel; the member filter runs before the display cap, never after it.
                     retain_members(&mut hits, members.as_ref());
                     apply_limit(&mut hits, f.limit);
                     return Ok((hits, Mode::Indexed));
                 }
+                Err(why) => failure = Some(why),
             }
         }
     }
 
-    // The built-in engine. Both notices are emitted before any work, once per call.
+    // The built-in engine. Both notices are emitted before any work, once per call; the
+    // fallback line names why when the reason is actionable.
     if !f.engine.is_explicit_builtin() {
-        notice(f.quiet, FALLBACK_NOTICE);
+        notice(
+            f.quiet,
+            match failure {
+                Some(indexed::Failure::Malformed) => MALFORMED_NOTICE,
+                Some(indexed::Failure::Missing) => MISSING_BINARY_NOTICE,
+                _ => FALLBACK_NOTICE,
+            },
+        );
     }
     if cfg.search.threshold_explicit && !f.engine.is_substring() {
         notice(f.quiet, THRESHOLD_ADVISORY);
@@ -307,14 +324,14 @@ pub fn indexed_available(cfg: &Config) -> bool {
     indexed::available()
 }
 
-/// Rebuild the index for each root. **Never fails the process**: an unreachable or failing
+/// Rebuild the vault's one collection. **Never fails the process**: an unreachable or failing
 /// `indexed` is a degradation the caller reports, not an error.
 ///
 /// There is no infallible `-> Result<()>` wrapper over this on purpose. One existed, and
 /// both its callers tested it with `.is_err()` / `.is_ok()` — a constant — so `shards reindex`
 /// never printed its unavailable notice and `watch --once --json` always reported
 /// `"indexed": true`. The outcome has to reach the caller to be reported.
-pub fn reindex_status(cfg: &Config, roots: &[PathBuf]) -> IndexOutcome {
+pub fn reindex_status(cfg: &Config) -> IndexOutcome {
     let Some(collection) = cfg.search.collection.as_deref() else {
         return IndexOutcome::NoCollection;
     };
@@ -322,18 +339,16 @@ pub fn reindex_status(cfg: &Config, roots: &[PathBuf]) -> IndexOutcome {
     // only existence probe the shipped CLI offers (there is no "does it exist" query). Create
     // only when the update reports the collection absent: create PROMPTS to overwrite an
     // existing collection and shards never answers a prompt, so it must never be the first move
-    // on a collection that exists. Updates are per collection, so it is one call; creates are
-    // per root, as before.
+    // on a collection that exists. A collection has exactly one base path, so the create is
+    // one call rooted at the vault (spaces are subfolders, `--space` filters at query time); a
+    // per-space loop made every create after the first hit the overwrite prompt and fail.
     match indexed::run_ingest(&indexed::update_argv(collection)) {
         Ok(_) => IndexOutcome::Ran,
         Err(indexed::Failure::MissingCollection) => {
-            let mut outcome = IndexOutcome::Ran;
-            for root in roots {
-                if let Err(failure) = indexed::run_ingest(&indexed::create_argv(root, collection)) {
-                    outcome = IndexOutcome::Failed(failure);
-                }
+            match indexed::run_ingest(&indexed::create_argv(cfg.vault(), collection)) {
+                Ok(_) => IndexOutcome::Ran,
+                Err(failure) => IndexOutcome::Failed(failure),
             }
-            outcome
         }
         Err(failure) => IndexOutcome::Failed(failure),
     }
@@ -704,14 +719,20 @@ mod tests {
     fn an_unreachable_indexed_reports_a_degradation_not_a_success() {
         let dir = tempfile::tempdir().unwrap();
         let mut cfg = config_for(dir.path());
-        let roots = [dir.path().to_path_buf()];
         // No collection: nothing to do, and nothing to complain about.
-        assert_eq!(reindex_status(&cfg, &roots), IndexOutcome::NoCollection);
+        assert_eq!(reindex_status(&cfg), IndexOutcome::NoCollection);
         assert_eq!(index_update_status(&cfg), IndexOutcome::NoCollection);
         // A collection with no reachable `indexed`: a degradation the caller must see.
         cfg.search.collection = Some("c".into());
-        assert!(reindex_status(&cfg, &roots).degraded());
+        assert!(reindex_status(&cfg).degraded());
         assert!(index_update_status(&cfg).degraded());
+    }
+
+    #[test]
+    fn the_missing_binary_notice_extends_the_fallback_notice() {
+        assert!(MISSING_BINARY_NOTICE.starts_with(FALLBACK_NOTICE));
+        assert!(MISSING_BINARY_NOTICE.contains("SHARDS_INDEXED_BIN="));
+        assert!(MALFORMED_NOTICE.contains("indexed.search/1"));
     }
 
     #[test]
