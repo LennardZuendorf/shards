@@ -648,7 +648,6 @@ fn a_forwarded_write_acts_as_the_client_not_the_spawner() {
     }
 }
 
-/// Start a plain loopback `shards-host` for `fx` and return it, its port and its token file.
 /// `task claim --harness/--session/--label` stays linked: the tool carries no argument for them,
 /// so the core is never spawned and the bytes are the linked bytes. An unflagged claim still
 /// forwards.
@@ -713,6 +712,7 @@ fn a_claim_with_session_flags_stays_linked_and_a_plain_claim_forwards() {
     assert_eq!(stderr(&off), stderr(&via), "stderr of {args:?}");
 }
 
+/// Start a plain loopback `shards-host` for `fx` and return it, its port and its token file.
 fn plain_host(fx: &Fixture) -> (std::process::Child, u16, PathBuf) {
     let port = {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
