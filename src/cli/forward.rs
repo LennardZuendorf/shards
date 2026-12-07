@@ -30,7 +30,7 @@ use std::time::Duration;
 use serde_json::{Map, Value as Json};
 
 use crate::cli::globals::GlobalOpts;
-use crate::cli::{out, Command, OutFlags, RecentActivityArgs, TaskArgs, TaskSub};
+use crate::cli::{out, Command, OutFlags, RecentActivityArgs, SearchArgs, TaskArgs, TaskSub};
 use crate::config::resolve_config_path;
 use crate::core_client::{vault_digest, CoreClient, CoreClientError, Shape};
 use crate::core_spawn::{ensure_core, CoreSpawnError};
@@ -439,6 +439,44 @@ pub fn plan(ctx: &Ctx, command: &Command) -> Option<Request> {
             a.0.insert("limit".into(), Json::from(args.limit));
             Some(request("shards_recent_activity", a, None))
         }
+        // `search` is machine-first: its payload is one JSON line whatever the flags say, so
+        // `--json` is the trigger but adds nothing to the bytes. `--health` answers from a
+        // different tool's payload, and `--status` takes a CSV union the schema can only spell
+        // as a single value: both stay linked.
+        Command::Search(args) => {
+            if !machine(&args.out) || args.health {
+                return None;
+            }
+            if args
+                .status
+                .as_deref()
+                .is_some_and(|value| value.contains(','))
+            {
+                return None;
+            }
+            let mut a = Out::default();
+            a.text("query", &args.query);
+            // The flag is `--type`; the schema argument is `type_filter`.
+            a.text("type_filter", &args.type_filter);
+            if !args.tags.is_empty() {
+                // Repeatable *and* CSV on both sides, so split before sending: the schema wants
+                // the list, and `["alpha,beta"]` would be one literal tag.
+                a.csv("tags", &Some(args.tags.join(",")));
+            }
+            a.text("owner", &merged_owner(&g.owner, &args.owner));
+            a.text("status", &args.status);
+            a.text("kind", &args.kind);
+            a.text("project", &args.project);
+            a.csv("spaces", &args.space);
+            a.0.insert("engine".into(), Json::String(args.engine.clone()));
+            a.0.insert("limit".into(), Json::from(args.limit));
+            if let Some(threshold) = args.threshold {
+                a.0.insert("threshold".into(), Json::from(threshold));
+            }
+            a.flag("meta_only", args.meta_only);
+            a.flag("full", args.full);
+            Some(request("shards_search", a, None))
+        }
         // Every other verb has no forwarded `--json` shape yet, or is in-process by design.
         _ => None,
     }
@@ -820,6 +858,19 @@ impl<'a> In<'a> {
         }
     }
 
+    /// A JSON number back into the CLI's `--threshold` value. JSON cannot carry `NaN` or an
+    /// infinity, so the linked `--threshold` guard (`finite_score`) has nothing left to reject.
+    fn num(&mut self, key: &str) -> Result<Option<f64>> {
+        match self.map.remove(key) {
+            None | Some(Json::Null) => Ok(None),
+            Some(Json::Number(n)) => n
+                .as_f64()
+                .map(Some)
+                .ok_or_else(|| self.wrong(key, "a number")),
+            Some(_) => Err(self.wrong(key, "a number")),
+        }
+    }
+
     /// A number, or the empty string (clear), back into the CLI's `--order` text.
     fn order(&mut self, key: &str) -> Result<Option<String>> {
         match self.map.remove(key) {
@@ -1021,6 +1072,32 @@ pub fn decode(tool: &str, args: &Json) -> Result<(GlobalOpts, Command)> {
                 out,
             })
         }
+        "shards_search" => {
+            let tags = match a.csv("tags")? {
+                Some(csv) => vec![csv],
+                None => Vec::new(),
+            };
+            g.owner = a.text("owner")?;
+            Command::Search(SearchArgs {
+                query: a.text("query")?,
+                type_filter: a.text("type_filter")?,
+                tags,
+                owner: None,
+                status: a.text("status")?,
+                kind: a.text("kind")?,
+                project: a.text("project")?,
+                space: a.csv("spaces")?,
+                // The CLI default, which is also the schema's documented default for the
+                // omitted argument.
+                engine: a.text("engine")?.unwrap_or_else(|| "auto".to_string()),
+                limit: a.int("limit", 10)?,
+                threshold: a.num("threshold")?,
+                meta_only: a.flag("meta_only")?,
+                full: a.flag("full")?,
+                health: false,
+                out,
+            })
+        }
         other => {
             return Err(ShardsError::Validation(format!(
                 "{other} has no CLI shape; call it without shape=cli"
@@ -1168,6 +1245,33 @@ mod tests {
                 "--limit",
                 "3",
             ],
+            vec![
+                "search",
+                "q",
+                "--json",
+                "--type",
+                "note",
+                "--tags",
+                "a, b",
+                "--status",
+                "open",
+                "--kind",
+                "fact",
+                "--project",
+                "p",
+                "--space",
+                "notes,tasks",
+                "--engine",
+                "builtin",
+                "--limit",
+                "5",
+                "--threshold",
+                "0.35",
+                "--meta-only",
+            ],
+            vec!["search", "--json"],
+            vec!["search", "--json", "--full", "--limit", "-1"],
+            vec!["--owner", "bob", "search", "q", "--json"],
             vec!["--json", "task", "list"],
         ] {
             round_trip(&argv);
@@ -1228,6 +1332,65 @@ mod tests {
     }
 
     #[test]
+    fn search_uses_the_schema_argument_names() {
+        let request = round_trip(&[
+            "search",
+            "--json",
+            "--type",
+            "note",
+            "--tags",
+            "a,b",
+            "--status",
+            "open",
+            "--kind",
+            "fact",
+            "--project",
+            "p",
+            "--space",
+            "notes,tasks",
+            "--engine",
+            "builtin",
+            "--limit",
+            "5",
+            "--threshold",
+            "0.35",
+            "--meta-only",
+        ]);
+        assert_eq!(request.tool, "shards_search");
+        assert_eq!(
+            request.args,
+            serde_json::json!({
+                "type_filter": "note",
+                "tags": ["a", "b"],
+                "status": "open",
+                "kind": "fact",
+                "project": "p",
+                "spaces": ["notes", "tasks"],
+                "engine": "builtin",
+                "limit": 5,
+                "threshold": 0.35,
+                "meta_only": true,
+            })
+        );
+        assert_eq!(request.target, None, "search is a read");
+        // Every key the plan writes is a property of the tool's schema.
+        for argv in [
+            vec!["search", "q", "--json", "--full"],
+            vec!["search", "--json"],
+        ] {
+            let request = round_trip(&argv);
+            let def = schema::find(request.tool).unwrap();
+            for key in request.args.as_object().unwrap().keys() {
+                assert!(
+                    def.params.iter().any(|param| param.name == key),
+                    "{key} is a parameter of {}",
+                    request.tool
+                );
+            }
+        }
+    }
+
+    #[test]
     fn human_quiet_and_flags_without_an_mcp_spelling_stay_linked() {
         for argv in [
             vec!["task", "list"],
@@ -1248,6 +1411,13 @@ mod tests {
                 "abc",
             ],
             vec!["recent-activity", "--json", "--space", "notes"],
+            // `search` is machine-first, but `--json` is still the trigger: human output, the
+            // quiet path, `--health` (a different tool) and a CSV `--status` union (no
+            // single-value schema spelling) all stay in-process.
+            vec!["search", "q"],
+            vec!["--quiet", "search", "q", "--json"],
+            vec!["search", "--health", "--json"],
+            vec!["search", "--json", "--status", "open,done"],
             vec!["note", "list", "--json"],
             vec!["init"],
         ] {
