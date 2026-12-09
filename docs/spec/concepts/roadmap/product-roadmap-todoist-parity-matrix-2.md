@@ -1,6 +1,6 @@
 ---
 type: concept
-updated: 2026-12-06
+updated: 2026-12-09
 ---
 
 # product-roadmap: Todoist parity matrix (2/4)

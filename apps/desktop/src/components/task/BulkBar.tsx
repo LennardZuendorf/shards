@@ -31,12 +31,15 @@ export function BulkBar() {
   const count = useMultiCount();
   const bulk = useBulkActions();
   const [confirming, setConfirming] = useState(false);
+  const [lastCount, setLastCount] = useState(count);
 
   // A selection that falls below two closes the bar; the question must not be waiting when the
-  // operator next selects two rows.
-  useEffect(() => {
+  // operator next selects two rows. Adjusted during render, not in an effect, so the bar and the
+  // question are in the same commit and no cascading render runs after the paint.
+  if (count !== lastCount) {
+    setLastCount(count);
     if (count < 2) setConfirming(false);
-  }, [count]);
+  }
 
   // While the question is open, a list shortcut (`1`–`4`, `e`, `l`, …) must not edit the rows it
   // is asking about. The registry skips a key whose default was prevented, so a capture listener
