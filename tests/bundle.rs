@@ -728,6 +728,7 @@ fn the_example_config_documents_every_key_the_loader_reads() {
         "[core]",
         "vault_path",
         "agent",
+        "idle_timeout_s",
         "[spaces]",
         "notes",
         "tasks",

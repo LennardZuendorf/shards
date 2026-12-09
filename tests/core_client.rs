@@ -746,3 +746,127 @@ fn a_missing_host_binary_falls_back_to_the_linked_core_with_one_notice() {
     );
     assert!(fx.service_pids().is_empty());
 }
+
+/// (7) A CLI call that lands after the core idled out respawns it through the spawn protocol:
+/// the caller sees its answer, never `core_timeout` or `core_unavailable`.
+#[test]
+fn a_call_after_an_idle_exit_succeeds_through_a_respawn() {
+    let fx = Fixture::new();
+    let id = fx.task("Respawned");
+    let idle = [("SHARDS_CORE_IDLE_TIMEOUT", "1")];
+    let warm = fx.run_with(&["task", "list", "--json"], &idle);
+    assert!(warm.status.success(), "{}", stderr(&warm));
+    let first = fx.core_pid();
+    wait_for("the idle core to exit", Duration::from_secs(5), || {
+        !fx.socket().exists() && !alive(first)
+    });
+
+    let out = fx.run_with(&["task", "get", &id, "--json"], &idle);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(
+        stdout(&out),
+        stdout(&fx.linked(&["task", "get", &id, "--json"]))
+    );
+    for (name, text) in [("stdout", stdout(&out)), ("stderr", stderr(&out))] {
+        for kind in ["core_timeout", "core_unavailable"] {
+            assert!(!text.contains(kind), "{name} names {kind}: {text}");
+        }
+    }
+    assert_ne!(fx.core_pid(), first, "a fresh core answered");
+}
+
+/// (8) `shards watch` replaces itself with the vault's `--no-idle` core: same pid, no parent
+/// left behind, serving verbs, healing misfiled tasks and stopping cleanly on SIGTERM.
+#[test]
+fn shards_watch_becomes_the_vaults_no_idle_core() {
+    let fx = Fixture::new();
+    // A recursive watch registers a brand-new subtree asynchronously: create it up front.
+    std::fs::create_dir_all(fx.vault.join("tasks/open")).unwrap();
+    let mut watch = fx
+        .shards()
+        .arg("watch")
+        .env("SHARDS_CORE_IDLE_TIMEOUT", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let pid = watch.id();
+    wait_for("the watch core's manifest", Duration::from_secs(10), || {
+        fx.manifest()
+            .is_some_and(|m| m["pid"].as_u64() == Some(u64::from(pid)))
+    });
+    let argv = cmdline(pid).expect("the watch process is running");
+    assert!(
+        argv.first().is_some_and(|a| a.ends_with("shards-host")),
+        "the process image is shards-host: {argv:?}"
+    );
+    for flag in ["--service", "--no-idle"] {
+        assert!(argv.iter().any(|a| a == flag), "{flag} in {argv:?}");
+    }
+    assert_eq!(fx.service_pids(), vec![pid]);
+
+    let out = fx.run(&["task", "list", "--json"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(fx.core_pid(), pid, "the CLI used the watch core");
+
+    std::fs::write(
+        fx.vault.join("tasks/open/t-AAAA.md"),
+        "---\nid: t-AAAA\ntype: task\ntitle: Ship it\nstatus: done\n---\n\nThe body.\n",
+    )
+    .unwrap();
+    wait_for("the misfiled task to move", Duration::from_secs(10), || {
+        fx.vault.join("tasks/done/t-AAAA.md").is_file()
+    });
+    // `--no-idle` beat the inherited 1 s timeout.
+    assert!(alive(pid), "the watch core outlived the idle timeout");
+
+    let term = Command::new("kill")
+        .args(["-TERM", &pid.to_string()])
+        .status()
+        .unwrap();
+    assert!(term.success());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let status = loop {
+        if let Some(status) = watch.try_wait().unwrap() {
+            break status;
+        }
+        assert!(Instant::now() < deadline, "the watch core did not stop");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(status.success(), "SIGTERM is a clean exit: {status}");
+    assert!(!fx.socket().exists(), "socket removed");
+    assert!(fx.manifest().is_none(), "manifest removed");
+}
+
+/// (9) Flags only the old in-process loop honoured fail closed in the long form instead of
+/// being ignored; `--once` keeps them.
+#[test]
+fn legacy_watch_flags_fail_closed_without_once() {
+    let fx = Fixture::new();
+    for flags in [
+        vec!["--space", "tasks"],
+        vec!["--debounce", "50"],
+        vec!["--no-index"],
+        vec!["--no-reconcile"],
+        vec!["--no-todoist"],
+    ] {
+        let mut args = vec!["watch"];
+        args.extend(&flags);
+        let out = fx.run(&args);
+        assert_eq!(out.status.code(), Some(2), "{flags:?}: {}", stderr(&out));
+        let err = stderr(&out);
+        assert_eq!(err.lines().count(), 1, "{flags:?}: one line: {err}");
+        assert!(err.contains("--once"), "{flags:?} names --once: {err}");
+        assert!(err.contains(flags[0]), "{flags:?} names the flag: {err}");
+        let mut once = vec!["watch", "--once"];
+        once.extend(&flags);
+        if !flags.contains(&"--no-index") {
+            once.push("--no-index");
+        }
+        let ok = fx.run(&once);
+        assert!(ok.status.success(), "--once {flags:?}: {}", stderr(&ok));
+    }
+    assert!(fx.manifest().is_none(), "no core started");
+    assert!(fx.service_pids().is_empty());
+}

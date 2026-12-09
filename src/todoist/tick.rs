@@ -78,24 +78,6 @@ pub fn tick_if_due_observing(
     )
 }
 
-/// [`tick_if_due`] with the schedule's second scaled, the status `source` named, and the failure
-/// streak supplied by the caller's own loop.
-///
-/// `shards watch` passes the streak its in-memory [`Schedule`] holds, exactly as it did before the
-/// tick moved into the core: a freshly started watcher begins at 30 schedule seconds, while a
-/// long-running one keeps counting, and neither inherits a one-shot CLI command's failures. The
-/// host passes the stored count, because it has no loop state of its own. A `unit` of one second
-/// is production; scaling only changes how long a schedule second lasts, never a rule.
-pub(crate) fn tick_in(
-    cfg: &Config,
-    config_path: &Path,
-    unit: Duration,
-    source: Source,
-    failures: u32,
-) -> Result<TickOutcome> {
-    tick_in_observing(cfg, config_path, unit, source, failures, &mut |_| {})
-}
-
 fn tick_in_observing(
     cfg: &Config,
     config_path: &Path,

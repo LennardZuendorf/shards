@@ -321,8 +321,9 @@ impl SpawnLock {
 }
 
 /// The binary to start: `$SHARDS_CORE_BIN`, then `shards-host` beside this executable, then
-/// `PATH`. A distribution ships the two binaries together.
-fn host_binary() -> Result<PathBuf, CoreSpawnError> {
+/// `PATH`. A distribution ships the two binaries together. Shared with `shards watch`, which
+/// execs the same binary instead of spawning it.
+pub fn host_binary() -> Result<PathBuf, CoreSpawnError> {
     if let Some(raw) = std::env::var_os(BIN_ENV).filter(|value| !value.is_empty()) {
         let path = PathBuf::from(raw);
         return if is_executable(&path) {

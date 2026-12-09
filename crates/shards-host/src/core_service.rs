@@ -28,6 +28,10 @@ pub const MANIFEST_FILE: &str = "core.json";
 /// The per-launch loopback token of a `--service` HTTP listener. It exists only while that
 /// listener serves (browser dev, or the `sun_path` fallback); a socket-only core has none.
 pub const HTTP_TOKEN_FILE: &str = "core.http-token";
+/// The persistent network bearer. It survives every exit path — idle exit, `/api/shutdown`,
+/// SIGTERM — untouched: never created, never removed, never rewritten, never re-permissioned.
+/// Only a future token rotation replaces it.
+pub const NETWORK_TOKEN_FILE: &str = "core.token";
 
 const DIR_MODE: u32 = 0o700;
 const FILE_MODE: u32 = 0o600;
