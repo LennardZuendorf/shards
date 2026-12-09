@@ -5,7 +5,7 @@ import { loadConfig, selectVariants } from './config.mjs';
 import { checkVersions } from './version.mjs';
 import { recordArtifact, writeManifest, verifyManifest } from './manifest.mjs';
 
-const runners = { 'aarch64-apple-darwin': 'macos-15', 'x86_64-apple-darwin': 'macos-15-intel', 'x86_64-unknown-linux-gnu': 'ubuntu-22.04' };
+const runners = { 'aarch64-apple-darwin': 'macos-15', 'x86_64-apple-darwin': 'macos-15-intel', 'x86_64-unknown-linux-gnu': 'ubuntu-22.04', 'aarch64-unknown-linux-gnu': 'ubuntu-24.04-arm' };
 export function buildMatrix(config, selected) {
   return selected.includes('cli') ? config.variants.cli.targets.map(target => ({ os: runners[target], target, desktop: selected.includes('desktop') && config.variants.desktop.targets.includes(target) })) : [];
 }
