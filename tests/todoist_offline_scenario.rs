@@ -1,8 +1,8 @@
 //! The disconnected daily workflow, scripted end to end (slice 6).
 //!
 //! One synced vault, then Todoist goes away: through the real CLI the owner creates, edits, ticks,
-//! finishes and deletes tasks while every sync fails (a 500, a refused connection, a held lock and
-//! a short `shards watch`). Nothing may be lost or changed by a failed sync. Todoist comes back and
+//! finishes and deletes tasks while every sync fails (a 500, a refused connection and a held
+//! lock). Nothing may be lost or changed by a failed sync. Todoist comes back and
 //! one sync must deliver every edit exactly once. A truncated or unreadable file must never close
 //! or delete anything remotely. Everything runs against `FakeTodoist` (with `simulate` on, so the
 //! fake applies what a sync sends), a temp HOME and a disabled keychain.
@@ -12,14 +12,10 @@ mod common;
 use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
-use std::process::{Child, Stdio};
-use std::time::{Duration, Instant};
 
 use common::todoist::{project, FakeTodoist, TOKEN};
 use common::VaultFixture;
 use serde_json::{json, Value as Json};
-
-const DEADLINE: Duration = Duration::from_secs(20);
 
 // --------------------------------------------------------------------------------------------
 // helpers
@@ -162,64 +158,6 @@ fn tick_in_editor(f: &VaultFixture, id: &str, title: &str) {
     let from = format!("- [ ] {title}");
     assert!(body.contains(&from), "{body}");
     f.write(&path, &body.replace(&from, &format!("- [x] {title}")));
-}
-
-fn wait_for(what: &str, mut condition: impl FnMut() -> bool) {
-    let began = Instant::now();
-    while began.elapsed() < DEADLINE {
-        if condition() {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    panic!("timed out waiting for {what}");
-}
-
-/// A real `shards watch` child on a scaled schedule (one schedule second is 10 ms). Killed on drop.
-struct Watcher {
-    child: Child,
-    out: PathBuf,
-    err: PathBuf,
-}
-
-impl Drop for Watcher {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-fn spawn_watch(f: &VaultFixture) -> Watcher {
-    let out = f.dir.path().join("watch.out");
-    let err = f.dir.path().join("watch.err");
-    let mut cmd = f.std_cmd();
-    let child = cmd
-        .env("SHARDS_WATCH_TODOIST_UNIT_MS", "10")
-        .env("TODOIST_API_TOKEN", TOKEN)
-        .args(["--json", "watch", "--no-index", "--debounce", "50"])
-        .stdout(Stdio::from(std::fs::File::create(&out).expect("out")))
-        .stderr(Stdio::from(std::fs::File::create(&err).expect("err")))
-        .spawn()
-        .expect("spawn watch");
-    Watcher { child, out, err }
-}
-
-impl Watcher {
-    fn events(&self) -> Vec<Json> {
-        std::fs::read_to_string(&self.out)
-            .unwrap_or_default()
-            .lines()
-            .filter_map(|line| serde_json::from_str(line).ok())
-            .collect()
-    }
-
-    fn stderr(&self) -> String {
-        std::fs::read_to_string(&self.err).unwrap_or_default()
-    }
-
-    fn alive(&mut self) -> bool {
-        matches!(self.child.try_wait(), Ok(None))
-    }
 }
 
 fn failures(f: &VaultFixture) -> u64 {
@@ -416,56 +354,11 @@ fn a_week_offline_loses_nothing_and_reconnects_with_every_edit_delivered_once() 
     assert_tree_eq(&offline, &tree(f), "busy sync");
     std::fs::remove_file(lock_path(f)).expect("release the lock");
 
-    // A4: a short watch run keeps failing, never dies, and backs off 30, 60, 120 schedule seconds.
-    let before_watch = failures(f);
-    let mut watcher = spawn_watch(f);
-    let mut seen: Vec<Instant> = Vec::new();
-    wait_for("four watch failures", || {
-        let count = failures(f);
-        while (seen.len() as u64) < count.saturating_sub(before_watch) {
-            seen.push(Instant::now());
-        }
-        seen.len() >= 4
-    });
-    let gaps: Vec<Duration> = seen.windows(2).map(|pair| pair[1] - pair[0]).collect();
-    assert!(
-        gaps[0] >= Duration::from_millis(250),
-        "30 s backoff (300 ms scaled): {gaps:?}"
-    );
-    assert!(
-        gaps[1] >= Duration::from_millis(550),
-        "60 s backoff: {gaps:?}"
-    );
-    assert!(
-        gaps[2] >= Duration::from_millis(1100),
-        "120 s backoff: {gaps:?}"
-    );
-    assert!(watcher.alive(), "a failed sync never ends the loop");
-    // The event follows the status write by a hair: wait for the fourth one.
-    let error_events = |w: &Watcher| {
-        w.events()
-            .iter()
-            .filter(|e| e["event"] == "todoist" && e["outcome"] == "error")
-            .count()
-    };
-    wait_for("four error events", || error_events(&watcher) >= 4);
-    assert!(
-        !watcher
-            .events()
-            .iter()
-            .any(|e| e["event"] == "todoist" && e["outcome"] == "busy"),
-        "the lock was free"
-    );
-    let noise = watcher.stderr();
-    assert!(
-        !noise.contains(TOKEN) && !noise.contains("panicked"),
-        "{noise}"
-    );
-    drop(watcher);
-    assert_tree_eq(&offline, &tree(f), "the watch loop while Todoist was down");
-    assert_eq!(f.read(&task_file(f, &seed.local_only)), local_only_before);
-    assert_eq!(f.read(&task_file(f, &created)), created_before);
-    assert!(fake.state().posts.is_empty(), "still nothing sent");
+    // A4 (a short watch run that keeps failing, never dies and backs off 30/60/120) retired
+    // with the long-form `shards watch`: the host's Scheduler owns the always-on loop now.
+    // The failure + backoff path is covered in crates/shards-host/tests/host_todoist.rs
+    // (`the_scheduler_records_a_failure_backs_off_and_survives_it`) and the backoff math in
+    // tests/todoist_schedule.rs.
 
     // ---- Phase B: Todoist is back; one sync delivers everything --------------------------------
     fake.state().status = None;
