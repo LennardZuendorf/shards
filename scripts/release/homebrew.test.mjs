@@ -44,6 +44,15 @@ test('renders fixed architecture URLs and hashes with one command owner', async 
   const second = renderTap({ ...opts, outputDir: workspace(t) });
   for (const path of result.files) assert.equal(read(result, path), read(second, path));
   for (const path of ['Formula/shards-cli.rb', 'Casks/shards.rb']) assert.equal(execFileSync('ruby', ['-c', join(result.directory, path)], { encoding: 'utf8' }).trim(), 'Syntax OK');
+
+  // Homebrew evaluates a cask while loading the tap, so a top-level `MacOS` reference makes the
+  // whole tap unreadable on Linux and takes every other formula in it down too. `ruby -c` cannot
+  // see that: it is valid Ruby, it just explodes when the constant is missing.
+  const renderedCask = read(result, 'Casks/shards.rb');
+  const guard = renderedCask.indexOf('on_macos do');
+  assert.ok(guard > -1, 'the cask wraps its macOS-only stanzas in on_macos');
+  const osRef = renderedCask.indexOf('MacOS.');
+  assert.ok(osRef === -1 || osRef > guard, 'no MacOS reference may sit at the top level of the cask');
 });
 test('native brew smoke refuses a non-disposable machine before any command', async () => {
   const { smokeHomebrew } = await feature('brew-smoke');
