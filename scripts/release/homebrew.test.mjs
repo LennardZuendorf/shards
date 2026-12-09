@@ -9,7 +9,7 @@ import { recordArtifact, writeManifest, verifyManifest } from './manifest.mjs';
 function candidate(t, version = '1.2.3') {
   const dir = workspace(t);
   const artifacts = [];
-  for (const [variant, targets] of [['cli', ['aarch64-apple-darwin', 'x86_64-apple-darwin', 'x86_64-unknown-linux-gnu']], ['desktop', ['aarch64-apple-darwin', 'x86_64-apple-darwin']]])
+  for (const [variant, targets] of [['cli', ['aarch64-apple-darwin', 'x86_64-apple-darwin', 'x86_64-unknown-linux-gnu', 'aarch64-unknown-linux-gnu']], ['desktop', ['aarch64-apple-darwin', 'x86_64-apple-darwin']]])
   for (const target of targets) {
     const filename = variant === 'cli' ? `shards-cli-${version}-${target}.tar.gz` : `Shards-${version}-${target}.dmg`;
     put(dir, filename, `${variant}/${target}`);
@@ -38,6 +38,7 @@ test('renders fixed architecture URLs and hashes with one command owner', async 
   assert.doesNotMatch(formula, /depends_on :macos/);
   assert.match(formula, /on_linux do/);
   assert.match(formula, /x86_64-unknown-linux-gnu\.tar\.gz/);
+  assert.match(formula, /aarch64-unknown-linux-gnu\.tar\.gz/);
   assert.match(formula, /conflicts_with "crystal"/);
   assert.match(formula, /bin\.install "bin\/shards", "bin\/shards-mcp"/);
   assert.match(formula, /assert_equal version\.to_s, shell_output/);

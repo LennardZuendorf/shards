@@ -33,18 +33,16 @@ export function renderTap({ manifest, releaseRepository, tapRepository, outputDi
   // least a URL") even though the release ships a linux artifact. The stanza is rendered only when
   // that artifact exists and carries the same smoke evidence as the macOS ones, so a release that
   // somehow lacks Linux still produces a valid macOS-only formula rather than a broken one.
-  const linuxTarget = 'x86_64-unknown-linux-gnu';
-  const linux = manifest.artifacts.find(a => a.variant === 'cli' && a.target === linuxTarget);
-  values.CLI_LINUX_STANZA = linux && linux.evidence.includes('cli-smoke')
-    ? [
-        'on_linux do',
-        '    on_intel do',
-        `      url "${base}/${linux.filename}"`,
-        `      sha256 "${linux.sha256}"`,
-        '    end',
-        '  end',
-      ].join('\n  ')
-    : '';
+  const linuxStanza = (() => {
+    const arches = [];
+    for (const [target, arch] of [['aarch64-unknown-linux-gnu', 'on_arm'], ['x86_64-unknown-linux-gnu', 'on_intel']]) {
+      const artifact = manifest.artifacts.find(a => a.variant === 'cli' && a.target === target);
+      if (!artifact || !artifact.evidence.includes('cli-smoke')) continue;
+      arches.push([`    ${arch} do`, `      url "${base}/${artifact.filename}"`, `      sha256 "${artifact.sha256}"`, '    end']);
+    }
+    return arches.length ? ['  on_linux do', ...arches.flat(), '  end'].join('\n') : '';
+  })();
+  values.CLI_LINUX_STANZA = linuxStanza;
   const templates = [['Formula/shards-cli.rb.in', 'Formula/shards-cli.rb'], ['Casks/shards.rb.in', 'Casks/shards.rb'], ['README.md.in', 'README.md'], ['verify.yml.in', '.github/workflows/verify.yml']];
   const directory = output(outputDir);
   for (const [source, destination] of templates) {
