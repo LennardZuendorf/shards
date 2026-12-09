@@ -1,6 +1,6 @@
 ---
 type: concept
-updated: 2026-11-30
+updated: 2026-12-09
 ---
 
 # product-roadmap: Todoist parity matrix (2/4)
@@ -28,7 +28,7 @@ updated: 2026-11-30
 | Completed log (last 30 days, all projects) with Reopen. A recurring task shows its latest occurrence only, because one file keeps one `completed`. | All | MVP | have | task-model-v2 (`completed`, reopen), desktop-app (view) | desktop-app R34; task-model-v2 R7, R8 | `apps/desktop/src/views/tasks/completed-log.test.ts` (the 30-day local boundary, newest first, a recurring task once at its latest stamp, duplicate ids and cancelled tasks); `apps/desktop/e2e/host-workflow.mjs` on the real host: three ids newest-first with the 31-day-old absent, sha256 of every vault file unchanged by opening the log, and Reopen leaves the log while `task list --status open` and the file's frontmatter say open with no `completed`; /22 P18. The row's actor is `updated_by`, written by `tasks::persist` on every task write (task-model-v2 R19) |
 | Search across tasks, notes and memories | All | MVP | have | desktop-app | desktop-app R8 | `tests/search_cli.rs`; `views/tasks/search-state.test.ts`; `shards search` returned hits in all three spaces; /22 P19 |
 | Command palette, keyboard-first | Partial | MVP | have | desktop-app | desktop-app R14, R27 | `apps/desktop/src/app/palette-selection.test.tsx`; /22 P20 |
-| Multi-select and bulk actions: complete, move, priority, due, labels, delete, with one undo | All | MVP | have | desktop-app | desktop-app R36 | `components/task/bulk.test.tsx` (all six actions, one undo each); `selection.test.ts`; /22 P21 |
+| Multi-select and bulk actions: complete, move, priority, due, labels, delete, with one undo | All | MVP | have | desktop-app | desktop-app R36 | `components/task/bulk.test.tsx` (all six actions, one undo each); `bulk-delete-confirm.test.tsx` (2+ confirms with the count before writing); `selection.test.ts`; /22 P21 |
 | Duplicate task | All | MVP | have | desktop-app | desktop-app R14 | `apps/desktop/src/components/task/duplicate.test.ts`; /22 P22 |
 | Undo of delete and complete; an app delete stays recoverable from the OS Trash after quit | All | MVP | have | desktop-app | desktop-app R25 | `components/task/cancel-undo.test.ts` (undo of delete and complete); `src/storage/trash.rs` (every delete verb moves the file to the platform Trash, the vault fallback or a refusal); `tests/trash_cli.rs` (a delete moves the file to the platform Trash and names it; XDG info record; restore round trip); `crates/shards-host/tests/host_tools.rs` (host delete → restore round trip); /22 P23 |
 | Light and dark themes | All | MVP | have | desktop-app | desktop-app R23 | `lib/appearance.test.ts`; `lib/contrast.test.ts` (AA on every stone, both modes); /22 P24 |
