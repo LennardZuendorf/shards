@@ -90,7 +90,7 @@ fn a_domain_failure_keeps_its_envelope_and_exit_status() {
 fn arguments_the_cli_shape_cannot_express_are_refused_before_dispatch() {
     let v = vault();
     let cases = [
-        ("shards_note_list", json!({}), "no CLI shape"),
+        ("shards_memory_supersede", json!({}), "no CLI shape"),
         ("shards_task_get", json!({}), "missing parameter 'id'"),
         (
             "shards_task_get",

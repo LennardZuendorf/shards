@@ -648,6 +648,70 @@ fn a_forwarded_write_acts_as_the_client_not_the_spawner() {
     }
 }
 
+/// `task claim --harness/--session/--label` stays linked: the tool carries no argument for them,
+/// so the core is never spawned and the bytes are the linked bytes. An unflagged claim still
+/// forwards.
+#[test]
+fn a_claim_with_session_flags_stays_linked_and_a_plain_claim_forwards() {
+    let fx = Fixture::new();
+    let a = fx.task("Alpha");
+    let b = fx.task("Beta");
+
+    // A harness without a session: the linked validation error, under either setting.
+    let args = ["task", "claim", &a, "--harness", "h", "--json"];
+    let off = fx.linked(&args);
+    let via = fx.run(&args);
+    assert_eq!(off.status.code(), Some(2), "{}", stderr(&off));
+    assert_eq!(off.status.code(), via.status.code(), "{args:?}");
+    assert_eq!(stdout(&off), stdout(&via), "stdout of {args:?}");
+    assert_eq!(stderr(&off), stderr(&via), "stderr of {args:?}");
+
+    // A complete session claim lands with every flag recorded, still without a core.
+    let claim = fx.run(&[
+        "task",
+        "claim",
+        &b,
+        "--harness",
+        "codex",
+        "--session",
+        "s-1",
+        "--label",
+        "lbl",
+        "--json",
+    ]);
+    assert!(claim.status.success(), "{}", stderr(&claim));
+    let text = walk(&fx.vault)
+        .into_iter()
+        .map(|p| std::fs::read_to_string(p).unwrap())
+        .find(|t| t.contains(&format!("id: {b}")))
+        .expect("task file");
+    assert!(text.contains("claim_harness: codex"), "{text}");
+    assert!(text.contains("claim_session: s-1"), "{text}");
+    assert!(fx.manifest().is_none(), "a session claim spawned a core");
+    assert!(
+        !fx.state_root().exists(),
+        "a session claim created core state"
+    );
+    assert!(
+        !fx.socket().exists(),
+        "a session claim created a core socket"
+    );
+
+    // An unflagged claim forwards, and its bytes still match the linked run.
+    let first = fx.linked(&["task", "claim", &a, "--json"]);
+    assert!(first.status.success(), "{}", stderr(&first));
+    let args = ["task", "claim", &a, "--json"];
+    let via = fx.run(&args);
+    let off = fx.linked(&args);
+    assert!(
+        fx.manifest().is_some(),
+        "an unflagged claim spawned no core"
+    );
+    assert_eq!(off.status.code(), via.status.code(), "{args:?}");
+    assert_eq!(stdout(&off), stdout(&via), "stdout of {args:?}");
+    assert_eq!(stderr(&off), stderr(&via), "stderr of {args:?}");
+}
+
 /// Start a plain loopback `shards-host` for `fx` and return it, its port and its token file.
 fn plain_host(fx: &Fixture) -> (std::process::Child, u16, PathBuf) {
     let port = {
