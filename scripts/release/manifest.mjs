@@ -15,7 +15,7 @@ export function validateManifest(m) {
   for (const a of m.artifacts) {
     filename(a.filename);
     invariant(['cli', 'desktop', 'server'].includes(a.variant), 'invalid artifact variant');
-    invariant(['aarch64-apple-darwin', 'x86_64-apple-darwin', 'x86_64-unknown-linux-gnu'].includes(a.target), 'invalid artifact target');
+    invariant(['aarch64-apple-darwin', 'x86_64-apple-darwin', 'x86_64-unknown-linux-gnu', 'aarch64-unknown-linux-gnu'].includes(a.target), 'invalid artifact target');
     const expected = a.variant === 'desktop' ? `Shards-${m.version}-${a.target}.dmg` : `shards-${a.variant}-${m.version}-${a.target}.tar.gz`;
     invariant(a.filename === expected, 'artifact filename/version mismatch');
     invariant(!names.has(a.filename) && !targets.has(`${a.variant}/${a.target}`), 'duplicate artifact');

@@ -3,7 +3,7 @@ type: feature-tech
 feature: task-model-v2
 sibling: product.md
 parent: ../../tech/architecture/README.md
-updated: 2026-11-30
+updated: 2026-12-09
 ---
 
 # Feature: Task Model v2 — Architecture
@@ -421,7 +421,9 @@ pub struct Config { /* … */ pub members: Vec<Member> }
   the rendered line as `line_digest`, and writes the body with that line first. A body that never
   had a line gains one here — this is the legacy migration, and it runs on the first Shards write
   or the first `watch` sweep, which is why `reconcile_path` reads through `read_task_doc` and
-  settles a task file when `canonical(meta, body).1 != body`.
+  settles a task file when the stored `line_digest` disagrees with the on-disk managed line, or
+  when there is no baseline or managed line (legacy migration). A frontmatter-only edit with a
+  matching line baseline is left byte-identical; the settle follows the managed line.
 - **Both versions of a race.** `Doc::origin` holds the file's exact text at read. `persist`
   compares it with the file just before writing; on a difference it copies the on-disk file to the
   next free `<tasks-root>/.conflicts/<id>.<stamp>[-n].md` and returns before replacing it, so an
