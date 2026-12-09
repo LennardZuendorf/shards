@@ -9,7 +9,8 @@ import { recordArtifact, writeManifest, verifyManifest } from './manifest.mjs';
 function candidate(t, version = '1.2.3') {
   const dir = workspace(t);
   const artifacts = [];
-  for (const variant of ['cli', 'desktop']) for (const target of ['aarch64-apple-darwin', 'x86_64-apple-darwin']) {
+  for (const [variant, targets] of [['cli', ['aarch64-apple-darwin', 'x86_64-apple-darwin', 'x86_64-unknown-linux-gnu']], ['desktop', ['aarch64-apple-darwin', 'x86_64-apple-darwin']]])
+  for (const target of targets) {
     const filename = variant === 'cli' ? `shards-cli-${version}-${target}.tar.gz` : `Shards-${version}-${target}.dmg`;
     put(dir, filename, `${variant}/${target}`);
     artifacts.push(recordArtifact(dir, { variant, target, filename, signing: 'none', evidence: variant === 'cli' ? ['cli-smoke'] : ['desktop-bundle', 'cli-smoke'] }));
@@ -31,6 +32,12 @@ test('renders fixed architecture URLs and hashes with one command owner', async 
   assert.throws(() => tapVersion(undefined, cask), /unreadable/);
   for (const a of m.artifacts) assert.ok((a.variant === 'cli' ? formula : cask).includes(a.sha256));
   assert.match(formula, /on_arm/); assert.match(formula, /on_intel/);
+  // Linux: the formula must not declare depends_on :macos and must carry a linux stanza, otherwise
+  // `brew install …/shards-cli` fails on Linux with "formula requires at least a URL" while the
+  // release has shipped a linux artifact all along.
+  assert.doesNotMatch(formula, /depends_on :macos/);
+  assert.match(formula, /on_linux do/);
+  assert.match(formula, /x86_64-unknown-linux-gnu\.tar\.gz/);
   assert.match(formula, /conflicts_with "crystal"/);
   assert.match(formula, /bin\.install "bin\/shards", "bin\/shards-mcp"/);
   assert.match(formula, /assert_equal version\.to_s, shell_output/);
@@ -61,7 +68,7 @@ test('native brew smoke refuses a non-disposable machine before any command', as
 test('rejects prerelease, missing targets, unverified payloads and repository injection', async t => {
   const { renderTap } = await feature('homebrew');
   assert.throws(() => renderTap(options(t, candidate(t, '1.2.3-rc.1'))), /prerelease/);
-  for (const mutate of [m => m.artifacts.pop(), m => { m.artifacts[0].evidence = ['build-only']; }, m => { m.artifacts[2].evidence = ['cli-smoke']; }, m => { m.variants.cli.state = 'unverified'; }, m => { m.draft = true; }]) {
+  for (const mutate of [m => m.artifacts.pop(), m => { m.artifacts[0].evidence = ['build-only']; }, m => { m.artifacts.find(a => a.variant === 'desktop').evidence = ['cli-smoke']; }, m => { m.variants.cli.state = 'unverified'; }, m => { m.draft = true; }]) {
     const m = candidate(t); mutate(m); assert.throws(() => renderTap(options(t, m)));
   }
   assert.throws(() => renderTap({ ...options(t, candidate(t)), releaseRepository: "owner/repo'\n" }), /repository/);
