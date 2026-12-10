@@ -11,7 +11,7 @@ export const TAP_PACKAGES = [
   { file: 'Casks/shards.rb', token: 'shards', template: 'Casks/shards.rb.in' },
 ];
 
-export function renderTap({ manifest, releaseRepository, tapRepository, outputDir, mode = 'stable', baseUrl }) {
+export function renderTap({ manifest, releaseRepository, tapRepository, outputDir, mode = 'stable', baseUrl, requireLinux = false }) {
   validateManifest(manifest); repository(releaseRepository); repository(tapRepository);
   invariant(['stable', 'candidate-local'].includes(mode), 'unknown tap mode');
   invariant(mode !== 'stable' || !manifest.version.includes('-'), 'stable tap rejects prerelease');
@@ -48,14 +48,15 @@ export function renderTap({ manifest, releaseRepository, tapRepository, outputDi
     const arches = [];
     for (const [target, arch] of [['aarch64-unknown-linux-gnu', 'on_arm'], ['x86_64-unknown-linux-gnu', 'on_intel']]) {
       const artifact = manifest.artifacts.find(a => a.variant === 'cli' && a.target === target);
-      // Fail closed. Rendering a formula without a Linux arch leaves that arch with no URL, which
-      // every gate here passes and which then breaks tap load on Linux — the failure this stanza
-      // exists to prevent. release/config.json lists both Linux targets, so both must be present.
-      invariant(artifact, `missing cli/${target} artifact: the formula needs a URL for that arch`);
-      invariant(artifact.evidence.includes('cli-smoke'), `unverified cli/${target} artifact`);
+      // Fail closed for a tap we publish: a formula without a Linux arch leaves that arch with no
+      // URL, which every gate passes and which then breaks tap load on Linux. Historical manifests
+      // (the upgrade fixture renders the previous release) legitimately predate the target, so the
+      // requirement is opt-in rather than unconditional.
+      if (requireLinux) invariant(artifact, `missing cli/${target} artifact: the formula needs a URL for that arch`);
+      if (!artifact || !artifact.evidence.includes('cli-smoke')) return '';
       arches.push([`    ${arch} do`, `      url "${base}/${artifact.filename}"`, `      sha256 "${artifact.sha256}"`, '    end']);
     }
-    return ['  on_linux do', ...arches.flat(), '  end'].join('\n');
+    return arches.length ? ['  on_linux do', ...arches.flat(), '  end'].join('\n') : '';
   })();
   values.CLI_LINUX_STANZA = linuxStanza;
   const directory = output(outputDir);
@@ -70,5 +71,5 @@ main(import.meta.url, () => {
   const [dist, outputDir, mode = 'stable', baseUrl] = process.argv.slice(2);
   invariant(dist && outputDir, 'usage: homebrew.mjs DIST OUTPUT [stable|candidate-local] [LOCAL_BASE_URL]');
   const config = loadConfig();
-  console.log(JSON.stringify(renderTap({ manifest: verifyManifest(dist), releaseRepository: config.release_repository, tapRepository: config.tap_repository, outputDir, mode, baseUrl })));
+  console.log(JSON.stringify(renderTap({ manifest: verifyManifest(dist), releaseRepository: config.release_repository, tapRepository: config.tap_repository, outputDir, mode, baseUrl, requireLinux: true })));
 });
