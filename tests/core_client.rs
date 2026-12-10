@@ -492,6 +492,133 @@ fn search_json_matches_the_linked_bytes_and_linked_invocations_spawn_no_core() {
     assert!(fx.manifest().is_some(), "the forwarded search used a core");
 }
 
+/// (2c) The four graph lenses forward only in their all-flags-expressible `--json` shape: the
+/// core prints the linked path's exact bytes, and a `--space` narrowing (which no lens tool can
+/// spell) stays in-process and spawns no core.
+#[test]
+fn lens_json_matches_the_linked_bytes_and_a_space_stays_linked() {
+    let fx = Fixture::new();
+    // A corpus every lens answers from: a linked note pair, a project note with a scoped task
+    // and memory, and the warm-start identity (`test-agent`, from `[core].agent`).
+    let id = |out: &Output| {
+        assert!(out.status.success(), "{}", stderr(out));
+        json(out)["id"].as_str().unwrap().to_string()
+    };
+    let target = id(&fx.linked(&["note", "new", "Target", "--body", "target root", "--json"]));
+    let body = format!("points at [[{target}]]");
+    let seed = id(&fx.linked(&["note", "new", "Seed", "--body", body.as_str(), "--json"]));
+    let project = id(&fx.linked(&[
+        "note",
+        "new",
+        "Project X",
+        "--type",
+        "project",
+        "--body",
+        "project root",
+        "--json",
+    ]));
+    for args in [
+        vec![
+            "task",
+            "new",
+            "Scoped task",
+            "--project",
+            project.as_str(),
+            "--json",
+        ],
+        vec![
+            "memory",
+            "new",
+            "Scoped memory",
+            "--project",
+            project.as_str(),
+            "--body",
+            "remember this",
+            "--json",
+        ],
+    ] {
+        let out = fx.linked(&args);
+        assert!(out.status.success(), "{args:?}: {}", stderr(&out));
+    }
+    // The core's watcher materializes every enabled space root at startup, and a materialized
+    // non-legacy root turns the per-hit `space` key on. Give both sides the same corpus before
+    // taking any baseline.
+    for space in ["memories", "scratch", "assets"] {
+        std::fs::create_dir_all(fx.vault.join(space)).unwrap();
+    }
+
+    // Stay linked, byte-identical, and spawn no core: a `--space` narrowing, human output and
+    // `--quiet` (only `--json` is a forward trigger).
+    for args in [
+        vec!["build-context", seed.as_str(), "--json", "--space", "notes"],
+        vec!["graph", seed.as_str(), "--json", "--space", "notes"],
+        vec!["project", project.as_str(), "--json", "--space", "notes"],
+        vec!["session-start", "--json", "--space", "notes"],
+        vec!["build-context", seed.as_str()],
+        vec!["graph", seed.as_str(), "--quiet"],
+    ] {
+        let off = fx.linked(&args);
+        let auto = fx.run(&args);
+        assert_eq!(off.status.code(), auto.status.code(), "{args:?}");
+        assert_eq!(stdout(&off), stdout(&auto), "{args:?}");
+        assert_eq!(stderr(&off), stderr(&auto), "{args:?}");
+    }
+    assert!(fx.manifest().is_none(), "a stay-linked lens created a core");
+
+    // Every forwardable shape, including a lens-side failure whose envelope and exit code must
+    // match the linked path.
+    for args in [
+        vec!["build-context", seed.as_str(), "--json"],
+        vec!["build-context", seed.as_str(), "--json", "--depth", "2"],
+        vec!["graph", seed.as_str(), "--json", "--direction", "both"],
+        vec!["project", project.as_str(), "--json"],
+        vec!["session-start", "--json"],
+        vec![
+            "session-start",
+            "--json",
+            "--team",
+            "--meta-only",
+            "--budget",
+            "400",
+        ],
+        vec!["--owner", "test-agent", "session-start", "--json"],
+        vec!["build-context", "n-doesnotexist", "--json"],
+        vec!["project", "n-doesnotexist", "--json"],
+    ] {
+        let off = fx.linked(&args);
+        let via = fx.run(&args);
+        assert_eq!(
+            off.status.code(),
+            via.status.code(),
+            "{args:?}: {}",
+            stderr(&via)
+        );
+        assert_eq!(stdout(&off), stdout(&via), "stdout of {args:?}");
+        assert_eq!(stderr(&off), stderr(&via), "stderr of {args:?}");
+    }
+    assert!(fx.manifest().is_some(), "the forwarded lenses used a core");
+
+    // The corpus was not vacuous: the linked baselines carry the seed's neighbour, the scoped
+    // task and warm-start rows, so the parity above compared real payloads.
+    let context = json(&fx.linked(&["build-context", seed.as_str(), "--json"]));
+    assert!(
+        context
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["id"] == target.as_str()),
+        "{context}"
+    );
+    let graph = json(&fx.linked(&["graph", seed.as_str(), "--json"]));
+    assert!(graph["nodes"]
+        .as_array()
+        .is_some_and(|nodes| !nodes.is_empty()));
+    let view = json(&fx.linked(&["project", project.as_str(), "--json"]));
+    assert_eq!(view["tasks"].as_array().unwrap().len(), 1, "{view}");
+    let warm = json(&fx.linked(&["session-start", "--json"]));
+    assert!(!warm.as_array().unwrap().is_empty(), "{warm}");
+}
+
 fn walk(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for entry in std::fs::read_dir(dir).unwrap().flatten() {

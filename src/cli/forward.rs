@@ -31,8 +31,9 @@ use serde_json::{Map, Value as Json};
 
 use crate::cli::globals::GlobalOpts;
 use crate::cli::{
-    out, AssetArgs, AssetSub, Command, MemoryArgs, MemorySub, NoteArgs, NoteSub, OutFlags,
-    RecentActivityArgs, ScratchArgs, ScratchSub, SearchArgs, TaskArgs, TaskSub,
+    out, AssetArgs, AssetSub, BuildContextArgs, Command, GraphArgs, MemoryArgs, MemorySub,
+    NoteArgs, NoteSub, OutFlags, ProjectArgs, RecentActivityArgs, ScratchArgs, ScratchSub,
+    SearchArgs, SessionStartArgs, TaskArgs, TaskSub,
 };
 use crate::config::resolve_config_path;
 use crate::core_client::{vault_digest, CoreClient, CoreClientError, Shape};
@@ -509,6 +510,48 @@ pub fn plan(ctx: &Ctx, command: &Command) -> Option<Request> {
             a.flag("meta_only", args.meta_only);
             a.flag("full", args.full);
             Some(request("shards_search", a, None))
+        }
+        // No lens tool takes a space set, and each walks a fixed one: a requested `--space`
+        // has no schema spelling, so that invocation stays linked rather than forwarding a
+        // wider corpus than the caller asked for.
+        Command::BuildContext(args) => {
+            if !machine(&args.out) || args.space.is_some() {
+                return None;
+            }
+            let mut a = Out::default();
+            a.0.insert("seed_id".into(), Json::String(args.seed_id.clone()));
+            a.0.insert("depth".into(), Json::from(args.depth));
+            Some(request("shards_build_context", a, None))
+        }
+        Command::Graph(args) => {
+            if !machine(&args.out) || args.space.is_some() {
+                return None;
+            }
+            let mut a = Out::default();
+            a.0.insert("seed_id".into(), Json::String(args.seed_id.clone()));
+            a.0.insert("depth".into(), Json::from(args.depth));
+            a.0.insert("direction".into(), Json::String(args.direction.clone()));
+            Some(request("shards_graph", a, None))
+        }
+        Command::Project(args) => {
+            if !machine(&args.out) || args.space.is_some() {
+                return None;
+            }
+            let mut a = Out::default();
+            a.0.insert("project_id".into(), Json::String(args.project_id.clone()));
+            Some(request("shards_project", a, None))
+        }
+        Command::SessionStart(args) => {
+            if !machine(&args.out) || args.space.is_some() {
+                return None;
+            }
+            let mut a = Out::default();
+            a.text("owner", &merged_owner(&g.owner, &args.owner));
+            a.flag("team", args.team);
+            a.flag("meta_only", args.meta_only);
+            a.flag("no_memories", args.no_memories);
+            a.0.insert("budget".into(), Json::from(args.budget));
+            Some(request("shards_session_start", a, None))
         }
         // Every other verb has no forwarded `--json` shape yet, or is in-process by design.
         _ => None,
@@ -2012,6 +2055,38 @@ pub fn decode(tool: &str, args: &Json) -> Result<(GlobalOpts, Command)> {
                 out,
             })
         }
+        "shards_build_context" => Command::BuildContext(BuildContextArgs {
+            seed_id: a.req("seed_id")?,
+            depth: a.int("depth", 1)?,
+            space: None,
+            out,
+        }),
+        "shards_graph" => Command::Graph(GraphArgs {
+            seed_id: a.req("seed_id")?,
+            depth: a.int("depth", 1)?,
+            direction: a.text("direction")?.unwrap_or_else(|| "out".to_string()),
+            space: None,
+            out,
+        }),
+        "shards_project" => Command::Project(ProjectArgs {
+            project_id: a.req("project_id")?,
+            space: None,
+            out,
+        }),
+        "shards_session_start" => {
+            // `--owner` swaps the effective identity, exactly as `session_start` folds a local
+            // value over the root flag.
+            g.owner = a.text("owner")?;
+            Command::SessionStart(SessionStartArgs {
+                owner: None,
+                team: a.flag("team")?,
+                meta_only: a.flag("meta_only")?,
+                no_memories: a.flag("no_memories")?,
+                budget: a.int("budget", 0)?,
+                space: None,
+                out,
+            })
+        }
         other => {
             return Err(ShardsError::Validation(format!(
                 "{other} has no CLI shape; call it without shape=cli"
@@ -2186,6 +2261,28 @@ mod tests {
             vec!["search", "--json"],
             vec!["search", "--json", "--full", "--limit", "-1"],
             vec!["--owner", "bob", "search", "q", "--json"],
+            vec!["build-context", "n-1", "--json", "--depth", "2"],
+            vec![
+                "graph",
+                "n-1",
+                "--json",
+                "--depth",
+                "0",
+                "--direction",
+                "both",
+            ],
+            vec!["project", "n-1", "--json"],
+            vec![
+                "session-start",
+                "--json",
+                "--owner",
+                "bob",
+                "--team",
+                "--meta-only",
+                "--no-memories",
+                "--budget",
+                "400",
+            ],
             vec!["--json", "task", "list"],
         ] {
             round_trip(&argv);
@@ -2476,6 +2573,36 @@ mod tests {
     }
 
     #[test]
+    fn lenses_use_the_schema_argument_names() {
+        // Every key the plan writes is a property of the tool's schema.
+        for argv in [
+            vec!["build-context", "n-1", "--json", "--depth", "2"],
+            vec!["graph", "n-1", "--json", "--direction", "in"],
+            vec!["project", "n-1", "--json"],
+            vec!["session-start", "--json", "--team", "--budget", "9"],
+        ] {
+            let request = round_trip(&argv);
+            let def = schema::find(request.tool).unwrap();
+            for key in request.args.as_object().unwrap().keys() {
+                assert!(
+                    def.params.iter().any(|param| param.name == key),
+                    "{key} is a parameter of {}",
+                    request.tool
+                );
+            }
+        }
+        // All four lenses read: none of them addresses a mutation to re-read.
+        for argv in [
+            vec!["build-context", "n-1", "--json"],
+            vec!["graph", "n-1", "--json"],
+            vec!["project", "n-1", "--json"],
+            vec!["session-start", "--json"],
+        ] {
+            assert_eq!(round_trip(&argv).reread, None, "{argv:?}");
+        }
+    }
+
+    #[test]
     fn a_mutation_names_the_re_read_for_its_own_space() {
         let cases = [
             (
@@ -2547,6 +2674,13 @@ mod tests {
             vec!["--quiet", "search", "q", "--json"],
             vec!["search", "--health", "--json"],
             vec!["search", "--json", "--status", "open,done"],
+            // No lens tool takes a space set.
+            vec!["build-context", "n-1", "--json", "--space", "notes"],
+            vec!["graph", "n-1", "--json", "--space", "notes"],
+            vec!["project", "n-1", "--json", "--space", "notes"],
+            vec!["session-start", "--json", "--space", "notes"],
+            vec!["session-start"],
+            vec!["graph", "n-1", "--quiet"],
             vec!["note", "get", "n-1", "--json", "--meta-only"],
             vec!["note", "get", "n-1", "--json", "--related"],
             vec!["note", "get", "loose", "--json", "--foreign"],
