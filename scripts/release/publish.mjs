@@ -175,7 +175,7 @@ function publishTapAttempt({ manifest, repo, tap }) {
   const current = tapVersion(readExisting('Formula/shards-cli.rb'), readExisting('Casks/shards.rb'));
   if (!stableMayAdvance(manifest.version, current) || !stableMayAdvance(manifest.version, newestPublishedStable(repo)))
     return 'newer stable version exists; tap unchanged';
-  const { files } = renderTap({ manifest, releaseRepository: repo, tapRepository: tap, outputDir: payload });
+  const { files } = renderTap({ manifest, releaseRepository: repo, tapRepository: tap, outputDir: payload, requireLinux: true });
   for (const file of files) {
     mkdirSync(join(checkout, file, '..'), { recursive: true });
     copyFileSync(join(payload, file), join(checkout, file));
