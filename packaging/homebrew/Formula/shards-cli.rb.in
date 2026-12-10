@@ -3,8 +3,6 @@ class ShardsCli < Formula
   homepage "https://github.com/{{RELEASE_REPOSITORY}}"
   license :cannot_represent
 
-  depends_on :macos
-
   on_macos do
     on_arm do
       url "{{CLI_ARM_URL}}"
@@ -15,6 +13,7 @@ class ShardsCli < Formula
       sha256 "{{CLI_INTEL_SHA}}"
     end
   end
+  {{CLI_LINUX_STANZA}}
   conflicts_with "crystal", because: "both install a shards executable"
 
   def install

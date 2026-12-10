@@ -1,15 +1,12 @@
-//! `shards watch` — the foreground watcher: singleton lock, debounce, reconcile, index update.
+//! `shards watch` — two forms.
 //!
-//! The daemon is gone (final.md §8). What survives is one blocking process per vault that
-//! keeps `indexed` fresh and heals mis-foldered files. Every failure inside the loop is
-//! swallowed on purpose: one escaping error would freeze freshness for the whole lifetime of
-//! the watch.
+//! `--once` is the one-shot maintenance pass: singleton lock, reconcile sweep, index update.
+//! Without `--once` the command is the vault's resident core: it replaces itself with
+//! `shards-host --service --no-idle`, the one long-running watcher per vault, which serves the
+//! CLI and heals mis-foldered files as they change (tech-resident-core-consumers.md). The
+//! core's host then runs the background Todoist tick through its own scheduler.
 
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::RecvTimeoutError;
-use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value as Json};
 
@@ -22,23 +19,12 @@ use crate::error::{Result, ShardsError};
 use crate::model::common::meta_str;
 use crate::model::note::NOTE_TYPES;
 use crate::spaces::Space;
-use crate::todoist::schedule::Schedule;
-use crate::todoist::status::{self as todoist_status, Source as TodoistSource};
-use crate::todoist::tick::{self, TickOutcome};
 
 /// The notice printed once when `indexed` cannot be reached.
 pub const INDEXED_NOTICE: &str = "watch: indexed unavailable — watching for reconcile only";
-/// The notice printed once while no Todoist token exists.
-pub const TODOIST_NO_TOKEN_NOTICE: &str =
-    "watch: todoist token not set — skipping background sync (run `shards todoist token set`)";
-/// Test seam: how many milliseconds one scheduler "second" lasts (default 1000), so a test can
-/// run a real loop with an interval of 10 ms. It scales every delay alike; production never
-/// sets it.
-const TODOIST_UNIT_ENV: &str = "SHARDS_WATCH_TODOIST_UNIT_MS";
-/// How long the event loop blocks before re-checking the stop flag and refreshing the lock.
-const TICK: Duration = Duration::from_millis(200);
-/// How often the watcher touches its own lock so the TTL sweeper cannot reclaim it.
-const LOCK_REFRESH: Duration = Duration::from_secs(60);
+/// The clap default for `--debounce`; any other value asks for the retired in-process loop's
+/// pacing, which only `--once` still has a use for (and ignores).
+const DEFAULT_DEBOUNCE_MS: u64 = 250;
 
 /// The roots `shards watch` walks: `--space` when given, every enabled space otherwise.
 fn watched_roots(cfg: &Config, csv: Option<&str>) -> Result<Vec<PathBuf>> {
@@ -96,62 +82,6 @@ fn path_json(path: &Path) -> Json {
     Json::String(path.display().to_string())
 }
 
-/// Whether a raw watcher event is one this loop should act on.
-///
-/// Two filters, both load-bearing. `notify`'s inotify mask includes `IN_OPEN`, so **reading a
-/// file's frontmatter emits an event for that same file** — acting on `Access` would spin the
-/// loop forever on one healed note. And the `.locks/` directory this watcher writes into is
-/// skipped for the same reason, along with every other dot path the vault walk skips.
-fn interesting(kind: &notify::EventKind, path: &Path, roots: &[PathBuf]) -> bool {
-    use notify::EventKind;
-    if !matches!(
-        kind,
-        EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_)
-    ) {
-        return false;
-    }
-    if path.is_dir() {
-        return false;
-    }
-    let relative = roots
-        .iter()
-        .filter_map(|root| path.strip_prefix(root).ok())
-        .min_by_key(|rest| rest.components().count())
-        .unwrap_or_else(|| Path::new(path.file_name().unwrap_or(path.as_os_str())));
-    !relative
-        .components()
-        .any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
-}
-
-/// Reconcile then index one changed path. Every error is swallowed.
-fn handle_path(ctx: &Ctx, cfg: &Config, path: &Path, args: &WatchArgs, indexed: bool) {
-    let landed = if args.no_reconcile {
-        path.to_path_buf()
-    } else {
-        let moved = reconcile_path(cfg, path);
-        if moved != path {
-            event(
-                ctx,
-                "reconcile",
-                &[("path", path_json(path)), ("to", path_json(&moved))],
-            );
-        }
-        moved
-    };
-    event(ctx, "change", &[("path", path_json(&landed))]);
-    // `.is_ok()` on the infallible wrapper made this event unconditional, so the watcher
-    // claimed it had indexed a file it had not. Report only a rebuild that actually ran.
-    if indexed
-        && matches!(
-            crate::search::index_update_status(cfg),
-            crate::search::IndexOutcome::Ran
-        )
-    {
-        event(ctx, "index", &[("path", path_json(&landed))]);
-    }
-}
-
-/// A full reconcile sweep over every watched root. Returns how many files moved.
 fn sweep(ctx: &Ctx, cfg: &Config, roots: &[PathBuf]) -> usize {
     let mut moved = 0;
     for root in roots {
@@ -229,9 +159,13 @@ fn unreadable_task(cfg: &Config, path: &Path) -> Option<&'static str> {
 pub fn run(ctx: &mut Ctx, args: WatchArgs) -> Result<()> {
     ctx.coalesce(args.json, false, None);
     let cfg = ctx.cfg()?.clone();
+    // The long-running form is the resident core; only `--once` runs the in-process pass.
+    if !args.once {
+        return exec_core(ctx, &cfg, &args);
+    }
     let roots = watched_roots(&cfg, args.space.as_deref())?;
 
-    // Singleton: a second watcher on the same vault exits 4.
+    // Singleton: a second one-shot pass on the same vault exits 4.
     let lock_path = watch_lock_path(&cfg);
     let guard = crate::storage::acquire(&lock_path).map_err(|e| match e {
         ShardsError::Lock(_) => {
@@ -246,276 +180,67 @@ pub fn run(ctx: &mut Ctx, args: WatchArgs) -> Result<()> {
         out::notice(ctx, INDEXED_NOTICE);
     }
 
-    if args.once {
-        let moved = if args.no_reconcile {
-            0
-        } else {
-            sweep(ctx, &cfg, &roots)
-        };
-        // `search::reindex` is infallible, so `.is_ok()` made this field a constant
-        // `!--no-index` — it reported `"indexed": true` on the same run whose stderr said
-        // the binary was unavailable. `reindex_status` is the one that knows whether a
-        // collection is configured and whether the binary answered.
-        let rebuilt = !args.no_index
-            && matches!(
-                crate::search::reindex_status(&cfg, &roots),
-                crate::search::IndexOutcome::Ran
-            );
-        event(
-            ctx,
-            "sweep",
-            &[
-                ("reconciled", Json::from(moved)),
-                ("indexed", Json::Bool(rebuilt)),
-            ],
+    let moved = if args.no_reconcile {
+        0
+    } else {
+        sweep(ctx, &cfg, &roots)
+    };
+    // `search::reindex` is infallible, so `.is_ok()` made this field a constant
+    // `!--no-index` — it reported `"indexed": true` on the same run whose stderr said
+    // the binary was unavailable. `reindex_status` is the one that knows whether a
+    // collection is configured and whether the binary answered.
+    let rebuilt = !args.no_index
+        && matches!(
+            crate::search::reindex_status(&cfg),
+            crate::search::IndexOutcome::Ran
         );
-        drop(guard);
-        return Ok(());
-    }
-
-    let stop = AtomicBool::new(false);
-    let todoist = TodoistLoop::new(
-        &cfg,
-        &args,
-        crate::config::resolve_config_path(ctx.g.config.as_deref()),
-    );
-    let outcome = watch_loop(
-        ctx, &cfg, &roots, &args, indexed, &lock_path, &stop, todoist,
-    );
-    drop(guard);
-    outcome
-}
-
-/// The blocking debounce loop. `stop` ends it deterministically.
-///
-/// **A SIGINT does not shut this down cleanly.** `run` holds the singleton `LockGuard`, and a
-/// signal skips `Drop`, so the watch lock is left behind and the closing `stop` event is never
-/// emitted — a `start` line with no matching `stop`. The lock self-heals on `LOCK_TTL`, so
-/// this is a protocol and hygiene gap, not a wedge. Closing it needs a signal handler setting
-/// `stop`, which needs a crate (`#![forbid(unsafe_code)]` rules out a hand-written one) — a
-/// dependency change, so it is not made here.
-#[allow(clippy::too_many_arguments)]
-fn watch_loop(
-    ctx: &Ctx,
-    cfg: &Config,
-    roots: &[PathBuf],
-    args: &WatchArgs,
-    indexed: bool,
-    lock_path: &Path,
-    stop: &AtomicBool,
-    mut todoist: Option<TodoistLoop>,
-) -> Result<()> {
-    let (tx, rx) = std::sync::mpsc::channel();
-    let mut debouncer =
-        notify_debouncer_full::new_debouncer(Duration::from_millis(args.debounce), None, tx)
-            .map_err(notify_error)?;
-    for root in roots {
-        // A space folder is created lazily by the first write; the watcher needs it now.
-        let _ = std::fs::create_dir_all(root);
-        debouncer
-            .watch(root, notify::RecursiveMode::Recursive)
-            .map_err(notify_error)?;
-    }
     event(
         ctx,
-        "start",
+        "sweep",
         &[
-            ("vault", path_json(cfg.vault())),
-            (
-                "roots",
-                Json::Array(roots.iter().map(|r| path_json(r)).collect()),
-            ),
-            ("pid", Json::from(std::process::id())),
-            ("debounce", Json::from(args.debounce)),
+            ("reconciled", Json::from(moved)),
+            ("indexed", Json::Bool(rebuilt)),
         ],
     );
-
-    if let Some(background) = &todoist {
-        background.announce_off(ctx, cfg);
-    }
-
-    let mut refreshed = Instant::now();
-    while !stop.load(Ordering::Relaxed) {
-        // Block until an event, the next sync is due or one tick passes, whichever is first.
-        let wait = todoist
-            .as_ref()
-            .map_or(TICK, |t| t.schedule.wait(Instant::now(), TICK));
-        match rx.recv_timeout(wait) {
-            Ok(Ok(events)) => {
-                let mut seen: BTreeSet<PathBuf> = BTreeSet::new();
-                for debounced in events {
-                    for path in &debounced.event.paths {
-                        if interesting(&debounced.event.kind, path, roots)
-                            && seen.insert(path.clone())
-                        {
-                            handle_path(ctx, cfg, path, args, indexed);
-                        }
-                    }
-                }
-            }
-            // Watcher errors are reported by notify and are never fatal here.
-            Ok(Err(_)) | Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => break,
-        }
-        // A failure never escapes: `tick` turns every outcome into a status and a reschedule.
-        if todoist.as_mut().is_some_and(|t| t.tick(ctx, cfg)) {
-            // A long sync must not let the singleton lock's TTL run out.
-            crate::storage::touch(lock_path);
-            refreshed = Instant::now();
-        }
-        if refreshed.elapsed() >= LOCK_REFRESH {
-            // Keep the singleton lock's mtime fresh so its TTL never marks a live watcher stale.
-            crate::storage::touch(lock_path);
-            refreshed = Instant::now();
-        }
-    }
-    event(ctx, "stop", &[]);
+    drop(guard);
     Ok(())
 }
 
-/// The background Todoist sync, driven by the loop above. [`Schedule`] only decides when the
-/// loop may wake; the tick itself (due-ness, the sync, the status file) is
-/// [`crate::todoist::tick`], shared with the desktop host.
-struct TodoistLoop {
-    schedule: Schedule,
-    config_path: PathBuf,
-    /// What one schedule second lasts: a real second, or the test seam's unit.
-    unit: Duration,
-    /// The no-token notice was printed and no sync has run since.
-    told_no_token: bool,
-    /// The current failure streak was printed.
-    told_error: bool,
-}
-
-impl TodoistLoop {
-    /// `None` when there is nothing to schedule: `--no-todoist`, or no `[todoist]` table.
-    fn new(cfg: &Config, args: &WatchArgs, config_path: PathBuf) -> Option<TodoistLoop> {
-        if args.no_todoist {
-            return None;
+/// The long-running form: replace this process with the vault's resident core,
+/// `shards-host --service --no-idle`, on the same config and the canonical vault. `exec` means
+/// no parent and no orphan, and the core's own signal handling applies.
+///
+/// Flags only the retired in-process loop honoured fail closed rather than being silently
+/// ignored: they belong to the one-shot pass.
+fn exec_core(ctx: &Ctx, cfg: &Config, args: &WatchArgs) -> Result<()> {
+    for (used, flag) in [
+        (args.space.is_some(), "--space"),
+        (args.debounce != DEFAULT_DEBOUNCE_MS, "--debounce"),
+        (args.no_index, "--no-index"),
+        (args.no_reconcile, "--no-reconcile"),
+        (args.no_todoist, "--no-todoist"),
+    ] {
+        if used {
+            return Err(ShardsError::Validation(format!(
+                "watch: {flag} applies only to the one-shot pass; use `shards watch --once`"
+            )));
         }
-        let todoist = cfg.todoist.as_ref()?;
-        let unit = std::env::var(TODOIST_UNIT_ENV)
-            .ok()
-            .and_then(|raw| raw.trim().parse::<u64>().ok())
-            .filter(|ms| *ms > 0)
-            .map_or(Duration::from_secs(1), Duration::from_millis);
-        Some(TodoistLoop {
-            schedule: Schedule::scaled(
-                todoist.interval_secs,
-                todoist.background,
-                Instant::now(),
-                unit,
-            ),
-            config_path,
-            unit,
-            told_no_token: false,
-            told_error: false,
-        })
     }
-
-    /// Record `off` once at start when background sync is switched off.
-    fn announce_off(&self, ctx: &Ctx, cfg: &Config) {
-        if self.schedule.enabled() {
-            return;
-        }
-        let _ = todoist_status::record_off(cfg.vault(), TodoistSource::Watch);
-        event(ctx, "todoist", &[("outcome", Json::from("off"))]);
-    }
-
-    /// Run the shared tick when the loop's schedule says it may. Returns whether a sync was due
-    /// (or tried): a tick the shared status says is early counts as "not yet".
-    fn tick(&mut self, ctx: &Ctx, cfg: &Config) -> bool {
-        if !self.schedule.due(Instant::now()) {
-            return false;
-        }
-        let result = tick::tick_in(
-            cfg,
-            &self.config_path,
-            self.unit,
-            TodoistSource::Watch,
-            self.schedule.failures(),
-        );
-        // The tick may have taken a while: schedule from when it ended, exactly as before.
-        let ended = Instant::now();
-        match result {
-            Ok(TickOutcome::NotDue) => return false,
-            Ok(TickOutcome::NoToken) => {
-                // Not a failure and not worth a backoff: look again at the next interval, so a
-                // token set from the CLI or the app is picked up without restarting the watcher.
-                if !self.told_no_token {
-                    out::notice(ctx, TODOIST_NO_TOKEN_NOTICE);
-                    self.told_no_token = true;
-                }
-                event(ctx, "todoist", &[("outcome", Json::from("no_token"))]);
-                self.schedule.record_ok(ended);
-            }
-            Ok(TickOutcome::Synced(counts)) => {
-                self.told_error = false;
-                self.told_no_token = false;
-                event(
-                    ctx,
-                    "todoist",
-                    &[
-                        ("outcome", Json::from("ok")),
-                        ("pulled", Json::from(counts.pulled)),
-                        ("pushed", Json::from(counts.pushed)),
-                        ("conflicts", Json::from(counts.conflicts)),
-                        ("failed", Json::from(counts.failed)),
-                    ],
-                );
-                self.schedule.record_ok(ended);
-            }
-            // Another process (the CLI or the app) is syncing: not a failure, try later.
-            Ok(TickOutcome::Busy) => {
-                self.told_no_token = false;
-                event(ctx, "todoist", &[("outcome", Json::from("busy"))]);
-                self.schedule.record_busy(ended);
-            }
-            Ok(TickOutcome::Failed(message)) => {
-                self.told_no_token = false;
-                self.schedule.record_err(ended);
-                if !self.told_error {
-                    out::notice(
-                        ctx,
-                        &format!("watch: todoist sync failed, will retry: {message}"),
-                    );
-                    self.told_error = true;
-                }
-                event(
-                    ctx,
-                    "todoist",
-                    &[
-                        ("outcome", Json::from("error")),
-                        ("error", Json::from(message)),
-                    ],
-                );
-            }
-            Err(error) => {
-                self.schedule.record_err(ended);
-                let message = error.to_string();
-                if !self.told_error {
-                    out::notice(
-                        ctx,
-                        &format!("watch: todoist sync failed, will retry: {message}"),
-                    );
-                    self.told_error = true;
-                }
-                event(
-                    ctx,
-                    "todoist",
-                    &[
-                        ("outcome", Json::from("error")),
-                        ("error", Json::from(message)),
-                    ],
-                );
-            }
-        }
-        true
-    }
-}
-
-fn notify_error(e: notify::Error) -> ShardsError {
-    ShardsError::Io(std::io::Error::other(e.to_string()))
+    let binary = crate::core_spawn::host_binary()
+        .map_err(|e| ShardsError::CoreUnavailable(e.to_string()))?;
+    let config = crate::config::resolve_config_path(ctx.g.config.as_deref());
+    let mut command = std::process::Command::new(binary);
+    command
+        .arg("--service")
+        .arg("--no-idle")
+        .arg("--config")
+        .arg(&config)
+        .arg("--vault")
+        .arg(cfg.vault());
+    // `exec` returns only on failure; on success this process *is* the core.
+    Err(ShardsError::Io(std::os::unix::process::CommandExt::exec(
+        &mut command,
+    )))
 }
 
 /// `$XDG_RUNTIME_DIR/shards-<hash12>.watch.lock`, else `~/.shards/run/`.
@@ -1001,60 +726,6 @@ mod tests {
             correct_folder(&cfg, &empty),
             Some(cfg.root(Space::Notes).unwrap().to_path_buf())
         );
-    }
-
-    #[test]
-    fn only_write_shaped_events_on_real_files_are_acted_on() {
-        use notify::event::{AccessKind, AccessMode, CreateKind, ModifyKind, RemoveKind};
-        use notify::EventKind;
-
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("notes");
-        std::fs::create_dir_all(root.join(".locks")).unwrap();
-        let roots = vec![root.clone()];
-        let file = write(dir.path(), "notes/n-AAAA.md", "x");
-
-        assert!(interesting(
-            &EventKind::Create(CreateKind::File),
-            &file,
-            &roots
-        ));
-        assert!(interesting(
-            &EventKind::Modify(ModifyKind::Any),
-            &file,
-            &roots
-        ));
-        assert!(interesting(
-            &EventKind::Remove(RemoveKind::File),
-            &file,
-            &roots
-        ));
-        // Reading a file emits IN_OPEN; acting on it would spin this loop forever.
-        assert!(!interesting(
-            &EventKind::Access(AccessKind::Open(AccessMode::Read)),
-            &file,
-            &roots
-        ));
-        assert!(!interesting(&EventKind::Other, &file, &roots));
-        // Directories and dot paths are never events worth handling.
-        assert!(!interesting(
-            &EventKind::Create(CreateKind::Folder),
-            &root,
-            &roots
-        ));
-        assert!(!interesting(
-            &EventKind::Create(CreateKind::File),
-            &root.join(".locks/n-AAAA.lock"),
-            &roots
-        ));
-        // A vault that itself lives under a dot directory is still watchable.
-        let hidden_root = dir.path().join(".hidden/notes");
-        let hidden_file = write(dir.path(), ".hidden/notes/n-BBBB.md", "x");
-        assert!(interesting(
-            &EventKind::Create(CreateKind::File),
-            &hidden_file,
-            &[hidden_root]
-        ));
     }
 
     #[test]

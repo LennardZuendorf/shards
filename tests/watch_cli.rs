@@ -2,9 +2,7 @@
 
 mod common;
 
-use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
 
 use common::VaultFixture;
 use serde_json::Value as Json;
@@ -399,77 +397,4 @@ fn the_lock_is_released_when_the_sweep_ends() {
         .assert()
         .success();
     assert!(!lock.exists(), "the guard unlinks the lock on the way out");
-}
-
-// --------------------------------------------------------------------------------------------
-// the live loop
-// --------------------------------------------------------------------------------------------
-
-/// Spawn a real watcher, wait for its `start` event, drop a file in, and read the event it
-/// produces. Bounded by a hard deadline so a stalled inotify can never hang the suite.
-#[test]
-fn a_live_watcher_reports_the_file_it_healed() {
-    let fixture = VaultFixture::new();
-    // Create the leaf directory up front: a recursive watch registers a brand-new subtree
-    // asynchronously, so a file written into a folder that did not exist at spawn time is a
-    // race, not a contract.
-    std::fs::create_dir_all(fixture.vault.join("tasks/open")).expect("tasks/open");
-    let mut child = std::process::Command::new(assert_cmd::cargo::cargo_bin("shards"))
-        .env_remove("SHARDS_CONFIG_PATH")
-        .env_remove("SHARDS_AGENT")
-        .env_remove("SHARDS_VAULT")
-        .env_remove("SHARDS_INDEXED_BIN")
-        .arg("--config")
-        .arg(&fixture.config)
-        .args(["--json", "watch", "--no-index", "--debounce", "50"])
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .expect("spawn watch");
-
-    let (tx, rx) = std::sync::mpsc::channel::<String>();
-    let stdout = child.stdout.take().expect("piped stdout");
-    let reader = std::thread::spawn(move || {
-        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            if tx.send(line).is_err() {
-                return;
-            }
-        }
-    });
-
-    let deadline = Duration::from_secs(5);
-    let start: Json = serde_json::from_str(
-        &rx.recv_timeout(deadline)
-            .expect("the watcher must announce itself"),
-    )
-    .expect("json");
-    assert_eq!(start["event"], "start");
-    assert!(start["pid"].is_number());
-
-    // The watcher creates every space root before it starts listening.
-    fixture.write("tasks/open/t-AAAA.md", TASK_DONE);
-
-    let began = Instant::now();
-    let mut healed = false;
-    while began.elapsed() < deadline {
-        let Ok(line) = rx.recv_timeout(Duration::from_millis(500)) else {
-            continue;
-        };
-        let event: Json = serde_json::from_str(&line).expect("json");
-        if event["event"] == "reconcile" {
-            assert!(event["to"]
-                .as_str()
-                .expect("to")
-                .ends_with("tasks/done/t-AAAA.md"));
-            healed = true;
-            break;
-        }
-    }
-    let _ = child.kill();
-    let _ = child.wait();
-    drop(rx);
-    let _ = reader.join();
-
-    assert!(healed, "the watcher never reported the misfiled task");
-    assert_eq!(fixture.files(), vec!["tasks/done/t-AAAA.md".to_string()]);
 }

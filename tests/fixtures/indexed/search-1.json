@@ -1,0 +1,90 @@
+{
+  "schema": "indexed.search/1",
+  "query": "how do we avoid risky deploys late in the week",
+  "counts": {
+    "documents": 3,
+    "hits": 3
+  },
+  "collections": [
+    "probe-env"
+  ],
+  "collection_errors": [],
+  "sources": [
+    {
+      "collection": "probe-env",
+      "source_type": "localFiles",
+      "status": "ok",
+      "hits": 3
+    }
+  ],
+  "documents": [
+    {
+      "collection": "probe-env",
+      "source_type": "localFiles",
+      "id": "memories/m-a.md",
+      "path": "{{ROOT}}/memories/m-a.md",
+      "document_label": "m-a.md",
+      "label_source": "path",
+      "score_kind": "l2_squared",
+      "hits": [
+        {
+          "relevance": 0.6813,
+          "score": 0.6375,
+          "locator": {
+            "kind": "document"
+          },
+          "text": "Never deploy from main on a Friday afternoon; risky deploys late in the week leave nobody around to roll them back.",
+          "chunk": 1,
+          "ref": "iref1.eyJjIjoic2hhcmRzLWZpeHR1cmUtMTIyOTU4MyIsImQiOiJtZW1vcmllcy9tLWEubWQiLCJoIjoiMzA0YjFjYjFjZTM1ODRjYyIsIm4iOjEsInYiOjF9"
+        }
+      ]
+    },
+    {
+      "collection": "probe-env",
+      "source_type": "localFiles",
+      "id": "memories/m-b.md",
+      "path": "{{ROOT}}/memories/m-b.md",
+      "document_label": "m-b.md",
+      "label_source": "path",
+      "score_kind": "l2_squared",
+      "hits": [
+        {
+          "relevance": 0.3028,
+          "score": 1.3944,
+          "locator": {
+            "kind": "document"
+          },
+          "text": "Small pull requests get reviewed faster and revert cleanly.",
+          "chunk": 1,
+          "ref": "iref1.eyJjIjoic2hhcmRzLWZpeHR1cmUtMTIyOTU4MyIsImQiOiJtZW1vcmllcy9tLWIubWQiLCJoIjoiMjUyY2IzYjc3ZTg3ZWFkMCIsIm4iOjEsInYiOjF9"
+        }
+      ]
+    },
+    {
+      "collection": "probe-env",
+      "source_type": "localFiles",
+      "id": "memories/m-c.md",
+      "path": "{{ROOT}}/memories/m-c.md",
+      "document_label": "m-c.md",
+      "label_source": "path",
+      "score_kind": "l2_squared",
+      "hits": [
+        {
+          "relevance": 0.1891,
+          "score": 1.6217,
+          "locator": {
+            "kind": "document"
+          },
+          "text": "Markdown files in the vault are durable; indexes are derived and rebuildable.",
+          "chunk": 1,
+          "ref": "iref1.eyJjIjoic2hhcmRzLWZpeHR1cmUtMTIyOTU4MyIsImQiOiJtZW1vcmllcy9tLWMubWQiLCJoIjoiMmMwZDM3NTAyY2UwYzYxZCIsIm4iOjEsInYiOjF9"
+        }
+      ]
+    }
+  ],
+  "abstained": false,
+  "min_relevance": 0.15,
+  "suppressed_hits": 3,
+  "suppressed_documents": 0,
+  "top_suppressed_relevance": 0.0248
+}

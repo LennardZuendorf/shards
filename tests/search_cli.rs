@@ -696,7 +696,11 @@ fn health_reports_a_missing_binary_last() {
     let json: Json = serde_json::from_str(stdout_of(&out).trim_end()).expect("json");
     assert_eq!(
         json["reason"],
-        Json::String("indexed binary not found on PATH".into())
+        Json::String(
+            "indexed binary not found on PATH; set SHARDS_INDEXED_BIN=/path/to/indexed \
+             (e.g. a virtualenv's bin/indexed)"
+                .into()
+        )
     );
     assert_eq!(json["indexed_binary_available"], Json::Bool(false));
 }
@@ -732,9 +736,41 @@ fn health_reports_watcher_liveness_as_daemon_up() {
 
 // ---------------------------------------------------------------- the indexed path
 
-/// The `--simple-output` envelope, v2-shaped (`relevance` is the higher-is-better score),
-/// one chunk entry per row — the real CLI emits one entry per matched chunk.
+/// An `indexed.search/1` payload (`indexed >= v0.0.11`), one document per row, each with one
+/// hit. `relevance` is the row's score; the squared-L2 `score` beside it is deliberately the
+/// opposite ordering, so a decoder that read it would invert every ranking under test.
 fn envelope_for(f: &VaultFixture, rows: &[(&str, f64, Option<&str>)]) -> String {
+    let documents: Vec<String> = rows
+        .iter()
+        .map(|(rel, relevance, snippet)| {
+            let path = Json::String(f.vault.join(rel).display().to_string());
+            let text = snippet
+                .map(|s| format!(",\"text\":{}", Json::String(s.to_string())))
+                .unwrap_or_default();
+            format!(
+                "{{\"collection\":\"test-vault\",\"source_type\":\"localFiles\",\
+                 \"id\":\"{rel}\",\"path\":{path},\"document_label\":\"{rel}\",\
+                 \"label_source\":\"path\",\"score_kind\":\"l2_squared\",\
+                 \"hits\":[{{\"relevance\":{relevance},\"score\":{l2},\
+                 \"locator\":{{\"kind\":\"document\"}}{text},\"chunk\":1}}]}}",
+                l2 = 2.0 * (1.0 - relevance)
+            )
+        })
+        .collect();
+    format!(
+        "{{\"schema\":\"indexed.search/1\",\"query\":\"q\",\
+         \"counts\":{{\"documents\":{n},\"hits\":{n}}},\"collections\":[\"test-vault\"],\
+         \"collection_errors\":[],\"documents\":[{}],\"abstained\":false,\
+         \"min_relevance\":0.15,\"suppressed_hits\":0,\"suppressed_documents\":0}}",
+        documents.join(","),
+        n = rows.len()
+    )
+}
+
+/// The pre-v0.0.11 `--simple-output` envelope: chunk entries in `results`. Kept for exactly one
+/// test, `the_legacy_results_envelope_still_decodes_for_one_release`; delete both together
+/// with the legacy decoder arm.
+fn legacy_envelope_for(f: &VaultFixture, rows: &[(&str, f64, Option<&str>)]) -> String {
     let entries: Vec<String> = rows
         .iter()
         .enumerate()
@@ -768,18 +804,78 @@ fn envelope_for(f: &VaultFixture, rows: &[(&str, f64, Option<&str>)]) -> String 
     )
 }
 
+/// The per-hit `mode` values `shards_search` reports over stdio MCP — the only surface that
+/// carries the branch a query actually took.
+fn mcp_search_modes(f: &VaultFixture, arguments: Json) -> Vec<String> {
+    let line = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": "shards_search", "arguments": arguments},
+    })
+    .to_string();
+    let out = f
+        .cmd()
+        .arg("mcp")
+        .write_stdin(format!("{line}\n"))
+        .output()
+        .expect("run shards mcp");
+    let text = stdout_of(&out);
+    let frame: Json =
+        serde_json::from_str(text.lines().next().expect("one frame")).expect("a JSON frame");
+    frame["result"]["structuredContent"]["result"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .map(|hit| hit["mode"].as_str().unwrap_or("<none>").to_string())
+        .collect()
+}
+
 #[test]
 fn the_indexed_search_argv_is_byte_exact() {
     let f = seeded_with(&hybrid_config());
     f.fake_indexed(&envelope_for(&f, &[("notes/n-AAAA.md", 0.9, Some("s"))]));
-    let got = hits(&f, &["search", "hello world", "--limit", "5"]);
+    let got = hits(
+        &f,
+        &[
+            "search",
+            "hello world",
+            "--limit",
+            "5",
+            "--threshold",
+            "0.65",
+        ],
+    );
     assert_eq!(ids(&got), ["n-AAAA"]);
+    // `indexed` defaults `--min-relevance` to 0.45; the effective threshold goes on the wire.
     assert_eq!(
         f.indexed_argv(),
-        ["index search hello world --collection test-vault --limit 5"]
+        ["index search hello world --collection test-vault --limit 5 --min-relevance 0.6500"]
     );
 }
 
+#[test]
+fn recall_sends_its_own_floor_to_indexed() {
+    let f = seeded_with(&hybrid_config());
+    // Recall re-reads every hit as a memory, and a memory needs `created`, which the shared
+    // seed's m-FFFF lacks; this one is a complete record.
+    f.write(
+        "memories/m-RECL.md",
+        "---\nid: m-RECL\ntype: memory\ntitle: Recall Floor\nkind: fact\nscope: shared\n\
+         created: 2026-07-01T00:00:00Z\nupdated: 2026-07-01T00:00:00Z\n---\n\n\
+         The operator prefers zebra stripes.\n",
+    );
+    f.fake_indexed(&envelope_for(&f, &[("memories/m-RECL.md", 0.3, None)]));
+    let out = run(&f, &["memory", "recall", "zebra stripes"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr_of(&out));
+    // Recall's 0.15 floor, not `indexed`'s 0.45: the 0.3 hit is kept.
+    assert!(stdout_of(&out).contains("m-RECL"), "{}", stdout_of(&out));
+    assert_eq!(
+        f.indexed_argv(),
+        ["index search zebra stripes --collection test-vault --limit 1000 --min-relevance 0.1500"]
+    );
+}
 #[test]
 fn the_wrapper_puts_the_cli_in_simple_output_mode() {
     let f = seeded_with(&hybrid_config());
@@ -842,7 +938,7 @@ fn a_filtered_indexed_query_fetches_the_sentinel_and_caps_after_filtering() {
     assert!(
         f.indexed_argv()
             .iter()
-            .all(|line| line.ends_with("--limit 1000")),
+            .all(|line| line.contains(" --limit 1000 --min-relevance ")),
         "{:?}",
         f.indexed_argv()
     );
@@ -851,7 +947,7 @@ fn a_filtered_indexed_query_fetches_the_sentinel_and_caps_after_filtering() {
     bare.fake_indexed(&envelope_for(&bare, &[("notes/n-AAAA.md", 0.9, None)]));
     hits(&bare, &["search", "zebra", "--limit", "2"]);
     assert!(
-        bare.indexed_argv()[0].ends_with("--limit 2"),
+        bare.indexed_argv()[0].contains(" --limit 2 --min-relevance "),
         "{:?}",
         bare.indexed_argv()
     );
@@ -895,7 +991,7 @@ fn a_filtered_search_survives_an_indexed_that_rejects_negative_limits() {
     assert!(
         f.indexed_argv()
             .iter()
-            .all(|line| line.ends_with("--limit 1000")),
+            .all(|line| line.contains(" --limit 1000 --min-relevance ")),
         "{:?}",
         f.indexed_argv()
     );
@@ -912,7 +1008,7 @@ fn an_explicit_unbounded_search_never_sends_indexed_a_negative_limit() {
     assert!(
         f.indexed_argv()
             .iter()
-            .all(|line| line.ends_with("--limit 1000")),
+            .all(|line| line.contains(" --limit 1000 --min-relevance ")),
         "{:?}",
         f.indexed_argv()
     );
@@ -1075,22 +1171,183 @@ fn the_indexed_path_prefers_score_outside_the_band() {
 }
 
 #[test]
-fn a_garbage_envelope_yields_no_hits_and_never_an_error() {
+fn an_unrecognised_envelope_degrades_loudly_and_never_reports_indexed() {
+    // A payload that is not `indexed.search/1` (nor the legacy shape) used to be zero hits on
+    // the indexed branch at exit 0 — `mode: indexed`, `[]`, no notice — which is exactly how a
+    // payload migration in `indexed` went unnoticed. It now falls back, and says why.
+    for payload in [
+        "{not json}\n{\"path\": \"/x.md\"}\n",
+        "{\"schema\":\"indexed.search/2\",\"matches\":[]}",
+        "{\"documents\":{\"notes/n-AAAA.md\":0.9}}",
+    ] {
+        let f = seeded_with(&hybrid_config());
+        f.fake_indexed(payload);
+        let out = run(&f, &["search", "zebra"]);
+        assert_eq!(out.status.code(), Some(0));
+        let stderr = stderr_of(&out);
+        assert_eq!(
+            stderr.trim_end(),
+            "search: indexed returned an unrecognised payload (expected indexed.search/1, \
+             indexed >= v0.0.11); using the built-in engine",
+            "{payload}"
+        );
+        assert!(!stderr.contains(FALLBACK_NOTICE), "never double-printed");
+        // The built-in ranker answered: it finds the zebra notes the fake never named.
+        let got = hits(&f, &["search", "zebra", "--quiet"]);
+        assert!(got.len() > 1, "{got:?}");
+        let modes = mcp_search_modes(&f, serde_json::json!({"query": "zebra"}));
+        assert!(!modes.is_empty());
+        assert!(modes.iter().all(|m| m == "fallback"), "{modes:?}");
+    }
+}
+
+#[test]
+fn an_empty_documents_page_is_a_valid_indexed_answer() {
     let f = seeded_with(&hybrid_config());
-    // The envelope is one JSON document, so a malformed payload is zero hits on the indexed
-    // branch at exit 0 — not a crash, and not a fallback (the subprocess ran fine).
-    f.fake_indexed("{not json}\n{\"path\": \"/x.md\"}\n");
+    f.fake_indexed(
+        "{\"schema\":\"indexed.search/1\",\"query\":\"q\",\"documents\":[],\"abstained\":false}",
+    );
     let out = run(&f, &["search", "zebra"]);
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(
+        stdout_of(&out),
+        "[]\n",
+        "the built-in engine would have found zebra"
+    );
+    assert_eq!(
         stderr_of(&out),
         "",
-        "the subprocess succeeded, so no notice"
+        "a recognised empty page carries no notice"
     );
-    let got: Json = serde_json::from_str(stdout_of(&out).trim_end()).expect("json");
-    assert_eq!(got.as_array().map(Vec::len), Some(0));
+    // `abstained: true` is the same answer, whatever `documents` holds.
+    f.fake_indexed(
+        &envelope_for(&f, &[("notes/n-AAAA.md", 0.9, None)])
+            .replace("\"abstained\":false", "\"abstained\":true"),
+    );
+    let out = run(&f, &["search", "zebra"]);
+    assert_eq!(stdout_of(&out), "[]\n");
+    assert_eq!(stderr_of(&out), "");
 }
 
+#[test]
+fn the_squared_l2_score_is_never_read() {
+    let f = seeded_with(&hybrid_config());
+    // `hits[].score` is squared L2: lower is better. Reading it would rank n-AAAA first.
+    let doc = |rel: &str, relevance: f64, l2: f64| {
+        format!(
+            "{{\"id\":\"{rel}\",\"path\":{},\"score_kind\":\"l2_squared\",\
+             \"hits\":[{{\"relevance\":{relevance},\"score\":{l2},\"chunk\":1}}]}}",
+            Json::String(f.vault.join(rel).display().to_string())
+        )
+    };
+    f.fake_indexed(&format!(
+        "{{\"schema\":\"indexed.search/1\",\"documents\":[{},{}],\"abstained\":false}}",
+        doc("notes/n-AAAA.md", 0.2, 0.1),
+        doc("notes/logs/n-BBBB.md", 0.5, 2.0)
+    ));
+    let got = hits(&f, &["search", "zebra", "--threshold", "0"]);
+    assert_eq!(ids(&got), ["n-BBBB", "n-AAAA"]);
+    assert_eq!(score(&got[0]), 0.5);
+    assert_eq!(score(&got[1]), 0.2);
+}
+
+#[test]
+fn space_is_applied_on_the_indexed_path() {
+    let f = seeded_with(&hybrid_config());
+    // One vault-wide collection returns every space; `--space` must still mean what it says.
+    f.fake_indexed(&envelope_for(
+        &f,
+        &[
+            ("memories/m-FFFF.md", 0.9, None),
+            ("notes/n-AAAA.md", 0.8, None),
+            ("scratch/agent/x.md", 0.7, None),
+        ],
+    ));
+    assert_eq!(
+        ids(&hits(
+            &f,
+            &["search", "zebra", "--space", "notes", "--limit", "1"]
+        )),
+        ["n-AAAA"]
+    );
+    // An explicit narrow `--space` fetches the sentinel, so the other spaces cannot eat the page.
+    assert_eq!(
+        f.indexed_argv().last().map(String::as_str),
+        Some("index search zebra --collection test-vault --limit 1000 --min-relevance 0.4000")
+    );
+    // The default corpus is `[search].spaces`, which leaves scratch out on this engine too.
+    assert_eq!(ids(&hits(&f, &["search", "zebra"])), ["m-FFFF", "n-AAAA"]);
+    assert!(
+        f.indexed_argv()
+            .last()
+            .is_some_and(|line| line.contains(" --limit 10 --min-relevance ")),
+        "{:?}",
+        f.indexed_argv()
+    );
+}
+
+#[test]
+fn the_legacy_results_envelope_still_decodes_for_one_release() {
+    // `indexed < v0.0.11` printed `{"results":[{document_url, relevance}]}`. The decoder keeps
+    // that arm for one release; this is its only pinned behaviour, removed with it.
+    let f = seeded_with(&hybrid_config());
+    f.fake_indexed(&legacy_envelope_for(
+        &f,
+        &[
+            ("notes/logs/n-BBBB.md", 0.6, None),
+            ("notes/n-AAAA.md", 0.9, Some("legacy")),
+        ],
+    ));
+    let out = run(&f, &["search", "zebra"]);
+    assert_eq!(stderr_of(&out), "");
+    let got = hits(&f, &["search", "zebra"]);
+    assert_eq!(ids(&got), ["n-AAAA", "n-BBBB"]);
+    assert_eq!(got[0]["snippet"], Json::String("legacy".into()));
+    assert_eq!(
+        mcp_search_modes(&f, serde_json::json!({"query": "zebra"})),
+        ["indexed", "indexed"]
+    );
+}
+
+#[test]
+fn a_tilde_indexed_bin_outside_path_is_found() {
+    let f = seeded_with(&hybrid_config());
+    // A virtualenv install: the binary lives under `~/…/.venv/bin`, not on PATH.
+    f.fake_indexed(&envelope_for(&f, &[("notes/n-AAAA.md", 0.9, None)]));
+    let venv = f.dir.path().join("home/project/.venv/bin");
+    std::fs::create_dir_all(&venv).expect("venv dir");
+    std::fs::rename(f.dir.path().join("bin/indexed"), venv.join("indexed")).expect("move");
+    let out = f
+        .cmd()
+        .env("SHARDS_INDEXED_BIN", "~/project/.venv/bin/indexed")
+        .args(["search", "zebra"])
+        .output()
+        .expect("run shards");
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(stderr_of(&out), "", "the indexed branch answered");
+    assert_eq!(stdout_of(&out).matches("\"id\"").count(), 1);
+    assert_eq!(f.indexed_argv().len(), 1, "the venv binary ran");
+}
+
+#[test]
+fn a_missing_indexed_names_the_escape_hatch() {
+    let f = seeded_with(&hybrid_config());
+    // Hermetic PATH (see `health_reports_a_missing_binary_last`), and a variable that names
+    // nothing: the lookup falls through to PATH, finds nothing, and says how to fix it.
+    let mut cmd = f.cmd();
+    cmd.env("PATH", f.dir.path().join("bin"))
+        .env("SHARDS_INDEXED_BIN", "~/nowhere/bin/indexed");
+    let out = cmd.args(["search", "zebra"]).output().expect("run shards");
+    assert_eq!(out.status.code(), Some(0));
+    let stderr = stderr_of(&out);
+    assert!(stderr.starts_with(FALLBACK_NOTICE), "{stderr}");
+    assert!(
+        stderr
+            .contains("set SHARDS_INDEXED_BIN=/path/to/indexed (e.g. a virtualenv's bin/indexed)"),
+        "{stderr}"
+    );
+    assert_eq!(stderr.lines().count(), 1, "{stderr}");
+}
 #[test]
 fn the_indexed_path_emits_no_degradation_notice() {
     let f = seeded_with(&hybrid_config());
@@ -1174,7 +1431,7 @@ fn reindex_updates_a_collection_that_already_exists() {
 }
 
 #[test]
-fn reindex_creates_each_root_when_the_collection_is_missing() {
+fn reindex_creates_one_collection_at_the_vault_root_when_missing() {
     let f = seeded_with(&hybrid_config());
     install_fake(&f, "no-collection.sh");
     let log = f.dir.path().join("indexed-argv.log");
@@ -1190,21 +1447,60 @@ fn reindex_creates_each_root_when_the_collection_is_missing() {
         "",
         "the create succeeded, so no degradation notice"
     );
-    // Update is the existence probe; create follows, once per root (the vault root here).
+    // Update is the existence probe; create follows exactly once, rooted at the vault.
     let text = std::fs::read_to_string(&log).expect("argv log");
     let lines: Vec<&str> = text.lines().collect();
+    let vault = std::fs::canonicalize(&f.vault).expect("vault realpath");
+    assert_eq!(
+        lines,
+        [
+            "index update test-vault".to_string(),
+            format!(
+                "index create files --path {} --collection test-vault",
+                vault.display()
+            ),
+        ]
+    );
+}
+
+#[test]
+fn reindex_space_still_creates_one_vault_wide_collection() {
+    // A collection has one base path: the per-space loop made every create after the first
+    // hit `indexed`'s overwrite prompt and fail. `--space` still parses, says it no longer
+    // narrows anything, and the one create is rooted at the vault.
+    let f = seeded_with(&hybrid_config());
+    install_fake(&f, "no-collection.sh");
+    let log = f.dir.path().join("indexed-argv.log");
+    let out = f
+        .cmd()
+        .env("INDEXED_ARGV_LOG", &log)
+        .args(["reindex", "--space", "notes,memories"])
+        .output()
+        .expect("run reindex");
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        stderr_of(&out),
+        "reindex: the indexed collection is vault-wide; --space no longer narrows it\n"
+    );
+    let text = std::fs::read_to_string(&log).expect("argv log");
+    let lines: Vec<&str> = text.lines().collect();
+    let vault = std::fs::canonicalize(&f.vault).expect("vault realpath");
     assert_eq!(lines.len(), 2, "{lines:?}");
-    assert_eq!(lines[0], "index update test-vault", "probe first");
-    assert!(
-        lines[1].starts_with("index create files --path "),
-        "{:?}",
-        lines[1]
+    assert_eq!(
+        lines[1],
+        format!(
+            "index create files --path {} --collection test-vault",
+            vault.display()
+        )
     );
-    assert!(
-        lines[1].ends_with("--collection test-vault"),
-        "{:?}",
-        lines[1]
-    );
+    // `--quiet` suppresses the notice like every other.
+    let quiet = f
+        .cmd()
+        .env("INDEXED_ARGV_LOG", &log)
+        .args(["reindex", "--space", "notes", "--quiet"])
+        .output()
+        .expect("run reindex");
+    assert_eq!(stderr_of(&quiet), "");
 }
 
 #[test]
@@ -1621,7 +1917,7 @@ fn a_scoped_indexed_search_fetches_the_sentinel_filters_then_caps() {
     assert!(
         f.indexed_argv()
             .iter()
-            .all(|line| line.ends_with("--limit 1000")),
+            .all(|line| line.contains(" --limit 1000 --min-relevance ")),
         "{:?}",
         f.indexed_argv()
     );

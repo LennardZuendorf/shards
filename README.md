@@ -16,13 +16,13 @@
 </div>
 
 > [!NOTE]
-> **Public preview, v0.4.0.** The `shards` CLI, the `shards-mcp` stdio server and a macOS 13.3+
+> **Public preview, v0.4.1.** The `shards` CLI, the `shards-mcp` stdio server and a macOS 13.3+
 > desktop app (ad-hoc signed, not notarized). Sync, hosted MCP and teams are planned, not shipped.
 > Claims are a cooperation signal between agents you trust, not a security boundary.
 
 ---
 
-**v0.4.0 is the current public preview:** the `shards` CLI, the `shards-mcp` stdio server and a
+**v0.4.1 is the current public preview:** the `shards` CLI, the `shards-mcp` stdio server and a
 macOS desktop app. Task model v2 is in — due dates, deadlines, recurrence, subtasks, sections and
 the `urgent` priority. Sync, hosted MCP and teams are not.
 
@@ -44,8 +44,10 @@ already use.
   stdio MCP server with capability annotations, and the Tauri app — all over the same folder, none
   depending on another running.
 - **Recall without a second store.** Memories rank by match, importance and recency beside notes
-  and search. Point `search` at [`indexed`](https://github.com/LennardZuendorf/indexed) for
-  semantic ranking, or run the built-in BM25-lite engine with nothing installed.
+  and search. Point `search` at [`indexed`](https://github.com/LennardZuendorf/indexed)
+  (`>= v0.0.11`, the `indexed.search/1` payload) for semantic ranking, or run the built-in
+  BM25-lite engine with nothing installed. An `indexed` installed in a virtualenv is not on
+  `PATH`: set `SHARDS_INDEXED_BIN=/path/to/.venv/bin/indexed` (`~` is expanded).
 
 ## Install
 
@@ -110,7 +112,8 @@ search: using substring fallback (indexed unavailable)
 ```
 
 IDs are content-derived hashes, so yours differ. `search` always prints one JSON array line on
-stdout; the engine notice goes to stderr.
+stdout; the engine notice goes to stderr. With `[search].collection` set but no `indexed` found,
+the notice also says `set SHARDS_INDEXED_BIN=/path/to/indexed (e.g. a virtualenv's bin/indexed)`.
 
 **Wire an agent.** Any MCP client takes the stdio server, with no daemon involved:
 
@@ -134,11 +137,11 @@ Building the desktop app from source — browser mode, the Tauri window, a debug
 
 One Rust core, three surfaces, one folder:
 
-| Surface | For | State in 0.4.0 |
+| Surface | For | State in 0.4.1 |
 |---|---|---|
 | **Desktop app** — Tauri 2 + React (`apps/desktop`) | People. Monochrome UI; colour only for priority, due dates, agent state and errors. List, Table and Board layouts with grouping, sorting, a filter query bar and saved views; ⌘K, quick add, a detail pane, and live refresh when an agent edits a file. Agents appear as teammates with their memories and scratchpads, and a **Waiting on me** queue collects everything blocked on you. | macOS preview, ad-hoc signed |
-| **`shards` CLI** | Scripts, terminals and agents: granular verbs over the five spaces, `--json` everywhere, cold start under 10 ms, no daemon required (it can opt into the resident `shards-host` as a client). | 0.4.0 |
-| **`shards-mcp`** | Agents in Claude Code, Cowork and any MCP client: 43 `shards_*` tools over the same verbs, mountable as a memory-only profile. | 0.4.0 |
+| **`shards` CLI** | Scripts, terminals and agents: granular verbs over the five spaces, `--json` everywhere, cold start under 10 ms, no daemon required (it can opt into the resident `shards-host` as a client). | 0.4.1 |
+| **`shards-mcp`** | Agents in Claude Code, Cowork and any MCP client: 43 `shards_*` tools over the same verbs, mountable as a memory-only profile. | 0.4.1 |
 
 The five **spaces** are configuration, not layout: each is a folder relative to the vault, an
 absolute folder, the vault root itself, or `false`. Type and status routing is relative to a space
@@ -198,10 +201,11 @@ Six things to know before you point it at a folder you care about.
   - Verified identity arrives with the server (features 18–19): there the actor comes from an
     OAuth token.
 - **Two search engines can answer one query differently.**
-  - The built-in engine applies `--space`. The `indexed` path ignores it.
-  - By default, `shards reindex` hands `indexed` the whole vault root.
-  - So with a collection configured, a search can return rows from spaces you filtered out,
-    including scratch. `shards search --health` tells you which engine would answer.
+  - `shards reindex` creates one `indexed` collection rooted at the vault, and `--space` is
+    applied on both engines, so neither returns rows from spaces you filtered out.
+  - The engines still rank differently: BM25-lite over words versus dense vectors over meaning.
+    The built-in corpus is `[search].spaces`; `shards search --health` tells you which engine
+    would answer.
 - **Lenses read Shards-authored entities only.**
   - Point `notes` at an existing vault, and `shards search` (plus `note get/list --foreign`) sees
     every file in it.

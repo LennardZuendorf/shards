@@ -1878,7 +1878,7 @@ fn recall_survives_an_indexed_that_rejects_negative_limits() {
     assert!(
         f.indexed_argv()
             .iter()
-            .all(|line| line.ends_with("--limit 1000")),
+            .all(|line| line.ends_with("--limit 1000 --min-relevance 0.1500")),
         "{:?}",
         f.indexed_argv()
     );
