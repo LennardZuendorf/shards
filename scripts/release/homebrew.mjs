@@ -36,7 +36,10 @@ export function renderTap({ manifest, releaseRepository, tapRepository, outputDi
       values[`${prefix}_${arch}_SHA`] = artifact.sha256;
     }
   }
-  values.DESKTOP_URL = `${base}/Shards-${manifest.version}-#{arch}.dmg`;
+  // Interpolate the cask's own version so `brew audit --strict` sees a versioned URL. The manifest
+  // pins the tag to `v${version}`, so this resolves to the same release asset.
+  const desktopBase = mode === 'stable' ? `https://github.com/${releaseRepository}/releases/download/v#{version}` : base;
+  values.DESKTOP_URL = `${desktopBase}/Shards-#{version}-#{arch}.dmg`;
   // The CLI formula used to be macOS-only, which made it unloadable on Linux ("formula requires at
   // least a URL") even though the release ships a linux artifact. The stanza is rendered only when
   // that artifact exists and carries the same smoke evidence as the macOS ones, so a release that

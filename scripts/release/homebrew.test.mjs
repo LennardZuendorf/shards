@@ -45,6 +45,7 @@ test('renders fixed architecture URLs and hashes with one command owner', async 
   assert.match(formula, /bash_completion/); assert.match(formula, /zsh_completion/); assert.match(formula, /fish_completion/);
   assert.match(cask, /depends_on formula: "LennardZuendorf\/tap\/shards-cli"/);
   assert.match(cask, /app "Shards.app"/);
+  assert.match(cask, /^  url "https:\/\/github\.com\/LennardZuendorf\/shards\/releases\/download\/v#\{version\}\/Shards-#\{version\}-#\{arch\}\.dmg"$/m);
   assert.match(cask, /MacOSVersion\.new\("13\.3"\)/);
   assert.doesNotMatch(cask, /\bbinary\b|\bzap\b|\buninstall\b|xattr|quarantine:|spctl/);
   assert.match(formula, /releases\/download\/v1\.2\.3/);
