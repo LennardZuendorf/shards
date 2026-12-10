@@ -3,7 +3,7 @@ type: feature-tech
 feature: desktop-app
 sibling: product.md
 parent: ../../tech/architecture/README.md
-updated: 2026-12-06
+updated: 2026-12-09
 ---
 
 # Feature: Desktop App — Architecture
@@ -175,9 +175,10 @@ retries only `offline` errors, twice).
 
 ### Watcher
 
-- `shards_host::watch`: `notify-debouncer-full` at 150 ms, recursive, over every enabled space
-  root (deduplicated). It calls `create_dir_all` on each root before watching (gap: breaks the
-  lazy-folder invariant).
+- `shards_host::watch`: `notify-debouncer-full` at 150 ms, recursive. The host creates nothing:
+  it watches roots that exist and covers each missing root through its nearest existing ancestor.
+  Descendant watch targets are deduplicated, and emitted paths must sit inside a configured space
+  root.
 - Filter (`interesting`): create/modify/remove only, no directories, no dot component below the
   deepest matching root, so `.locks/` and `.shards/` never fire.
 - One `VaultChange` per tick: absolute paths, deduplicated, each mapped to the space whose root

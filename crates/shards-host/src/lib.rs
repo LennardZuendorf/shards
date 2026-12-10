@@ -288,7 +288,10 @@ where
             let mut paths: Vec<PathBuf> = Vec::new();
             for ev in events {
                 for p in &ev.event.paths {
-                    if interesting(&ev.event.kind, p, &roots_cb) && !paths.contains(p) {
+                    if roots_cb.iter().any(|root| p.starts_with(root))
+                        && interesting(&ev.event.kind, p, &roots_cb)
+                        && !paths.contains(p)
+                    {
                         paths.push(p.clone());
                     }
                 }
@@ -310,9 +313,25 @@ where
             });
         },
     )?;
+    let mut targets = Vec::new();
     for root in &roots {
-        let _ = std::fs::create_dir_all(root);
-        debouncer.watch(root, notify::RecursiveMode::Recursive)?;
+        let mut target = root.clone();
+        while !target.exists() {
+            let Some(parent) = target.parent() else { break };
+            target = parent.to_path_buf();
+        }
+        if !targets.contains(&target) {
+            targets.push(target);
+        }
+    }
+    let candidates = targets.clone();
+    targets.retain(|candidate| {
+        !candidates
+            .iter()
+            .any(|other| other != candidate && candidate.starts_with(other))
+    });
+    for target in targets {
+        debouncer.watch(&target, notify::RecursiveMode::Recursive)?;
     }
     Ok(debouncer)
 }

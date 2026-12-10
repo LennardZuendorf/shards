@@ -268,6 +268,19 @@ pub fn digest(line: &str) -> String {
     format!("{hash:016x}")
 }
 
+/// Whether the managed line moved since the stored baseline, or no baseline exists.
+/// A matching baseline means frontmatter-only edits remain authoritative.
+pub fn line_moved(meta: &Meta, body: &str, id: &str) -> bool {
+    let Some(baseline) = meta_str(meta, "line_digest") else {
+        return true;
+    };
+    if managed(body, id).is_none() {
+        return true;
+    }
+    let first = body.lines().next().unwrap_or_default();
+    baseline != digest(first)
+}
+
 /// The instant an editor's `✅` date denotes: that date at midnight UTC, or now.
 pub fn tick_instant(date: Option<NaiveDate>) -> DateTime<Utc> {
     date.and_then(|d| d.and_hms_opt(0, 0, 0))
