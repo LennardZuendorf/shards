@@ -14,7 +14,6 @@ pub mod tagpull;
 pub mod tokenize;
 
 use std::collections::HashSet;
-use std::io::Write;
 use std::path::PathBuf;
 
 use chrono::{DateTime, Utc};
@@ -446,9 +445,10 @@ fn notice(quiet: bool, text: &str) {
     if quiet {
         return;
     }
-    let stderr = std::io::stderr();
-    let mut handle = stderr.lock();
-    let _ = handle.write_all(format!("{text}\n").as_bytes());
+    // Through the one output surface, never straight to `stderr()`: a resident core runs this
+    // verb inside `out::capture` and relays what it captured, so a direct write would reach the
+    // core's own log instead of the caller that asked for the search.
+    crate::cli::out::err_line(text);
 }
 
 #[cfg(test)]
