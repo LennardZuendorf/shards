@@ -46,7 +46,6 @@ test('renders fixed architecture URLs and hashes with one command owner', async 
   assert.match(cask, /depends_on formula: "LennardZuendorf\/tap\/shards-cli"/);
   assert.match(cask, /app "Shards.app"/);
   assert.match(cask, /^  url "https:\/\/github\.com\/LennardZuendorf\/shards\/releases\/download\/v#\{version\}\/Shards-#\{version\}-#\{arch\}\.dmg"$/m);
-  assert.match(cask, /MacOSVersion\.new\("13\.3"\)/);
   assert.doesNotMatch(cask, /\bbinary\b|\bzap\b|\buninstall\b|xattr|quarantine:|spctl/);
   assert.match(formula, /releases\/download\/v1\.2\.3/);
   assert.doesNotMatch(formula + cask, /latest|no_check/);
@@ -54,20 +53,15 @@ test('renders fixed architecture URLs and hashes with one command owner', async 
   for (const path of result.files) assert.equal(read(result, path), read(second, path));
   for (const path of ['Formula/shards-cli.rb', 'Casks/shards.rb']) assert.equal(execFileSync('ruby', ['-c', join(result.directory, path)], { encoding: 'utf8' }).trim(), 'Syntax OK');
 
-  // Homebrew evaluates a cask while loading the tap, so a top-level `MacOS` reference makes the
-  // whole tap unreadable on Linux and takes every other formula in it down too. `ruby -c` cannot
-  // see that: it is valid Ruby, it just explodes when the constant is missing.
+  // Homebrew evaluates a cask body while LOADING the tap, and `brew tap` readall-validates casks
+  // across simulated OS/arch — so any `MacOS` reference, even inside `on_macos`, raises
+  // `uninitialized constant …MacOS` on Linux and makes the whole shared tap uninstallable there.
+  // `ruby -c` cannot see it: that is valid Ruby which explodes on a missing constant.
   const renderedCask = read(result, 'Casks/shards.rb');
-  const guard = renderedCask.indexOf('on_macos do');
-  assert.ok(guard > -1, 'the cask wraps its macOS-only stanzas in on_macos');
-  const osRef = renderedCask.indexOf('MacOS.');
-  assert.ok(osRef === -1 || osRef > guard, 'no MacOS reference may sit at the top level of the cask');
-  // brew style: on_* blocks sit between sha256 and url (Cask/StanzaOrder), and a `.version` call
-  // inside on_macos counts as a version override (Cask/NoOverrides). MacOS.version also drops the
-  // minor version, so 13.5 would read as 13 and fail the 13.3 floor.
-  assert.ok(renderedCask.indexOf('  sha256 ') < guard && guard < renderedCask.indexOf('  url '), 'on_macos sits between sha256 and url');
-  assert.doesNotMatch(renderedCask, /MacOS\.version\b/);
-  assert.match(renderedCask, /MacOS\.full_version < MacOSVersion\.new\("13\.3"\)/);
+  // Comments legitimately name the constant; only executable lines matter for the load.
+  const caskCode = renderedCask.split('\n').filter(l => !l.trim().startsWith('#')).join('\n');
+  assert.doesNotMatch(caskCode, /\bMacOS\b/, 'no macOS-only constant may appear in cask code');
+  assert.match(renderedCask, /depends_on macos: :ventura/);
 });
 test('native brew smoke refuses a non-disposable machine before any command', async () => {
   const { smokeHomebrew } = await feature('brew-smoke');
