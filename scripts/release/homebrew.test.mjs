@@ -62,6 +62,12 @@ test('renders fixed architecture URLs and hashes with one command owner', async 
   assert.ok(guard > -1, 'the cask wraps its macOS-only stanzas in on_macos');
   const osRef = renderedCask.indexOf('MacOS.');
   assert.ok(osRef === -1 || osRef > guard, 'no MacOS reference may sit at the top level of the cask');
+  // brew style: on_* blocks sit between sha256 and url (Cask/StanzaOrder), and a `.version` call
+  // inside on_macos counts as a version override (Cask/NoOverrides). MacOS.version also drops the
+  // minor version, so 13.5 would read as 13 and fail the 13.3 floor.
+  assert.ok(renderedCask.indexOf('  sha256 ') < guard && guard < renderedCask.indexOf('  url '), 'on_macos sits between sha256 and url');
+  assert.doesNotMatch(renderedCask, /MacOS\.version\b/);
+  assert.match(renderedCask, /MacOS\.full_version < MacOSVersion\.new\("13\.3"\)/);
 });
 test('native brew smoke refuses a non-disposable machine before any command', async () => {
   const { smokeHomebrew } = await feature('brew-smoke');

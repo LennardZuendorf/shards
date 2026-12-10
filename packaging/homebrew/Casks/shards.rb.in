@@ -5,24 +5,21 @@ cask "shards" do
   sha256 arm:   "{{DESKTOP_ARM_SHA}}",
          intel: "{{DESKTOP_INTEL_SHA}}"
 
-  url "{{DESKTOP_URL}}"
-  name "Shards"
-  desc "Multiplayer Markdown task manager for humans and agents"
-  homepage "https://github.com/{{RELEASE_REPOSITORY}}"
-
   # Everything below is macOS-only and must stay inside this block: Homebrew evaluates the whole
   # cask while loading the tap, and `MacOS` / `MacOSVersion` do not exist on Linux — a top-level
   # guard made the entire tap unreadable there, taking every other formula in it (vibe-kit) with it.
   # Inside on_macos the cask is evaluated on macOS only; on Linux it is a stub Homebrew declines to
-  # install.
+  # install. `brew style` orders on_* blocks before url.
   on_macos do
     depends_on formula: "{{TAP_NAME}}/shards-cli"
     depends_on macos: :ventura
 
     app "Shards.app"
 
-    # Homebrew release dependencies cannot express the required minor-version floor.
-    odie "Shards requires macOS 13.3 or later." if MacOS.version < MacOSVersion.new("13.3")
+    # Homebrew release dependencies cannot express the required minor-version floor. Use
+    # full_version: the plain version drops the minor version (13.5 reads as 13), and a `.version`
+    # call inside on_macos trips brew style's Cask/NoOverrides.
+    odie "Shards requires macOS 13.3 or later." if MacOS.full_version < MacOSVersion.new("13.3")
 
     caveats <<~EOS
       Requires macOS 13.3 or later.
@@ -30,4 +27,9 @@ cask "shards" do
       If macOS blocks the first launch, use System Settings > Privacy & Security > Open Anyway.
     EOS
   end
+
+  url "{{DESKTOP_URL}}"
+  name "Shards"
+  desc "Multiplayer Markdown task manager for humans and agents"
+  homepage "https://github.com/{{RELEASE_REPOSITORY}}"
 end
