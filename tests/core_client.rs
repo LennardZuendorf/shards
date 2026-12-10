@@ -307,6 +307,12 @@ fn json(out: &Output) -> Json {
         .unwrap_or_else(|e| panic!("stdout is not JSON ({e}): {}", stdout(out)))
 }
 
+/// The `id` of a successful create, or a panic carrying the child's stderr.
+fn created_id(out: &Output) -> String {
+    assert!(out.status.success(), "{}", stderr(out));
+    json(out)["id"].as_str().expect("a created id").to_string()
+}
+
 fn wait_for(what: &str, budget: Duration, mut ready: impl FnMut() -> bool) {
     let deadline = Instant::now() + budget;
     while Instant::now() < deadline {
@@ -619,6 +625,100 @@ fn lens_json_matches_the_linked_bytes_and_a_space_stays_linked() {
     assert!(!warm.as_array().unwrap().is_empty(), "{warm}");
 }
 
+/// (2d) The four space verbs beside tasks — `note`, `memory`, `scratch` and `asset` — forward
+/// their `--json` reads and print the linked path's exact bytes, while the flag shapes no tool
+/// can spell (`--meta-only`, `--related`) stay in-process and spawn no core. Search (2b) and the
+/// four lenses (2c) are gated by their own tests.
+#[test]
+fn space_json_matches_the_linked_bytes_and_unexpressible_flags_stay_linked() {
+    let fx = Fixture::new();
+    // A linked corpus in every space, created before any core exists: the notes, memories,
+    // scratch and assets roots are all materialized, so the linked baseline and the core see
+    // the same vault.
+    let note =
+        created_id(&fx.linked(&["note", "new", "Space note", "--body", "note body", "--json"]));
+    let memory = created_id(&fx.linked(&[
+        "memory",
+        "new",
+        "Space memory",
+        "--body",
+        "memory body",
+        "--json",
+    ]));
+    let set = fx.linked(&[
+        "scratch",
+        "set",
+        "scratchy",
+        "--body",
+        "scratch body",
+        "--json",
+    ]);
+    assert!(set.status.success(), "{}", stderr(&set));
+    let source = fx.root.path().join("pic.txt");
+    std::fs::write(&source, "blob data\n").unwrap();
+    let asset = created_id(&fx.linked(&["asset", "add", source.to_str().unwrap(), "--json"]));
+
+    // Stay linked, byte-identical and core-free: `--meta-only` drops the body and `--related`
+    // swaps the payload, and neither is a schema argument of the matching tool.
+    for args in [
+        vec!["note", "get", note.as_str(), "--json", "--meta-only"],
+        vec!["memory", "get", memory.as_str(), "--json", "--related"],
+        vec!["asset", "get", asset.as_str(), "--json", "--meta-only"],
+    ] {
+        let off = fx.linked(&args);
+        let auto = fx.run(&args);
+        assert_eq!(off.status.code(), auto.status.code(), "{args:?}");
+        assert_eq!(stdout(&off), stdout(&auto), "{args:?}");
+        assert_eq!(stderr(&off), stderr(&auto), "{args:?}");
+    }
+    assert!(
+        fx.manifest().is_none(),
+        "a stay-linked space read created a core"
+    );
+
+    // Every forwarded shape, byte for byte. `recall --no-decay` pins the recency term, whose
+    // input is the wall clock: byte parity must not wait on which second each side read.
+    for args in [
+        vec!["note", "get", note.as_str(), "--json"],
+        vec!["note", "list", "--json"],
+        vec!["memory", "get", memory.as_str(), "--json"],
+        vec!["memory", "list", "--json"],
+        vec!["memory", "recall", "memory", "--json", "--no-decay"],
+        vec!["scratch", "get", "scratchy", "--json"],
+        vec!["scratch", "list", "--json"],
+        vec!["asset", "get", asset.as_str(), "--json"],
+        vec!["asset", "list", "--json"],
+    ] {
+        let off = fx.linked(&args);
+        let via = fx.run(&args);
+        assert_eq!(
+            off.status.code(),
+            via.status.code(),
+            "{args:?}: {}",
+            stderr(&via)
+        );
+        assert_eq!(stdout(&off), stdout(&via), "stdout of {args:?}");
+        assert_eq!(stderr(&off), stderr(&via), "stderr of {args:?}");
+    }
+    assert!(
+        fx.manifest().is_some(),
+        "the forwarded space reads used a core"
+    );
+
+    // The baselines were not vacuous: each space's linked read carries the corpus above, so the
+    // parity compared real payloads rather than two empty answers.
+    let got = json(&fx.linked(&["note", "get", note.as_str(), "--json"]));
+    assert_eq!(got["body"], "note body", "{got}");
+    let got = json(&fx.linked(&["memory", "get", memory.as_str(), "--json"]));
+    assert_eq!(got["body"], "memory body", "{got}");
+    let got = json(&fx.linked(&["scratch", "get", "scratchy", "--json"]));
+    assert_eq!(got["content"], "scratch body", "{got}");
+    let got = json(&fx.linked(&["asset", "get", asset.as_str(), "--json"]));
+    assert_eq!(got["filename"], "pic.txt", "{got}");
+    let recalled = json(&fx.linked(&["memory", "recall", "memory", "--json", "--no-decay"]));
+    assert_eq!(recalled.as_array().unwrap().len(), 1, "{recalled}");
+}
+
 fn walk(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for entry in std::fs::read_dir(dir).unwrap().flatten() {
@@ -646,6 +746,94 @@ fn a_missing_task_exits_three_through_the_core() {
     assert_eq!(linked.status.code(), Some(3));
     assert_eq!(stderr(&linked), stderr(&out), "the same envelope bytes");
     assert_eq!(stdout(&linked), stdout(&out));
+}
+
+/// (3b) A not-found lookup in every forwarded space keeps the linked path's envelope bytes and
+/// its exit status: 3 with `kind: not_found` for the four space verbs and a lens. Search has no
+/// not-found lookup, so its one failure — an unknown engine — keeps its validation code 2.
+#[test]
+fn a_missing_space_entity_exits_three_through_the_core() {
+    let fx = Fixture::new();
+    // Live entities in every space, so the not-found envelopes carry `candidates` that the core
+    // has to resolve exactly as the linked path does.
+    let note =
+        created_id(&fx.linked(&["note", "new", "Space note", "--body", "note body", "--json"]));
+    let memory = created_id(&fx.linked(&[
+        "memory",
+        "new",
+        "Space memory",
+        "--body",
+        "memory body",
+        "--json",
+    ]));
+    let set = fx.linked(&[
+        "scratch",
+        "set",
+        "scratchy",
+        "--body",
+        "scratch body",
+        "--json",
+    ]);
+    assert!(set.status.success(), "{}", stderr(&set));
+    let source = fx.root.path().join("pic.txt");
+    std::fs::write(&source, "blob data\n").unwrap();
+    let asset = created_id(&fx.linked(&["asset", "add", source.to_str().unwrap(), "--json"]));
+
+    let cases: [(&[&str], i32, &str); 6] = [
+        (&["note", "get", "n-doesnotexist", "--json"], 3, "not_found"),
+        (
+            &["memory", "get", "m-doesnotexist", "--json"],
+            3,
+            "not_found",
+        ),
+        (
+            &["scratch", "get", "doesnotexist", "--json"],
+            3,
+            "not_found",
+        ),
+        (
+            &["asset", "get", "a-doesnotexist", "--json"],
+            3,
+            "not_found",
+        ),
+        (
+            &["build-context", "n-doesnotexist", "--json"],
+            3,
+            "not_found",
+        ),
+        (&["search", "--engine", "nope", "--json"], 2, "validation"),
+    ];
+    for (args, code, kind) in cases {
+        let via = fx.run(args);
+        assert_eq!(via.status.code(), Some(code), "{args:?}: {}", stderr(&via));
+        assert!(fx.manifest().is_some(), "the call went through a core");
+        let envelope: Json = serde_json::from_str(stderr(&via).trim()).unwrap();
+        assert_eq!(envelope["kind"], kind, "{args:?}: {envelope}");
+        let linked = fx.linked(args);
+        assert_eq!(linked.status.code(), Some(code), "{args:?}");
+        assert_eq!(
+            stderr(&linked),
+            stderr(&via),
+            "the same envelope bytes for {args:?}"
+        );
+        assert_eq!(stdout(&linked), stdout(&via), "{args:?}");
+    }
+
+    // The candidates the core offered are the linked path's own scan, not a stale or empty set:
+    // each space's live entity shows up in its not-found envelope.
+    for (args, id) in [
+        (vec!["note", "get", "n-doesnotexist", "--json"], &note),
+        (vec!["memory", "get", "m-doesnotexist", "--json"], &memory),
+        (vec!["asset", "get", "a-doesnotexist", "--json"], &asset),
+    ] {
+        let envelope: Json = serde_json::from_str(stderr(&fx.run(&args)).trim()).unwrap();
+        assert!(
+            envelope["candidates"]
+                .as_array()
+                .is_some_and(|candidates| candidates.iter().any(|c| c == id.as_str())),
+            "{envelope}"
+        );
+    }
 }
 
 /// (4) In-process verbs never touch core state, even with the core on.
@@ -766,6 +954,67 @@ fn a_mutation_past_its_deadline_is_outcome_unknown_and_not_retried() {
     wait_for("the held append to land", Duration::from_secs(20), || {
         body().contains("exactly once")
     });
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(
+        body().matches("exactly once").count(),
+        1,
+        "the client never resent the mutation"
+    );
+}
+
+/// (6b) The deadline guarantee outside tasks: a note append cut off by the deadline is
+/// `outcome_unknown` naming the note, its one re-read predates the write, and the held write
+/// lands exactly once after the lock is released.
+#[test]
+fn a_note_mutation_past_its_deadline_is_outcome_unknown_and_not_retried() {
+    let fx = Fixture::new();
+    let id = created_id(&fx.linked(&["note", "new", "Held note", "--body", "held body", "--json"]));
+    // Warm the core so the deadline measures the call, not the spawn.
+    assert!(fx.run(&["task", "list", "--json"]).status.success());
+
+    // Hold the note's entity lock as a live process: the core's append waits on it.
+    let lock = fx
+        .vault
+        .join("notes")
+        .join(".locks")
+        .join(format!("{id}.lock"));
+    std::fs::create_dir_all(lock.parent().unwrap()).unwrap();
+    std::fs::write(&lock, std::process::id().to_string()).unwrap();
+
+    let started = Instant::now();
+    let out = fx.run_with(
+        &["note", "append", &id, "exactly once", "--json"],
+        &[("SHARDS_CORE_TIMEOUT_MS", "700")],
+    );
+    let elapsed = started.elapsed();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert!(
+        elapsed < Duration::from_secs(5),
+        "cut at the deadline: {elapsed:?}"
+    );
+    assert_eq!(stdout(&out), "");
+    let envelope: Json = serde_json::from_str(stderr(&out).trim()).unwrap();
+    assert_eq!(envelope["kind"], "outcome_unknown", "{envelope}");
+    assert_eq!(envelope["tool"], "shards_note_append");
+    assert_eq!(envelope["target"], id.as_str());
+    let observed = envelope["observed"]["body"].as_str().unwrap_or_default();
+    assert!(
+        !observed.contains("exactly once"),
+        "re-read before the write: {envelope}"
+    );
+
+    // Release the lock: the one request the core holds now lands, once.
+    std::fs::remove_file(&lock).unwrap();
+    let body = || {
+        let got = fx.run(&["note", "get", &id, "--json"]);
+        assert!(got.status.success(), "{}", stderr(&got));
+        json(&got)["body"].as_str().unwrap_or_default().to_string()
+    };
+    wait_for(
+        "the held note append to land",
+        Duration::from_secs(20),
+        || body().contains("exactly once"),
+    );
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(
         body().matches("exactly once").count(),
