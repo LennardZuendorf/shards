@@ -37,6 +37,8 @@ test('renders fixed architecture URLs and hashes with one command owner', async 
   // release has shipped a linux artifact all along.
   assert.doesNotMatch(formula, /depends_on :macos/);
   assert.match(formula, /on_linux do/);
+  // brew style (Layout/IndentationWidth): the stanza sits at the same two-space depth as on_macos.
+  assert.match(formula, /^  on_linux do\n    on_arm do\n      url .+\n      sha256 .+\n    end\n    on_intel do\n      url .+\n      sha256 .+\n    end\n  end\n  conflicts_with /m);
   assert.match(formula, /x86_64-unknown-linux-gnu\.tar\.gz/);
   assert.match(formula, /aarch64-unknown-linux-gnu\.tar\.gz/);
   assert.match(formula, /conflicts_with "crystal"/);

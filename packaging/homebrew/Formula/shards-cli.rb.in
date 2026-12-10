@@ -13,7 +13,7 @@ class ShardsCli < Formula
       sha256 "{{CLI_INTEL_SHA}}"
     end
   end
-  {{CLI_LINUX_STANZA}}
+{{CLI_LINUX_STANZA}}
   conflicts_with "crystal", because: "both install a shards executable"
 
   def install
