@@ -70,6 +70,17 @@ test('renders fixed architecture URLs and hashes with one command owner', async 
   assert.ok(order.every(i => i > -1), 'every expected cask stanza is present');
   assert.deepEqual(order, order.slice().sort((a, b) => a - b), 'cask stanzas follow brew style order');
 });
+test('a tap we publish requires both Linux arches; a historical one does not', async t => {
+  const { renderTap } = await feature('homebrew');
+  const m = candidate(t);
+  // Drop the arm64 Linux artifact: the shape of a release cut before that target existed.
+  m.artifacts = m.artifacts.filter(a => a.target !== 'aarch64-unknown-linux-gnu');
+  assert.throws(() => renderTap({ ...options(t, m), requireLinux: true }), /missing cli\/aarch64-unknown-linux-gnu artifact/);
+  // The upgrade fixture renders the PREVIOUS release, so it must still work on an older manifest.
+  const lenient = renderTap({ ...options(t, m), requireLinux: false });
+  assert.doesNotMatch(read(lenient, 'Formula/shards-cli.rb'), /on_linux do/);
+});
+
 test('native brew smoke refuses a non-disposable machine before any command', async () => {
   const { smokeHomebrew } = await feature('brew-smoke');
   await assert.rejects(() => smokeHomebrew({ dist: '/missing', target: 'aarch64-apple-darwin', env: {} }), /SHARDS_BREW_SMOKE_DISPOSABLE=1/);
