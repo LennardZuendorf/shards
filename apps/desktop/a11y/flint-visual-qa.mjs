@@ -22,7 +22,9 @@ async function taskRowGeometry(row) {
     };
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     const text = [];
+    let nodeIndex = 0;
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      nodeIndex++;
       if (!node.textContent.trim() || !visible(node.parentElement)) continue;
       const range = document.createRange(); range.selectNodeContents(node);
       for (const raw of range.getClientRects()) {
@@ -35,7 +37,7 @@ async function taskRowGeometry(row) {
             rect = { left: Math.max(rect.left, bounds.left), right: Math.min(rect.right, bounds.right), top: Math.max(rect.top, bounds.top), bottom: Math.min(rect.bottom, bounds.bottom) };
           }
         }
-        if (rect.right > rect.left && rect.bottom > rect.top) text.push({ value: node.textContent.trim(), rect });
+        if (rect.right > rect.left && rect.bottom > rect.top) text.push({ nodeIndex, value: node.textContent.trim(), rect });
       }
     }
     const bounds = root.getBoundingClientRect();
@@ -85,6 +87,10 @@ export async function runFlintVisualQa({ browser, baseUrl, fixtures, installFixt
       data.members = [{ id: "codex", name: "Codex", kind: "human" }, { id: "alex", name: "Alex", kind: "human" }];
       data.tasks = [{ ...data.tasks[0], status: "claimed", owner: "codex", claimed_by: "alex", priority: "normal", tags: ["administration", "planning"], due: "2026-10-28T18:30", deadline: "2026-10-30", recur: "FREQ=DAILY;INTERVAL=1", recur_from: "due", section: "Planning" }];
       data.tasks.push({ ...data.tasks[0], id: "t-domain", title: "Renew the shards.app domain", status: "open", claimed_by: null, tags: ["admin"], project: null, section: null, due: "2026-10-28", recur: null, recur_from: null });
+      const parentTitle = "Verify dashboard results and separate recent satisfaction from historical survey scores";
+      data.tasks.push({ ...data.tasks[0], id: "t-parent", title: parentTitle, due: null, deadline: null, recur: null });
+      data.tasks[0].parent = "t-parent";
+      data.tasks[0].title = "Follow up with the research team about historical survey scores";
       const { context, page } = await create({ width, mode, data, storage: { "shards.view.today": JSON.stringify({ group: "default", sort: "manual", dir: "asc", density, filters: {} }) } });
       try {
         for (const id of ["t-a11y1", "t-domain"]) {
@@ -97,6 +103,14 @@ export async function runFlintVisualQa({ browser, baseUrl, fixtures, installFixt
             const action = row.getByRole("button", { name: "More actions", exact: true });
             await expect(action).toBeVisible();
             const geometry = await taskRowGeometry(row);
+            if (id === "t-a11y1") {
+              const parent = await row.getByText(parentTitle, { exact: true }).boundingBox();
+              const title = await row.locator("[data-task-title]").boundingBox();
+              assert.ok(title && parent && parent.y >= title.y + title.height - 1, "the parent breadcrumb belongs below the complete child title");
+              assert.ok(title.width >= 125, `subtask title needs readable line lengths; received ${title.width}px`);
+              assert.equal(geometry.avatarCenters.length, 1, "the claimed subtask should show its worker");
+              assert.ok(Math.abs(geometry.avatarCenters[0] - geometry.firstLineCenter) <= 2, "the worker avatar should align to the first line");
+            }
             assert.ok(geometry.firstLineCheckboxOffset !== null && geometry.firstLineCheckboxOffset <= 4, `title first line must align with its checkbox within 4px; received ${geometry.firstLineCheckboxOffset}px`);
             const actionCenters = geometry.controls.map(control => (control.rect.top + control.rect.bottom) / 2);
             for (const center of [geometry.checkboxCenter, ...actionCenters]) {
@@ -106,6 +120,8 @@ export async function runFlintVisualQa({ browser, baseUrl, fixtures, installFixt
             const textIntersections = [];
             for (let i = 0; i < geometry.text.length; i++) for (let j = i + 1; j < geometry.text.length; j++) {
               const a = geometry.text[i], b = geometry.text[j];
+              // Chromium can report the clipped text and its ellipsis as overlapping rects for the same node.
+              if (a.nodeIndex === b.nodeIndex) continue;
               const x = Math.min(a.rect.right, b.rect.right) - Math.max(a.rect.left, b.rect.left);
               const y = Math.min(a.rect.bottom, b.rect.bottom) - Math.max(a.rect.top, b.rect.top);
               if (x > 1 && y > 1) textIntersections.push(`“${a.value}” overlaps “${b.value}” by ${Math.round(x)}×${Math.round(y)}px`);
@@ -128,6 +144,162 @@ export async function runFlintVisualQa({ browser, baseUrl, fixtures, installFixt
       } finally { await context.close(); }
     });
   }
+
+  for (const grouping of [["default"], ["due", "priority"]]) await check(`task group divider spacing · ${grouping.join("/")}`, async () => {
+    const data = structuredClone(fixtures);
+    data.me = "codex";
+    data.tasks = data.tasks.map(task => ({ ...task, owner: data.me, claimed_by: null, priority: "high" }));
+    data.tasks[0].title = "Build and test the first Duty of Care API slice with the delivery team and the travellers pilot";
+    data.tasks[0].tags = ["accessibility", "planning", "release"];
+    const { context, page } = await create({ mode: "dark", data, storage: { "shards.view.today": JSON.stringify({ v: 2, layout: "list", grouping }) } });
+    try {
+      const first = page.locator('[data-task-row="t-a11y1"]');
+      await first.hover();
+      await settle(page);
+      const group = first.locator("xpath=ancestor::section[1]");
+      const header = group.locator(":scope > header");
+      const tier = grouping.length === 1 ? "flat" : "sub";
+      await expect(header).toHaveAttribute("data-group-tier", tier);
+      const geometry = await group.evaluate(section => {
+        const divider = section.querySelector(":scope > header").getBoundingClientRect();
+        const [first, second] = section.querySelectorAll("[data-task-row]");
+        const firstBounds = first.getBoundingClientRect();
+        return { belowHeader: firstBounds.top - divider.bottom, betweenRows: second.getBoundingClientRect().top - firstBounds.bottom };
+      });
+      assert.equal(geometry.belowHeader, tier === "flat" ? 4 : 0);
+      assert.equal(geometry.betweenRows, 0, "spacing belongs above the list, not between rows");
+      const collapse = header.getByRole("button", { name: /^Collapse/ });
+      const collapsedName = (await collapse.getAttribute("aria-label")).replace(/^Collapse/, "Expand");
+      await collapse.click();
+      await expect(first).toHaveCount(0);
+      assert.equal(await page.getByRole("button", { name: collapsedName, exact: true }).evaluate(button =>
+        button.closest("section").getBoundingClientRect().bottom - button.closest("header").getBoundingClientRect().bottom), 0);
+    } finally { await context.close(); }
+  });
+
+  for (const width of [1280, 720]) await check(`task hierarchy supports keyboard collapse and parent navigation · ${width}`, async () => {
+    const data = structuredClone(fixtures);
+    data.me = "codex";
+    const parent = { ...data.tasks[0], title: "Review the release plan", owner: "codex" };
+    const child = { ...data.tasks[1], title: "Review the release evidence", owner: "codex", parent: parent.id, due: parent.due };
+    data.tasks = [parent, child];
+    const parentRow = `[data-task-row="${parent.id}"]`;
+    const childRow = `[data-task-row="${child.id}"]`;
+    const { context, page } = await create({ width, data });
+    try {
+      const toggle = page.locator(parentRow).getByRole("button", { name: /collapse.*subtask/i });
+      await expect(toggle).toHaveAttribute("aria-expanded", "true");
+      const parentBox = await page.locator(parentRow).getByRole("checkbox").boundingBox();
+      const childBox = await page.locator(childRow).getByRole("checkbox").boundingBox();
+      assert.ok(parentBox && childBox && Math.abs(childBox.x - parentBox.x - 24) <= 1, "child checkbox should indent one tree level");
+      await page.locator(childRow).screenshot({ path: path.join(output, `nested-subtask-${width}.png`) });
+      await toggle.focus();
+      await page.keyboard.press("Enter");
+      await expect(page.locator(childRow)).toHaveCount(0);
+      const expand = page.locator(parentRow).getByRole("button", { name: /expand.*subtask/i });
+      await expect(expand).toBeFocused();
+      await page.keyboard.press("Space");
+      await expect(page.locator(childRow)).toBeVisible();
+      // The label excludes the parent, so the child now needs its standalone parent cue.
+      await page.locator(childRow).getByRole("link", { name: "test", exact: true }).click();
+      const openParent = page.locator(childRow).getByRole("button", { name: `Subtask of ${parent.title}` });
+      await expect(openParent).toBeVisible();
+      await openParent.focus();
+      await page.locator(childRow).screenshot({ path: path.join(output, `standalone-subtask-${width}.png`) });
+      await page.keyboard.press("Enter");
+      await expect(page).toHaveURL(url => new URLSearchParams(url.hash.split("?")[1]).get("open") === `task:${parent.id}`);
+    } finally { await context.close(); }
+  });
+
+  for (const width of [1280, 1100]) await check(`resized task views keep scrolled group controls behind the week strip · ${width}`, async () => {
+    const data = structuredClone(fixtures);
+    data.tasks[0].due = "2001-01-01";
+    const narrow = width === 1100;
+    const hash = narrow ? `#/upcoming?open=task:${data.tasks[0].id}` : "#/upcoming";
+    const storage = narrow ? { "shards.sidebar.width": "360", "shards.detail.width": "640" } : {};
+    const { context, page } = await create({ hash, width, data, storage });
+    try {
+      const chevron = page.getByRole("button", { name: "Collapse Overdue", exact: true });
+      const strip = page.locator("div.sticky").filter({ has: page.getByRole("button", { name: "Next week" }) });
+      await expect(chevron).toBeVisible();
+      const main = page.locator("#main");
+      const mainBox = await main.boundingBox();
+      if (narrow) assert.ok(mainBox.width < 400, "exercise day navigation in a squeezed main pane");
+      const header = await chevron.boundingBox();
+      const stripBox = await strip.boundingBox();
+      await main.evaluate((el, y) => { el.scrollTop = y; }, header.y + header.height / 2 - mainBox.y - stripBox.height / 2);
+      await settle(page);
+      const at = await chevron.boundingBox();
+      const fullyCovered = await strip.evaluate((el, point) => el.contains(document.elementFromPoint(point.x, point.y)), { x: at.x + at.width / 2, y: at.y + at.height / 2 });
+      assert.ok(fullyCovered, "the gutter chevron must not show beside a task heading that has scrolled behind the week strip");
+      await strip.screenshot({ path: path.join(output, `upcoming-week-scrolled-${width}.png`) });
+      const day = strip.locator("button[data-day]:enabled").last();
+      const id = await day.getAttribute("data-day");
+      await day.click();
+      const group = main.locator(`[id="day-${id}"]`).locator("xpath=ancestor::header");
+      await expect.poll(async () => {
+        const [s, g] = await Promise.all([strip.boundingBox(), group.boundingBox()]);
+        const clearance = g.y - s.y - s.height;
+        return clearance >= -1 && clearance <= 32;
+      }).toBe(true);
+    } finally { await context.close(); }
+  });
+
+  await check("resized task views keep label rows and controls within the main pane", async () => {
+    const data = structuredClone(fixtures);
+    const parent = { ...data.tasks[0], title: "Ship Green Fares part 2" };
+    const child = { ...data.tasks[1], title: "Roll out Green Fares and follow up with Lufthansa Group", parent: parent.id, tags: ["BLOCKED", "Human", "MEDIUM", "NEXT"], source: "todoist_readonly", sync_state: "synced", project: null, section: null };
+    data.tasks = [parent, child];
+    const storage = { "shards.sidebar.width": "360", "shards.detail.width": "640" };
+    const { context, page } = await create({ hash: `#/label/MEDIUM?open=task:${parent.id}`, storage, data });
+    try {
+      const row = page.locator(`#main [data-task-row="${child.id}"]`);
+      for (const width of [1280, 1100]) {
+        await page.setViewportSize({ width, height: 900 });
+        await expect(page.getByRole("complementary", { name: "Details" })).toBeVisible();
+        await row.hover(); await settle(page);
+        const main = page.locator("#main");
+        const header = main.getByRole("heading", { name: "MEDIUM", level: 1 });
+        const mainBox = await main.boundingBox();
+        for (const el of [...await header.locator("../..").getByRole("button").all(), ...await row.locator('a, button, [role="link"]').all()]) {
+          const box = await el.boundingBox();
+          if (box) assert.ok(box.x >= mainBox.x - 1 && box.x + box.width <= mainBox.x + mainBox.width + 1, `control should fit the resized pane: ${await el.textContent()}`);
+        }
+        const title = await row.locator("[data-task-title]").boundingBox();
+        const cue = row.getByRole("button", { name: `Subtask of ${parent.title}` });
+        const cueBox = await cue.boundingBox();
+        assert.ok(title.width >= 125, `keep a readable task title after resizing: ${title.width}px`);
+        assert.ok(cueBox.y >= title.y + title.height - 1, "the parent cue belongs below the child title");
+        assert.ok(await cue.locator(".truncate").evaluate(el => el.scrollWidth <= el.clientWidth + 1), "the parent name can use the space beneath row actions");
+        const tagLines = await Promise.all(child.tags.map(async name => Math.round((await row.getByRole("link", { name, exact: true }).boundingBox()).y)));
+        assert.ok(new Set(tagLines).size < tagLines.length, "use the space below the action buttons to fit several labels per line");
+        assert.equal(await main.evaluate(el => el.scrollWidth > el.clientWidth + 1), false, "resizing must not add horizontal scrolling to the task pane");
+        await expect(row.getByRole("button", { name: "Set due date" })).toBeVisible();
+        await expect(row.getByRole("button", { name: "Priority", exact: true })).toBeHidden();
+        await row.screenshot({ path: path.join(output, `resized-label-row-${width}.png`) });
+        await row.getByRole("button", { name: "More actions" }).click();
+        await expect(page.getByRole("menuitem", { name: "Priority", exact: true })).toBeVisible();
+        await page.keyboard.press("Escape");
+      }
+    } finally { await context.close(); }
+  });
+
+  await check("board card keeps the title above its metadata and assignee", async () => {
+    const data = structuredClone(fixtures);
+    data.me = "codex";
+    data.tasks[0] = { ...data.tasks[0], title: "Review the accessibility evidence with the release team", status: "claimed", claimed_by: "alex", tags: ["accessibility", "planning", "release"] };
+    const { context, page } = await create({ data, hash: "#/project/n-project1", storage: { "shards.project.n-project1.layout": '"board-section"' } });
+    try {
+      const card = page.locator('[data-task-row="t-a11y1"]');
+      await card.hover();
+      const title = await card.locator("[data-task-title]").boundingBox();
+      const chip = await card.getByText("planning", { exact: true }).boundingBox();
+      const avatar = await card.locator("[data-kind]").boundingBox();
+      assert.ok(title && title.width >= 125, "board title needs a readable column");
+      for (const item of [chip, avatar]) assert.ok(item && item.y >= title.y + title.height - 1, "board metadata belongs below the title");
+      await expect(card.getByRole("button", { name: "More actions" })).toBeVisible();
+    } finally { await context.close(); }
+  });
 
   for (const mode of ["light", "dark"]) for (const width of [1280, 900, 720]) for (const density of ["comfortable", "compact"]) await check(`inline avatar aligns with single-line task · ${mode}/${width}/${density}`, async () => {
     const data = structuredClone(fixtures);
@@ -176,6 +348,188 @@ export async function runFlintVisualQa({ browser, baseUrl, fixtures, installFixt
     } finally { await context.close(); }
   });
 
+  for (const mode of ["light", "dark"]) for (const width of [1280, 720]) await check(`long Todoist task detail scrolls to the metadata footer · ${mode}/${width}`, async () => {
+    const data = structuredClone(fixtures);
+    const paragraph = "Review the latest API decisions with the delivery team. Capture sample payloads, describe the test environment, and list the remaining blockers for the next discussion.";
+    data.tasks[0] = {
+      ...data.tasks[0],
+      title: "Build and test the first Duty of Care API slice",
+      source: "todoist_readonly",
+      sync_state: "synced",
+      body: Array(8).fill(paragraph).join("\n\n"),
+      path: "/fixture/tasks/t-a11y1.md",
+    };
+    const { context, page } = await create({ width, mode, hash: "#/today?open=task:t-a11y1", data, waitBreadcrumb: false });
+    try {
+      await page.setViewportSize({ width, height: 520 });
+      const detail = page.locator("[data-task-detail]");
+      await expect(detail.getByText("Todoist · read-only", { exact: true })).toBeVisible();
+      const scroller = detail.locator("[data-detail-scroll]");
+      const down = detail.getByRole("button", { name: "Scroll task details down" });
+      await expect(down).toBeVisible();
+      await expect(scroller).toHaveCSS("background-image", "none");
+      const close = detail.getByRole("button", { name: "Close details" });
+      const headerAtTop = await close.boundingBox();
+      const bounds = await scroller.boundingBox();
+      assert.ok(headerAtTop && bounds);
+      assert.ok((await down.boundingBox()).y >= bounds.y + bounds.height - 1, "the scroll control sits outside the task content");
+      await page.screenshot({ path: path.join(output, `todoist-detail-top-${mode}-${width}.png`) });
+      await down.click();
+      await expect.poll(() => scroller.evaluate(el => Math.abs(el.scrollTop - el.clientHeight))).toBeLessThanOrEqual(1);
+      await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+      await page.mouse.wheel(0, 5000);
+      const footerGap = () => scroller.evaluate(el =>
+        el.getBoundingClientRect().bottom - el.querySelector("footer dd:last-child").getBoundingClientRect().bottom);
+      await expect.poll(footerGap).toBeGreaterThanOrEqual(15);
+      await expect(down).toHaveCount(0);
+      await expect(scroller.locator("footer").getByRole("button", { name: "Copy path" })).toBeInViewport();
+      assert.equal((await close.boundingBox()).y, headerAtTop.y, "the detail header stays pinned while scrolling");
+      assert.ok(await scroller.evaluate(el => Math.abs(el.getBoundingClientRect().bottom - el.closest("[data-task-detail]").getBoundingClientRect().bottom) <= 1), "the scroll area fills the detail when no control is shown");
+      await page.screenshot({ path: path.join(output, `todoist-detail-end-${mode}-${width}.png`) });
+
+      await close.focus();
+      await page.keyboard.press("Tab");
+      await expect(scroller).toBeFocused();
+      await expect(scroller).toHaveAccessibleName("Task content");
+      await page.keyboard.press("Home");
+      await expect.poll(() => scroller.evaluate(el => el.scrollTop)).toBe(0);
+      await expect(down).toBeVisible();
+      await page.keyboard.press("End");
+      await expect.poll(footerGap).toBeGreaterThanOrEqual(15);
+      await expect(down).toHaveCount(0);
+
+      await scroller.evaluate(el => { el.scrollTop = el.scrollHeight - el.clientHeight - 80; });
+      await down.press("Enter");
+      await expect(down).toHaveCount(0);
+      await expect(scroller).toBeFocused();
+      await page.setViewportSize({ width, height: 2400 });
+      await expect.poll(() => scroller.evaluate(el => el.scrollHeight <= el.clientHeight)).toBe(true);
+      await expect(down).toHaveCount(0);
+      await page.setViewportSize({ width, height: 520 });
+      await expect(down).toBeVisible();
+    } finally { await context.close(); }
+  });
+
+  await check("task detail scroll control follows the description editor height", async () => {
+    const data = structuredClone(fixtures);
+    data.tasks[0].body = "Short description.";
+    const { context, page } = await create({ hash: "#/today?open=task:t-a11y1", data, waitBreadcrumb: false });
+    try {
+      await page.setViewportSize({ width: 1280, height: 1200 });
+      const detail = page.locator("[data-task-detail]");
+      const readDescription = detail.getByText("Short description.", { exact: true });
+      const scroller = detail.locator("[data-detail-scroll]");
+      const down = detail.getByRole("button", { name: "Scroll task details down" });
+      await expect(readDescription).toBeVisible();
+      await expect.poll(() => scroller.evaluate(el => el.scrollHeight <= el.clientHeight)).toBe(true);
+      await expect(down).toHaveCount(0);
+      await readDescription.click();
+      const editor = detail.getByRole("textbox", { name: "Task description" });
+      await editor.fill(Array(50).fill("An unsaved line in the task description.").join("\n"));
+      await expect(down).toBeVisible();
+      await editor.press("Escape");
+      await expect(readDescription).toBeVisible();
+      await expect(down).toHaveCount(0);
+    } finally { await context.close(); }
+  });
+
+  await check("task detail title reflows as the docked pane narrows", async () => {
+    const data = structuredClone(fixtures);
+    data.tasks[0].title = "Build and test the first Duty of Care API slice for Michael with the delivery team";
+    const { context, page } = await create({ hash: "#/today?open=task:t-a11y1", data, waitBreadcrumb: false });
+    try {
+      const title = page.getByRole("textbox", { name: "Task title", exact: true });
+      await expect(title).toBeVisible();
+      const height = await title.evaluate(el => el.clientHeight);
+      const resize = page.getByRole("separator", { name: "Resize details" });
+      await resize.press("Home");
+      await expect(resize).toHaveAttribute("aria-valuenow", "280");
+      await expect.poll(() => title.evaluate(el => el.clientHeight)).toBeGreaterThan(height);
+      assert.ok(await title.evaluate(el => el.scrollHeight <= el.clientHeight + 1), "the full title fits after its column narrows");
+    } finally { await context.close(); }
+  });
+
+  for (const mode of ["light", "dark"]) await check(`project shard legibility and heading alignment · ${mode}`, async () => {
+    const data = structuredClone(fixtures);
+    const names = ["whole", "scar", "split", "flake", "facet", "cluster", "edge", "chip"];
+    data.projects = names.map(icon => ({ ...data.project, id: `n-${icon}`, title: `Project ${icon}`, icon }));
+    const savedView = { id: "v-facet", name: "Saved facet", icon: "facet", state: { v: 2, query: "" } };
+    const storage = { "shards.views": JSON.stringify({ v: 1, order: [savedView.id], views: [savedView] }) };
+    const { context, page } = await create({ mode, data, hash: "#/project/n-chip", storage });
+    try {
+      for (const name of names) {
+        const svg = page.locator(`a[href="#/project/n-${name}"] svg[data-shard="${name}"]`).first();
+        await expect(svg).toBeVisible();
+        const bounds = await svg.evaluate(el => {
+          const box = el.getBBox();
+          return { width: box.width, height: box.height };
+        });
+        assert.ok(Math.max(bounds.width, bounds.height) >= 14, `${name} must span enough of its 24-unit grid at sidebar size`);
+      }
+      for (const [hash, title, glyph] of [
+        ["#/project/n-chip", "Project chip", 'svg[data-shard="chip"]'],
+        ["#/label/test", "test", null],
+        ["#/view/v-facet", savedView.name, 'svg[data-shard="facet"]'],
+      ]) {
+        await page.goto(`${baseUrl}/${hash}`);
+        const heading = page.locator("#main").getByRole("heading", { name: title, exact: true, level: 1 });
+        await expect(heading).toBeVisible();
+        const titleBox = await heading.locator(".truncate").boundingBox();
+        if (glyph) {
+          const iconBox = await heading.locator(glyph).boundingBox();
+          assert.ok(iconBox && iconBox.width === 24 && iconBox.height === 24, "destination icons should occupy a 24px slot beside the title");
+          assert.ok(Math.abs(iconBox.y + iconBox.height / 2 - titleBox.y - titleBox.height / 2) <= 1, "destination icon and title must share a center");
+        } else {
+          await expect(heading.locator("svg")).toHaveCount(0);
+          const area = await heading.boundingBox();
+          assert.ok(Math.abs(area.x - titleBox.x) <= 1, "label titles align with the content gutter");
+        }
+        const subtitle = heading.locator("..").getByText(/^(No|\d+) open tasks?$/);
+        const count = await subtitle.boundingBox();
+        assert.ok(count && Math.abs(count.x - titleBox.x) <= 1, "the count belongs directly below the title text");
+        await heading.locator("..").screenshot({ path: path.join(output, `${hash.split("/")[1]}-heading-${mode}.png`) });
+      }
+    } finally { await context.close(); }
+  });
+
+  for (const mode of ["light", "dark"]) for (const width of [1280, 720]) await check(`Library tray clears the account footer · ${mode}/${width}`, async () => {
+    const { context, page } = await create({ width, mode });
+    try {
+      await page.route("**/api/call/host_todoist_status", route => route.fulfill({ json: {
+        value: { config: { configured: true }, token: { present: true }, state: "idle" },
+      } }));
+      await page.reload();
+      await page.setViewportSize({ width, height: 520 });
+      if (width === 720) {
+        await page.getByRole("button", { name: "Toggle Sidebar", exact: true }).click();
+        await expect(page.getByRole("dialog", { name: "Sidebar" })).toHaveCSS("opacity", "1");
+      }
+      const content = page.locator('[data-slot="sidebar-content"]:visible');
+      const notes = content.getByRole("link", { name: "Notes", exact: true });
+      await expect(notes).toBeAttached();
+      const footer = page.locator('[data-slot="sidebar-footer"]:visible');
+      await expect(footer.getByRole("button", { name: /Todoist · Not synced yet/ })).toBeVisible();
+      await expect(footer).toHaveCSS("border-top-width", "1px");
+      await expect(footer).toHaveCSS("border-top-style", "solid");
+      const geometry = await content.evaluate(scroller => {
+        scroller.scrollTop = scroller.scrollHeight;
+        const tray = scroller.querySelector('a[href="#/notes"]').closest('[data-sidebar="group"]');
+        const footer = scroller.parentElement.querySelector('[data-slot="sidebar-footer"]');
+        const footerBox = footer.getBoundingClientRect();
+        return {
+          trailingSpace: scroller.getBoundingClientRect().bottom - tray.getBoundingClientRect().bottom,
+          footerClearance: innerHeight - footer.lastElementChild.getBoundingClientRect().bottom,
+          separatorWidth: footerBox.width,
+          sidebarWidth: scroller.getBoundingClientRect().width,
+        };
+      });
+      assert.ok(geometry.trailingSpace >= 7, `Library tray needs bottom padding inside its scroll area, got ${geometry.trailingSpace}px`);
+      assert.ok(geometry.footerClearance >= 7, `account footer needs clearance inside the window, got ${geometry.footerClearance}px`);
+      assert.ok(Math.abs(geometry.separatorWidth - geometry.sidebarWidth) <= 1, "the divider spans the sidebar");
+      await page.screenshot({ path: path.join(output, `library-account-footer-${mode}-${width}.png`) });
+    } finally { await context.close(); }
+  });
+
   const noteData = () => {
     const data = structuredClone(fixtures);
     const note = (path, folder, title, tags) => ({ path, folder, title, tags, abs_path: `/fixture/${path}`, id: null, modified: "2026-10-28T09:00:00Z", body: `${title} body` });
@@ -221,6 +575,22 @@ export async function runFlintVisualQa({ browser, baseUrl, fixtures, installFixt
       await page.getByRole("tab", { name: "Folders", exact: true }).click();
       await expect(page.getByRole("tabpanel").locator('[data-id="f:projects/alpha"]')).toHaveAttribute("aria-selected", "true");
       await page.screenshot({ path: path.join(output, `notes-folders-${mode}-${width}.png`) });
+    } finally { await context.close(); }
+  });
+  for (const mode of ["light", "dark"]) await check(`Crew shard colours persist across reloads · ${mode}`, async () => {
+    const data = structuredClone(fixtures);
+    const ids = ["product-ops-agent", "product-analytics-agent"];
+    data.members = ids.map(id => ({ id, name: id, kind: "agent" }));
+    const { context, page } = await create({ mode, data, hash: "#/agents" });
+    try {
+      const tiles = ids.map(id => page.getByRole("img", { name: id + " (agent)", exact: true }).last());
+      const readColors = () => Promise.all(tiles.map(tile =>
+        tile.locator("svg").evaluate(svg => getComputedStyle(svg).stroke)));
+      const colors = await readColors();
+      assert.notEqual(colors[0], colors[1], "the two agents should be distinguishable");
+      await page.reload();
+      assert.deepEqual(await readColors(), colors, "identity colours should survive reload");
+      await page.screenshot({ path: path.join(output, `crew-shards-${mode}.png`) });
     } finally { await context.close(); }
   });
   console.log(`Flint visual regressions: ${passed} passed; ${failures.length} failed`);

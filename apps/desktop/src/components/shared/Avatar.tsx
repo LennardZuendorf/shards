@@ -19,7 +19,7 @@ export interface AvatarProps {
   id: string;
   name?: string | null;
   kind?: MemberKind;
-  /** Explicit CSS color (`[[members]].color`); otherwise the neutral identity fill. */
+  /** Explicit CSS color (`[[members]].color`); overrides the default agent glyph colour. */
   color?: string | null;
   /** `data:` URL of the member's custom PNG: square r6 for agents, circle for people. */
   avatar?: string | null;
@@ -34,18 +34,17 @@ export interface AvatarProps {
 /**
  * Brand v3 identity: agents are a square r6 tile with a line-shard glyph (chosen by a stable hash
  * of the id) or the member's PNG; people are circles with initials or their PNG. Fills are
- * neutral; a configured colour is only an outline.
+ * neutral. Each agent glyph carries its identity colour.
  */
 export function Avatar({ id, name, kind, color, avatar, size = "sm", className, tooltip = false, active }: AvatarProps) {
   const k = kind ?? guessMemberKind(id);
   const s = SIZE[size];
-  const fill = avatarFill({ kind: k, color });
+  const fill = avatarFill({ id, kind: k, color });
   const display = name || id;
   const node = (
     <span
       data-kind={k}
       data-avatar={avatar ? "custom" : k === "agent" ? "glyph" : "initials"}
-      // Configured member color is runtime user data, used only as an optional outline.
       style={fill.outline ? { outlineColor: fill.outline } : undefined}
       role="img"
       aria-label={`${display} (${k})`}
@@ -62,7 +61,7 @@ export function Avatar({ id, name, kind, color, avatar, size = "sm", className, 
       {avatar ? (
         <img src={avatar} alt="" className="size-full rounded-[inherit] object-cover" />
       ) : k === "agent" ? (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinejoin="round" strokeLinecap="round" className={cn("text-muted-foreground", s.icon)} aria-hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinejoin="round" strokeLinecap="round" style={{ color: fill.foreground }} className={s.icon} aria-hidden>
           <path d={agentGlyph(id)} />
         </svg>
       ) : (

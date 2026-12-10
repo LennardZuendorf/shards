@@ -55,9 +55,9 @@ export function withProjectColors<T extends { id: string; color?: string | null 
   return projects.map((p) => (p.color ? p : { ...p, color: assigned.get(p.id) ?? null }));
 }
 
-/** CSS color for a project (user data keeps its colour): explicit color (named or CSS) wins, else a hashed hue. */
+/** Resolve a configured identity colour or choose a stable hue for an id. */
 export function entityColor(id: string, color?: string | null): string {
-  if (color) return NAMED[color.toLowerCase()] ?? color;
+  if (color) return Object.hasOwn(NAMED, color.toLowerCase()) ? NAMED[color.toLowerCase()] : color;
   return `oklch(var(--project-l) var(--project-c) ${hueFromString(id)})`;
 }
 
@@ -67,14 +67,11 @@ export interface AvatarFill {
   foreground: string;
 }
 
-/**
- * Avatar colours (brand v3): neutrals only, never a coloured fill. Shape is the signal (people are
- * circles, agents are r6 tiles). A `[[members]].color` survives only as an outline ring: it is
- * returned as `outline`, never as `background`.
- */
-export function avatarFill(member: { kind?: MemberKind | null; color?: string | null }): AvatarFill & { outline: string | null } {
-  const outline = member.color ? (NAMED[member.color.toLowerCase()] ?? member.color) : null;
-  return { background: "var(--muted)", foreground: member.kind === "agent" ? "var(--muted-foreground)" : "var(--foreground)", outline };
+/** Neutral avatar tile with a coloured agent glyph and an optional member outline. */
+export function avatarFill(member: { id: string; kind?: MemberKind | null; color?: string | null }): AvatarFill & { outline: string | null } {
+  const outline = member.color ? entityColor(member.id, member.color) : null;
+  const foreground = member.kind === "agent" ? outline ?? entityColor(member.id) : "var(--foreground)";
+  return { background: "var(--muted)", foreground, outline };
 }
 
 /** Avatar shape class: people are circles, agents are r6 tiles (shape is the identity signal). */

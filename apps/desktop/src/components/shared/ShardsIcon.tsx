@@ -86,6 +86,12 @@ export function ProjectShardIcon({
   );
 }
 
+export function SavedViewIcon({ icon, className }: { icon?: ProjectIcon | null; className?: string }) {
+  return icon
+    ? <ProjectShardIcon name={icon} className={className} />
+    : <ShardsIcon name="view" className={className} />;
+}
+
 /** Props accepted by icon components that can stand in for a lucide icon. */
 export type GlyphProps = { className?: string; "aria-hidden"?: boolean | "true" | "false"; "aria-label"?: string };
 export type GlyphComponent = (props: GlyphProps) => React.JSX.Element;

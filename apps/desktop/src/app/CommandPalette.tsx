@@ -1,6 +1,6 @@
 import { FolderPlusIcon, KeyboardIcon, MonitorIcon, MoonIcon, PanelLeftIcon, SlidersHorizontalIcon, SunIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactElement } from "react";
 import { defaultFilter } from "cmdk";
 import { MemberAvatar } from "@/components/shared/Avatar";
 import { ProjectDot } from "@/components/shared/ProjectDot";
@@ -40,7 +40,7 @@ function Cli({ cmd }: { cmd: string }) {
 }
 
 /** ⌘K: navigate, create, toggle theme, jump to a task by title. */
-export function CommandPalette() {
+export function CommandPalette({ trigger }: { trigger?: ReactElement }) {
   const open = paletteStore.use();
   const [q, setQ] = useState("");
   const tasks = useTasks();
@@ -82,18 +82,19 @@ export function CommandPalette() {
 
   return (
     <CommandDialog
+      trigger={trigger}
       open={open}
       onOpenChange={(v) => {
         paletteStore.set(v);
         if (!v) setQ("");
       }}
-      className="sm:max-w-xl"
+      className="top-[clamp(1rem,12svh,6rem)] max-h-[calc(100svh-clamp(1rem,12svh,6rem)-1rem)] sm:max-w-xl"
       title="Command menu"
       description="Navigate, create and search"
     >
-      <Command loop filter={(value, search, keywords) => defaultFilter(value, search, keywords) * (value.startsWith("handoff:") ? 1 : 0.5)} className="**:data-[slot=command-input-wrapper]:p-2">
+      <Command loop filter={(value, search, keywords) => defaultFilter(value, search, keywords) * (value.startsWith("handoff:") ? 1 : 0.5)} className="min-h-0 **:data-[slot=command-input-wrapper]:shrink-0 **:data-[slot=command-input-wrapper]:p-2">
         <CommandInput placeholder="Type a command or search tasks…" value={q} onValueChange={setQ} />
-        <CommandList className="max-h-[min(60vh,440px)] scroll-py-1.5">
+        <CommandList className="min-h-0 max-h-[min(60svh,440px)] scroll-py-1.5">
           <CommandEmpty>
             <div className="flex flex-col items-center gap-1 text-foreground">
               <span>No results.</span>
@@ -227,7 +228,7 @@ export function CommandPalette() {
             </CommandGroup>
           )}
         </CommandList>
-        <div className="flex items-center gap-3 border-t px-3 py-2 text-xs text-foreground">
+        <div className="flex shrink-0 items-center gap-3 border-t px-3 py-2 text-xs text-foreground">
           <span className="flex items-center gap-1">
             <Kbd keys="arrowup" />
             <Kbd keys="arrowdown" /> navigate

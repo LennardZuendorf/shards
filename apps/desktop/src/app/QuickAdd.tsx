@@ -1,5 +1,5 @@
-import { lazy, Suspense, useEffect, useMemo } from "react";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { lazy, Suspense, useEffect, useMemo, type ReactElement } from "react";
+import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toDateKey } from "@/lib/dates";
 import { useHotkey } from "@/lib/hotkeys";
@@ -23,7 +23,7 @@ function useRouteDefaults(): QuickAddDefaults {
 }
 
 /** Global Quick Add: `q` anywhere (outside inputs) or the + buttons; Enter adds, ⇧Enter adds and stays open. */
-export function QuickAdd() {
+export function QuickAdd({ trigger }: { trigger?: ReactElement }) {
   const { open, defaults, nonce } = useQuickAddState();
   const routeDefaults = useRouteDefaults();
   useHotkey("q", () => openQuickAdd(), { description: "Quick add task", group: "Tasks" });
@@ -34,7 +34,8 @@ export function QuickAdd() {
   }, []);
 
   return (
-    <Dialog open={open} onOpenChange={(v) => !v && closeQuickAdd()}>
+    <Dialog open={open} onOpenChange={(v) => v ? openQuickAdd() : closeQuickAdd()}>
+      {trigger && <DialogTrigger asChild>{trigger}</DialogTrigger>}
       <DialogContent
         showCloseButton={false}
         className="top-[16%] translate-y-0 gap-0 overflow-hidden p-0  sm:max-w-[640px]"

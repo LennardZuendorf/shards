@@ -21,6 +21,7 @@ import { TaskBoard } from "@/components/task/TaskBoard";
 import { TaskListSkeleton, TaskQueryError, TaskView, WorkingSetPending } from "@/components/task/TaskView";
 import { longDate, moveDueToDay, parseDue, toDateKey } from "@/lib/dates";
 import { useMe, useWorkingSet } from "@/lib/hooks";
+import { pipelineFilter } from "@/lib/task-pipeline";
 import { useLocaleChanges } from "@/lib/locale";
 import { useTaskScope } from "@/lib/scope";
 import { useOthersGroup } from "@/components/task/others-group";
@@ -47,21 +48,28 @@ export function TodayView() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const sets = useMemo(() => todaySets(ws.tasks, new Date(), scope, me), [ws.tasks, todayKey, scope, me]);
   const { overdue, today, others } = sets;
-  const total = overdue.length + today.length;
+  const matching = useMemo(() => {
+    const { predicate } = pipelineFilter(vo.state, vo.ctx);
+    return predicate
+      ? { overdue: overdue.filter(predicate), today: today.filter(predicate), others: others.filter(predicate) }
+      : sets;
+  }, [vo.state, vo.ctx, sets, overdue, today, others]);
+  const total = matching.overdue.length + matching.today.length;
+  const poolSize = overdue.length + today.length + others.length;
   const othersGroup = useOthersGroup(others);
 
   const othersTitle = othersGroup?.title;
   const delivered: TaskGroupSpec[] = useMemo(() => {
     const list: TaskGroupSpec[] = todayGroups(sets, new Date()).map((g) =>
       g.key === "overdue"
-        ? { ...g, actions: <RescheduleOverdue tasks={sets.overdue} /> }
+        ? { ...g, actions: matching.overdue.length ? <RescheduleOverdue tasks={matching.overdue} /> : undefined }
         : { ...g, empty: sets.overdue.length ? <p className="py-3 text-[13px] text-muted-foreground">Nothing else due today.</p> : undefined },
     );
     if (othersGroup) list.push(othersGroup);
     return list;
     // othersGroup is rebuilt every render; its tasks and title are what it carries.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sets, others, othersTitle]);
+  }, [sets, others, othersTitle, matching.overdue]);
   const model = useTaskViewModel({ delivered, storageKey: "today", state: vo.state, setState: vo.setState, ctx: vo.ctx });
   const layout = vo.state.layout;
   const pool = useMemo(() => [...overdue, ...today, ...others], [overdue, today, others]);
@@ -74,13 +82,13 @@ export function TodayView() {
       title="Today"
       wide={layout !== "list"}
       layout={layout}
-      below={<FilterChips filters={vo.options.filters} onChange={vo.setFilters} />}
+      below={<FilterChips resultCount={{ n: total + matching.others.length, of: poolSize }} />}
       toolbar={
         <>
           <FilterMenu filters={vo.options.filters} onChange={vo.setFilters} />
-          <DisplayMenu options={vo.options} onChange={vo.set} state={vo.state} setState={vo.setState} defaultLabel="Overdue, Today" />
-          <ScopeToggle value={scope} onChange={setScope} />
-          <LayoutToggle value={layout} onChange={(l) => vo.setState({ layout: l })} />
+          <DisplayMenu options={vo.options} onChange={vo.set} state={vo.state} setState={vo.setState} defaultLabel="Overdue, Today">
+            <LayoutToggle value={layout} onChange={(l) => vo.setState({ layout: l })} />
+          </DisplayMenu>
         </>
       }
       subtitle={
@@ -90,10 +98,11 @@ export function TodayView() {
           {counted && (
             <span className="inline-flex items-center gap-1">
               {total ? `${total} task${total > 1 ? "s" : ""}` : "No tasks"}
-              {overdue.length > 0 && <span className="text-foreground">({overdue.length} overdue)</span>}
-              {others.length > 0 && <span className="text-muted-foreground">· {others.length} delegated</span>}
+              {matching.overdue.length > 0 && <span className="text-foreground">({matching.overdue.length} overdue)</span>}
+              {matching.others.length > 0 && <span className="text-muted-foreground">· {matching.others.length} delegated</span>}
             </span>
           )}
+          <ScopeToggle value={scope} onChange={setScope} />
         </>
       }
     >
@@ -103,11 +112,10 @@ export function TodayView() {
         <TaskQueryError error={q.error} onRetry={() => void q.refetch()} />
       ) : !ws.ready ? (
         <WorkingSetPending projects={ws.projects}>{skeleton}</WorkingSetPending>
-      ) : total === 0 && !othersGroup ? (
+      ) : poolSize === 0 ? (
         <>
           <TaskComposer defaults={{ due: todayKey }} />
           <EmptyState
-            art="today"
             title="Nothing due today"
             description={<>Tasks with today’s date show here; agents pick ready work with <code className="font-mono text-xs">shards task next</code>.</>}
             action={<Button size="sm" onClick={() => openQuickAdd({ due: todayKey })}>Add task</Button>}

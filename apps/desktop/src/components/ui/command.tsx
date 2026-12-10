@@ -8,6 +8,7 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
+  DialogTrigger,
 } from "@/components/ui/dialog"
 import {
   InputGroup,
@@ -33,12 +34,14 @@ function Command({
 
 function CommandDialog({
   title = "Command Palette",
+  trigger,
   description = "Search for a command to run...",
   children,
   className,
   showCloseButton = false,
   ...props
 }: React.ComponentProps<typeof Dialog> & {
+  trigger?: React.ReactElement
   title?: string
   description?: string
   className?: string
@@ -46,6 +49,7 @@ function CommandDialog({
 }) {
   return (
     <Dialog {...props}>
+      {trigger && <DialogTrigger asChild>{trigger}</DialogTrigger>}
       <DialogHeader className="sr-only">
         <DialogTitle>{title}</DialogTitle>
         <DialogDescription>{description}</DialogDescription>

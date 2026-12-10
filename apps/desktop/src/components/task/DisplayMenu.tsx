@@ -1,5 +1,5 @@
 /**
- * The "Display" popover on task list views (R43): Group by as an ordered list of levels (up to
+ * The View popover on task list views (R43): Layout, Group by as an ordered list of levels (up to
  * three, outermost first), Sort by as an ordered list of keys (up to three, the first is primary)
  * and Density, remembered per view. A non-default choice puts a dot on the trigger; any sort key
  * says that manual order (drag-reorder, ⌥↑/⌥↓) is off.
@@ -73,9 +73,11 @@ export interface DisplayMenuProps {
   defaultLabel: string;
   /** Offer Section grouping and sorting (project views). */
   sections?: boolean;
+  children?: React.ReactNode;
 }
 
 interface Edit {
+  layout?: ViewStateV2["layout"];
   grouping?: GroupLevel[];
   sorting?: SortLevel[];
   density?: Density;
@@ -92,7 +94,7 @@ function Section({ label, children }: { label: string; children: React.ReactNode
 
 const iconButton = "text-muted-foreground";
 
-export function DisplayMenu({ options, onChange, state, setState, defaultLabel, sections }: DisplayMenuProps) {
+export function DisplayMenu({ options, onChange, state, setState, defaultLabel, sections, children }: DisplayMenuProps) {
   const multi = !!state && !!setState;
   const scope = { sections };
   const grouping: GroupLevel[] = state ? state.grouping : [options.group];
@@ -102,7 +104,8 @@ export function DisplayMenu({ options, onChange, state, setState, defaultLabel, 
   const maxKeys = multi ? MAX_SORT_KEYS : 1;
 
   const d = DEFAULT_VIEW_STATE;
-  const changed = grouping.length !== 1 || grouping[0] !== d.grouping[0] || sorting.length > 0 || density !== d.density;
+  const layoutChanged = !!children && state?.layout !== d.layout;
+  const changed = layoutChanged || grouping.length !== 1 || grouping[0] !== d.grouping[0] || sorting.length > 0 || density !== d.density;
   const sorted = sorting.length > 0;
 
   const apply = (edit: Edit) => {
@@ -136,12 +139,13 @@ export function DisplayMenu({ options, onChange, state, setState, defaultLabel, 
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button variant="ghost" size="sm" aria-label="Display options" className="relative text-muted-foreground" data-display-trigger="">
-          <SlidersHorizontalIcon /> <span className="hidden @2xl/view:inline">Display</span>
+        <Button variant="ghost" size="sm" aria-label="View options" className="relative text-muted-foreground" data-display-trigger="">
+          <SlidersHorizontalIcon /> <span className="hidden @2xl/view:inline">View</span>
           {changed && <span aria-hidden className="absolute top-1 right-1 size-1.5 rounded-full bg-foreground" data-active-dot="" />}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-[22rem] space-y-4 rounded-(--radius-sheet) p-(--task-popover-pad)" data-display-menu="">
+      <PopoverContent align="end" className="max-h-(--radix-popover-content-available-height) w-[min(22rem,calc(100vw-2rem))] overflow-y-auto space-y-4 rounded-(--radius-sheet) p-(--task-popover-pad)" data-display-menu="">
+        {children && <Section label="Layout">{children}</Section>}
         <Section label="Group by">
           {grouping.map((level, i) => (
             <div key={i} className="flex items-center gap-1" data-group-level={i + 1}>
@@ -258,7 +262,7 @@ export function DisplayMenu({ options, onChange, state, setState, defaultLabel, 
           </p>
         )}
         {changed && (
-          <Button variant="ghost" size="xs" className="text-muted-foreground" onClick={() => apply({ grouping: [...d.grouping], sorting: [], density: d.density })}>
+          <Button variant="ghost" size="xs" className="text-muted-foreground" onClick={() => apply({ ...(layoutChanged && { layout: d.layout }), grouping: [...d.grouping], sorting: [], density: d.density })}>
             Reset to defaults
           </Button>
         )}

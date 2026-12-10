@@ -4,12 +4,12 @@
  * are rewritten, any other part of the query (`#Project`, `search:`, a custom clause) is kept. An
  * active filter puts a dot on the trigger; the choices show as chips under the view header.
  */
-import { BookmarkPlusIcon, ListFilterIcon } from "lucide-react";
-import { useMemo, useState, type ReactNode } from "react";
+import { CodeIcon, ListFilterIcon } from "lucide-react";
+import { useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { openNewView } from "@/components/views/dialog-store";
+import { SaveViewPopover } from "./SaveViewPopover";
 import { useListQuery } from "@/components/views/use-list-query";
 import { BUCKET_LABEL, BUCKET_ORDER } from "@/lib/dates";
 import { useLabels, useMembers } from "@/lib/hooks";
@@ -20,6 +20,7 @@ import { PRIORITIES, type Priority } from "@/lib/types";
 import type { TaskFilters, ViewId } from "@/lib/ui-contract";
 import { composeMenuQuery, splitMenuFilters, type MenuQueryContext } from "@/lib/view-options";
 import { useActingMe } from "./hooks";
+import { FilterEditorContext } from "./filter-editor";
 
 export interface FilterMenuProps {
   /** Kept for the views that pass their v1 filters; the menu reads and writes the list's query itself. */
@@ -69,6 +70,8 @@ export function FilterMenu({ view }: FilterMenuProps) {
   const { data: members } = useMembers();
   const me = useActingMe();
   const [open, setOpen] = useState(false);
+  const editor = useContext(FilterEditorContext);
+  const movingToEditor = useRef(false);
   const ctx: MenuQueryContext = useMemo(() => {
     return { me, ...memberDirectory(members ?? []) };
   }, [members, me]);
@@ -76,25 +79,43 @@ export function FilterMenu({ view }: FilterMenuProps) {
   const apply = (next: TaskFilters) => list.setQuery(composeMenuQuery(next, rest, ctx));
   // A stored label that no open task carries any more stays listed, so it can be unchecked.
   const labelNames = useMemo(() => {
-    const names = labels.map((l) => l.name);
-    for (const l of filters.labels ?? []) if (!names.includes(l)) names.push(l);
-    return names;
+    const names = new Map<string, string>();
+    for (const name of [...labels.map((l) => l.name), ...(filters.labels ?? [])]) {
+      const key = name.toLowerCase();
+      if (!names.has(key)) names.set(key, name);
+    }
+    return [...names.values()];
   }, [labels, filters.labels]);
   const active = list.query.trim() !== "";
-  const toggleAssignee = (id: string) => {
-    const cur = filters.assignees ?? [];
+  const toggleName = (field: "labels" | "assignees", id: string) => {
+    const cur = filters[field] ?? [];
     const next = cur.some((a) => sameId(a, id)) ? cur.filter((a) => !sameId(a, id)) : [...cur, id];
-    apply(withKey(filters, "assignees", next.length ? next : undefined));
+    apply(withKey(filters, field, next.length ? next : undefined));
   };
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant="ghost" size="sm" aria-label="Filter tasks" className="relative text-muted-foreground" data-filter-trigger="">
+        <Button ref={editor?.trigger} variant="ghost" size="sm" aria-label="Filter tasks" className="relative text-muted-foreground" data-filter-trigger="">
           <ListFilterIcon /> <span className="hidden @2xl/view:inline">Filter</span>
           {active && <span aria-hidden className="absolute top-1 right-1 size-1.5 rounded-full bg-foreground" data-active-dot="" />}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="max-h-[70svh] w-72 space-y-3 overflow-y-auto p-3" data-filter-menu="">
+      <PopoverContent align="end" className="max-h-[min(70svh,var(--radix-popover-content-available-height))] w-72 space-y-3 overflow-y-auto p-3" data-filter-menu=""
+        onCloseAutoFocus={(event) => {
+          if (movingToEditor.current) event.preventDefault();
+          movingToEditor.current = false;
+        }}
+      >
+        {editor && (
+          <Button variant="ghost" size="sm" onClick={() => {
+            movingToEditor.current = true;
+            editor.setEditing(true);
+            setOpen(false);
+            editor.input.current?.focus();
+          }}>
+            <CodeIcon /> Edit query
+          </Button>
+        )}
         <Section title="Priority">
           {PRIORITIES.map((p: Priority) => (
             <Option key={p} label={PRIORITY_META[p].label} checked={!!filters.priority?.includes(p)} onToggle={() => apply(withKey(filters, "priority", toggled(filters.priority, p)))} />
@@ -108,15 +129,15 @@ export function FilterMenu({ view }: FilterMenuProps) {
         {labelNames.length > 0 && (
           <Section title="Label">
             {labelNames.map((l) => (
-              <Option key={l} label={`@${l}`} checked={!!filters.labels?.includes(l)} onToggle={() => apply(withKey(filters, "labels", toggled(filters.labels, l)))} />
+              <Option key={l} label={`@${l}`} checked={!!filters.labels?.some((name) => sameId(name, l))} onToggle={() => toggleName("labels", l)} />
             ))}
           </Section>
         )}
         <Section title="Assignee">
           {(members ?? []).map((m) => (
-            <Option key={m.id} label={m.name} checked={!!filters.assignees?.some((a) => sameId(a, m.id))} onToggle={() => toggleAssignee(m.id)} />
+            <Option key={m.id} label={m.name} checked={!!filters.assignees?.some((a) => sameId(a, m.id))} onToggle={() => toggleName("assignees", m.id)} />
           ))}
-          <Option label="Unassigned" checked={!!filters.assignees?.includes("")} onToggle={() => toggleAssignee("")} />
+          <Option label="Unassigned" checked={!!filters.assignees?.includes("")} onToggle={() => toggleName("assignees", "")} />
         </Section>
         <Section title="More">
           <Option label="Has deadline" checked={filters.hasDeadline === true} onToggle={() => apply(withKey(filters, "hasDeadline", filters.hasDeadline === true ? undefined : true))} />
@@ -124,17 +145,7 @@ export function FilterMenu({ view }: FilterMenuProps) {
         </Section>
         <div className="flex items-center justify-between gap-2">
           {list.view && canSaveAsView(list.view) && !list.view.startsWith("view:") ? (
-            <Button
-              variant="ghost"
-              size="xs"
-              className="text-muted-foreground"
-              onClick={() => {
-                setOpen(false);
-                openNewView({ fromCurrent: true });
-              }}
-            >
-              <BookmarkPlusIcon /> Save as view…
-            </Button>
+            <SaveViewPopover view={list.view} state={list.state} />
           ) : (
             <span />
           )}

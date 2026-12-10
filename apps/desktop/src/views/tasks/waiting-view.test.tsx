@@ -84,7 +84,6 @@ vi.mock("@/components/task/TaskView", () => ({
   TaskListSkeleton: () => null,
   TaskQueryError: () => null,
 }));
-vi.mock("@/components/shared/EmptyState", () => ({ EmptyState: () => <span>empty</span> }));
 
 import { WaitingView } from "./WaitingView";
 
@@ -92,6 +91,19 @@ const render = () => renderToStaticMarkup(<WaitingView />);
 const ids = (html: string) => [...html.matchAll(/data-task-row="([^"]+)"/g)].map((m) => m[1]);
 
 describe("the Waiting on me queue (R39)", () => {
+  it("shows the empty message once and keeps the link to Agents", () => {
+    const tasks = data.tasks;
+    data.tasks = [];
+    try {
+      const html = render();
+      expect(html.match(/Nothing is waiting on you/g)).toHaveLength(1);
+      expect(html).toContain("Open Agents");
+      expect(html).not.toContain("status: blocked");
+    } finally {
+      data.tasks = tasks;
+    }
+  });
+
   it("lists exactly the needs-input task among one task per state, and never one in an archived project", () => {
     expect(ids(render())).toEqual(["t-waiting"]);
   });

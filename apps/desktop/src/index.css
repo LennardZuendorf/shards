@@ -148,15 +148,25 @@
   }
 }
 
-/*
- * Desktop window chrome (Tauri, macOS overlay title bar). `main.tsx` sets
- * html[data-runtime="tauri"]; elements with `data-tauri-drag-region` move the window, and
- * `.titlebar-inset` clears the traffic lights (x 16, three 12px buttons).
- */
+/* The macOS overlay places its traffic lights at (16, 20). Reserve one drag
+ * strip above the app, including sheets that render outside the shell. */
 .titlebar-drag {
   -webkit-user-select: none;
   user-select: none;
 }
-html[data-runtime="tauri"] .titlebar-inset {
-  padding-left: 76px;
+html[data-macos-titlebar="overlay"] {
+  --sh-window-titlebar: 40px;
+  --sh-window-content-top: calc(var(--sh-window-titlebar) + 0.5rem);
+}
+html[data-macos-titlebar="overlay"] [data-slot="sidebar-wrapper"] {
+  padding-top: var(--sh-window-content-top);
+}
+html[data-macos-titlebar="overlay"] [data-slot="sidebar-container"] {
+  top: var(--sh-window-titlebar);
+}
+/* Keyboard adjustments must move the hit target with its announced value, too.
+ * Otherwise a pointer grab immediately after an arrow key can miss the moving edge. */
+[data-slot="sidebar-wrapper"]:is([data-resizing], :has([data-slot="sidebar-container"] [data-pane-resize]:focus)) :is([data-slot="sidebar-gap"], [data-slot="sidebar-container"]),
+aside[data-detail-root]:has([data-pane-resize]:focus) {
+  transition: none;
 }

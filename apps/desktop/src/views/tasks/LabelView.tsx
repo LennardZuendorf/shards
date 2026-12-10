@@ -1,5 +1,4 @@
 import { EllipsisIcon } from "lucide-react";
-import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useMemo, useState } from "react";
 import { openQuickAdd } from "@/app/quickadd-store";
 import { Button } from "@/components/ui/button";
@@ -37,8 +36,9 @@ export function LabelView() {
   const toolbar = (
     <>
       <FilterMenu filters={vo.options.filters} onChange={vo.setFilters} />
-      <DisplayMenu options={vo.options} onChange={vo.set} state={vo.state} setState={vo.setState} defaultLabel="Project" />
-      <LayoutToggle value={layout} onChange={(l) => vo.setState({ layout: l })} />
+      <DisplayMenu options={vo.options} onChange={vo.set} state={vo.state} setState={vo.setState} defaultLabel="Project">
+        <LayoutToggle value={layout} onChange={(l) => vo.setState({ layout: l })} />
+      </DisplayMenu>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button variant="ghost" size="icon-sm" aria-label="Label actions" className="text-muted-foreground">
@@ -65,15 +65,11 @@ export function LabelView() {
     );
   }, [visible, projects.data, name]);
   const model = useTaskViewModel({ delivered, storageKey: `label.${name}`, state: vo.state, setState: vo.setState, ctx: vo.ctx });
-  const icon = (
-    <ShardsGlyph.label className="size-5 text-muted-foreground" />
-  );
   return (
     <TaskView
       title={name}
       wide={layout !== "list"}
       layout={layout}
-      icon={icon}
       toolbar={toolbar}
       below={<FilterChips filters={vo.options.filters} onChange={vo.setFilters} />}
       subtitle={q.data && ws.ready ? <span>{visible.length ? `${visible.length} open task${visible.length > 1 ? "s" : ""}` : "No open tasks"}</span> : null}
@@ -90,7 +86,6 @@ export function LabelView() {
         <>
           <TaskComposer defaults={{ labels: [name] }} />
           <EmptyState
-            art="tasks"
             title={`Nothing labelled @${name}`}
             description="Tasks you add here get this label."
             action={<Button variant="outline" size="sm" onClick={() => openQuickAdd({ labels: [name] })}>Add task</Button>}

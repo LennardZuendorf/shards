@@ -167,5 +167,5 @@ export const PROJECT_SHARDS = {
     { tag: "path", attrs: { d: "M5.5 14.5l4.5 1-1 5-4.5-1.5z" } },
   ],
   edge: [{ tag: "path", attrs: { d: "M15 3.5l1.5 3.5-5.5 13.5L8.5 18z" } }],
-  chip: [{ tag: "path", attrs: { d: "M12 8.5l4 3-1.5 4-4.5.5-1-4z" } }],
+  chip: [{ tag: "path", attrs: { d: "M11 4.5l8 6-3 8-9 1-2-8z" } }],
 } as const satisfies Record<ProjectIcon, readonly IconShape[]>;

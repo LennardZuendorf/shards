@@ -364,27 +364,3 @@ export function projectLayoutState(stored: unknown, legacy: unknown, state: Pick
   for (const level of state.grouping) if (level !== "default" && level !== "none" && level !== column && !rest.includes(level)) rest.push(level);
   return { layout: "board", grouping: [column, ...rest].slice(0, MAX_GROUP_LEVELS), seeded: true };
 }
-
-/** `grouping` whose board columns are `columns`; a project's default grouping already is its sections. */
-function columnsGrouping(grouping: readonly GroupLevel[], columns: "section" | "status"): GroupLevel[] {
-  return boardAxis(grouping, true).dimension === columns && !boardAxis(grouping, true).refused ? [...grouping] : withColumns(grouping, columns);
-}
-
-/** `grouping` with `dimension` as level 0 (the board's columns); deeper levels stay. */
-export function withColumns(grouping: readonly GroupLevel[], dimension: GroupLevel): GroupLevel[] {
-  const rest = grouping.slice(1).filter((l) => l !== dimension && l !== "default" && l !== "none");
-  return [dimension, ...rest];
-}
-
-/** The layout switch's value for a state; a board on another dimension presses no item. */
-export function layoutSwitchValue(layout: ViewLayout, grouping: readonly GroupLevel[]): LegacyProjectLayout | "" {
-  if (layout !== "board") return "list";
-  const dim = boardAxis(grouping, true).dimension;
-  return dim === "status" ? "board-status" : dim === "section" ? "board-section" : "";
-}
-
-/** The state patch the layout switch writes. */
-export function layoutSwitchPatch(value: LegacyProjectLayout, grouping: readonly GroupLevel[]): { layout: ViewLayout; grouping: GroupLevel[] } {
-  if (value === "list") return { layout: "list", grouping: [...grouping] };
-  return { layout: "board", grouping: columnsGrouping(grouping, value === "board-status" ? "status" : "section") };
-}

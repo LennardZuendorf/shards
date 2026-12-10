@@ -271,7 +271,7 @@ function TaskRowImpl({
   if (showDue && task.due) chips.push(<DueChip key="due" due={task.due} recur={task.recur} recurFrom={task.recur_from} />);
   else if (task.recur) chips.push(<DueChip key="due" due={task.due} recur={task.recur} recurFrom={task.recur_from} />);
   if (task.deadline) chips.push(<DeadlineChip key="deadline" deadline={task.deadline} />);
-  if (subtaskCount > 0)
+  if (subtaskCount > 0 && !onToggleCollapse)
     chips.push(
       <Chip key="sub" title={`${subtaskCount} subtask${subtaskCount > 1 ? "s" : ""}`}>
         <GitForkIcon className="size-3 rotate-180" />
@@ -335,7 +335,7 @@ function TaskRowImpl({
           openTask(task.id);
         }
       }}
-      style={{ ...drag?.style, ...(card ? {} : { paddingLeft: depth ? `${depth * 28}px` : undefined }) }}
+      style={{ ...drag?.style, ...(!card && depth > 0 && { paddingLeft: 14 + depth * 24 }) }}
       onClick={(e) => {
         // ⌘/Ctrl-click toggles a row into the selection, Shift-click selects a range.
         if (!drag?.isOverlay && (e.metaKey || e.ctrlKey)) {
@@ -361,7 +361,7 @@ function TaskRowImpl({
         "group/row relative outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
         card
           ? "rounded-xl bg-card px-4 py-3.5 shadow-[0_0_0_1px_var(--sh-line)] transition-[box-shadow,background-color] duration-(--dur-instant) hover:shadow-[0_0_0_1px_var(--sh-input)]"
-          : "rounded-xl pr-3 pl-3.5 transition-colors duration-(--dur-instant)",
+          : "@container/task-row rounded-xl pr-3 pl-3.5 transition-colors duration-(--dur-instant)",
         !card && (selected || open || picked ? "bg-(--task-row-selected)" : "hover:bg-(--task-row-hover)"),
         card && (selected || open || picked) && "ring-2 ring-ring",
         card && picked && "bg-accent",
@@ -380,21 +380,10 @@ function TaskRowImpl({
         </span>
       )}
       {!drag?.isOverlay && <RowPickerPopover task={task} actions={actions} />}
-      <div className={cn("flex items-start gap-3", !card && "min-h-(--task-row-height) py-3 pr-1", compact && "min-h-(--task-row-h-compact) py-1")}>
-        {!card && subtaskCount > 0 && onToggleCollapse ? (
-          <button
-            type="button"
-            aria-label={collapsed ? "Expand subtasks" : "Collapse subtasks"}
-            onClick={(e) => {
-              e.stopPropagation();
-              onToggleCollapse();
-            }}
-            className={cn("absolute -ml-6 inline-flex size-[18px] items-center justify-center rounded text-muted-foreground/70 hover:bg-foreground/[0.06] hover:text-foreground", compact ? "top-[9px]" : "top-[17px]")}
-            style={{ left: depth ? `${depth * 28}px` : 0 }}
-          >
-            <ChevronRightIcon className={cn("size-3.5 transition-transform duration-150", !collapsed && "rotate-90")} />
-          </button>
-        ) : null}
+      <div className={cn("relative flex items-start gap-3", !card && "min-h-(--task-row-height) py-3 pr-1 @max-sm/task-row:grid @max-sm/task-row:grid-cols-[auto_minmax(0,1fr)_auto_auto] @max-sm/task-row:gap-x-2 @max-sm/task-row:gap-y-1", compact && "min-h-(--task-row-h-compact) py-1")}>
+        {!card && depth > 0 && (
+          <span aria-hidden className={cn("pointer-events-none absolute top-0 -left-[15px] w-2.5 rounded-bl-sm border-b border-l border-input", compact ? "h-[18px]" : "h-[26px]")} />
+        )}
         <PriorityCheckbox
           priority={task.priority}
           checked={checked}
@@ -404,19 +393,13 @@ function TaskRowImpl({
           className={cn("mt-px", !card && "mt-[5px]")}
           aria-label={done ? `Reopen “${task.title}”` : `Complete “${task.title}”`}
         />
-        <div className={cn("min-w-0 flex-1", !card && "pt-1 sm:flex sm:items-start sm:gap-4")}>
-          {parentTitle && (
-            <div className="mb-0.5 flex items-center gap-1 text-xs text-muted-foreground">
-              <CornerLeftUpIcon className="size-3" />
-              <span className="truncate">{parentTitle}</span>
-            </div>
-          )}
-          <div className="flex min-h-5 min-w-0 flex-1 items-start gap-2">
+        <div className={cn("min-w-0 flex-1", !card && "pt-1 @max-sm/task-row:contents @2xl/task-row:flex @2xl/task-row:items-start @2xl/task-row:gap-4")}>
+          <div className={cn("min-h-5 min-w-0 flex-1", card ? "flex items-start gap-2" : "@max-sm/task-row:contents")}>
             <div
               data-task-title=""
               className={cn(
                 "min-w-0 flex-1 text-[14.5px] leading-5 break-words",
-                card && "text-sm",
+                card ? "text-sm" : "@max-sm/task-row:col-start-2 @max-sm/task-row:row-start-1 @max-sm/task-row:pt-1",
                 checked && "line-through decoration-muted-foreground/60",
                 task.status === "cancelled" && "opacity-70",
               )}
@@ -429,21 +412,49 @@ function TaskRowImpl({
                 task.title
               )}
             </div>
-            {people.length > 0 && (!hasMeta || !card) && (
-              <span className={cn("mt-px flex shrink-0 items-center -space-x-1", hasMeta && "sm:hidden")}>
-                {avatars("sm")}
-              </span>
+            {parentTitle && task.parent && (
+              <button
+                type="button"
+                className="mt-0.5 flex max-w-full items-center gap-1 rounded-sm text-xs text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring @max-sm/task-row:col-[2/-1] @max-sm/task-row:justify-self-start"
+                title={parentTitle}
+                onPointerDown={(e) => e.stopPropagation()}
+                onDoubleClick={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (task.parent) openTask(task.parent);
+                }}
+              >
+                <CornerLeftUpIcon className="size-3 shrink-0" />
+                <span className="shrink-0">Subtask of</span>
+                <span className="truncate">{parentTitle}</span>
+              </button>
+            )}
+            {subtaskCount > 0 && onToggleCollapse && (
+              <button
+                type="button"
+                aria-expanded={!collapsed}
+                aria-label={`${collapsed ? "Expand" : "Collapse"} ${subtaskCount} subtask${subtaskCount === 1 ? "" : "s"}`}
+                onPointerDown={(e) => e.stopPropagation()}
+                onDoubleClick={(e) => e.stopPropagation()}
+                onClick={(e) => { e.stopPropagation(); onToggleCollapse(); }}
+                className="mt-0.5 flex items-center gap-1 rounded-sm text-xs text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring @max-sm/task-row:col-[2/-1] @max-sm/task-row:justify-self-start"
+              >
+                <ChevronRightIcon className={cn("size-3.5 shrink-0 transition-transform", !collapsed && "rotate-90")} />
+                {subtaskCount} {subtaskCount === 1 ? "subtask" : "subtasks"}
+              </button>
+            )}
+            {card && !hasMeta && people.length > 0 && (
+              <span className="mt-px flex shrink-0 items-center -space-x-1">{avatars("sm")}</span>
             )}
           </div>
-          {preview && !card && <div className="mt-0.5 truncate text-[12.5px] leading-[18px] text-muted-foreground">{preview}</div>}
           {hasMeta && (
-            <div className={cn("flex min-w-0 gap-y-1", card ? "mt-3 items-end gap-x-3" : "mt-1 flex-wrap items-center justify-end gap-x-4 sm:mt-0 sm:max-w-[55%]")}>
+            <div className={cn("flex min-w-0 gap-y-1", card ? "mt-3 items-end gap-x-3" : "mt-1 flex-wrap items-center gap-x-3 @max-sm/task-row:col-[2/-1] @max-sm/task-row:mt-0 @2xl/task-row:mt-0 @2xl/task-row:max-w-1/2")}>
               {/* Cards: chips wrap inside their column so avatars stay on the last chip line. */}
               {card ? <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5">{chips}</div> : chips}
-              {(projectChip || people.length > 0) && (
-                <div className={cn("ml-auto flex min-w-0 max-w-full items-center gap-2.5", card ? "shrink-0" : "flex-wrap justify-end")}>
+              {(projectChip || (card && people.length > 0)) && (
+                <div className={cn("flex min-w-0 max-w-full items-center gap-2.5", card && "ml-auto shrink-0")}>
                   {projectChip}
-                  {people.length > 0 && <span className={cn("items-center -space-x-1", card ? "flex" : "hidden sm:flex")}>{avatars("sm")}</span>}
+                  {card && people.length > 0 && <span className="flex items-center -space-x-1">{avatars("sm")}</span>}
                 </div>
               )}
             </div>
@@ -454,6 +465,9 @@ function TaskRowImpl({
             </div>
           )}
         </div>
+        {!card && people.length > 0 && (
+          <span className="mt-1 flex shrink-0 items-center -space-x-1 @max-sm/task-row:col-start-3 @max-sm/task-row:row-start-1">{avatars("sm")}</span>
+        )}
         {/* hover actions */}
         {!editing && !drag?.isOverlay && (
           <div
@@ -462,7 +476,7 @@ function TaskRowImpl({
             onDoubleClick={(e) => e.stopPropagation()}
             className={cn(
               "flex shrink-0 items-center gap-0.5 transition-opacity duration-100",
-              card ? "absolute top-1.5 right-1.5 rounded-md bg-card/95 shadow-xs" : "w-[88px] justify-end self-start rounded-md",
+              card ? "absolute top-1.5 right-1.5 rounded-md bg-card/95 shadow-xs" : "justify-end self-start rounded-md @max-sm/task-row:col-start-4 @max-sm/task-row:row-start-1",
               menuOpen || dateOpen ? "opacity-100" : "opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100",
               selected && !card && "opacity-100",
             )}
@@ -489,7 +503,7 @@ function TaskRowImpl({
             {!card && (
               <DropdownMenu>
                 <HoverAction label="Priority">
-                  <DropdownMenuTrigger className={iconBtn} aria-label="Priority">
+                  <DropdownMenuTrigger className={cn(iconBtn, "@max-sm/task-row:hidden")} aria-label="Priority">
                     <FlagIcon className="size-4" />
                   </DropdownMenuTrigger>
                 </HoverAction>

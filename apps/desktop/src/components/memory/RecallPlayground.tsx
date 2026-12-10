@@ -156,7 +156,7 @@ export function RecallPlayground({ all, onOpen }: { all: Memory[]; onOpen: (id: 
             <SelectItem value={ANY}>Anyone</SelectItem>
             {owners.map((o) => (
               <SelectItem key={o} value={o}>
-                <Avatar id={o} kind={members.get(o)?.kind} name={members.get(o)?.name} avatar={members.get(o)?.avatar} size="xs" /> {members.get(o)?.name ?? o}
+                <Avatar id={o} kind={members.get(o)?.kind} name={members.get(o)?.name} color={members.get(o)?.color} avatar={members.get(o)?.avatar} size="xs" /> {members.get(o)?.name ?? o}
               </SelectItem>
             ))}
           </SelectContent>

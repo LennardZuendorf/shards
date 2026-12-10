@@ -196,9 +196,7 @@ export function MemoriesView() {
               )
             ) : total === 0 ? (
               <EmptyState
-                art="memories"
                 title="No memories yet"
-                description={<>Facts and preferences your agents keep; agents add them with <code className="font-mono text-xs">shards memory new</code>.</>}
                 action={
                   <Button size="sm" onClick={() => setNewOpen(true)}>
                     <ShardsGlyph.add /> Add memory
@@ -209,7 +207,7 @@ export function MemoriesView() {
               activeFilterCount(filters) > 0 ? (
                 <EmptyState
                   compact
-                  art="filters"
+
                   title="No memories match these filters"
                   action={
                     <Button variant="outline" size="sm" onClick={clearMemoryFilters}>
@@ -220,7 +218,7 @@ export function MemoriesView() {
               ) : (
                 <EmptyState
                   compact
-                  art="memories"
+
                   title="Everything here is hidden"
                   description={`${result.hiddenExpired} expired and ${result.hiddenSuperseded} superseded memories are hidden.`}
                   action={

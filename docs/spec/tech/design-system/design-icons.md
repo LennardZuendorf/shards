@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: "apps/desktop/src/**"
-updated: 2026-12-05
+updated: 2026-12-09
 ---
 
 # design: Icons
@@ -28,7 +28,7 @@ another in the project menu or the add-project dialog; the choice is the optiona
 `icon` key ([data contracts](../architecture/tech-data-contracts.md)), written through
 `host_project_update`. An unknown or invalid value falls back to the hash default.
 
-Illustrations for empty states follow [empty states](design-empty-states.md).
+The label page uses a text-only title. Project and saved-view page titles keep their destination icon.
 
 Icon-only buttons carry an `aria-label`; decorative icons are `aria-hidden`.
 

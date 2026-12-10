@@ -17,14 +17,15 @@ export interface FilterChipsProps {
   onChange?: (filters: TaskFilters) => void;
   /** The list this strip filters; defaults to the list the route shows. */
   view?: ViewId | null;
+  resultCount?: { n: number; of: number };
 }
 
 /** The query bar (chips or query text) for the list on screen; nothing on a route that is no task list. */
-export function FilterChips({ view }: FilterChipsProps) {
+export function FilterChips({ view, resultCount }: FilterChipsProps) {
   const route = useRoute();
   const id = view !== undefined ? view : viewIdForRoute(route.name, route.params);
   if (!id || id === "waiting") return null;
-  return <QueryBar key={id} view={id} />;
+  return <QueryBar key={id} view={id} resultCount={resultCount} collapsible />;
 }
 
 export interface FilteredToZeroProps {
@@ -39,7 +40,6 @@ export function FilteredToZero({ filters, onChange }: FilteredToZeroProps) {
   useEffect(() => enterFilteredToZero(), []);
   return (
     <EmptyState
-      art="filters"
       title="No tasks match these filters"
       description={names.join(" · ")}
       action={

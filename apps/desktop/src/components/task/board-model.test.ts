@@ -7,8 +7,6 @@ import {
   boardCollapseKey,
   buildBoard,
   isColumnCollapsed,
-  layoutSwitchPatch,
-  layoutSwitchValue,
   legacyProjectLayout,
   planBoardDrop,
   projectLayoutState,
@@ -414,23 +412,12 @@ describe("ttv/14 project layout: v2 state, legacy seed and dual-write", () => {
     expect(projectLayoutState(null, "garbage", DEFAULT_VIEW_STATE).seeded).toBe(false);
   });
 
-  it("the legacy mirror and the switch value follow the board's columns", () => {
+  it("the legacy mirror follows the board's columns", () => {
     expect(legacyProjectLayout("list", ["status"])).toBe("list");
     expect(legacyProjectLayout("table", ["default"])).toBe("list");
     expect(legacyProjectLayout("board", ["default"])).toBe("board-section");
     expect(legacyProjectLayout("board", ["status", "priority"])).toBe("board-status");
     expect(legacyProjectLayout("board", ["priority"])).toBeNull();
-    expect(layoutSwitchValue("board", ["priority"])).toBe("");
-    expect(layoutSwitchValue("board", ["status"])).toBe("board-status");
-    expect(layoutSwitchValue("list", ["status"])).toBe("list");
-  });
-
-  it("the switch replaces level 0 only, and keeps a project's default sections", () => {
-    expect(layoutSwitchPatch("board-section", ["default"])).toEqual({ layout: "board", grouping: ["default"] });
-    expect(layoutSwitchPatch("board-status", ["default"])).toEqual({ layout: "board", grouping: ["status"] });
-    expect(layoutSwitchPatch("board-section", ["status", "priority"])).toEqual({ layout: "board", grouping: ["section", "priority"] });
-    expect(layoutSwitchPatch("board-section", ["label"])).toEqual({ layout: "board", grouping: ["section"] });
-    expect(layoutSwitchPatch("list", ["status"])).toEqual({ layout: "list", grouping: ["status"] });
   });
 });
 

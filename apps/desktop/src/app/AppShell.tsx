@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { CloudOffIcon, RotateCwIcon, TriangleAlertIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
-import { Component, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Component, Suspense, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { DeleteTaskConfirm } from "@/components/task/DeleteTaskConfirm";
 import { TakeBackConfirm } from "@/components/task/TakeBackConfirm";
@@ -49,29 +49,77 @@ function useBreadcrumb(route: RouteMatch): { parent?: string; title: string } {
   return { title: override ?? def.title };
 }
 
-function Header() {
+function ToggleSidebarButton() {
+  const { state, isMobile, openMobile } = useSidebar();
+  const expanded = isMobile ? openMobile : state === "expanded";
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <SidebarTrigger aria-expanded={expanded} className="text-muted-foreground" />
+      </TooltipTrigger>
+      <TooltipContent side="bottom">
+        {expanded ? "Hide" : "Show"} sidebar <Kbd keys="mod+b" inverted className="ml-1" />
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+function AddTaskButton(props: ComponentProps<typeof Button>) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button size="icon-sm" aria-label="Add task" onClick={() => openQuickAdd()} className="rounded-full" {...props}>
+          <ShardsGlyph.add />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="bottom">
+        Add task <Kbd keys="q" inverted className="ml-1" />
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+function WindowToolbar({ focus }: { focus: boolean }) {
+  return (
+    <header
+      aria-label="Window toolbar"
+      aria-hidden={focus || undefined}
+      data-tauri-drag-region=""
+      className="titlebar-drag fixed inset-x-0 top-0 z-30 flex h-(--sh-window-titlebar) items-center gap-2 border-b border-border bg-(--sh-tray) pr-3 pl-[84px]"
+    >
+      {!focus && <ToggleSidebarButton />}
+      <CommandPalette trigger={focus ? undefined : (
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-label="Search Shards"
+          aria-haspopup="dialog"
+          className="ml-auto h-7 w-48 max-w-[40vw] justify-start gap-2 rounded-md border border-(--sh-line-strong) bg-(--sh-frame) px-2 text-muted-foreground"
+        >
+          <ShardsGlyph.search />
+          <span>Search Shards</span>
+          <Kbd keys="mod+k" className="ml-auto" />
+        </Button>
+      )} />
+      <QuickAdd trigger={focus ? undefined : <AddTaskButton />} />
+    </header>
+  );
+}
+
+function Header({ windowToolbar }: { windowToolbar: boolean }) {
   const route = useRoute();
   const crumb = useBreadcrumb(route);
-  const { state, isMobile } = useSidebar();
+  const { state, isMobile, openMobile } = useSidebar();
   const def = ROUTES[route.name];
   return (
     <header
       data-tauri-drag-region="deep"
-      className={cn(
-        "titlebar-drag sticky top-0 z-20 flex h-10 shrink-0 items-center gap-2 bg-transparent px-3",
-        // Collapsed sidebar: the macOS traffic lights sit over the header's left edge.
-        (state !== "expanded" || isMobile) && "titlebar-inset",
-      )}
+      className="titlebar-drag sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 bg-transparent px-3"
     >
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <SidebarTrigger className="text-muted-foreground" />
-        </TooltipTrigger>
-        <TooltipContent side="bottom">
-          {state === "expanded" && !isMobile ? "Hide" : "Show"} sidebar <Kbd keys="mod+b" inverted className="ml-1" />
-        </TooltipContent>
-      </Tooltip>
-      <Separator orientation="vertical" className="mr-1 h-4! self-center!" />
+      {!windowToolbar && <>
+        <ToggleSidebarButton />
+        <Separator orientation="vertical" className="mr-1 h-4! self-center!" />
+      </>}
       <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-sm">
         {crumb.parent ? (
           <>
@@ -85,21 +133,12 @@ function Header() {
       </nav>
       <div className="ml-auto flex items-center gap-1">
         <div id={HEADER_ACTIONS_ID} ref={setHeaderActionsEl} className="flex items-center gap-1" />
-        <Button variant="ghost" size="sm" className="hidden gap-2 text-muted-foreground md:inline-flex" onClick={openCommandPalette}>
+        {!windowToolbar && (isMobile ? !openMobile : state === "collapsed") && <Button variant="ghost" size="sm" aria-label="Search" className="gap-2 text-muted-foreground" onClick={openCommandPalette}>
           <ShardsGlyph.search />
-          <span>Search</span>
-          <Kbd keys="mod+k" />
-        </Button>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button size="icon-sm" aria-label="Add task" onClick={() => openQuickAdd()} className="rounded-full">
-              <ShardsGlyph.add />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent side="bottom">
-            Add task <Kbd keys="q" inverted className="ml-1" />
-          </TooltipContent>
-        </Tooltip>
+          <span className="hidden sm:inline">Search</span>
+          <Kbd keys="mod+k" className="hidden sm:inline-flex" />
+        </Button>}
+        {!windowToolbar && <AddTaskButton />}
       </div>
     </header>
   );
@@ -286,21 +325,23 @@ export function AppShell() {
   const focus = focusModeStore.use();
   const route = useRoute();
   const mainRef = useScrollMemory(route);
+  const windowToolbar = typeof document !== "undefined" && document.documentElement.dataset.macosTitlebar === "overlay";
   // The shadcn provider only writes a cookie and never reads it; own the state so it survives restarts.
   const [sidebarOpen, setSidebarOpen] = useState(readSidebarOpen);
   return (
     <SidebarProvider
-      className={cn("h-svh gap-2 overflow-hidden bg-(--sh-frame) p-2", focus && "flint-focus")}
+      className={cn("h-svh overflow-hidden bg-(--sh-frame) p-2", focus && "flint-focus")}
       open={sidebarOpen}
       onOpenChange={(v) => {
         setSidebarOpen(v);
         writeSidebarOpen(v);
       }}
     >
-      <div className={cn("contents", focus && "hidden!")}><AppSidebar /></div>
-      <SidebarInset className="flint-main my-0! flex min-w-0 flex-row overflow-hidden rounded-[18px]!">
-        <div className="flex min-w-0 flex-1 flex-col">
-          {!focus && <Header />}
+      {windowToolbar && <WindowToolbar focus={focus} />}
+      <div className={cn("contents", focus && "hidden!")}><AppSidebar windowToolbar={windowToolbar} /></div>
+      <SidebarInset className="min-h-0 min-w-0 flex-row bg-(--sh-frame)">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          {!focus && <Header windowToolbar={windowToolbar} />}
           <OfflineBanner />
           <div id="main" ref={mainRef} className="relative min-h-0 flex-1 overflow-y-auto">
             <RouteView />
@@ -310,9 +351,9 @@ export function AppShell() {
       </SidebarInset>
       <GlobalHotkeys />
       <Reminders />
-      <QuickAdd />
+      {!windowToolbar && <QuickAdd />}
       <AddProjectFromStore />
-      <CommandPalette />
+      {!windowToolbar && <CommandPalette />}
       <ShortcutsDialog />
       <DeleteTaskConfirm />
       <TakeBackConfirm />

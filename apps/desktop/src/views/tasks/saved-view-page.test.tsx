@@ -66,9 +66,9 @@ vi.mock("@/components/task/TaskBoard", () => ({
   TaskBoard: (props: { storageKey: string; tasks: { id: string }[] }) => <div data-board={props.storageKey} data-ids={props.tasks.map((t) => t.id).join(",")} />,
 }));
 vi.mock("@/components/task/TaskView", () => ({
-  TaskView: ({ title, subtitle, toolbar, below, children }: { title: ReactNode; subtitle?: ReactNode; toolbar?: ReactNode; below?: ReactNode; children: ReactNode }) => (
+  TaskView: ({ title, icon, subtitle, toolbar, below, children }: { title: ReactNode; icon?: ReactNode; subtitle?: ReactNode; toolbar?: ReactNode; below?: ReactNode; children: ReactNode }) => (
     <section>
-      <h1>{title}</h1>
+      <h1>{icon}{title}</h1>
       <div data-subtitle="">{subtitle}</div>
       <div data-toolbar="">{toolbar}</div>
       {below}
@@ -79,10 +79,10 @@ vi.mock("@/components/task/TaskView", () => ({
   TaskQueryError: () => null,
 }));
 vi.mock("@/components/task/DisplayMenu", () => ({
-  DisplayMenu: ({ options, onChange }: { options: ViewOptions; onChange: (p: Partial<ViewOptions>) => void }) => {
+  DisplayMenu: ({ options, onChange, children }: { children?: ReactNode; options: ViewOptions; onChange: (p: Partial<ViewOptions>) => void }) => {
     env.display = onChange;
     env.displayOptions = options;
-    return null;
+    return children;
   },
 }));
 vi.mock("@/components/views/ViewMenu", () => ({ ViewMenuItems: () => null, ViewDialogs: () => null }));
@@ -159,6 +159,16 @@ describe("ttv/13 SavedViewPage", () => {
     draw();
     expect(host.textContent).toContain("Nothing matches this view");
     expect(host.querySelector("[data-subtitle]")?.textContent).toBe("No open tasks");
+  });
+
+  it("shows the chosen shard and switches to the default icon with the destination", () => {
+    env.id = savedViews.create("Facet view", DEFAULT_VIEW_STATE, "facet") as string;
+    draw();
+    expect(host.querySelector('h1 [data-shard="facet"]')).not.toBeNull();
+    env.id = savedViews.create("Plain view") as string;
+    draw();
+    expect(host.querySelector("h1")?.textContent).toBe("Plain view");
+    expect(host.querySelector('h1 [data-icon="view"]')).not.toBeNull();
   });
 
   it("explains an unreadable query instead of throwing", () => {

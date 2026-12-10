@@ -76,7 +76,6 @@ export function CompletedView() {
         <TaskQueryError error={error} onRetry={() => void done.refetch()} />
       ) : entries.length === 0 ? (
         <EmptyState
-          art="completed"
           title="Nothing completed in 30 days"
           description="Finished tasks stay here for 30 days across every project, archived ones included."
           action={

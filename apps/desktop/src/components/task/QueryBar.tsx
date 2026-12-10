@@ -2,25 +2,25 @@
  * The filter query bar under a task list's header (R44, ttv/12): one line that is either the
  * query text (token highlighting, suggestions, an inline error that keeps the last valid result)
  * or the friendly chips for a simple query, plus the live result count, the Chips | Query toggle
- * and, on a regular list, Save view. The applied query is always one that parses; text that does
+ * and an optional close button. The applied query is always one that parses; text that does
  * not parse stays a local draft next to its error.
  */
 import { CircleAlertIcon, CodeIcon, ListFilterIcon, XIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
-import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useContext, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { useViewQueryContext } from "@/components/views/use-view-query";
 import { useListQuery } from "@/components/views/use-list-query";
 import { useMemberMap, useProjects, useWorkingSet } from "@/lib/hooks";
 import { archivePolicyFor } from "@/lib/archive";
-import { canSaveAsView, canonicalQuery, mergeQueries, scopeQueryFor, tasksForQuery } from "@/lib/saved-views";
+import { canonicalQuery, mergeQueries, scopeQueryFor, tasksForQuery } from "@/lib/saved-views";
 import { memberDirectory, parseQuery, queryToChips, suggest, tokenize, type QueryToken, type Suggestion } from "@/lib/task-query";
 import type { ViewId } from "@/lib/ui-contract";
 import { chipLabel } from "@/lib/view-options";
 import { cn } from "@/lib/utils";
 import { useFilteredToZero } from "./filtered-to-zero";
 import { usePersistentState } from "./persistent";
-import { SaveViewPopover } from "./SaveViewPopover";
+import { FilterEditorContext } from "./filter-editor";
 
 export type QueryBarMode = "chips" | "query";
 
@@ -118,17 +118,21 @@ export function QueryChips({ query, setQuery, onEdit }: { query: string; setQuer
 
 const KIND_HINT: Record<Suggestion["kind"], string> = { term: "term", operator: "operator", project: "project", label: "label", member: "member", value: "value" };
 
-export function QueryBar({ view, defaultMode = "chips", showSave = true }: { view: ViewId; defaultMode?: QueryBarMode; showSave?: boolean }) {
-  const { query, setQuery, state } = useListQuery(view);
+export function QueryBar({ view, defaultMode = "chips", resultCount, collapsible = false }: { view: ViewId; defaultMode?: QueryBarMode; resultCount?: { n: number; of: number }; collapsible?: boolean }) {
+  const headerEditor = useContext(FilterEditorContext);
+  const editor = collapsible ? headerEditor : null;
+  const editing = editor?.editing ?? false;
+  const { query, setQuery } = useListQuery(view);
   const ctx = useViewQueryContext();
   const ws = useWorkingSet(view);
   const [pref, setPref] = usePersistentState<unknown>(MODE_KEY, null);
-  const mode: QueryBarMode = isMode(pref) ? pref : defaultMode;
+  const mode: QueryBarMode = editing ? "query" : isMode(pref) ? pref : defaultMode;
   const ids = useId();
   const listId = `${ids}-list`;
   const errId = `${ids}-error`;
 
-  const inputRef = useRef<HTMLInputElement>(null);
+  const standaloneInput = useRef<HTMLInputElement>(null);
+  const inputRef = editor?.input ?? standaloneInput;
   const caretAfter = useRef<number | null>(null);
   const [draft, setDraft] = useState<{ forQuery: string; text: string } | null>(null);
   const [cursor, setCursor] = useState(0);
@@ -146,6 +150,10 @@ export function QueryBar({ view, defaultMode = "chips", showSave = true }: { vie
   const listOpen = suggestions.length > 0;
 
   useLayoutEffect(() => {
+    if (editing) inputRef.current?.focus();
+  }, [editing, inputRef]);
+
+  useLayoutEffect(() => {
     const el = inputRef.current;
     if (!el) return;
     if (focusEditor.current) {
@@ -158,7 +166,7 @@ export function QueryBar({ view, defaultMode = "chips", showSave = true }: { vie
       caretAfter.current = null;
     }
     setScroll(el.scrollLeft);
-  }, [text, mode]);
+  }, [text, mode, inputRef]);
 
   // The result count: the list's own scope narrowed by the query, over the list's own working set
   // (R35), so the number is never larger than the rows. A drop view's set needs the project
@@ -167,11 +175,12 @@ export function QueryBar({ view, defaultMode = "chips", showSave = true }: { vie
   const loaded = ws.query.data !== undefined;
   const count = useMemo(() => {
     if (!loaded || !query.trim() || waitsForProjects) return null;
+    if (resultCount) return resultCount;
     const scope = scopeQueryFor(view);
     const all = tasksForQuery(ws.tasks, scope, ctx.query);
     const hit = tasksForQuery(ws.tasks, mergeQueries(scope, query), ctx.query);
     return all.ok && hit.ok ? { n: hit.tasks.length, of: all.tasks.length } : null;
-  }, [loaded, waitsForProjects, ws.tasks, view, query, ctx.query]);
+  }, [loaded, waitsForProjects, ws.tasks, view, query, ctx.query, resultCount]);
 
   const edit = (next: string, caret: number, arm = true) => {
     setCursor(caret);
@@ -229,8 +238,20 @@ export function QueryBar({ view, defaultMode = "chips", showSave = true }: { vie
     }
   };
 
-  const setMode = (m: QueryBarMode) => setPref(m);
+  const setMode = (m: QueryBarMode) => {
+    editor?.setEditing(m === "query");
+    setPref(m);
+    if (m === "chips" && !query.trim()) editor?.trigger.current?.focus();
+  };
+  const closeEditor = () => {
+    setDraft(null);
+    setArmed(false);
+    setMode("chips");
+    editor?.trigger.current?.focus();
+  };
   const errorAt = error ? text.slice(error.pos, error.pos + error.length).trim() : "";
+
+  if (collapsible && !editing && !query.trim()) return null;
 
   return (
     <div className="relative mb-4 grid gap-2" data-query-bar="">
@@ -269,7 +290,10 @@ export function QueryBar({ view, defaultMode = "chips", showSave = true }: { vie
                 onKeyDown={onKeyDown}
                 onSelect={(e) => setCursor(e.currentTarget.selectionStart ?? 0)}
                 onScroll={(e) => setScroll(e.currentTarget.scrollLeft)}
-                onFocus={() => setFocused(true)}
+                onFocus={() => {
+                  setFocused(true);
+                  editor?.setEditing(true);
+                }}
                 onBlur={() => {
                   setFocused(false);
                   setArmed(false);
@@ -285,7 +309,10 @@ export function QueryBar({ view, defaultMode = "chips", showSave = true }: { vie
           ) : (
             <QueryChips
               query={query}
-              setQuery={setQuery}
+              setQuery={(next) => {
+                setQuery(next);
+                if (!next.trim()) editor?.trigger.current?.focus();
+              }}
               onEdit={() => {
                 focusEditor.current = true;
                 setMode("query");
@@ -317,7 +344,7 @@ export function QueryBar({ view, defaultMode = "chips", showSave = true }: { vie
               </button>
             ))}
           </div>
-          {showSave && canSaveAsView(view) && !view.startsWith("view:") && <SaveViewPopover view={view} state={state} />}
+          {editing && <Button variant="ghost" size="icon-sm" aria-label="Close query editor" onClick={closeEditor}><XIcon /></Button>}
         </div>
         {mode === "query" && listOpen && (
           <div className="absolute top-full left-0 z-30 mt-1.5 w-[min(30rem,100%)] overflow-hidden rounded-[var(--radius-tray)] bg-popover text-popover-foreground ring-1 ring-border">

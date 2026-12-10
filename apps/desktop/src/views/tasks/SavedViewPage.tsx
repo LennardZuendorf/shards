@@ -3,6 +3,7 @@ import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { useHeaderTitle } from "@/app/header";
 import { EmptyState } from "@/components/shared/EmptyState";
+import { SavedViewIcon } from "@/components/shared/ShardsIcon";
 import { DisplayMenu } from "@/components/task/DisplayMenu";
 import { compareByDue } from "@/components/task/model";
 import type { TaskGroupSpec } from "@/components/task/TaskList";
@@ -106,8 +107,9 @@ function SavedViewBody({ view }: { view: SavedView }) {
       <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={editQuery}>
         <SlidersHorizontalIcon /> Edit query
       </Button>
-      <DisplayMenu options={options} onChange={(patch) => setWorking((prev) => applyOptionsPatch(prev, patch))} state={engineState} setState={setEngineState} defaultLabel="Flat list" />
-      <LayoutToggle value={layout} onChange={(l) => setEngineState({ layout: l })} />
+      <DisplayMenu options={options} onChange={(patch) => setWorking((prev) => applyOptionsPatch(prev, patch))} state={engineState} setState={setEngineState} defaultLabel="Flat list">
+        <LayoutToggle value={layout} onChange={(l) => setEngineState({ layout: l })} />
+      </DisplayMenu>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button variant="ghost" size="icon-sm" aria-label="View actions" className="text-muted-foreground">
@@ -155,7 +157,7 @@ function SavedViewBody({ view }: { view: SavedView }) {
       title={view.name}
       wide={layout !== "list"}
       layout={layout}
-      icon={<BookmarkIcon className="size-5 text-muted-foreground" />}
+      icon={<SavedViewIcon icon={view.icon} className="text-muted-foreground" />}
       toolbar={toolbar}
       below={below}
       subtitle={outcome ? <span>{outcome.ok ? (n ? `${n} open task${n > 1 ? "s" : ""}` : "No open tasks") : "Query needs a fix"}</span> : null}
@@ -178,7 +180,6 @@ function SavedViewBody({ view }: { view: SavedView }) {
         />
       ) : n === 0 ? (
         <EmptyState
-          art="filters"
           title="Nothing matches this view"
           description={state.query ? "No open task matches the query; tasks that start to match appear here." : "This vault has no open tasks."}
           action={

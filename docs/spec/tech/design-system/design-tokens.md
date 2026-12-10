@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: "apps/desktop/src/**"
-updated: 2026-12-05
+updated: 2026-12-09
 ---
 
 # Design tokens
@@ -27,7 +27,7 @@ two modes (dark is the default). No stone variants exist.
 | shadow-* | none, or `0 0 0 1px var(--sh-line)` | same |
 
 Semantic aliases resolve only to neutrals or carnelian: `--status-awaiting` and `--warning` are
-carnelian and `--due-overdue` resolves to the foreground (chalk), not carnelian; priorities, success, info and identity are neutrals. `--color-carnelian`
+carnelian and `--due-overdue` resolves to the foreground (chalk), not carnelian; priorities, success, info and identity surfaces are neutrals. Default agent glyphs use identity colours. `--color-carnelian`
 is exposed in the Tailwind theme. The `--sh-*` to shadcn mapping stays in `flint.css`.
 
 ```yaml

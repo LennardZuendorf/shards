@@ -64,9 +64,10 @@ function type(el: HTMLInputElement, value: string) {
     el.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
-/** Chips is the default mode; the count rides on the query text, so switch the strip to Query. */
+/** Open the empty list's editor through its Filter menu. */
 const ask = (text: string) => {
-  click(byText("button", "Query"));
+  click(q("[data-filter-trigger]"));
+  click(byText("button", "Edit query"));
   type(input(), text);
 };
 
@@ -94,6 +95,22 @@ afterEach(() => {
 });
 
 describe("the query count is the list's pool", () => {
+  it("clicking a label narrows Today and includes deadline-only matches in its count", () => {
+    env.tasks = [
+      mk("due", { due: today }),
+      mk("deadline", { deadline: today, tags: ["ops"] }),
+      mk("overdue", { due: yesterday, tags: ["ops"] }),
+    ];
+    draw(<TodayView />);
+    click(q("[data-filter-trigger]"));
+    click(byText("[data-filter-menu] label span", "@ops"));
+    expect(q('[data-filter-menu] label:has([aria-checked="true"])')?.textContent).toBe("@ops");
+    expect(JSON.parse(localStorage.getItem("shards.view.today") ?? "{}").query).toBe("@ops");
+    expect(visibleRows()).toEqual(["overdue", "deadline"]);
+    expect(countText()).toBe("2 of 3 tasks match");
+    expect(byText("span", "2 tasks(1 overdue)")).toBeTruthy();
+  });
+
   it("Today: an archived project's task is in neither the rows nor the count", () => {
     draw(<TodayView />);
     expect(visibleRows()).toEqual(["d", "a"]);
@@ -123,8 +140,8 @@ describe("the query count is the list's pool", () => {
       mk("l2", { title: "Label two", tags: ["ops"], project: "n-old" }),
     ];
     env.tasks = ops;
+    localStorage.setItem("shards.view.label:ops", JSON.stringify({ v: 2, query: "assigned to: me" }));
     draw(<FilterChips view="label:ops" />);
-    ask("assigned to: me");
     expect(countText()).toBe("1 of 1 tasks match");
   });
 });
