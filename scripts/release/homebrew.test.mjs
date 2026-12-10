@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { feature, workspace, put } from './test-support.mjs';
@@ -45,6 +45,7 @@ test('renders fixed architecture URLs and hashes with one command owner', async 
   assert.match(formula, /bash_completion/); assert.match(formula, /zsh_completion/); assert.match(formula, /fish_completion/);
   assert.match(cask, /depends_on formula: "LennardZuendorf\/tap\/shards-cli"/);
   assert.match(cask, /app "Shards.app"/);
+  assert.match(cask, /^  url "https:\/\/github\.com\/LennardZuendorf\/shards\/releases\/download\/v#\{version\}\/Shards-#\{version\}-#\{arch\}\.dmg"$/m);
   assert.match(cask, /MacOSVersion\.new\("13\.3"\)/);
   assert.doesNotMatch(cask, /\bbinary\b|\bzap\b|\buninstall\b|xattr|quarantine:|spctl/);
   assert.match(formula, /releases\/download\/v1\.2\.3/);
@@ -61,6 +62,12 @@ test('renders fixed architecture URLs and hashes with one command owner', async 
   assert.ok(guard > -1, 'the cask wraps its macOS-only stanzas in on_macos');
   const osRef = renderedCask.indexOf('MacOS.');
   assert.ok(osRef === -1 || osRef > guard, 'no MacOS reference may sit at the top level of the cask');
+  // brew style: on_* blocks sit between sha256 and url (Cask/StanzaOrder), and a `.version` call
+  // inside on_macos counts as a version override (Cask/NoOverrides). MacOS.version also drops the
+  // minor version, so 13.5 would read as 13 and fail the 13.3 floor.
+  assert.ok(renderedCask.indexOf('  sha256 ') < guard && guard < renderedCask.indexOf('  url '), 'on_macos sits between sha256 and url');
+  assert.doesNotMatch(renderedCask, /MacOS\.version\b/);
+  assert.match(renderedCask, /MacOS\.full_version < MacOSVersion\.new\("13\.3"\)/);
 });
 test('native brew smoke refuses a non-disposable machine before any command', async () => {
   const { smokeHomebrew } = await feature('brew-smoke');
@@ -81,6 +88,12 @@ test('local candidate URLs require explicit mode and loopback or file transport'
   assert.throws(() => renderTap({ ...opts, mode: 'candidate-local', baseUrl: 'https://evil.example' }), /local/);
   const result = renderTap({ ...opts, mode: 'candidate-local', baseUrl: 'http://127.0.0.1:8123' });
   assert.match(read(result, 'Formula/shards-cli.rb'), /http:\/\/127\.0\.0\.1:8123\/shards-cli/);
-  assert.ok(result.files.includes('README.md'));
-  assert.ok(result.files.includes('.github/workflows/verify.yml'));
+  assert.deepEqual(result.files, ['Formula/shards-cli.rb', 'Casks/shards.rb']);
+});
+
+test('the renderer writes only shards-owned package files, never tap-level README or CI', async t => {
+  const { renderTap } = await feature('homebrew');
+  const result = renderTap(options(t, candidate(t)));
+  assert.deepEqual(result.files.slice().sort(), ['Casks/shards.rb', 'Formula/shards-cli.rb']);
+  for (const path of ['README.md', '.github', 'packages.json']) assert.equal(existsSync(join(result.directory, path)), false, path);
 });
