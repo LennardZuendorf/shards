@@ -197,13 +197,7 @@ export function WaitingView() {
   return (
     <TaskView
       title="Waiting on me"
-      subtitle={
-        active.data && ws.ready ? (
-          <span>
-            {rows.length ? `${rows.length} waiting · longest first` : "Nothing is waiting on you"}
-          </span>
-        ) : null
-      }
+      subtitle={active.data && ws.ready && rows.length > 0 ? <span>{rows.length} waiting · longest first</span> : null}
     >
       {active.isLoading ? (
         <TaskListSkeleton groups={1} rows={3} />
@@ -215,7 +209,7 @@ export function WaitingView() {
         </WorkingSetPending>
       ) : rows.length === 0 ? (
         <EmptyState
-          art="waiting"
+          compact
           title="Nothing is waiting on you"
           description="A task lands here when its agent asks a question, reports an error or sits behind one of your tasks."
           action={

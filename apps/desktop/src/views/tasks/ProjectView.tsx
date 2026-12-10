@@ -10,8 +10,8 @@ import { DisplayMenu } from "@/components/task/DisplayMenu";
 import { FilterChips } from "@/components/task/FilterChips";
 import { FilterMenu } from "@/components/task/FilterMenu";
 import { usePersistentState, useViewOptions } from "@/components/task/hooks";
-import { boardAxis, layoutSwitchPatch, layoutSwitchValue, legacyProjectLayout, projectLayoutState, type LegacyProjectLayout } from "@/components/task/board-model";
-import { BoardColumnsToggle, LayoutToggle } from "@/components/task/LayoutToggle";
+import { boardAxis, legacyProjectLayout, projectLayoutState, type LegacyProjectLayout } from "@/components/task/board-model";
+import { LayoutToggle } from "@/components/task/LayoutToggle";
 import { SectionedList } from "@/components/task/SectionedList";
 import { TaskTable } from "@/components/task/table/TaskTable";
 import { useSectionStore } from "@/components/task/section-store";
@@ -89,17 +89,12 @@ export function ProjectView() {
     const mirrored = legacyProjectLayout(next, state.grouping);
     if (mirrored) setLegacy(mirrored);
   };
-  const switchColumns = (columns: "section" | "status") => {
-    const value: LegacyProjectLayout = columns === "status" ? "board-status" : "board-section";
-    setState(layoutSwitchPatch(value, state.grouping));
-    setLegacy(value);
-  };
-  const pressedColumns = layoutSwitchValue(layout, state.grouping);
-
   const toolbar = (
     <>
       <FilterMenu filters={vo.options.filters} onChange={vo.setFilters} />
-      <DisplayMenu options={vo.options} onChange={vo.set} state={state} setState={setState} defaultLabel="Sections" sections />
+      <DisplayMenu options={vo.options} onChange={vo.set} state={state} setState={setState} defaultLabel="Sections" sections>
+        <LayoutToggle value={layout} onChange={switchLayout} />
+      </DisplayMenu>
       <Tooltip>
         <TooltipTrigger asChild>
           <Button
@@ -115,8 +110,6 @@ export function ProjectView() {
         </TooltipTrigger>
         <TooltipContent side="bottom">{showDone ? "Hide" : "Show"} completed tasks (30 days)</TooltipContent>
       </Tooltip>
-      <LayoutToggle value={layout} onChange={switchLayout} />
-      {board && <BoardColumnsToggle value={pressedColumns === "board-status" ? "status" : pressedColumns === "board-section" ? "section" : ""} onChange={switchColumns} />}
       {project && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -168,7 +161,6 @@ export function ProjectView() {
         <TaskQueryError error={q.error} onRetry={() => void q.refetch()} />
       ) : !known && !projects.isLoading ? (
         <EmptyState
-          art="project"
           title="No such project"
           description={
             <>
@@ -196,7 +188,7 @@ export function ProjectView() {
           <SectionedList project={id} tasks={tasks} storageKey={`project.${id}`} options={vo.options} state={state} setState={vo.setState} ctx={vo.ctx} onFilters={vo.setFilters} />
           <EmptyState
             compact
-            art="project"
+
             title="No open tasks in this project"
             description="Tasks you add here carry this project."
             action={<Button variant="outline" size="sm" onClick={() => openQuickAdd({ project: id })}>Add task</Button>}

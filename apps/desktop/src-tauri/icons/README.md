@@ -1,7 +1,7 @@
 # Shards app icons
 
 `app-icon.svg` is the native icon source (brand v3, mark R7.1): a basalt tile with a
-hairline ring, the line-variant worn shard and its carnelian flake. The tile stays the
+hairline ring, the solid worn shard and its carnelian flake. The tile stays the
 same in every app appearance.
 
 Regenerate the platform assets from the repository root:

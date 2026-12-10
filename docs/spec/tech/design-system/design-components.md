@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-12-05
+updated: 2026-12-09
 ---
 
 # design: Components
@@ -18,12 +18,12 @@ updated: 2026-12-05
 | Palette | Contextual task actions precede general navigation only when an active task supplies that context |
 | Toast | Other actors only, one at a time, 4s; errors say what failed and the next action |
 | Buttons | One primary per view (fg fill, pill), ghost secondary; destructive is ghost, ellipsis and confirm, never red |
-| Task layouts | A header toggle named Layout (List, Table, Board) on Inbox, Today, Project, Label and saved views; Upcoming, Waiting on me, Search and Completed stay List only. Projects add a Columns: Section / Status control for the Board. Focus is available in List only |
+| Task layouts | The View menu offers Layout (List, Table, Board) on Inbox, Today, Project, Label and saved views; Upcoming, Waiting on me, Search and Completed stay List only. The first grouping level controls project board columns. Focus is available in List only |
 | Task table | Native table with sticky header and group rows, sort-index badges and a column menu; rows reuse the task row controls; keyboard-only reorder |
 | Task board | 312px columns on a 16px radius filled with raise at 42%, cards on a line ring; filters and sort apply; label columns are refused with a caption |
 | Row states | Hover is raise at 55% over the card; selection is raise with a line-strong ring; done is a chalk-filled circle with an ink check and muted struck title; at most two chips |
 | Query bar and saved views | One 44px bar with an input-colour boundary and inline errors; saved views are a sidebar group with a modified dot and a Move up / Move down menu |
-| Empty state | One line illustration, one factual sentence and one real action, per [empty states](design-empty-states.md) |
+| Empty state | Compact factual text with a relevant next action, per [empty states](design-empty-states.md) |
 | Error state | Distinct from empty: a plain line icon, no art, explicit wording and the next action |
 | Waiting kind badges | `Needs input` and `Blocked` are neutral outline chips; only the needs-you chip has the carnelian outline |
 | Project marker | A neutral shard icon (hash default or the user's `icon`); the project menu and add-project dialog offer the eight icons and no colour swatches |

@@ -3,7 +3,7 @@ type: feature-product
 feature: desktop-app
 sibling: tech.md
 parent: ../../concepts/product/README.md
-updated: 2026-11-30
+updated: 2026-12-09
 ---
 
 # Feature: Desktop App — Product
@@ -1020,9 +1020,9 @@ vault, 2026-10-16: 186 files with tag lists, 3 with inline tags, 0 scalar).
 
 Added 2026-10-16, approved by the owner 2026-10-16 (pulls app-polish AP10 forward). Amended
 2026-11-29 (task-table-views), owner-approved. Every task list view (Inbox, Today, Upcoming,
-Project list, Label, Waiting on me, saved views) SHALL offer a "Display" menu with **Group by**,
-**Sort by** and **Density** (comfortable, compact), and a header **Layout** toggle (List, Table,
-Board); the Table layout adds a **Columns** menu in its header. Group by is a multi-level list of dimensions (none, due bucket, priority,
+Project list, Label, Waiting on me, saved views) SHALL offer a "View" menu with **Group by**,
+**Sort by** and **Density** (comfortable, compact). Supported views offer **Layout** (List, Table,
+Board) in that menu. The Table layout adds a **Columns** menu in its header. Group by is a multi-level list of dimensions (none, due bucket, priority,
 project, section in project views, status, assignee, label); level 0 is the outermost group, and
 the Board uses level 0 as its columns. Sort by is a multi-key list over due, priority, title,
 created and updated, each ascending or descending; the first key is primary, later keys break
@@ -1047,7 +1047,7 @@ reorder is keyboard-only (`⌥↑`, `⌥↓` and the indent keys); rows are not 
 
 - **Given** the Inbox sorted by due date
 - **When** the operator presses `⌥↓` on a row
-- **Then** nothing moves, and the Display menu reads "Manual order is off while sorted"
+- **Then** nothing moves, and the View menu reads "Manual order is off while sorted"
 
 #### Scenario: Two-level grouping
 
@@ -1134,7 +1134,7 @@ Regular lists remember their working state but are not saved views.
 The app SHALL apply the Flint design language to every implemented view, overlay, loading,
 empty, disabled and error state. All four stones SHALL work in light and dark. Existing mode
 preferences SHALL survive, and locally bundled fonts and artwork SHALL work offline.
-Browser and native app icons SHALL use the same approved Flint identity.
+Browser and native app icons SHALL use the solid Flint shard and its carnelian flake.
 
 #### Scenario: Task actions preserve readable metadata
 
@@ -1192,7 +1192,8 @@ point, including the keyboard shortcut, palette and toolbar. Notes keeps its exi
 ### Requirement: Flint identities and agent overview (R47)
 
 The app SHALL distinguish geometric project marks, circular human identities and agent artwork
-in a squircle. Unknown agents SHALL retain a named bot fallback. The Agents view SHALL place
+in a squircle. Default agent shard strokes use the configured member colour or a stable colour
+from the agent id. Uploaded member images take precedence. Unknown agents retain a named shard fallback. The Agents view SHALL place
 existing needs-input work before the crew, people and recent memory entries. Every count,
 question, task, memory and scratch link SHALL come from current vault data.
 

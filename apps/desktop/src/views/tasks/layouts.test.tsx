@@ -105,9 +105,9 @@ vi.mock("@/components/task/TaskBoard", () => ({
   },
 }));
 vi.mock("@/components/task/DisplayMenu", () => ({
-  DisplayMenu: (props: (typeof h.displays)[number]) => {
+  DisplayMenu: (props: (typeof h.displays)[number] & { children?: ReactNode }) => {
     h.displays.push(props);
-    return null;
+    return props.children;
   },
 }));
 vi.mock("@/components/task/FilterMenu", () => ({ FilterMenu: () => null }));

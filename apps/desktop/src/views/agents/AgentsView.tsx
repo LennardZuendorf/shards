@@ -115,7 +115,6 @@ export function AgentsView() {
           ) : board.agents.length === 0 ? (
             <div className="rounded-xl border border-dashed">
               <EmptyState
-                art="agents"
                 title="No agents yet"
                 description={<>Agents appear once they own or claim a task, write a memory or keep a scratchpad; connect one through <code className="font-mono text-xs">shards-mcp</code>.</>}
                 action={

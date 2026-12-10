@@ -90,6 +90,10 @@ function type(el: HTMLInputElement, value: string, caret = value.length) {
 }
 const focus = (el: HTMLElement) => act(() => el.focus());
 const mode = (m: "Chips" | "Query") => click(byText("button", m));
+const editQuery = () => {
+  click(q("[data-filter-trigger]"));
+  click(byText("button", "Edit query"));
+};
 
 beforeEach(() => {
   globalThis.ResizeObserver ??= class {
@@ -112,10 +116,39 @@ afterEach(() => {
 });
 
 describe("ttv/12 query bar", () => {
+  it("shows an empty query only on demand and keeps a draft until the editor is closed", () => {
+    draw();
+    expect(q("[data-query-bar]")).toBeNull();
+    editQuery();
+    expect(input()).toBe(document.activeElement);
+    type(input(), "(");
+    expect(q("[data-query-error]")).not.toBeNull();
+    type(input(), "p1");
+    expect(rows()).toBe("a,b");
+    type(input(), "");
+    expect(input()).toBe(document.activeElement);
+    click(q('button[aria-label="Close query editor"]'));
+    expect(q("[data-query-bar]")).toBeNull();
+    expect(q("[data-filter-trigger]")).toBe(document.activeElement);
+  });
+
+  it("does not carry an open editor across two label destinations", () => {
+    window.location.hash = "#/label/ops";
+    draw();
+    editQuery();
+    type(input(), "(");
+    window.location.hash = "#/label/admin";
+    act(() => window.dispatchEvent(new HashChangeEvent("hashchange")));
+    expect(q("[data-query-bar]")).toBeNull();
+    window.location.hash = "#/label/ops";
+    act(() => window.dispatchEvent(new HashChangeEvent("hashchange")));
+    expect(q("[data-query-bar]")).toBeNull();
+  });
+
   it("applies a valid query as it is typed: the rows, the stored state and the count follow", () => {
     draw();
     expect(rows()).toBe("a,b,c,d");
-    mode("Query");
+    editQuery();
     type(input(), "p1 & @ops");
     expect(rows()).toBe("a");
     expect(stored()).toMatchObject({ v: 2, query: "p1 & @ops" });
@@ -124,7 +157,7 @@ describe("ttv/12 query bar", () => {
 
   it("highlights tokens: operators, terms, names, and the overdue term in its own tone", () => {
     draw();
-    mode("Query");
+    editQuery();
     type(input(), "(today | overdue) & @ops");
     const kinds = [...document.querySelectorAll("[data-view-query] [data-token]")].map((e) => [e.getAttribute("data-token"), e.textContent]);
     expect(kinds).toEqual([["operator", "("], ["term", "today"], ["operator", "|"], ["term", "overdue"], ["operator", ")"], ["operator", "&"], ["term", "@"], ["name", "ops"]]);
@@ -154,7 +187,7 @@ describe("ttv/12 query bar", () => {
 
   it("suggests terms: arrows then Enter accept, Tab accepts a typed prefix, Esc closes", () => {
     draw();
-    mode("Query");
+    editQuery();
     focus(input());
     type(input(), "ov");
     expect(input().getAttribute("aria-expanded")).toBe("true");
@@ -179,7 +212,7 @@ describe("ttv/12 query bar", () => {
 
   it("Tab leaves the field when nothing was typed to complete", () => {
     draw();
-    mode("Query");
+    editQuery();
     focus(input());
     key(input(), "ArrowDown");
     const tab = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
@@ -190,7 +223,7 @@ describe("ttv/12 query bar", () => {
 
   it("names the field and the listbox for assistive tech", () => {
     draw();
-    mode("Query");
+    editQuery();
     focus(input());
     type(input(), "p");
     expect(input().getAttribute("role")).toBe("combobox");
@@ -213,7 +246,7 @@ describe("ttv/12 chips", () => {
   it("typing a negation turns the chips into one Custom query chip that opens the editor", () => {
     localStorage.setItem("shards.view.today", JSON.stringify({ v: 2, query: "today | overdue" }));
     draw();
-    mode("Query");
+    editQuery();
     type(input(), "(today | overdue) & !@admin");
     mode("Chips");
     expect(chipLabels()).toEqual(["Due: Today, Overdue", "Not Label: admin"]);
@@ -287,6 +320,17 @@ describe("ttv/12 Filter menu", () => {
     expect(stored()?.query).toBe("@ops & #Shards launch");
   });
 
+  it("checks a label selected with different casing and clears it in one click", () => {
+    localStorage.setItem("shards.view.today", JSON.stringify({ v: 2, query: "@OPS" }));
+    draw();
+    click(q("[data-filter-trigger]"));
+    const options = [...document.querySelectorAll("[data-filter-menu] label")].filter(el => el.textContent?.toLowerCase() === "@ops");
+    expect(options).toHaveLength(1);
+    expect(options[0].querySelector("button")?.getAttribute("aria-checked")).toBe("true");
+    click(options[0].querySelector("button"));
+    expect(stored()?.query).toBe("");
+  });
+
   it("checks Assignee boxes from `assigned to:` terms, including me", () => {
     localStorage.setItem("shards.view.today", JSON.stringify({ v: 2, query: "assigned to: me | assigned to: Maya" }));
     draw();
@@ -304,6 +348,7 @@ describe("ttv/12 Save view", () => {
   it("saves the list as a view with its scope baked into the query, and keeps only the checked parts", () => {
     localStorage.setItem("shards.view.today", JSON.stringify({ v: 2, query: "p1", grouping: ["priority"], sorting: [{ by: "title", dir: "desc" }], density: "compact" }));
     draw();
+    click(q("[data-filter-trigger]"));
     click(q("[data-save-view]"));
     const popover = q("[data-save-view-popover]") as HTMLElement;
     expect(popover.textContent).toContain("(overdue | today) & p1");
@@ -320,6 +365,7 @@ describe("ttv/12 Save view", () => {
 
   it("needs a name, and the list itself is untouched by saving", () => {
     draw();
+    click(q("[data-filter-trigger]"));
     click(q("[data-save-view]"));
     const popover = q("[data-save-view-popover]") as HTMLElement;
     type(popover.querySelector("input") as HTMLInputElement, "   ");
@@ -330,6 +376,7 @@ describe("ttv/12 Save view", () => {
 
   it("is offered on a regular list and not on a saved view", () => {
     draw();
+    click(q("[data-filter-trigger]"));
     expect(q("[data-save-view]")).not.toBeNull();
     const id = savedViews.create("Open", { ...DEFAULT_VIEW_STATE, query: "p1" }) as string;
     window.location.hash = `#/view/${id}`;
