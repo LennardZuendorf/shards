@@ -48,10 +48,14 @@ export function renderTap({ manifest, releaseRepository, tapRepository, outputDi
     const arches = [];
     for (const [target, arch] of [['aarch64-unknown-linux-gnu', 'on_arm'], ['x86_64-unknown-linux-gnu', 'on_intel']]) {
       const artifact = manifest.artifacts.find(a => a.variant === 'cli' && a.target === target);
-      if (!artifact || !artifact.evidence.includes('cli-smoke')) continue;
+      // Fail closed. Rendering a formula without a Linux arch leaves that arch with no URL, which
+      // every gate here passes and which then breaks tap load on Linux — the failure this stanza
+      // exists to prevent. release/config.json lists both Linux targets, so both must be present.
+      invariant(artifact, `missing cli/${target} artifact: the formula needs a URL for that arch`);
+      invariant(artifact.evidence.includes('cli-smoke'), `unverified cli/${target} artifact`);
       arches.push([`    ${arch} do`, `      url "${base}/${artifact.filename}"`, `      sha256 "${artifact.sha256}"`, '    end']);
     }
-    return arches.length ? ['  on_linux do', ...arches.flat(), '  end'].join('\n') : '';
+    return ['  on_linux do', ...arches.flat(), '  end'].join('\n');
   })();
   values.CLI_LINUX_STANZA = linuxStanza;
   const directory = output(outputDir);
