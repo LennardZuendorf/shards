@@ -135,3 +135,16 @@ test('plan reports adoption or the exact refusal without mutating', async () => 
   assert.match(refused.reason, /prerelease/);
   assert.match(refused.reason, /stable/);
 });
+
+test('tap publication writes only packages the registry lists for this project', async () => {
+  const { registeredFor } = await feature('publish');
+  const registry = { schema_version: 1, tap: 'LennardZuendorf/tap', packages: [
+    { token: 'shards-cli', type: 'formula', project: 'LennardZuendorf/shards', platforms: ['macos'] },
+    { token: 'shards', type: 'cask', project: 'LennardZuendorf/shards', platforms: ['macos'], app: 'Shards.app' },
+    { token: 'vibe-kit', type: 'formula', project: 'LennardZuendorf/vibe', platforms: ['macos'] },
+  ] };
+  assert.equal(registeredFor(registry, 'LennardZuendorf/shards', ['shards-cli', 'shards']), true);
+  assert.throws(() => registeredFor(registry, 'LennardZuendorf/shards', ['vibe-kit']), /belongs to LennardZuendorf\/vibe/);
+  assert.throws(() => registeredFor({ ...registry, packages: registry.packages.slice(1) }, 'LennardZuendorf/shards', ['shards-cli']), /does not list shards-cli/);
+  assert.throws(() => registeredFor(undefined, 'LennardZuendorf/shards', ['shards-cli']), /unreadable/);
+});

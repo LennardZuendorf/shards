@@ -1,10 +1,10 @@
-import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { ROOT, invariant, main, repository, run, sha256, version } from './common.mjs';
 import { loadConfig } from './config.mjs';
 import { verifyManifest } from './manifest.mjs';
-import { renderTap } from './homebrew.mjs';
+import { TAP_PACKAGES, renderTap } from './homebrew.mjs';
 
 export function requireChecks(results, required) {
   for (const name of required) invariant((results[name]?.result ?? results[name]) === 'success', `required check ${name}: ${results[name]?.result ?? results[name] ?? 'missing'}`);
@@ -138,35 +138,54 @@ export function publishRelease(options) {
   if (release.draft) run('gh', ['release', 'edit', manifest.tag, '--repo', repo, '--draft=false', `--latest=${advanceLatest}`]);
   return plan;
 }
-function copyTree(source, destination) {
-  for (const entry of readdirSync(source, { withFileTypes: true })) {
-    const dest = join(destination, entry.name);
-    if (entry.isDirectory()) { run('mkdir', ['-p', dest]); copyTree(join(source, entry.name), dest); }
-    else { invariant(entry.isFile(), 'tap payload contains a non-regular file'); copyFileSync(join(source, entry.name), dest); }
+// The tap is shared, so a publisher may write only the packages it owns and the registry must
+// list them for this project. Every attempt re-clones, so a rejected push is retried on the tap
+// as it now stands rather than on stale files.
+export function registeredFor(registry, project, tokens) {
+  invariant(registry?.schema_version === 1 && Array.isArray(registry.packages), 'tap registry packages.json is unreadable');
+  for (const token of tokens) {
+    const pkg = registry.packages.find(entry => entry.token === token);
+    invariant(pkg, `tap registry does not list ${token}; register it in packages.json first`);
+    invariant(pkg.project.toLowerCase() === project.toLowerCase(), `tap package ${token} belongs to ${pkg.project}, not ${project}`);
   }
+  return true;
 }
-export function publishTap(directory) {
+export function publishTap(directory, { attempts = 3 } = {}) {
   const config = loadConfig(), manifest = verifyManifest(directory);
   invariant(!manifest.version.includes('-'), 'prerelease cannot update stable tap');
   const repo = repository(config.release_repository), tap = repository(config.tap_repository), release = releaseFor(repo, manifest.tag);
   invariant(release && !release.draft && !release.prerelease, 'tap requires published stable release');
   for (const artifact of manifest.artifacts) assertAsset(repo, manifest.tag, artifact, release.assets.find(a => a.name === artifact.filename));
   invariant(process.env.HOMEBREW_TAP_TOKEN, 'HOMEBREW_TAP_TOKEN is required for the tap repository');
+  for (let attempt = 1; ; attempt++) {
+    try { return publishTapAttempt({ manifest, repo, tap }); }
+    catch (error) {
+      if (!error.pushRejected || attempt >= attempts) throw error;
+      console.error(`tap push rejected (attempt ${attempt} of ${attempts}); re-reading the tap`);
+    }
+  }
+}
+function publishTapAttempt({ manifest, repo, tap }) {
   const temp = mkdtempSync(join(tmpdir(), 'shards-tap-publish-'));
   const env = { ...process.env, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'http.https://github.com/.extraheader', GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${process.env.HOMEBREW_TAP_TOKEN}`).toString('base64')}` };
   const checkout = join(temp, 'tap'), payload = join(temp, 'payload');
   run('git', ['clone', '--depth', '1', `https://github.com/${tap}.git`, checkout], { env });
   const readExisting = path => existsSync(join(checkout, path)) ? readFileSync(join(checkout, path), 'utf8') : undefined;
+  registeredFor(JSON.parse(readExisting('packages.json') ?? 'null'), repo, TAP_PACKAGES.map(pkg => pkg.token));
   const current = tapVersion(readExisting('Formula/shards-cli.rb'), readExisting('Casks/shards.rb'));
   if (!stableMayAdvance(manifest.version, current) || !stableMayAdvance(manifest.version, newestPublishedStable(repo)))
     return 'newer stable version exists; tap unchanged';
-  renderTap({ manifest, releaseRepository: repo, tapRepository: tap, outputDir: payload });
-  copyTree(payload, checkout);
+  const { files } = renderTap({ manifest, releaseRepository: repo, tapRepository: tap, outputDir: payload });
+  for (const file of files) {
+    mkdirSync(join(checkout, file, '..'), { recursive: true });
+    copyFileSync(join(payload, file), join(checkout, file));
+  }
   const git = args => run('git', args, { cwd: checkout, env });
-  git(['add', '--', 'Formula', 'Casks', 'README.md', '.github']);
+  git(['add', '--', ...files]);
   if (!git(['diff', '--cached', '--name-only']).trim()) return 'tap already current';
   git(['-c', 'user.name=github-actions[bot]', '-c', 'user.email=41898282+github-actions[bot]@users.noreply.github.com', 'commit', '-m', `chore: release shards ${manifest.version}`]);
-  git(['push', 'origin', 'HEAD:main']);
+  try { git(['push', 'origin', 'HEAD:main']); }
+  catch (error) { error.pushRejected = true; throw error; }
   return 'tap updated';
 }
 main(import.meta.url, () => {

@@ -3,7 +3,7 @@ type: feature-tech
 feature: release-pipeline
 sibling: product.md
 parent: ../../tech/architecture/README.md
-updated: 2026-11-02
+updated: 2026-12-10
 ---
 
 # Release pipeline — Architecture
@@ -134,15 +134,17 @@ The runbook points to System Settings → Privacy & Security → Open Anyway aft
 
 Proposed tap: `LennardZuendorf/homebrew-tap` (`LennardZuendorf/tap`). Public search found
 no matching Homebrew repository; activation must recheck before creation.
-Keep reproducible tap templates and tap CI under `packaging/homebrew/` in this repository.
-The generated tap has `Formula/shards-cli.rb`, `Casks/shards.rb`, a README and verification workflow.
+Keep reproducible package templates under `packaging/homebrew/` in this repository. The tap is
+shared with other LennardZuendorf projects, so shards writes only `Formula/shards-cli.rb` and
+`Casks/shards.rb`. The tap's `packages.json`, README and verification workflow belong to the tap.
 
 - Formula `shards-cli` selects the fixed macOS architecture archive and owns public
   `bin/shards`, `bin/shards-mcp` and completions. It declares the executable conflict with
   Crystal's `shards`; the package name alone does not solve that collision. Homebrew infers
   its version from both artifact URLs. Stable-promotion guards compare those versions with
   the cask's explicit version, while retaining support for the older explicit formula version.
-- Cask `shards` selects the architecture-specific DMG, requires macOS Ventura 13.3+, and
+- Cask `shards` selects the architecture-specific DMG through a `#{version}` URL, so
+  `brew audit --strict` accepts it, requires macOS Ventura 13.3+, and
   depends on `LennardZuendorf/tap/shards-cli`. It installs the app with private matching tools,
   without duplicate cask `binary` links. Public tools can be newer after an independent brew
   upgrade; only embedded tools are required to match the app version exactly. Homebrew's
