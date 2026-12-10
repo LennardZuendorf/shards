@@ -37,6 +37,8 @@ test('renders fixed architecture URLs and hashes with one command owner', async 
   // release has shipped a linux artifact all along.
   assert.doesNotMatch(formula, /depends_on :macos/);
   assert.match(formula, /on_linux do/);
+  // brew style (Layout/IndentationWidth): the stanza sits at the same two-space depth as on_macos.
+  assert.match(formula, /^  on_linux do\n    on_arm do\n      url .+\n      sha256 .+\n    end\n    on_intel do\n      url .+\n      sha256 .+\n    end\n  end\n  conflicts_with /m);
   assert.match(formula, /x86_64-unknown-linux-gnu\.tar\.gz/);
   assert.match(formula, /aarch64-unknown-linux-gnu\.tar\.gz/);
   assert.match(formula, /conflicts_with "crystal"/);
@@ -62,6 +64,11 @@ test('renders fixed architecture URLs and hashes with one command owner', async 
   const caskCode = renderedCask.split('\n').filter(l => !l.trim().startsWith('#')).join('\n');
   assert.doesNotMatch(caskCode, /\bMacOS\b/, 'no macOS-only constant may appear in cask code');
   assert.match(renderedCask, /depends_on macos: :ventura/);
+  // brew style's Cask/StanzaOrder: version/sha256, then url/name/desc/homepage, then depends_on,
+  // app, and caveats last. Tap CI runs brew style on every published cask.
+  const order = ['  version ', '  sha256 ', '  url ', '  name ', '  desc ', '  homepage ', '  depends_on formula:', '  app ', '  caveats '].map(s => renderedCask.indexOf(s));
+  assert.ok(order.every(i => i > -1), 'every expected cask stanza is present');
+  assert.deepEqual(order, order.slice().sort((a, b) => a - b), 'cask stanzas follow brew style order');
 });
 test('native brew smoke refuses a non-disposable machine before any command', async () => {
   const { smokeHomebrew } = await feature('brew-smoke');

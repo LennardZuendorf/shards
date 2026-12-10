@@ -5,12 +5,18 @@ cask "shards" do
   sha256 arm:   "{{DESKTOP_ARM_SHA}}",
          intel: "{{DESKTOP_INTEL_SHA}}"
 
+  url "{{DESKTOP_URL}}"
+  name "Shards"
+  desc "Multiplayer Markdown task manager for humans and agents"
+  homepage "https://github.com/{{RELEASE_REPOSITORY}}"
+
   # No `MacOS` / `MacOSVersion` reference may appear anywhere in this file, not even inside an
   # `on_macos do` block: Homebrew evaluates the cask body while LOADING the tap (and `brew tap`
   # readall-validates across simulated OS/arch), so a constant that only exists on macOS raises
   # `uninitialized constant …MacOS` and makes the whole shared tap uninstallable on Linux — taking
   # vibe-kit with it. The macOS 13.3 floor therefore lives in `depends_on macos:` plus the caveat;
   # the minor-version part cannot be expressed as a dependency and is stated in prose only.
+  # Stanza order follows `brew style` (Cask/StanzaOrder): url block, depends_on, app, caveats last.
   depends_on formula: "{{TAP_NAME}}/shards-cli"
   depends_on macos: :ventura
 
@@ -21,9 +27,4 @@ cask "shards" do
     This application has no Developer ID signature or Apple notarization.
     If macOS blocks the first launch, use System Settings > Privacy & Security > Open Anyway.
   EOS
-
-  url "{{DESKTOP_URL}}"
-  name "Shards"
-  desc "Multiplayer Markdown task manager for humans and agents"
-  homepage "https://github.com/{{RELEASE_REPOSITORY}}"
 end
