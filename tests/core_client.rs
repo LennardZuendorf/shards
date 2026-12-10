@@ -432,6 +432,66 @@ fn core_off_creates_no_state_and_matches_the_core_bytes() {
     );
 }
 
+/// (2b) `search --json` forwards and prints the linked path's exact bytes; the invocations that
+/// must stay linked (human output, `--quiet`, `--health`, a CSV `--status` union) create no core.
+#[test]
+fn search_json_matches_the_linked_bytes_and_linked_invocations_spawn_no_core() {
+    let fx = Fixture::new();
+    fx.task("Alpha report");
+    let beta = fx.linked(&["task", "new", "Beta report", "--tags", "alpha", "--json"]);
+    assert!(beta.status.success(), "{}", stderr(&beta));
+    // The resident core's watcher materializes every enabled space root when it starts, and a
+    // materialized non-legacy root (memories/scratch/assets) turns the per-hit `space` key on.
+    // Give both sides the same corpus before taking any baseline: parity is with the linked
+    // path at the same moment, not with the vault as it was before a core ever ran.
+    for space in ["memories", "scratch", "assets"] {
+        std::fs::create_dir_all(fx.vault.join(space)).unwrap();
+    }
+
+    // Still in-process: `--json` is the only forward trigger, `--health` answers from another
+    // tool, and a CSV `--status` has no single-value schema spelling.
+    for args in [
+        vec!["search", "alpha"],
+        vec!["search", "alpha", "--json", "--quiet"],
+        vec!["search", "--json", "--health"],
+        vec!["search", "--json", "--status", "open,done"],
+    ] {
+        let off = fx.linked(&args);
+        let auto = fx.run(&args);
+        assert_eq!(off.status.code(), auto.status.code(), "{args:?}");
+        assert_eq!(stdout(&off), stdout(&auto), "{args:?}");
+        assert_eq!(stderr(&off), stderr(&auto), "{args:?}");
+    }
+    assert!(
+        fx.manifest().is_none(),
+        "a stay-linked search created a core"
+    );
+
+    // Forwarded shapes: a query, a tag pull, the 1:1 filters, and a core-side failure whose
+    // envelope and exit code must match the linked path.
+    for args in [
+        vec!["search", "alpha", "--json"],
+        vec!["search", "--json", "--tags", "alpha"],
+        vec![
+            "search", "--json", "--type", "task", "--status", "open", "--limit", "5",
+        ],
+        vec!["search", "--json", "--owner", "test-agent"],
+        vec!["search", "--json", "--engine", "nope"],
+    ] {
+        let off = fx.linked(&args);
+        let via = fx.run(&args);
+        assert_eq!(
+            off.status.code(),
+            via.status.code(),
+            "{args:?}: {}",
+            stderr(&via)
+        );
+        assert_eq!(stdout(&off), stdout(&via), "{args:?}");
+        assert_eq!(stderr(&off), stderr(&via), "{args:?}");
+    }
+    assert!(fx.manifest().is_some(), "the forwarded search used a core");
+}
+
 fn walk(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for entry in std::fs::read_dir(dir).unwrap().flatten() {
