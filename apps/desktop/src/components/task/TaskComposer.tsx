@@ -177,7 +177,7 @@ function Editor({ defaults, onClose, className, indent }: { defaults: ComposerDe
     ...labels.map((l) => <LabelChip key={`l-${l}`} name={l} link={false} size="md" />),
     owner && (
       <span key="o" className="inline-flex items-center gap-1 rounded-full border border-(--sh-line-strong) px-2 py-0.5 font-mono text-xs">
-        <Avatar id={owner.id} name={owner.name} kind={owner.kind} avatar={owner.avatar} size="xs" />
+        <Avatar id={owner.id} name={owner.name} kind={owner.kind} color={owner.color} avatar={owner.avatar} size="xs" />
         {owner.name}
       </span>
     ),

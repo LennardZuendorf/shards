@@ -34,17 +34,17 @@ describe("initials", () => {
 describe("avatarFill", () => {
   it("is always a neutral fill, never a colour", () => {
     for (const kind of ["human", "agent", undefined] as const) {
-      const f = avatarFill({ kind });
+      const f = avatarFill({ id: "ops-agent", kind });
       expect(f.background).toBe("var(--muted)");
       expect(f.outline).toBeNull();
     }
-    expect(avatarFill({})).toEqual(avatarFill({ kind: "human" }));
+    expect(avatarFill({ id: "ops-agent" })).toEqual(avatarFill({ id: "ops-agent", kind: "human" }));
   });
 
-  it("keeps [[members]].color only as an outline, named or raw CSS", () => {
-    expect(avatarFill({ kind: "agent", color: "teal" }).outline).toBe("var(--project-teal)");
-    expect(avatarFill({ kind: "human", color: "#ff8800" }).outline).toBe("#ff8800");
-    expect(avatarFill({ kind: "human", color: "#ff8800" }).background).toBe("var(--muted)");
+  it("keeps configured outlines for named colours and raw CSS", () => {
+    expect(avatarFill({ id: "ops-agent", kind: "agent", color: "teal" }).outline).toBe("var(--project-teal)");
+    expect(avatarFill({ id: "ops-agent", kind: "human", color: "#ff8800" }).outline).toBe("#ff8800");
+    expect(avatarFill({ id: "ops-agent", kind: "human", color: "#ff8800" }).background).toBe("var(--muted)");
   });
 });
 

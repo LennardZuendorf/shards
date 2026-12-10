@@ -3,7 +3,7 @@ type: feature-tech
 feature: desktop-app
 sibling: product.md
 parent: ../../tech/architecture/README.md
-updated: 2026-12-06
+updated: 2026-12-09
 ---
 
 # Feature: Desktop App — Architecture
@@ -457,10 +457,9 @@ config key, no task field, no vault write. Durable notes:
   Filters and sort apply to the cards. A label level is refused as a column dimension (a task may
   carry several labels), and `boardCaption` in `board-model.ts` tells the operator which
   dimension the columns use instead and that levels beyond 0 apply to List and Table only.
-  `LayoutToggle` (accessible name "Layout", items List, Table, Board) sits in the header of Inbox,
-  Today, Project, Label and saved views; Upcoming, Waiting, Search and Completed stay List only.
-  A project header adds `BoardColumnsToggle` ("Columns: Section | Status", names "Board by
-  section" and "Board by status"), which writes grouping level 0.
+  The View menu offers List, Table and Board on Inbox, Today, Project, Label and saved views.
+  Upcoming, Waiting, Search and Completed stay List only. The first grouping level in View
+  controls project board columns. The Filter menu offers Save as view, including on an empty query.
 - **Drops in nested List levels.** A drop whose merged plan changes status is refused with
   "Use the board to change status"; the board owns status moves.
 - **Saved views UI.** `components/views/` holds the dialogs (new, rename, edit query, delete,
@@ -756,7 +755,7 @@ at `docs/design/shards-flint.html`; SHA-256: `c3c44683a282651da35195d2118c31e6f4
   as an unconditional shell shortcut. Preserve the Notes tree's existing `mod+\`, `[`, and
   other sidebar shortcuts. Toolbar and palette use the same guarded store. Add explicit exit
   control and shortcut help; keep task selection, list DOM and editor state across mode changes.
-- Shell uses the reference's 224px sidebar and 372px preferred detail. The wide breakpoint stays
+- Docked navigation and detail widths start at 224px and 372px and are independently adjustable. The wide breakpoint stays
   1100px; below 768px detail occupies available width and sidebar uses its existing drawer.
   Focus controls must not enter the native drag region. Preserve Tauri capability/CSP settings.
 

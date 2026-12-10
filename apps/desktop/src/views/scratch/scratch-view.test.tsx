@@ -25,6 +25,8 @@ const route = vi.hoisted(() => ({
   },
 }));
 
+let fixturePads: Scratch[] = pads;
+
 const ui = vi.hoisted(() => ({
   cards: [] as { agent: string; name: string; selected: boolean }[],
   viewer: null as { agent: string; name: string } | null,
@@ -43,8 +45,8 @@ vi.mock("@/components/scratch/hooks", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/components/scratch/hooks")>();
   return {
     ...actual,
-    useScratchList: () => ({ data: pads, isLoading: false, error: null }),
-    useScratchBodies: () => new Map(pads.map((p) => [`${p.agent}/${p.name}`, p])),
+    useScratchList: () => ({ data: fixturePads, isLoading: false, error: null }),
+    useScratchBodies: () => new Map(fixturePads.map((p) => [`${p.agent}/${p.name}`, p])),
   };
 });
 
@@ -84,7 +86,7 @@ vi.mock("@/app/header", () => ({
 }));
 
 vi.mock("@/components/ui/dialog", () => ({
-  Dialog: ({ children }: { children?: ReactNode }) => <>{children}</>,
+  Dialog: ({ open, children }: { open: boolean; children?: ReactNode }) => open ? <>{children}</> : null,
   DialogContent: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
   DialogHeader: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
   DialogFooter: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
@@ -112,7 +114,7 @@ function render() {
   );
 }
 
-beforeEach(() => route.reset());
+beforeEach(() => { route.reset(); fixturePads = pads; });
 
 /** `ScratchView`'s `useWide` reads `window.matchMedia` during the first render; hand it one. */
 beforeAll(() => {
@@ -125,6 +127,22 @@ afterAll(() => {
 });
 
 describe("P31 — the scratch board groups pads by agent and opens one", () => {
+  it("has one create action and no filter controls on an empty board", () => {
+    fixturePads = [];
+    const html = render();
+    expect(html).toContain("Nothing in progress");
+    expect(html.match(/Add scratchpad/g)).toHaveLength(1);
+    expect(html).not.toMatch(/Filter scratchpads|Hide stale|0 files|0 agents|owner: -/);
+  });
+
+  it("keeps the way back to all agents when the selected agent has no pads", () => {
+    route.reset("ops");
+    const html = render();
+    expect(html).toContain("All agents");
+    expect(html).toContain("Add scratchpad");
+    expect(html).not.toMatch(/No scratchpads match|Filter scratchpads|Hide stale/);
+  });
+
   it("lists every pad under its agent, with the file and agent counts", () => {
     const html = render();
     expect(ui.cards.map((c) => `${c.agent}/${c.name}`)).toEqual(["claude-code/plan", "claude-code/notes", "codex/scratchpad"]);

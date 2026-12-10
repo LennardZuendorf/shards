@@ -37,7 +37,7 @@ function SheetClose(props: React.ComponentProps<typeof SheetClosePrimitive>) {
 function SheetOverlay({ className, transition = TRANSITION_BASE, ...props }: SheetOverlayPrimitiveProps) {
   return (
     <SheetOverlayPrimitive
-      className={cn("fixed inset-0 z-50 bg-black/10", className)}
+      className={cn("fixed inset-x-0 bottom-0 top-[var(--sh-window-titlebar,0px)] z-50 bg-black/10", className)}
       transition={transition}
       {...props}
     />
@@ -50,6 +50,7 @@ function SheetContent({
   side = "right",
   showCloseButton = true,
   transition = TRANSITION_SLOW,
+  style,
   ...props
 }: SheetContentPrimitiveProps & {
   side?: "top" | "right" | "bottom" | "left"
@@ -60,8 +61,9 @@ function SheetContent({
       <SheetOverlay />
       <SheetContentPrimitive
         side={side}
+        style={side === "left" || side === "right" ? { insetBlockStart: "var(--sh-window-titlebar, 0px)", ...style } : style}
         className={cn(
-          "z-50 flex flex-col gap-4 bg-popover bg-clip-padding text-sm text-popover-foreground  data-[side=bottom]:h-auto data-[side=bottom]:border-t data-[side=left]:h-full data-[side=left]:w-3/4 data-[side=left]:border-r data-[side=right]:h-full data-[side=right]:w-3/4 data-[side=right]:border-l data-[side=top]:h-auto data-[side=top]:border-b data-[side=left]:sm:max-w-sm data-[side=right]:sm:max-w-sm",
+          "z-50 flex flex-col gap-4 bg-popover bg-clip-padding text-sm text-popover-foreground  data-[side=bottom]:h-auto data-[side=bottom]:border-t data-[side=left]:w-3/4 data-[side=left]:border-r data-[side=right]:w-3/4 data-[side=right]:border-l data-[side=top]:h-auto data-[side=top]:border-b data-[side=left]:sm:max-w-sm data-[side=right]:sm:max-w-sm",
           className
         )}
         transition={transition}

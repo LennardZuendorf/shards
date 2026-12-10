@@ -44,8 +44,9 @@ export function InboxView() {
       toolbar={
         <>
           <FilterMenu filters={vo.options.filters} onChange={vo.setFilters} />
-          <DisplayMenu options={vo.options} onChange={vo.set} state={vo.state} setState={vo.setState} defaultLabel="Sections" />
-          <LayoutToggle value={layout} onChange={(l) => vo.setState({ layout: l })} />
+          <DisplayMenu options={vo.options} onChange={vo.set} state={vo.state} setState={vo.setState} defaultLabel="Sections">
+            <LayoutToggle value={layout} onChange={(l) => vo.setState({ layout: l })} />
+          </DisplayMenu>
         </>
       }
       below={<FilterChips filters={vo.options.filters} onChange={vo.setFilters} />}
@@ -61,7 +62,6 @@ export function InboxView() {
         <>
           <TaskComposer defaults={{ project: null }} />
           <EmptyState
-            art="inbox"
             title="Nothing to file"
             description={<>Tasks without a project wait here. Agents add them with <code className="font-mono text-xs">shards task new</code>.</>}
             action={<Button size="sm" onClick={() => openQuickAdd()}>Add task</Button>}

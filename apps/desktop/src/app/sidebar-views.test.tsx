@@ -119,9 +119,9 @@ afterEach(() => {
 });
 
 describe("ttv/13 sidebar Views group", () => {
-  it("shows the empty state and a New view row when there are no views", () => {
+  it("shows only the New view row in the empty Views list", () => {
     render();
-    expect(group()?.textContent).toContain("Save a filter as a view");
+    expect(group()?.querySelectorAll('[data-slot="sidebar-menu-item"]')).toHaveLength(1);
     expect(group()?.textContent).toContain("New view");
     expect(rows()).toHaveLength(0);
     expect(document.querySelector('[aria-label="Manage views"]')).not.toBeNull();

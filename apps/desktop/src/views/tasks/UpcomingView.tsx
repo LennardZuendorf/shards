@@ -19,6 +19,8 @@ import { ScopeToggle } from "@/components/task/ScopeToggle";
 import { cn } from "@/lib/utils";
 import { useTodayKey } from "@/lib/now";
 
+const DAY_GAP = 8;
+
 /** Upcoming: a week strip to jump around, then one group per day (empty days included). */
 export function UpcomingView() {
   const ws = useWorkingSet("upcoming");
@@ -46,7 +48,7 @@ export function UpcomingView() {
   const delivered: TaskGroupSpec[] = useMemo(() => {
     const list: TaskGroupSpec[] = built.groups.map((g) =>
       g.key.startsWith("day:")
-        ? { ...g, title: <span id={`day-${g.key.slice(4)}`} className="scroll-mt-28">{g.title}</span> }
+        ? { ...g, title: <span id={`day-${g.key.slice(4)}`}>{g.title}</span> }
         : g,
     );
     if (othersGroup) list.push(othersGroup);
@@ -58,15 +60,17 @@ export function UpcomingView() {
 
   // Highlight the day group nearest the top while scrolling.
   const main = useRef<HTMLElement | null>(null);
+  const weekStrip = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     main.current = document.getElementById("main");
     const el = main.current;
     if (!el) return;
     const onScroll = () => {
-      const top = el.getBoundingClientRect().top + 120;
+      const top = el.getBoundingClientRect().top + (weekStrip.current?.offsetHeight ?? 0) + DAY_GAP + 1;
       let cur: string | null = null;
       for (const h of el.querySelectorAll<HTMLElement>("[id^='day-']")) {
-        if (h.getBoundingClientRect().top <= top) cur = h.id.slice(4);
+        const group = h.closest("header");
+        if (group && group.getBoundingClientRect().top <= top) cur = h.id.slice(4);
       }
       if (cur) setActive(cur);
     };
@@ -77,11 +81,18 @@ export function UpcomingView() {
   const jump = (d: Date) => {
     const key = toDateKey(d);
     setActive(key);
-    requestAnimationFrame(() => document.getElementById(`day-${key}`)?.scrollIntoView({ behavior: "smooth", block: "start" }));
+    requestAnimationFrame(() => {
+      const el = main.current;
+      const strip = weekStrip.current;
+      const group = document.getElementById(`day-${key}`)?.closest("header");
+      if (!el || !strip || !group) return;
+      const top = el.scrollTop + group.getBoundingClientRect().top - el.getBoundingClientRect().top - strip.offsetHeight - DAY_GAP;
+      el.scrollTo({ top, behavior: "smooth" });
+    });
   };
 
   const strip = (
-    <div className="sticky top-0 z-10 -mx-2 mb-2 border-b border-border/70 bg-background px-2 pt-1 pb-2 ">
+    <div ref={weekStrip} className="sticky top-0 z-10 -mx-(--task-gutter) mb-2 bg-(--sh-frame) px-(--task-gutter) pt-1">
       <div className="mb-2 flex items-center gap-1">
         <span className="text-[13px] font-semibold">
           {format(weekStart, "MMMM yyyy")}
@@ -106,7 +117,7 @@ export function UpcomingView() {
           </Button>
         </div>
       </div>
-      <div className="grid grid-cols-7 gap-1">
+      <div className="grid grid-cols-7 gap-1 border-b border-border/70 pb-2">
         {stripDays.map((d) => {
           const past = d < today;
           const n = counts(d);
@@ -137,12 +148,12 @@ export function UpcomingView() {
   return (
     <TaskView
       title="Upcoming"
+      subtitle={<ScopeToggle value={scope} onChange={setScope} />}
       below={<FilterChips filters={vo.options.filters} onChange={vo.setFilters} />}
       toolbar={
         <>
           <FilterMenu filters={vo.options.filters} onChange={vo.setFilters} />
           <DisplayMenu options={vo.options} onChange={vo.set} defaultLabel="Days" />
-          <ScopeToggle value={scope} onChange={setScope} />
         </>
       }
     >
