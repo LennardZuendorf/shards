@@ -26,17 +26,33 @@ executed: no daemon exists. Where a number came from a measurement it is labelle
 
 1. **The architecture** (§1): one writer, a daemon with no vault, no cache, no fallback.
 2. **The network/security section** (Appendix A) as the replacement text for the network threat
-   model, plus the one-line transport amendment (A.9).
+   model, plus the one-line transport amendment (A.9) — carried into those two spec files by phase
+   **A0** immediately after this document merges, not by the merge itself (D10, §4.5).
 3. **The dot exception** (§4.3): a per-device bearer (C1) as the credential, Cloudflare Access (C3)
    as an independent edge gate, mTLS rejected.
-4. **Two accepted risks in writing:** Cloudflare sees dot's plaintext at the edge (§4.4); a stolen
-   C1 is live until manual revocation on either path (§4.4).
+4. **Three accepted risks in writing:** Cloudflare sees dot's plaintext at the edge (§4.4); a stolen
+   C1 is live until manual revocation on either path (§4.4); and **`private` memories are not private
+   on this surface** — a caller holding a memory-read grant sees the core agent's own `private` rows,
+   because `me = cfg.agent()` is a courtesy filter and the daemon has no principal to filter by
+   (§6.9). The v1 containment is the grant itself: dot's entry carries no memory reads unless you
+   accept that exposure.
 5. **The write gate** (§0.3, §11): Path B (internet) is read-only until all ten checks pass, and
    Path B *writes* additionally wait on the attribution question (Q1) because the hardening posture
    that makes them acceptable also erases per-caller ownership.
 
 Signature, for this repo, is: the owner merges this document. Merging it authorizes phases A1–A3 as
 written; it authorizes **no** internet-facing write path.
+
+Revision note, 2026-12-11 (review round 1). The first review of this document at `fac0d6fa` requested
+changes on four points of self-contradiction, and this revision closes them: the read-reachable
+argument refusals now live in **A1** rather than A2 (§6.3, §11); retrieval is **withheld until Track B
+exits** rather than merely warned about (§5.4, §0.3); "applied on signature" is reconciled to **phase
+A0 after the merge** (D10, §4.5, Appendix A); and the private-memory exposure is **stated** in §0.1,
+§4.4, §6.3 and §6.9 instead of being promised away. The lower-damage items are also written in: a
+token-free `CoreClient` UDS constructor (§9.1), structural response redaction including `view.path`
+(§2.3, §2.6), the two-step `forwarded`/`complete` audit record with recovery (§6.7), and the
+comma-split / omitted-`spaces` scratch guard (§6.5 #13). The acceptance test in §12 was updated to
+match. No architecture changed.
 
 ### 0.2 The five hard constraints, as testable design rules
 
@@ -48,7 +64,7 @@ than decorative.
 | C-I | **One writer.** "The server daemon should initially just always link to the local application (our background server), not run a full shards application." | The daemon never opens the vault, never writes it, never caches it, never holds a vault path, never spawns a core. It forwards one call and returns one answer. | Startup precondition + config schema (§2.6); the UDS peer-uid hop (§2.4 TB4); no vault/index/cache in the daemon's data dirs | `vault_path`, a `Config`/`Spaces` load, a directory walk or `--spawn` anywhere in the daemon; a daemon-local write answers `500 forbidden / daemon_local_write_refused` and must never be *reachable* (§6.5) |
 | C-II | **Fail closed.** "A daemon that cannot reach the core returns the typed error; it never falls back to a local copy." | Every core state maps to a typed envelope. No local answer, ever: not an empty list, not a cached hit, not "best effort". | §8 error matrix; `core_unavailable` / `core_timeout` / `outcome_unknown` already exist in `src/error.rs` | `shards core stop`, then a read → any 200 that is not the typed error, or `results: []` (§12) |
 | C-III | **The token is the credential.** "Tailscale identity is only an audit hint." | C1 bearer is the only authentication input. `Tailscale-User-*`, `CF-*`, `Origin`, cookies and identity arguments are never authorization inputs. | §4, §6.3, Appendix A threat rows 4 and 11–21 | grep the daemon for a read of a `Tailscale-*`/`CF-*` header outside the audit writer |
-| C-IV | **Read-only unless explicitly granted.** | Default posture for every new caller = the six read ops. Every write op is enumerated, never wildcarded, and gated again by the listener's `read_only`. | §6.2, §6.4 (matrix), §6.6 (discovery = dispatch) | `tools/list` for a fresh entry shows more than six; a mutating tool is forwarded for a read-only caller |
+| C-IV | **Read-only unless explicitly granted.** | Default posture for every new caller = the read ops only — four at A1, six once Track B exits, because retrieval is withheld until the adapter is repaired (§5.4). Every write op is enumerated, never wildcarded, and gated again by the listener's `read_only`. | §6.2, §6.4 (matrix), §6.6 (discovery = dispatch) | `tools/list` for a fresh entry shows a write op, or more read ops than the current phase allows (four, or six after Track B); a mutating tool is forwarded for a read-only caller |
 | C-V | **No publishing before signoff.** | No hostname resolves to the origin, no tunnel exists, no token is issued until §0.3 row 1 is true. Path B writes are gated again by all ten rows. | §0.3, §11 phases | a public DNS record or a `tailscale serve` path exists while this document is still a draft |
 
 ### 0.3 The gate — ten checks, none of them a vibe
@@ -73,6 +89,10 @@ Each row names how it is verified, and whether that verification is **static** (
 (row 2 is Path B's dot decision and does not apply yet). Path B (internet) **reads** may ship after
 rows **1, 2, 3, 4, 6, 9, 10**. Path B **writes** require **all ten** **and** an answer to Q1 (§10) —
 see §11 Phase A4 for why that is an architectural blocker, not caution.
+
+**Retrieval is a second gate on top of the rows.** `shards_memory_recall` and `shards_search` may not
+be exposed to any caller until Track B (P1–P3, §5.4) has exited, whatever the row count — the failure
+this design exists to prevent is an empty page reported as success.
 
 Any of rows 3, 4, 6, 8 failing is a stop: not "fixed later", not "unrelated".
 
@@ -103,7 +123,7 @@ the dashboard (admission config is not app auth; with C3 disabled the daemon mus
 | D7 | The daemon is **a small Rust binary reusing `shards::core_client` and `src/mcp/schema.rs`**, not a repointed Node adapter. | §9.1 |
 | D8 | **Path A writes ship for codex after signature; Path B is read-only in the first releases.** Path B writes wait for all ten gate rows and Q1. | §11 |
 | D9 | **Fail closed with the existing typed errors** — no new kinds, no local answer, no retry after the body is sent. | §8 |
-| D10 | The threat model delta (**Appendix A**) and the transport amendment (A.9) are **applied on signature, not before**. Until then this file is the only place they exist. | Appendix A |
+| D10 | The threat model delta (**Appendix A**) and the transport amendment (A.9) are **not applied by the signature itself**: the merge is the signature, and phase **A0** — the first post-merge task, docs only (§11) — carries them into the two spec files. Until A0 merges, this file is the only place they exist. | Appendix A, §11 A0 |
 
 ---
 
@@ -194,8 +214,9 @@ the C1 verifiers and nothing else. Nothing in the topology requires it beside th
 9. The core resolves the vault from its own state — never from an argument — dispatches the verb and
    returns `{"value": …}` or the typed envelope `{kind, code, message, next_action?}`.
 10. **TB5 crossed.** The core is the only process that opens vault files.
-11. The daemon wraps `value` in the MCP content envelope (`structuredContent` + a text block) and
-    returns 200. **TB3 exited.**
+11. The daemon redacts vault-absolute paths **structurally** from `value` — every string field, incl.
+    `memory_get`'s `view.path` (§2.6) — and wraps the result in the MCP content envelope
+    (`structuredContent` + a text block) and returns 200. **TB3 exited.**
 12. The daemon appends one audit line: `ts, path, caller, token id, tool, decision, kind, result` —
     no arguments, no bodies, no vault path. If the core was unreachable, the line records the refusal.
 
@@ -259,8 +280,11 @@ Five independent reasons, each checkable in the existing contract:
 3. **The daemon cannot spawn a core, and must not.** Demand-spawn needs the vault's config to compute
    the socket and lock; the daemon has neither. An inbound internet request that started the owner's
    application would be a new capability.
-4. **Arguments cannot address files.** Absolute vault paths in args are stripped/refused on a network
-   listener and responses are redacted the same way; `host_*` tools answer 404.
+4. **Arguments cannot address files.** Absolute vault paths in args are refused on a network listener,
+   and responses are redacted **structurally before the MCP envelope is built** — every string field
+   that can carry a vault-absolute path is rewritten, including `memory_get`'s `view.path` — rather
+   than filtered per caller, because the daemon has no principal to filter by (§2.3 step 11);
+   `host_*` tools answer 404.
 5. **There is nothing at rest to leak.** No vault, no index, no embedding cache, no result cache, no
    session: each POST is isolated. The only file the daemon writes is its audit line; apart from its
    own config the only file it reads is the C1 verifier store.
@@ -455,8 +479,11 @@ Two honesty notes that belong next to the signature:
 3. **The daemon is the internet-facing code surface.** In the same-uid posture a parser RCE reaches
    the vault. C3 narrows reachability, not consequence.
 4. **No per-actor identity at the core on `shape=mcp`**, so every forwarded call acts as the core's
-   configured agent; `private` memories remain a courtesy filter; revoking a caller is per-device at
-   the daemon and invisible to the core.
+   configured agent. Concretely: **a caller with a memory-read grant can read the core agent's own
+   `private` memories**, and the daemon cannot stop it — `me = cfg.agent()` is a courtesy filter, not
+   authorization (§6.3, §6.9). Per-row visibility is A5's job; the only v1 control is the grant
+   itself (a caller whose `ops` omit memory reads reaches no memory row). Revoking a caller is
+   per-device at the daemon and invisible to the core.
 5. **Revocation is manual and total**: "revocable in one command, not revocable in zero time".
 6. **No idempotency keys**: a replayed mutation can duplicate. The contract's rule (never resend after
    the body is sent) is the only mitigation.
@@ -472,9 +499,13 @@ row 4 rewritten, rows 11–21 added, the refusal list extended, residual risks a
 now" replaced. A.9 is the one-line amendment to `tech-resident-core-transport.md:46-47`, which today
 declares `tailscale serve` "out of scope" while Path A *is* `tailscale serve`.
 
-**Applied on signature, not before** (gate row 1). Leaving those two files untouched until then is
-deliberate: the threat model must not describe a system that has not been approved, and the transport
-sentence must not contradict the approved design for a single commit.
+**Applied in A0, immediately after the merge** (gate row 1, §11). The merge *is* the signature; A0 is
+the docs-only task that then carries Appendix A and A.9 into those two files, bumps both `updated:`
+fields and revalidates. Leaving them untouched until the merge is deliberate: no spec file may
+describe a system that has not been approved, and the transport sentence must not contradict the
+approved design for a single commit. Nothing is applied *by* a merge, so this document is the only
+source in the interval between the merge and A0 — it must therefore state that interval's posture
+completely.
 
 ---
 
@@ -544,6 +575,13 @@ The decision above is not "indexed is fine as it stands". Measured on `shards 13
 are fixed, and P1's failure mode is the one this whole design exists to prevent — an empty result that
 looks like "nothing matched" when the truth is "the adapter broke".** That work is local-only and
 belongs to **#109**; it is Track B in §11 and needs no threat-model signoff.
+
+**Release gate, not advice.** Until Track B exits, the two retrieval tools — `shards_memory_recall`
+and `shards_search` — are withheld from every remote caller's tool table (a guessed name is
+`404 unknown_tool`, never a forwarded call), so no remote path can serve a silent empty page. A1's
+exit criterion and A3's entry criterion both name this, and the release rule in §0.3 carries it. This
+is the one place where a Track B dependency gates Track A, and it is deliberate: a read that can
+silently lie is worse than a tool that is visibly absent.
 
 A structural lesson worth carrying into the daemon: P1's root cause is a **fake-child test harness**
 that emits the legacy shape, so every test is green against a payload the real binary stopped
@@ -615,7 +653,7 @@ id        = "dot"                     # audit label; also the namespace injected
 role      = "dot"                     # codex | dot | tailnet-reader
 path      = "B"                       # "A" | "B" — bound to the loopback port, never a header
 namespace = "dot"                     # must equal id in v1
-ops       = [                         # explicit; an entry with no ops gets exactly the six reads
+ops       = [                         # explicit; an entry with no ops gets exactly the read ops available in the current phase (§5.4: four, or six after Track B)
   "memory.read.get", "memory.read.list", "memory.read.recall", "memory.read.search",
   "scratch.read.get", "scratch.read.list",
   # writes below are enabled only after the write gate (Phase A4) — see §11
@@ -653,8 +691,10 @@ else:
 
 - `effective_owner(None) = cfg.agent()` (`src/domain/owner.rs:35-40`): a `memory_new` with no `owner`
   is stamped with the **core's** agent.
-- read filters carry `me: cfg.agent()` (`src/mcp/tools.rs:468`), so `private` rows hidden from the core
-  agent are hidden from every remote caller alike.
+- read filters carry `me: cfg.agent()` (`src/mcp/tools.rs:468`), so every caller sees **the core
+  agent's view** — including that agent's own `private` rows. Other agents' `private` rows are hidden
+  only because the configured agent cannot see them: an artifact of `me`, not a visibility guarantee
+  (§6.9). The daemon cannot fix this — it has no principal and reads no records.
 - scratch is addressed `<scratch>/<agent-slug>/<name-slug>.md` (`src/domain/scratch.rs:22-51`): with no
   `agent`, a pad lands in the core agent's namespace.
 
@@ -675,6 +715,14 @@ So the daemon **injects, or refuses** — never rewrites content:
 
 The daemon needs one extra config label for the `timestamp`/`mine` rows: `core_agent = "<id>"` (a
 name, not a path). With it those rows degrade gracefully for the caller that *is* the core's agent.
+
+**Sequencing, so nothing A1 needs is deferred to A2.** The `agent` and `all_agents` rules above and
+the path-shaped-argument rule are reachable from **read** tools, so they are A1's: they are refusal
+points 7, 8 and 16 in §6.5 (with 13 the moment retrieval is exposed), and A1's exit criterion tests
+them live. `owner` injection, `scope: private`, `supersedes`, `expires`, `timestamp`, truncation and
+the write rows belong to the write surface and land in A2. A1 is read-only, so this split is not a
+shortcut — it puts every argument check the read surface can reach into the phase that first serves
+callers.
 
 ### 6.4 The matrix
 
@@ -708,6 +756,9 @@ Notes that make the matrix unambiguous:
 - **Codex's `memory.write.forget` is a refusal, not a missing entry.** Discovery hides it; dispatch
   refuses it (`403`, not `404`). An agent that guesses the name learns nothing it did not already know.
 - **`tailnet-reader` is the floor**, not a placeholder: every new entry starts there.
+- **The two retrieval rows are second-gated.** `memory.read.recall` and `memory.read.search` (memories
+  space) are ✓ only once Track B has exited (§5.4); until then those two tools are absent from the
+  table, which is why a read-only caller sees four tools at A1, not six.
 - **`internet` is not a grant.** There is no entry for it; the 401 is the whole policy.
 - **Retirement is one authority, not three parameters.** `memory_supersede`, `memory_new.supersedes`
   and `memory_update.expires` all retire a belief. Granting create without them is granting delete with
@@ -745,9 +796,13 @@ Refuse, in this order, and forward nothing:
 10. `supersedes` on `memory_new` without `memory.write.supersede` → 403 (`supersede_not_granted`);
 11. `expires` on `memory_update` without `memory.write.supersede` → 403 (`retirement_not_granted`);
 12. `owner` on `memory_update` → 403 (`owner_reassignment_not_granted`);
-13. `spaces` containing `scratch` on `shards_search` → 403 (`scratch_search_not_granted`) — with no
-    principal set the corpus walk admits **every** file (`src/mcp/remote.rs:401-405`,
-    `src/search/corpus.rs:52,61`), so the core cannot help and the daemon must not forward it;
+13. `spaces` on `shards_search`: **required on the remote path**, and — after splitting comma-joined
+    lists, so `"notes,scratch"` is two entries — any entry equal to `scratch` → 403
+    (`scratch_search_not_granted`); an omitted `spaces` → 400 `bad_request`
+    (`spaces_required_remotely`), because an omitted `spaces` resolves to the vault's configured
+    `[search].spaces`, which the daemon cannot read (§2.6), and with no principal set the corpus walk
+    admits **every** file (`src/mcp/remote.rs:401-405`, `src/search/corpus.rs:52,61`), so the core
+    cannot help and the daemon must not forward a search whose scope it cannot verify;
 14. `scratch_set` with an empty body without `scratch.write.clear` → 403 (`truncation_not_granted`);
 15. `timestamp: true` when caller id ≠ `core_agent` → 403 (`timestamp_requires_actor_at_core`);
 16. `name`/`target`/`agent` containing `/`, `\` or `..` → 400 (`path_shaped_argument`);
@@ -770,13 +825,16 @@ One predicate, two uses — otherwise the surface lies in one of them:
 2. `tools/call` runs the **same** predicate before anything is parsed from the body. No exception for
    `initialize`, `tools/list`, `prompts/*` or unknown methods.
 
-Consequence to test: a read-only caller sees six shards tools in `tools/list`, and `tools/call` on
-each of the other seven is `403 scope_denied` with **no** `core-audit.log` line. No matrix row can be
-reached by guessing a name.
+Consequence to test: a read-only caller sees **four** shards tools in `tools/list` (`memory_get`,
+`memory_list`, `scratch_get`, `scratch_list`) and **six** once Track B has exited (adding
+`memory_recall` and `shards_search`, §5.4); `tools/call` on each tool its grant excludes is `403
+scope_denied` with **no** `core-audit.log` line, and a withheld retrieval tool is `404 unknown_tool`,
+not a forwarded call. No matrix row is reachable by guessing a name.
 
 ### 6.7 Audit — the only attribution that reaches anything
 
-One JSONL line per call, **including every refusal**, written before the response returns:
+One JSONL line per call — **two** for a forwarded call (a pre-forward record and its completion,
+below) — **including every refusal**, always written before the response returns:
 
 | Field | Value | Note |
 |---|---|---|
@@ -794,6 +852,7 @@ One JSONL line per call, **including every refusal**, written before the respons
 | `ts`, `duration_ms` | ISO-8601 UTC, integer | |
 | `core_status`, `core_ms` | the forwarded call's status/time, or null | null iff nothing was forwarded |
 | `arg_keys` | sorted key names only — **refusals especially, never values** | |
+| `event` | `forwarded` \| `complete` | two-step protocol for forwarded calls (below); absent on refusals |
 
 Never logged: argument values, bodies, memory titles, recall query text, scratch content, tokens or
 hash prefixes longer than 8, and **no vault path** (the daemon has none). Why key names and not
@@ -805,6 +864,18 @@ Two more rules: **an unlogged call is not forwarded** (audit append failure → 
 makes the audit a control rather than a diary; and **`core-audit.log` is the second witness** —
 agreement between the two logs is the check that nothing was forwarded outside its grant, and
 disagreement is an incident.
+
+**Recovery after a forwarded mutation.** A forwarded call is recorded in two steps, both flushed and
+fsynced before the daemon proceeds: an `event: forwarded` line (same `request_id`, `decision: allow`)
+**before** the core call, and the completion fields (`event: complete`, `result`, `kind`, `code`,
+`core_status`, `duration_ms`) after it. If the daemon dies between the two, the file keeps a
+`forwarded` line with no completion — the honest record of an **uncertain outcome**, and the only
+local evidence that a mutation may have landed. Reconciliation is the second witness: `core-audit.log`
+at that timestamp either carries the forwarded call (it landed; a retry would duplicate — §4.4
+risk 6) or does not (it did not). The daemon therefore never retries a call whose `forwarded` record
+exists: the caller gets `outcome_unknown`, not a second attempt. On boot the daemon reports the count
+of unresolved `forwarded` lines instead of continuing as if nothing was in flight, and the revocation
+drill (§6.8) must check that number is zero before and after.
 
 ### 6.8 Revocation, rotation, expiry
 
@@ -830,8 +901,15 @@ disagreement is an incident.
    read the record's owner and the core acts as `cfg.agent()`, so a C1 holder can touch another
    caller's **shared** memory by id. v1 mitigation: C1 holders are the owner's own agents, every write
    is audited, and new records are stamped with the injected `owner`.
-2. **`private` means nothing remotely.** Writes are refused; reads hide other agents' private rows
-   because `me = cfg.agent()`, which is a courtesy filter, not authorization.
+2. **`private` is not enforced remotely, in either direction.** Writes are refused (§6.3); reads are
+   *not* filtered by visibility. `me = cfg.agent()` means a caller holding a memory-read grant sees
+   exactly what the core agent sees, **including the core agent's own `private` rows**; other agents'
+   rows are hidden only because the configured agent cannot see them — a courtesy artifact of `me`,
+   not authorization. The daemon cannot filter: it has no principal and reads no records. The v1
+   controls are explicit rather than implied: (a) `private` writes are refused; (b) memory-read grants
+   are opt-in per caller, so a caller whose `ops` omit memory reads reaches no memory row — dot's
+   entry carries no memory reads unless the owner accepts that dot can see the core agent's private
+   memories. Real per-row visibility arrives with A5.
 3. **`mine` is agent-relative** and is rewritten, never passed through.
 4. **Two writers, one shared memory.** No conflict detection: last append wins. `memory_append` is
    additive so the damage is an interleaved body; `memory_update` is a field rewrite and can clobber a
@@ -932,6 +1010,12 @@ a small Rust binary. **This document decides Rust**, on evidence, not taste:
 - The Node adapter is not free: it owns the SDK, the Vercel supervisor, the HTTPS/CONNECT client and
   the connector credential — none of which is used here — and its upstream is a cloud gateway. Every
   one of those is code the new design must delete before it can be trusted.
+- **One small library addition it depends on.** `CoreClient` is built with a token today — its
+  constructor and `exchange` read one (`src/core_client.rs:186,273`) — while the daemon's UDS hop
+  authenticates by peer uid and carries **no** token (§2.4 TB4, §7). A1 therefore needs a token-free
+  UDS constructor on the library (e.g. `CoreClient::new_uds`), so the daemon never holds or sends a
+  credential the socket does not check. It is additive, and it replaces rather than copies the retired
+  gateway's `core_config`-driven client.
 
 What is carried over from the retired pair is **semantics, not files**: the stateless Streamable HTTP
 face (one JSON-RPC per POST, no session, no SSE, GET/DELETE 405), the auth-before-MCP-parse ordering,
@@ -996,9 +1080,9 @@ Track B is the local adapter repair and may proceed independently because it tou
 |---|---|---|---|---|
 | **B (independent)** | Repair the `indexed` adapter: P1 decoder, P2 floor, P3 spaces, P4 collection creation, P5 binary resolution; conformance test against the **real** binary | none — local only, #109 | `shards search --engine indexed` and `memory recall` return the same memories the built-in ranker does on a probe vault | code, no network |
 | **A0 — the signature lands in the spec** | Apply Appendix A to `tech-resident-core-network-threat-model.md`, apply A.9 to `tech-resident-core-transport.md`, bump both `updated:` fields, link this document from the surfaces/architecture hubs, `vibe-spec validate` | this document merged (gate row 1) | gate row 1 is true *in the files*, not only in the PR; validate clean | docs |
-| **A1 — daemon skeleton, Path A read-only** | Crate reusing `core_client` + `schema`; two loopback listeners; C1 auth before MCP parse; tool table filtered by grant; forwarding; audit; fail-closed errors; `tailscale serve` at `PA` only; internet listener bound but unpublished and `read_only` | A0 exit | rows 3, 4, 6, 9, 10 pass live; a read-only caller sees 6 tools and gets 403 on the other 7 with no `core-audit.log` line; `shards core stop` → `core_unavailable`, no empty list | code + a local run |
-| **A2 — Path A writes for codex** | Identity injection + the 18 refusals; codex/tailnet-reader rows of the matrix; `expires_at`; systemd sandbox unit; revocation drill | A1 exit + Q2 answered | rows 1, 3, 4, 6, 8, 9, 10; codex `memory_new` lands `owner = codex`; a dot-shaped call would 401 (dot does not exist yet) | codex, tailnet |
-| **A3 — Path B reads (dot)** | `cloudflared` unit + tunnel + DNS + Access service-token policy; `dot` caller entry, `path = "B"`, reads only | A2 exit + Q4 answered + the owner has signed | rows 1–4, 6, 9, 10 on the live path; gate row 5 live (mutating tool on the internet listener → 403); Path B write attempts refused | dot, read-only |
+| **A1 — daemon skeleton, Path A read-only** | Crate reusing `core_client` plus a token-free UDS constructor (§9.1) and `schema`; two loopback listeners; C1 auth before MCP parse; tool table filtered by grant; **the read-reachable argument rules of §6.3 live here, not in A2**; structural response redaction; forwarding; audit incl. the two-step `forwarded`/`complete` record; fail-closed errors; `tailscale serve` at `PA` only; internet listener bound but unpublished and `read_only` | A0 exit | rows 3, 4, 6, 9, 10 pass live; a read-only caller sees 4 tools (`memory_get`, `memory_list`, `scratch_get`, `scratch_list`) — six once Track B exits — and 403 on everything its grant excludes with no `core-audit.log` line; `scratch_list all_agents:true` → 403 `all_agents_not_granted`; a forged `agent` → 403 `identity_mismatch`; a `/`-shaped `name` → 400 `path_shaped_argument`; `shards_search` with `"notes,scratch"` → 403 `scratch_search_not_granted` and with `spaces` omitted → 400 `spaces_required_remotely` — this pair ships in whichever phase first exposes retrieval (§5.4), never later; `shards core stop` → `core_unavailable`, no empty list | code + a local run |
+| **A2 — Path A writes for codex** | **Write-side** identity injection + the write refusals (`owner`, `scope: private`, `supersedes`, `expires`, `timestamp`, truncation) — the read-reachable rules are already live from A1; codex/tailnet-reader rows of the matrix; `expires_at`; systemd sandbox unit; revocation drill | A1 exit + Q2 answered | rows 1, 3, 4, 6, 8, 9, 10; codex `memory_new` lands `owner = codex`; every write refusal in §6.5 exercised; a dot-shaped call would 401 (dot does not exist yet) | codex, tailnet |
+| **A3 — Path B reads (dot)** | `cloudflared` unit + tunnel + DNS + Access service-token policy; `dot` caller entry, `path = "B"`, reads only; dot's grant carries retrieval tools **only if Track B has exited** (§5.4) | A2 exit + Q4 answered + the owner has signed | rows 1–4, 6, 9, 10 on the live path; gate row 5 live (mutating tool on the internet listener → 403); Path B write attempts refused; dot sees 4 tools — 6 with Track B exited — and never the core agent's `private` rows filtered out on its behalf (§6.9) | dot, read-only |
 | **A4 — Path B writes (dot)** | **Blocked on Q1.** Under the current contract, writes from a separate uid require C2, and C2 forces one `[core.network].actor`, so `owner = dot` can no longer be injected; under the same-uid posture, a parser RCE on the internet-facing process reaches the vault | Q1 answered **and** all ten rows | all ten rows + per-caller ownership preserved in `core-audit.log` | **not scheduled** |
 | **A5 — actor at the core (optional, separate design)** | Accept `x-shards-actor` (or a principal) on `shape=mcp`; per-caller visibility becomes real; record-level authorship enforceable | owner decision + its own spec change | — | unblocks A4 and closes §6.9 limits 1–3 |
 | **A6 — retire the old pair** | Delete `crates/shards-gateway` and `services/shards-remote`; replace the four `tech-surfaces-private-remote-mcp-*` parts and `docs/private-remote-mcp.md` with a pointer to this design; update the surfaces hub | A3 in use | no dangling links from the retired docs; `vibe-spec validate` clean | docs + tree |
@@ -1023,12 +1107,14 @@ Design-level (answerable from this document alone):
 - [ ] Show the port `tailscale serve` publishes and prove it is the daemon's, not the core's.
 - [ ] Confirm the two paths cannot be confused by a header (two ports, one per path).
 - [ ] Confirm the daemon's config has no vault path and loads no vault config.
-- [ ] List the residual risks; Cloudflare-sees-plaintext and stolen-token-until-revocation must appear.
+- [ ] List the residual risks; Cloudflare-sees-plaintext, stolen-token-until-revocation **and** the
+      fact that a memory-read grant reaches the core agent's own `private` rows must appear.
 
 Implementation-level (each has a real wrong answer):
 
-- [ ] A read-only entry: `tools/list` shows 6; each other tool is 403 `scope_denied`; `core-audit.log`
-      has **no** line for those attempts.
+- [ ] A read-only entry: `tools/list` shows 4 — 6 once Track B has exited (§5.4); each other tool is
+      403 `scope_denied` and a withheld retrieval tool is 404 `unknown_tool`; `core-audit.log` has **no**
+      line for those attempts.
 - [ ] dot: `memory_forget` → 403 `tool_not_granted`; the memory still exists on disk.
 - [ ] dot: `memory_new` with `scope: "private"` → 403 `private_scope_unavailable_without_actor`; no file.
 - [ ] dot: `memory_new` with `supersedes` → 403 `supersede_not_granted`; target unchanged.
@@ -1036,13 +1122,15 @@ Implementation-level (each has a real wrong answer):
 - [ ] dot would write `scratch_append` with no `agent` → lands at `<scratch>/dot/<name>.md`, not in the
       core agent's namespace (the bug this matrix exists to prevent).
 - [ ] dot: `scratch_append` with `agent: "codex"` → 403 `identity_mismatch`; no file, no core call.
-- [ ] any caller: `search` with `spaces: ["scratch"]` → 403 `scratch_search_not_granted`.
+- [ ] any caller: `search` with `spaces: ["scratch"]` → 403 `scratch_search_not_granted`; with
+      `spaces: "notes,scratch"` → the same 403; with `spaces` omitted → 400 `spaces_required_remotely`;
+      no core call in any of the three.
 - [ ] unknown / revoked / expired / wrong-path token → four 401s with identical bytes and empty bodies,
       four distinct audit reasons.
 - [ ] remove a hash while a session is live → the very next call is 401, no restart.
 - [ ] `rm callers.json` or write garbage into it → 503 `verifier_store_unreadable`; nothing forwarded.
-- [ ] `shards core stop`, then `memory_recall` → 200 + `isError`, `core_unavailable`, code 1; **no**
-      `results: []`, no cached hits.
+- [ ] `shards core stop`, then `memory_get` (or `memory_recall` once Track B has exited) → 200 +
+      `isError`, `core_unavailable`, code 1; **no** `results: []`, no cached hits.
 - [ ] a mutation whose response is lost → `outcome_unknown`; the daemon does not resend.
 - [ ] `grep -r '<vault path>' <daemon config and argv>` → nothing; forced local-write path returns
       `daemon_local_write_refused`.
@@ -1053,7 +1141,8 @@ Implementation-level (each has a real wrong answer):
 
 ## Appendix A — proposed replacement text for the network threat model
 
-Apply **only** with the owner's signature (gate row 1). Anchors quote the current file on `main`
+Apply **in phase A0, immediately after the owner's merge** (gate row 1, D10, §4.5) — never before it.
+Anchors quote the current file on `main`
 2026-12-06 (`docs/spec/tech/architecture/tech-resident-core-network-threat-model.md`, 59 lines).
 
 **A.1 Scope (replace the paragraph at lines 8–10).** Keep the existing sentences; add: *"It now covers
