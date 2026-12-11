@@ -22,6 +22,8 @@ fn session(f: &VaultFixture, lines: &[String]) -> Vec<Json> {
 /// The same, against the `shards-mcp` shim, which finds its config through `$SHARDS_CONFIG_PATH`.
 fn shim_session(f: &VaultFixture, lines: &[String]) -> Vec<Json> {
     let mut cmd = assert_cmd::Command::cargo_bin("shards-mcp").expect("shards-mcp binary");
+    // The real `HOME` is in play here: never leave a resident core behind in it.
+    cmd.env("SHARDS_CORE", "off");
     cmd.env_remove("SHARDS_AGENT")
         .env_remove("SHARDS_VAULT")
         .env_remove("SHARDS_INDEXED_BIN")
@@ -47,6 +49,8 @@ fn profile_session(f: &VaultFixture, profile: &str, lines: &[String]) -> Vec<Jso
 /// The shim, with `$SHARDS_MCP_TOOLS` set: the flagless binary's only way to pick a profile.
 fn shim_session_with_tools(f: &VaultFixture, tools: &str, lines: &[String]) -> Vec<Json> {
     let mut cmd = assert_cmd::Command::cargo_bin("shards-mcp").expect("shards-mcp binary");
+    // The real `HOME` is in play here: never leave a resident core behind in it.
+    cmd.env("SHARDS_CORE", "off");
     cmd.env_remove("SHARDS_AGENT")
         .env_remove("SHARDS_VAULT")
         .env_remove("SHARDS_INDEXED_BIN")
@@ -1465,6 +1469,8 @@ fn an_unknown_profile_is_a_usage_error_on_both_entry_points() {
     );
 
     let mut cmd = assert_cmd::Command::cargo_bin("shards-mcp").expect("shards-mcp binary");
+    // The real `HOME` is in play here: never leave a resident core behind in it.
+    cmd.env("SHARDS_CORE", "off");
     let out = cmd
         .env_remove("SHARDS_AGENT")
         .env_remove("SHARDS_VAULT")
