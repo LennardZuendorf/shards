@@ -309,7 +309,7 @@ fn the_core_serves_the_call_and_its_bytes_match_the_linked_reply() {
     let fx = Fixture::new();
     fx.linked(&["task", "new", "first"]);
     fx.linked(&["task", "new", "second"]);
-    fx.linked(&["note", "new", "a note"]);
+    fx.linked(&["note", "new", "a note", "--body", "note body"]);
 
     let mut linked = fx.mcp("off");
     assert!(fx.manifest().is_none(), "SHARDS_CORE=off spawns no core");
