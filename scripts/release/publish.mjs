@@ -198,6 +198,16 @@ export function handOffTapPullRequest({ tap, version, branch, git, runner = run,
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, `**The tap is not current.** \`${tap}\` main accepts only pull requests, so shards ${version} is published on \`${branch}\` and awaits a squash merge: ${url}\n`);
   throw new Error(`shards ${version} is published, but the tap is not current: squash-merge ${url} and re-run this job`);
 }
+// The main push must capture stderr: `run()` inherits it by default, so a ruleset rejection would
+// arrive with `error.stderr === null` and be misread as a retryable race.
+export function pushTapCommit({ git, tap, version, branch = tapReleaseBranch(version), runner }) {
+  try { git(['push', 'origin', 'HEAD:main'], { stdio: ['ignore', 'pipe', 'pipe'] }); }
+  catch (error) {
+    if (!protectedDefaultBranch(error)) { error.pushRejected = true; throw error; }
+    return handOffTapPullRequest({ tap, version, branch, git, runner });
+  }
+  return 'tap updated';
+}
 function publishTapAttempt({ manifest, repo, tap }) {
   const temp = mkdtempSync(join(tmpdir(), 'shards-tap-publish-'));
   const env = { ...process.env, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'http.https://github.com/.extraheader', GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${process.env.HOMEBREW_TAP_TOKEN}`).toString('base64')}` };
@@ -214,16 +224,11 @@ function publishTapAttempt({ manifest, repo, tap }) {
     mkdirSync(join(checkout, file, '..'), { recursive: true });
     copyFileSync(join(payload, file), join(checkout, file));
   }
-  const git = args => run('git', args, { cwd: checkout, env });
+  const git = (args, options = {}) => run('git', args, { cwd: checkout, env, ...options });
   git(['add', '--', ...files]);
   if (!git(['diff', '--cached', '--name-only']).trim()) return 'tap already current';
   git(['-c', 'user.name=github-actions[bot]', '-c', 'user.email=41898282+github-actions[bot]@users.noreply.github.com', 'commit', '-m', `chore: release shards ${manifest.version}`]);
-  try { git(['push', 'origin', 'HEAD:main']); }
-  catch (error) {
-    if (!protectedDefaultBranch(error)) { error.pushRejected = true; throw error; }
-    return handOffTapPullRequest({ tap, version: manifest.version, branch: tapReleaseBranch(manifest.version), git });
-  }
-  return 'tap updated';
+  return pushTapCommit({ git, tap, version: manifest.version });
 }
 main(import.meta.url, () => {
   const [command, directory, dist] = process.argv.slice(2);

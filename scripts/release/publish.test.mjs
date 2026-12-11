@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { feature, configFixture } from './test-support.mjs';
+import { feature, configFixture, workspace, put } from './test-support.mjs';
 
 test('publication finds a draft on a later release page and retains its notes', async () => {
   const { releaseFor } = await feature('publish');
@@ -205,4 +205,32 @@ test('a token that cannot open the pull request names the compare URL instead of
     () => handOffTapPullRequest({ tap: 'o/tap', version: '0.5.2', branch: 'release/shards-0.5.2', git: () => '', runner }),
     error => /HTTP 403/.test(error.message) && /compare\/main\.\.\.release\/shards-0\.5\.2/.test(error.message),
   );
+});
+
+test('the rule rejection is read from the real push subprocess, not from a synthetic error', async t => {
+  const { pushTapCommit } = await feature('publish');
+  const { run } = await import('./common.mjs');
+  const { chmodSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const root = workspace(t), tapGit = join(root, 'tap.git'), seed = join(root, 'seed'), work = join(root, 'work');
+  run('git', ['init', '--bare', '-q', tapGit]);
+  put(tapGit, 'hooks/pre-receive', '#!/bin/sh\nwhile read old new ref; do\n  if [ "$ref" = "refs/heads/main" ]; then\n    echo "remote: error: GH013: Repository rule violations found for refs/heads/main." >&2\n    echo "remote: - Changes must be made through a pull request." >&2\n    exit 1\n  fi\ndone\n');
+  chmodSync(join(tapGit, 'hooks/pre-receive'), 0o755);
+  run('git', ['clone', '-q', tapGit, seed]);
+  run('git', ['-c', 'user.name=a', '-c', 'user.email=a@b', 'commit', '-q', '--allow-empty', '-m', 'chore: base'], { cwd: seed });
+  run('git', ['push', '-q', 'origin', 'HEAD:main'], { cwd: seed });
+  run('git', ['--git-dir', tapGit, 'symbolic-ref', 'HEAD', 'refs/heads/main']);
+  // This account sets a global core.hooksPath, which would shadow the repo's own pre-receive hook.
+  run('git', ['--git-dir', tapGit, 'config', 'core.hooksPath', join(tapGit, 'hooks')]);
+  run('git', ['clone', '-q', tapGit, work]);
+  put(work, 'Casks/shards.rb', 'cask "shards" do\n  version "0.5.2"\nend\n');
+  run('git', ['-c', 'user.name=a', '-c', 'user.email=a@b', 'add', 'Casks/shards.rb'], { cwd: work });
+  run('git', ['-c', 'user.name=a', '-c', 'user.email=a@b', 'commit', '-q', '-m', 'chore: release shards 0.5.2'], { cwd: work });
+  // The production push inherits stderr; this must still classify, so pushTapCommit captures it.
+  const git = (args, options = {}) => run('git', args, { cwd: work, ...options });
+  const runner = (_command, args) => (args[1] === 'list' ? '[]' : 'https://github.com/o/tap/pull/7\n');
+  assert.throws(() => pushTapCommit({ git, tap: 'o/tap', version: '0.5.2', runner }), /squash-merge https:\/\/github\.com\/o\/tap\/pull\/7/);
+  assert.deepEqual(run('git', ['--git-dir', tapGit, 'for-each-ref', '--format=%(refname)', 'refs/heads']).trim().split('\n'), ['refs/heads/main', 'refs/heads/release/shards-0.5.2']);
+  assert.equal(run('git', ['--git-dir', tapGit, 'log', '--format=%s', 'main']).trim(), 'chore: base');
+  assert.match(run('git', ['--git-dir', tapGit, 'show', '--format=%s', '--name-only', 'refs/heads/release/shards-0.5.2']), /Casks\/shards\.rb/);
 });
