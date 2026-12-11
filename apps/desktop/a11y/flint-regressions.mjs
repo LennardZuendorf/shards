@@ -776,7 +776,7 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
     let release;
     const pending = new Promise(resolve => { release = resolve; });
     const appends = [];
-    await page.route("**/api/call/shards_task_append", async route => {
+    await page.route("**/api/call/shards_task_append?shape=desktop", async route => {
       appends.push(JSON.parse(route.request().postData()));
       await pending;
       await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ value: data.tasks[0], list: false }) });
@@ -794,7 +794,7 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
       const appendRequests = appends.length;
       const nextDraft = "A different comment composed while the first sends";
       await editor.fill(nextDraft);
-      const completed = page.waitForResponse("**/api/call/shards_task_append");
+      const completed = page.waitForResponse("**/api/call/shards_task_append?shape=desktop");
       const readsBefore = calls.filter(call => call.tool === "shards_task_get").length;
       release();
       await completed;
@@ -812,7 +812,7 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
     const pending = new Promise(resolve => { release = resolve; });
     const appends = [];
     const tool = `shards_${kind}_append`;
-    await page.route(`**/api/call/${tool}`, async route => {
+    await page.route(`**/api/call/${tool}?shape=desktop`, async route => {
       appends.push(JSON.parse(route.request().postData()));
       await pending;
       await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ value: kind === "memory" ? data.memories[0] : data.scratch[0], list: false }) });
@@ -832,7 +832,7 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
       const nextDraft = "New text composed while the append sends";
       if (edited) await editor.fill(nextDraft);
       const readsBefore = calls.filter(call => call.tool === `shards_${kind}_get`).length;
-      const completed = page.waitForResponse(`**/api/call/${tool}`);
+      const completed = page.waitForResponse(`**/api/call/${tool}?shape=desktop`);
       release();
       await completed;
       await expect.poll(() => calls.filter(call => call.tool === `shards_${kind}_get`).length).toBeGreaterThan(readsBefore);
@@ -849,7 +849,7 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
     data.tasks[0].claimed_by = "claude-code";
     const { context, page } = await create({ data, hash: "#/today?open=task:t-a11y1" });
     const saves = [];
-    await page.route("**/api/call/host_task_set_body", async route => {
+    await page.route("**/api/call/host_task_set_body?shape=desktop", async route => {
       const args = JSON.parse(route.request().postData());
       saves.push(args);
       const task = data.tasks.find(candidate => candidate.id === args.id);
@@ -912,7 +912,7 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
     const pending = new Promise(resolve => { release = resolve; });
     const saves = [];
     const tool = kind === "scratch" ? "shards_scratch_set" : `host_${kind}_set_body`;
-    await page.route(`**/api/call/${tool}`, async route => {
+    await page.route(`**/api/call/${tool}?shape=desktop`, async route => {
       const args = JSON.parse(route.request().postData());
       saves.push(args);
       await pending;
@@ -939,7 +939,7 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
       const nextDraft = "New body composed while the first save sends";
       await editor.fill(nextDraft);
       const readsBefore = calls.filter(call => call.tool === `shards_${kind}_get`).length;
-      const completed = page.waitForResponse(`**/api/call/${tool}`);
+      const completed = page.waitForResponse(`**/api/call/${tool}?shape=desktop`);
       release();
       await completed;
       await expect.poll(() => calls.filter(call => call.tool === `shards_${kind}_get`).length).toBeGreaterThan(readsBefore);

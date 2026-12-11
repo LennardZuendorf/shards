@@ -61,7 +61,7 @@ export async function call<T>(tool: string, args: Record<string, unknown> = {}):
   }
   let r: Response;
   try {
-    r = await fetch(`/api/call/${tool}`, {
+    r = await fetch(`/api/call/${tool}?shape=desktop`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-shards-client": "1" },
       body: JSON.stringify(args),

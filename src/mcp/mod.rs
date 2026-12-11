@@ -6,6 +6,7 @@
 //! table through a [`ToolProfile`] (`shards mcp --tools memory`), so one server can be handed to
 //! a session that is only allowed to remember.
 
+pub mod client;
 pub mod errors;
 pub mod guide;
 pub mod instructions;
@@ -158,6 +159,8 @@ pub fn serve_stdio_code() -> i32 {
 
 /// The loop itself: one request line in, at most one response line out.
 ///
+/// `tools/call` goes to the vault's resident core unless `SHARDS_CORE=off` or no core can exist
+/// ([`client::Route`]); `initialize`, `tools/list`, `ping` and notifications never touch it.
 /// Nothing here can fail the process. A malformed line is a JSON-RPC error frame, an unknown
 /// method is `-32601`, and a domain failure is a successful call carrying `isError`.
 pub fn serve(
@@ -167,7 +170,8 @@ pub fn serve(
     vault: Option<PathBuf>,
     profile: ToolProfile,
 ) -> i32 {
-    let server = tools::Server::with_profile(config, vault, profile);
+    let server = tools::Server::with_profile(config.clone(), vault.clone(), profile);
+    let mut route = client::Route::new(config, vault);
     let mut line = String::new();
     loop {
         line.clear();
@@ -180,7 +184,7 @@ pub fn serve(
         };
         let response = match parsed {
             proto::Parsed::Error(frame) => Some(frame),
-            proto::Parsed::Request(request) => handle(&server, &request),
+            proto::Parsed::Request(request) => handle(&server, &mut route, &request),
         };
         if let Some(frame) = response {
             if output.write_all(proto::frame(&frame).as_bytes()).is_err() {
@@ -192,7 +196,11 @@ pub fn serve(
 }
 
 /// Answer one request, or `None` when the frame is a notification.
-fn handle(server: &tools::Server, request: &proto::Request) -> Option<serde_json::Value> {
+fn handle(
+    server: &tools::Server,
+    route: &mut client::Route,
+    request: &proto::Request,
+) -> Option<serde_json::Value> {
     let id = request.reply_id();
     let result = match request.method.as_str() {
         "initialize" => {
@@ -201,7 +209,9 @@ fn handle(server: &tools::Server, request: &proto::Request) -> Option<serde_json
                 .pointer("/clientInfo/name")
                 .and_then(serde_json::Value::as_str)
                 .map(str::to_string);
-            server.set_client_name(name);
+            server.set_client_name(name.clone());
+            route.set_client_name(name);
+            route.resolve();
             Ok(initialize_result(server))
         }
         "notifications/initialized" => return None,
@@ -209,7 +219,7 @@ fn handle(server: &tools::Server, request: &proto::Request) -> Option<serde_json
         "tools/list" => Ok(serde_json::json!({
             "tools": schema::tools_list(server.profile())
         })),
-        "tools/call" => call_result(server, &request.params),
+        "tools/call" => call_result(server, route, &request.params),
         _ if request.method.starts_with("notifications/") => return None,
         other => Err(proto::failure(
             &id,
@@ -247,6 +257,7 @@ fn initialize_result(server: &tools::Server) -> serde_json::Value {
 /// `tools/call`: dispatch by name, then render success or the error envelope.
 fn call_result(
     server: &tools::Server,
+    route: &mut client::Route,
     params: &serde_json::Value,
 ) -> std::result::Result<serde_json::Value, serde_json::Value> {
     let Some(name) = params.get("name").and_then(|v| v.as_str()) else {
@@ -268,6 +279,13 @@ fn call_result(
             ))
         }
     };
+    // A tool outside the table or the mounted profile is answered linked: the refusal reads
+    // no vault, and the core mounts every tool.
+    if schema::find(name).is_some() && server.profile().mounts(name) {
+        if let client::Dispatch::Answered(result) = route.call(name, &arguments) {
+            return Ok(result);
+        }
+    }
     Ok(match server.call(name, &arguments) {
         Ok(outcome) => errors::success(&outcome.value, outcome.list),
         Err(e) => errors::failure(&e),

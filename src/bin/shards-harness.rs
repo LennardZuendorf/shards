@@ -10,7 +10,7 @@
 mod harness;
 use clap::Parser;
 use harness::{
-    hosts, json,
+    core, hosts, json,
     reader::Reader,
     runtime::{self, Dependencies},
     state,
@@ -89,6 +89,7 @@ fn execute(options: Options) -> Result<i32, String> {
         .read_to_string(&mut raw)
         .map_err(|e| e.to_string())?;
     let mut payload = None;
+    let mut status = 0;
     let output = (|| {
         if raw.len() > 1_048_576 {
             return Err("hook input exceeds 1 MiB".into());
@@ -96,14 +97,31 @@ fn execute(options: Options) -> Result<i32, String> {
         let value = json::strict_json(&raw)?;
         payload = Some(value.clone());
         let event = hosts::normalize_event(&host, &value)?;
-        let selected = runtime::find_enrollment(Path::new(&event.cwd))
+        let enrollment = runtime::find_enrollment(Path::new(&event.cwd))
             .ok()
-            .flatten()
+            .flatten();
+        let enabled = enrollment.as_ref().is_some_and(|(_, e)| e.enabled);
+        let selected = enrollment
             .map(|(_, e)| e.config_path)
             .unwrap_or_else(|| shards::config::resolve_config_path(None));
+        let reader = Reader::load(&selected);
+        // An enrolled hook acts only through the vault's resident core in auto mode. A config
+        // that does not load is the policy's own error, reported below.
+        if let (true, Ok(config)) = (enabled, reader.config()) {
+            if let Err(unavailable) = core::require(config, &selected) {
+                eprintln!("{}", unavailable.envelope);
+                status = 1;
+                let outcome = if event.event_kind == "PreToolUse" {
+                    runtime::result(&event, "deny", unavailable.reason, String::new())
+                } else {
+                    runtime::allow(&event)
+                };
+                return hosts::encode_result(&host, &outcome);
+            }
+        }
         let dependencies = Dependencies {
             state_root: state_root()?,
-            reader: Reader::load(&selected),
+            reader,
             package: package_root()?,
             executable: std::env::current_exe().map_err(|e| e.to_string())?,
         };
@@ -128,7 +146,7 @@ fn execute(options: Options) -> Result<i32, String> {
             }
         }
     }
-    Ok(0)
+    Ok(status)
 }
 fn main() -> ExitCode {
     match execute(Options::parse()) {

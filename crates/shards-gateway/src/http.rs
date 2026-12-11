@@ -17,12 +17,16 @@ use axum::{
 use chrono::Utc;
 use serde_json::{json, Value};
 use shards::{
+    cli::forward,
+    core_client::CoreClientError,
+    core_spawn::{ensure_core, CoreSpawnError},
     ctx::CallCtx,
     mcp::{
         errors,
         remote::{Principal, RemoteMember},
         tools::Server,
     },
+    ShardsError,
 };
 use std::{path::Path, sync::Arc, time::Duration};
 
@@ -212,9 +216,7 @@ async fn handle(api: Arc<Api>, request: HttpRequest, operation: Operation) -> Re
         let mut value=base;
         if let Some(call)=request.call {
             inside.config.prepare_creation(&call.tool).map_err(|_|control("unavailable","space root drift requires restart",503))?;
-            let ctx=CallCtx{cfg:Arc::new(inside.config.core.clone()),principal:Some(principal)};
-            let result=match inside.server.call_in(&ctx,&call.tool,&Value::Object(call.arguments)) {Ok(outcome)=>errors::success(&outcome.value,outcome.list),Err(error)=>errors::failure(&error)};
-            value["mcp_result"]=result;
+            value["mcp_result"]=execute(&inside,principal,&call.tool,Value::Object(call.arguments),deadline)?;
         }else{
             value["tools"]=Value::Array(principal.tools());
             value["instructions"]=json!(principal.instructions());
@@ -224,6 +226,137 @@ async fn handle(api: Arc<Api>, request: HttpRequest, operation: Operation) -> Re
     match result {
         Err(error) => response_error(error, Some(&id)),
         Ok(bytes) => ([("content-type", "application/json")], Body::from(bytes)).into_response(),
+    }
+}
+
+/// Run one admitted call. Every grant and allowlist decision was taken above; this is only
+/// the execution hop. It goes to the vault's resident core over its Unix socket, joining a
+/// running core (a `shards watch` service included) or spawning one, and carries the resolved
+/// principal so the core applies the same visibility and write rules the linked call did.
+/// `SHARDS_CORE=off`, or no `shards-host` to spawn, runs the linked dispatcher instead; a core
+/// that exists but refuses or mismatches fails closed. `SHARDS_HOST_URL` is not consulted:
+/// a principal never travels over TCP.
+fn execute(
+    api: &Api,
+    principal: Principal,
+    tool: &str,
+    arguments: Value,
+    deadline_ms: i64,
+) -> std::result::Result<Value, ControlError> {
+    let linked = |principal: Principal| {
+        let ctx = CallCtx {
+            cfg: Arc::new(api.config.core.clone()),
+            principal: Some(principal),
+        };
+        Ok(match api.server.call_in(&ctx, tool, &arguments) {
+            Ok(outcome) => errors::success(&outcome.value, outcome.list),
+            Err(error) => errors::failure(&error),
+        })
+    };
+    if forward::core_off() {
+        return linked(principal);
+    }
+    let settings = &api.config.settings;
+    let handle = match ensure_core(&settings.vault_path, Some(&settings.core_config)) {
+        Ok(handle) => handle,
+        // No core can exist: the linked dispatcher is the only writer.
+        Err(CoreSpawnError::Disabled | CoreSpawnError::HostMissing { .. }) => {
+            return linked(principal)
+        }
+        Err(_) => {
+            return Err(control(
+                "unavailable",
+                "resident core refused the connection",
+                503,
+            ))
+        }
+    };
+    let remaining = deadline_ms.saturating_sub(Utc::now().timestamp_millis());
+    if remaining <= 0 {
+        return Err(control(
+            "deadline_exceeded",
+            "request deadline elapsed before execution",
+            504,
+        ));
+    }
+    let client = handle
+        .client()
+        .clone()
+        .with_deadline(Duration::from_millis(remaining as u64));
+    match client.call_as_principal(tool, &arguments, principal.actor(), &principal.to_wire()) {
+        Ok(reply) => Ok(errors::success(&reply.value, reply.list)),
+        Err(error) => hop_error(error),
+    }
+}
+
+/// A failed hop in the gateway's own kinds. A domain failure is the core's envelope, rendered
+/// as the linked call renders it; a transport failure is a control error that states whether
+/// the operation may have started.
+fn hop_error(error: CoreClientError) -> std::result::Result<Value, ControlError> {
+    match error {
+        CoreClientError::Refused {
+            status: 422,
+            envelope,
+            code,
+        } => {
+            let message = envelope
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("the resident core refused the call")
+                .to_string();
+            Ok(errors::failure(&ShardsError::Remote {
+                message,
+                code: code.unwrap_or(1),
+                envelope,
+            }))
+        }
+        CoreClientError::Refused { envelope, .. } => {
+            let (kind, message, status, execution) =
+                match envelope.get("kind").and_then(Value::as_str) {
+                    Some("payload_too_large") => (
+                        "payload_too_large",
+                        "request body could not be accepted within the size limit",
+                        413,
+                        Execution::NotStarted,
+                    ),
+                    Some("core_busy") => (
+                        "busy",
+                        "receiver work limit reached",
+                        429,
+                        Execution::NotStarted,
+                    ),
+                    Some("outcome_unknown") => (
+                        "outcome_unknown",
+                        "request deadline elapsed; a started operation may have completed",
+                        504,
+                        Execution::Unknown,
+                    ),
+                    _ => (
+                        "forbidden",
+                        "resident core refused the call",
+                        403,
+                        Execution::NotStarted,
+                    ),
+                };
+            Err(ControlError::new(kind, message, status, execution))
+        }
+        // The body was sent: the operation may have run, and it is never replayed.
+        CoreClientError::Timeout { .. } => Err(ControlError::new(
+            "outcome_unknown",
+            "request deadline elapsed; a started operation may have completed",
+            504,
+            Execution::Unknown,
+        )),
+        CoreClientError::Unreachable { sent: true, .. } | CoreClientError::Protocol(_) => {
+            Err(ControlError::new(
+                "outcome_unknown",
+                "resident core connection failed after the request was sent",
+                504,
+                Execution::Unknown,
+            ))
+        }
+        // Refused before dispatch: nothing ran.
+        _ => Err(control("unavailable", "resident core unavailable", 503)),
     }
 }
 

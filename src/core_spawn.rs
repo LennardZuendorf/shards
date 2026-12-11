@@ -402,6 +402,12 @@ fn clear_state(state: &Path, vault: &Path) {
     }
 }
 
+/// The pid the vault's core manifest names, when one exists: what a failure message points at.
+pub fn core_pid(vault: &Path) -> Option<u32> {
+    let canonical = std::fs::canonicalize(vault).ok()?;
+    manifest_pid(&state_dir(&canonical)?)
+}
+
 fn manifest_pid(state: &Path) -> Option<u32> {
     let text = std::fs::read_to_string(state.join(MANIFEST_FILE)).ok()?;
     let value: serde_json::Value = serde_json::from_str(&text).ok()?;

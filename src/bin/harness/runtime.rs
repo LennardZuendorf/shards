@@ -33,12 +33,17 @@ pub fn find_enrollment(cwd: &Path) -> Result<Option<(PathBuf, state::Enrollment)
     }
     Ok(None)
 }
-fn result(event: &NormalizedEvent, action: &str, reason: String, context: String) -> HookResult {
+pub fn result(
+    event: &NormalizedEvent,
+    action: &str,
+    reason: String,
+    context: String,
+) -> HookResult {
     HookResult::new(action, &event.event_kind)
         .reason(&reason)
         .context(&context)
 }
-fn allow(event: &NormalizedEvent) -> HookResult {
+pub fn allow(event: &NormalizedEvent) -> HookResult {
     result(event, "allow", String::new(), String::new())
 }
 fn namespace(event: &NormalizedEvent) -> Option<&str> {

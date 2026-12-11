@@ -26,8 +26,16 @@ use crate::VERSION;
 /// The wire protocol integer this client speaks. Additive fields do not bump it.
 pub const PROTOCOL: u32 = 1;
 
-/// The header naming the acting identity of a `shape=cli` call, percent-encoded.
+/// The header naming the acting identity of a call, percent-encoded. On `shape=cli` it
+/// replaces the core's own identity; on `shape=mcp` it does the same, and an empty value means
+/// the caller has no identity. Absent, a `shape=mcp` call runs as the core's own identity.
 pub const ACTOR_HEADER: &str = "x-shards-actor";
+
+/// The header carrying a remote caller's resolved principal (actor, scopes, members) as
+/// percent-encoded JSON. Restrict-only: the core runs the call under that principal's
+/// visibility and write rules, which can only narrow what the same-uid caller could already
+/// do linked. The core reads it on its Unix socket only and refuses it on every TCP listener.
+pub const PRINCIPAL_HEADER: &str = "x-shards-principal";
 
 /// A wedged core must fail a consumer instead of hanging it.
 pub const DEFAULT_DEADLINE: Duration = Duration::from_secs(5);
@@ -136,6 +144,8 @@ pub enum Shape {
     Mcp,
     /// The bytes the linked CLI prints for `--json`, rendered by the same code in the core.
     Cli,
+    /// The agent reply plus the desktop's `source`/`sync_state` annotation on task reads.
+    Desktop,
 }
 
 /// One `POST /api/call/{tool}` reply.
@@ -299,14 +309,43 @@ impl CoreClient {
             .map(|reply| reply.value)
     }
 
-    /// `POST /api/call/{tool}` in either shape. `actor` is the acting identity of a
-    /// `shape=cli` call: the core runs the verb as it, never as the identity it was spawned with.
+    /// `POST /api/call/{tool}` in any shape. `actor` is the acting identity of the call: the
+    /// core runs the verb as it, never as the identity it was spawned with.
     pub fn call_shaped(
         &self,
         tool: &str,
         args: &serde_json::Value,
         shape: Shape,
         actor: Option<&str>,
+    ) -> Result<CallReply, CoreClientError> {
+        self.call_inner(tool, args, shape, actor, None)
+    }
+
+    /// A `shape=mcp` call under a remote caller's resolved principal ([`PRINCIPAL_HEADER`]),
+    /// as `crate::mcp::remote::Principal::to_wire` renders it. Only the core's Unix socket
+    /// honours it, so a pinned TCP endpoint refuses the call before anything is sent.
+    pub fn call_as_principal(
+        &self,
+        tool: &str,
+        args: &serde_json::Value,
+        actor: &str,
+        principal: &str,
+    ) -> Result<CallReply, CoreClientError> {
+        if self.tcp.is_some() {
+            return Err(CoreClientError::Protocol(
+                "a principal is carried over the local socket only".to_string(),
+            ));
+        }
+        self.call_inner(tool, args, Shape::Mcp, Some(actor), Some(principal))
+    }
+
+    fn call_inner(
+        &self,
+        tool: &str,
+        args: &serde_json::Value,
+        shape: Shape,
+        actor: Option<&str>,
+        principal: Option<&str>,
     ) -> Result<CallReply, CoreClientError> {
         if tool.is_empty() || !tool.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
             return Err(CoreClientError::Protocol(format!(
@@ -322,11 +361,19 @@ impl CoreClient {
         })?;
         let mut path = format!("/api/call/{tool}");
         let mut extra = String::from("content-type: application/json\r\n");
-        if shape == Shape::Cli {
-            path.push_str("?shape=cli");
-            if let Some(actor) = actor {
-                extra.push_str(&format!("{ACTOR_HEADER}: {}\r\n", encode_actor(actor)));
-            }
+        match shape {
+            Shape::Mcp => {}
+            Shape::Cli => path.push_str("?shape=cli"),
+            Shape::Desktop => path.push_str("?shape=desktop"),
+        }
+        if let Some(actor) = actor {
+            extra.push_str(&format!("{ACTOR_HEADER}: {}\r\n", encode_actor(actor)));
+        }
+        if let Some(principal) = principal {
+            extra.push_str(&format!(
+                "{PRINCIPAL_HEADER}: {}\r\n",
+                encode_actor(principal)
+            ));
         }
         let (status, reply) = self.send("POST", &path, &token, &extra, &body)?;
         match status {
@@ -1334,6 +1381,62 @@ mod tests {
         let err = fx
             .client()
             .call("../health", &serde_json::json!({}))
+            .unwrap_err();
+        assert!(matches!(err, CoreClientError::Protocol(_)), "{err:?}");
+    }
+
+    #[test]
+    fn the_desktop_and_mcp_shapes_carry_their_query_actor_and_principal() {
+        let fx = Fixture::new();
+        fx.write_token("tok");
+        let request = fx.serve_once("200 OK", r#"{"value":{"tasks":[]},"list":false}"#);
+        fx.client()
+            .call_shaped(
+                "shards_task_list",
+                &serde_json::json!({}),
+                Shape::Desktop,
+                None,
+            )
+            .unwrap();
+        let head = recv_head(request).to_ascii_lowercase();
+        assert!(
+            head.starts_with("post /api/call/shards_task_list?shape=desktop "),
+            "{head}"
+        );
+
+        let agent = Fixture::new();
+        agent.write_token("tok");
+        let request = agent.serve_once("200 OK", r#"{"value":{},"list":false}"#);
+        agent
+            .client()
+            .call_as_principal(
+                "shards_task_list",
+                &serde_json::json!({}),
+                "bot",
+                r#"{"actor":"bot"}"#,
+            )
+            .unwrap();
+        let head = recv_head(request);
+        assert!(
+            head.starts_with("POST /api/call/shards_task_list "),
+            "{head}"
+        );
+        assert!(head.contains("x-shards-actor: bot\r\n"), "{head}");
+        assert!(
+            head.contains("x-shards-principal: %7B%22actor%22%3A%22bot%22%7D"),
+            "{head}"
+        );
+
+        // A pinned TCP endpoint never carries a principal: refused before a connect.
+        let tcp = CoreClient::loopback(
+            "127.0.0.1",
+            9,
+            Some("tok".to_string()),
+            PathBuf::from("/nonexistent"),
+            "abc".to_string(),
+        );
+        let err = tcp
+            .call_as_principal("shards_task_list", &serde_json::json!({}), "bot", "{}")
             .unwrap_err();
         assert!(matches!(err, CoreClientError::Protocol(_)), "{err:?}");
     }

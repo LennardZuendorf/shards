@@ -71,7 +71,7 @@ pub fn url() -> Option<String> {
 }
 
 /// `SHARDS_CORE=off`, the operator's linked mode.
-fn core_off() -> bool {
+pub fn core_off() -> bool {
     std::env::var(ENV_CORE).is_ok_and(|value| value.trim().eq_ignore_ascii_case("off"))
 }
 
@@ -127,22 +127,7 @@ fn resolve(ctx: &Ctx) -> Result<Option<Route>> {
         return Ok(None);
     };
     let vault = cfg.vault().to_path_buf();
-    if let Some(url) = url() {
-        let (host, port) = parse_url(&url).ok_or_else(|| {
-            ShardsError::Validation(format!(
-                "invalid {ENV_URL}: '{url}' (expected http://127.0.0.1:<port>)"
-            ))
-        })?;
-        let inline = std::env::var(ENV_CORE_TOKEN)
-            .ok()
-            .filter(|value| !value.trim().is_empty());
-        let client = CoreClient::loopback(
-            &host,
-            port,
-            inline,
-            token_path(port),
-            vault_digest(&vault).unwrap_or_default(),
-        );
+    if let Some(client) = pinned(&vault)? {
         return Ok(Some(Route {
             client,
             pid: None,
@@ -166,6 +151,29 @@ fn resolve(ctx: &Ctx) -> Result<Option<Route>> {
         }
         Err(error) => Err(spawn_error(error)),
     }
+}
+
+/// The pinned endpoint `SHARDS_HOST_URL` names, with its token precedence, or `None` when it is
+/// unset. Discovery and spawn are suppressed for a pinned endpoint.
+pub fn pinned(vault: &std::path::Path) -> Result<Option<CoreClient>> {
+    let Some(url) = url() else {
+        return Ok(None);
+    };
+    let (host, port) = parse_url(&url).ok_or_else(|| {
+        ShardsError::Validation(format!(
+            "invalid {ENV_URL}: '{url}' (expected http://127.0.0.1:<port>)"
+        ))
+    })?;
+    let inline = std::env::var(ENV_CORE_TOKEN)
+        .ok()
+        .filter(|value| !value.trim().is_empty());
+    Ok(Some(CoreClient::loopback(
+        &host,
+        port,
+        inline,
+        token_path(port),
+        vault_digest(vault).unwrap_or_default(),
+    )))
 }
 
 /// Send the request, retrying once only when nothing was sent, and print the core's bytes.
@@ -269,7 +277,7 @@ fn outcome_unknown(
 
 /// A core-side failure as the CLI reports it. Only a core-rendered envelope keeps its own kind
 /// and code; every transport failure is an environment error, exit 1.
-fn client_error(error: CoreClientError) -> ShardsError {
+pub(crate) fn client_error(error: CoreClientError) -> ShardsError {
     match error {
         CoreClientError::Refused { envelope, code, .. } => {
             let kind = envelope
@@ -315,7 +323,7 @@ fn client_error(error: CoreClientError) -> ShardsError {
     }
 }
 
-fn spawn_error(error: CoreSpawnError) -> ShardsError {
+pub(crate) fn spawn_error(error: CoreSpawnError) -> ShardsError {
     match error {
         CoreSpawnError::Core(error) => client_error(error),
         other => ShardsError::CoreSpawn(other.to_string()),
@@ -323,17 +331,17 @@ fn spawn_error(error: CoreSpawnError) -> ShardsError {
 }
 
 /// `SHARDS_CORE_TIMEOUT_MS`, when set.
-fn timeout_override() -> Option<String> {
+pub(crate) fn timeout_override() -> Option<String> {
     std::env::var(ENV_TIMEOUT_MS).ok()
 }
 
 /// Whether `tool` may write: every tool but the read-only ones.
-fn mutating(tool: &str) -> bool {
+pub(crate) fn mutating(tool: &str) -> bool {
     schema::find(tool).is_none_or(|def| def.ann != Ann::ReadOnly)
 }
 
 /// The deadline one call gets: the override, else 5 s for a read and 30 s for a mutation.
-fn deadline(tool: &str, override_ms: Option<&str>) -> Duration {
+pub(crate) fn deadline(tool: &str, override_ms: Option<&str>) -> Duration {
     if let Some(ms) = parse_override(override_ms) {
         return ms;
     }

@@ -495,7 +495,7 @@ export async function runFlintVisualQa({ browser, baseUrl, fixtures, installFixt
   for (const mode of ["light", "dark"]) for (const width of [1280, 720]) await check(`Library tray clears the account footer · ${mode}/${width}`, async () => {
     const { context, page } = await create({ width, mode });
     try {
-      await page.route("**/api/call/host_todoist_status", route => route.fulfill({ json: {
+      await page.route("**/api/call/host_todoist_status?shape=desktop", route => route.fulfill({ json: {
         value: { config: { configured: true }, token: { present: true }, state: "idle" },
       } }));
       await page.reload();

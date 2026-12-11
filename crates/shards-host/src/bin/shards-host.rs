@@ -51,12 +51,13 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures_util::stream::{Stream, StreamExt};
 use serde_json::{json, Value};
-use shards::core_client::{decode_actor, vault_digest, ACTOR_HEADER};
+use shards::core_client::{decode_actor, vault_digest, ACTOR_HEADER, PRINCIPAL_HEADER};
+use shards::mcp::remote::Principal;
 use shards::spaces::Space;
 use shards::ShardsError;
 use shards_host::core_service::{self, CoreLock, Manifest, HTTP_TOKEN_FILE, PROTOCOL, VERSION};
 use shards_host::uds::{self, PeerListener};
-use shards_host::{Host, VaultChange};
+use shards_host::{Caller, Host, VaultChange};
 use tokio::sync::{broadcast, watch, Notify};
 use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 use tokio_stream::wrappers::BroadcastStream;
@@ -129,6 +130,27 @@ struct AppState {
     host: Host,
     tx: broadcast::Sender<VaultChange>,
     core: Arc<Core>,
+    surface: Surface,
+}
+
+/// Which listener a request arrived on. Only the Unix socket proves a same-uid peer (its
+/// accept checks the peer credentials), so only it may carry a remote principal; every TCP
+/// listener keeps its own authenticator and never reads [`PRINCIPAL_HEADER`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Surface {
+    Socket,
+    Tcp,
+}
+
+/// The `shape` query parameter of `/api/call`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CallShape {
+    /// The agent MCP reply, unannotated: byte-identical to the linked stdio MCP. The default.
+    Mcp,
+    /// The bytes the linked CLI prints for `--json`.
+    Cli,
+    /// The agent reply plus the desktop's `source`/`sync_state` annotation.
+    Desktop,
 }
 
 /// This process as health and the manifest describe it, plus the live call counter.
@@ -586,23 +608,99 @@ fn version_refusal(headers: &HeaderMap) -> Option<Response> {
     )
 }
 
-/// The `shape` query parameter of `/api/call`: `Ok(true)` for `shape=cli`, `Ok(false)` when
-/// absent (the agent-MCP shape the desktop reads), and the offending pair for anything else.
-fn cli_shape(uri: &axum::http::Uri) -> Result<bool, String> {
-    let mut cli = false;
+/// The `shape` query parameter of `/api/call`: `mcp` when absent, and the offending pair for
+/// anything but `shape=mcp`, `shape=cli` or `shape=desktop`.
+fn call_shape(uri: &axum::http::Uri) -> Result<CallShape, String> {
+    let mut shape = CallShape::Mcp;
     for pair in uri
         .query()
         .unwrap_or("")
         .split('&')
         .filter(|p| !p.is_empty())
     {
-        match pair.split_once('=') {
-            Some(("shape", "cli")) => cli = true,
-            Some(("shape", "mcp")) => cli = false,
+        shape = match pair.split_once('=') {
+            Some(("shape", "cli")) => CallShape::Cli,
+            Some(("shape", "mcp")) => CallShape::Mcp,
+            Some(("shape", "desktop")) => CallShape::Desktop,
             _ => return Err(pair.to_string()),
-        }
+        };
     }
-    Ok(cli)
+    Ok(shape)
+}
+
+/// `x-shards-actor`, decoded: `Ok(None)` when absent, `Err` when it is not a percent-encoded
+/// UTF-8 identity.
+fn actor_header(headers: &HeaderMap) -> Result<Option<String>, Box<Response>> {
+    match headers.get(ACTOR_HEADER) {
+        None => Ok(None),
+        Some(raw) => raw
+            .to_str()
+            .ok()
+            .and_then(decode_actor)
+            .map(Some)
+            .ok_or_else(|| {
+                Box::new(envelope(
+                    StatusCode::BAD_REQUEST,
+                    "bad_request",
+                    2,
+                    format!("{ACTOR_HEADER} is not a percent-encoded UTF-8 identity"),
+                ))
+            }),
+    }
+}
+
+/// Who a `shape=mcp` call acts as. A principal is honoured on the Unix socket only, must
+/// agree with the actor header and must name an actor this vault declares; every failure is
+/// a refusal before dispatch, never a fallback to an unrestricted call.
+fn mcp_caller(
+    host: &Host,
+    surface: Surface,
+    shape: CallShape,
+    headers: &HeaderMap,
+    actor: Option<String>,
+) -> Result<Caller, Box<Response>> {
+    let Some(raw) = headers.get(PRINCIPAL_HEADER) else {
+        return Ok(match actor {
+            None => Caller::Core,
+            Some(actor) => Caller::Actor(Some(actor).filter(|a| !a.is_empty())),
+        });
+    };
+    let forbidden =
+        |message: String| Box::new(envelope(StatusCode::FORBIDDEN, "forbidden", 2, message));
+    if surface != Surface::Socket {
+        return Err(forbidden(format!(
+            "{PRINCIPAL_HEADER} is honoured on the local socket only"
+        )));
+    }
+    if shape != CallShape::Mcp {
+        return Err(Box::new(envelope(
+            StatusCode::BAD_REQUEST,
+            "bad_request",
+            2,
+            format!("{PRINCIPAL_HEADER} applies to shape=mcp only"),
+        )));
+    }
+    let principal = raw
+        .to_str()
+        .ok()
+        .and_then(decode_actor)
+        .and_then(|text| Principal::from_wire(&text).ok())
+        .ok_or_else(|| forbidden(format!("{PRINCIPAL_HEADER} is not a valid principal")))?;
+    if actor.as_deref() != Some(principal.actor()) {
+        return Err(Box::new(envelope(
+            StatusCode::FORBIDDEN,
+            "identity_mismatch",
+            2,
+            format!("{ACTOR_HEADER} must name the principal's actor"),
+        )));
+    }
+    if !host.declares(principal.actor()) {
+        return Err(forbidden(format!(
+            "actor '{}' is not declared by this vault",
+            principal.actor()
+        )));
+    }
+    Ok(Caller::Principal(principal))
 }
 
 async fn call(
@@ -616,36 +714,33 @@ async fn call(
     if let Some(refusal) = protocol_refusal(&headers) {
         return refusal;
     }
-    let cli = match cli_shape(&uri) {
-        Ok(cli) => cli,
+    let shape = match call_shape(&uri) {
+        Ok(shape) => shape,
         Err(pair) => {
             return envelope(
                 StatusCode::BAD_REQUEST,
                 "bad_request",
                 2,
-                format!("unknown /api/call query '{pair}'; only shape=cli is defined"),
+                format!(
+                    "unknown /api/call query '{pair}'; only shape=mcp, shape=cli and \
+                     shape=desktop are defined"
+                ),
             )
         }
+    };
+    let actor = match actor_header(&headers) {
+        Ok(actor) => actor,
+        Err(refusal) => return *refusal,
+    };
+    let caller = match mcp_caller(&st.host, st.surface, shape, &headers, actor.clone()) {
+        Ok(caller) => caller,
+        Err(refusal) => return *refusal,
     };
     let args = body
         .map(|Json(v)| v)
         .unwrap_or_else(|| Value::Object(Default::default()));
     let host = st.host.clone();
-    if cli {
-        let actor = match headers.get(ACTOR_HEADER) {
-            None => None,
-            Some(raw) => match raw.to_str().ok().and_then(decode_actor) {
-                Some(actor) => Some(actor),
-                None => {
-                    return envelope(
-                        StatusCode::BAD_REQUEST,
-                        "bad_request",
-                        2,
-                        format!("{ACTOR_HEADER} is not a percent-encoded UTF-8 identity"),
-                    )
-                }
-            },
-        };
+    if shape == CallShape::Cli {
         let in_flight = st.core.enter();
         let work = move || {
             in_flight.announce();
@@ -673,7 +768,11 @@ async fn call(
     // dropped: the call is still running until then.
     let work = move || {
         in_flight.announce();
-        let result = host.call(&tool, &args);
+        // Only the desktop shape is annotated; `shape=mcp` is the linked agent reply.
+        let result = match shape {
+            CallShape::Desktop => host.call(&tool, &args),
+            _ => host.call_agent(&tool, &args, &caller),
+        };
         drop(in_flight);
         result
     };
@@ -746,14 +845,25 @@ async fn events(State(st): State<AppState>) -> Sse<impl Stream<Item = Result<Eve
     Sse::new(stream).keep_alive(KeepAlive::default())
 }
 
-/// The routes every listener serves, with no middleware. The Unix socket serves this as is.
-fn router(host: Host, tx: broadcast::Sender<VaultChange>, core: Arc<Core>) -> Router {
+/// The routes every listener serves, with no middleware. The Unix socket serves this as is,
+/// tagged [`Surface::Socket`]; every TCP listener goes through [`app`].
+fn router(
+    host: Host,
+    tx: broadcast::Sender<VaultChange>,
+    core: Arc<Core>,
+    surface: Surface,
+) -> Router {
     Router::new()
         .route("/api/call/{tool}", post(call))
         .route("/api/events", get(events))
         .route("/api/health", get(health))
         .route("/api/shutdown", post(shutdown))
-        .with_state(AppState { host, tx, core })
+        .with_state(AppState {
+            host,
+            tx,
+            core,
+            surface,
+        })
 }
 
 /// [`router`] behind the loopback guard: what loopback TCP serves.
@@ -763,7 +873,7 @@ fn app(
     core: Arc<Core>,
     guard_state: Arc<Guard>,
 ) -> Router {
-    router(host, tx, core).layer(middleware::from_fn_with_state(guard_state, guard))
+    router(host, tx, core, Surface::Tcp).layer(middleware::from_fn_with_state(guard_state, guard))
 }
 
 /// `$SHARDS_HOST_TOKEN_FILE`, else `~/.shards/run/host-<port>.token`: keyed by port so
@@ -1536,7 +1646,7 @@ async fn serve(
     let unix_server = unix.map(|l| {
         axum::serve(
             PeerListener::new(l),
-            router(host.clone(), tx.clone(), core.clone()),
+            router(host.clone(), tx.clone(), core.clone(), Surface::Socket),
         )
         .with_graceful_shutdown(until_stopped(stopped.clone()))
     });
@@ -1658,11 +1768,21 @@ mod tests {
     const TOKEN: &str = "0123456789abcdef";
 
     #[test]
-    fn only_shape_cli_selects_the_cli_rendering() {
-        let shape = |uri: &str| cli_shape(&uri.parse::<axum::http::Uri>().unwrap());
-        assert_eq!(shape("/api/call/shards_task_list"), Ok(false));
-        assert_eq!(shape("/api/call/shards_task_list?shape=cli"), Ok(true));
-        assert_eq!(shape("/api/call/shards_task_list?shape=mcp"), Ok(false));
+    fn the_shape_query_selects_mcp_cli_or_desktop() {
+        let shape = |uri: &str| call_shape(&uri.parse::<axum::http::Uri>().unwrap());
+        assert_eq!(shape("/api/call/shards_task_list"), Ok(CallShape::Mcp));
+        assert_eq!(
+            shape("/api/call/shards_task_list?shape=cli"),
+            Ok(CallShape::Cli)
+        );
+        assert_eq!(
+            shape("/api/call/shards_task_list?shape=mcp"),
+            Ok(CallShape::Mcp)
+        );
+        assert_eq!(
+            shape("/api/call/shards_task_list?shape=desktop"),
+            Ok(CallShape::Desktop)
+        );
         assert_eq!(
             shape("/api/call/shards_task_list?shape=html"),
             Err("shape=html".to_string())
@@ -1807,6 +1927,131 @@ mod tests {
         assert!(!core.idle_due(), "a subscriber holds the core");
     }
 
+    /// A vault whose config declares `bot`, served on `surface`.
+    fn principal_state(dir: &FsPath, surface: Surface) -> AppState {
+        let vault = dir.join("vault");
+        std::fs::create_dir_all(&vault).unwrap();
+        let config = dir.join("config.toml");
+        std::fs::write(
+            &config,
+            format!(
+                "[core]\nvault_path = {:?}\n[tasks]\ncollections = [\"bot\"]\n",
+                vault.to_str().unwrap()
+            ),
+        )
+        .unwrap();
+        let (tx, _) = broadcast::channel(1);
+        AppState {
+            host: Host::new(Some(config), None),
+            tx,
+            core: Arc::new(Core::new(None, None)),
+            surface,
+        }
+    }
+
+    fn wire_principal(actor: &str, scopes: &[&str]) -> String {
+        let members = [shards::mcp::remote::RemoteMember {
+            id: actor.into(),
+            kind: "agent".into(),
+            sponsor: None,
+        }];
+        let scopes: Vec<String> = scopes.iter().map(|s| s.to_string()).collect();
+        Principal::new(actor, &scopes, &members).unwrap().to_wire()
+    }
+
+    async fn principal_call(
+        st: &AppState,
+        tool: &str,
+        actor: &str,
+        principal: &str,
+    ) -> (StatusCode, Value) {
+        let headers = headers(&[
+            (ACTOR_HEADER, &shards::core_client::encode_actor(actor)),
+            (
+                PRINCIPAL_HEADER,
+                &shards::core_client::encode_actor(principal),
+            ),
+        ]);
+        let response = call(
+            State(st.clone()),
+            Path(tool.to_string()),
+            format!("/api/call/{tool}").parse().unwrap(),
+            headers,
+            Some(Json(json!({"title": "x"}))),
+        )
+        .await;
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap())
+    }
+
+    #[tokio::test]
+    async fn a_principal_is_refused_on_every_tcp_listener() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = principal_state(dir.path(), Surface::Tcp);
+        let principal = wire_principal("bot", &["tasks:write"]);
+        let (status, body) = principal_call(&st, "shards_task_list", "bot", &principal).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert_eq!(body["kind"], "forbidden");
+        assert!(
+            body["message"]
+                .as_str()
+                .unwrap()
+                .contains("local socket only"),
+            "{body}"
+        );
+        assert!(
+            std::fs::read_dir(dir.path().join("vault"))
+                .unwrap()
+                .next()
+                .is_none(),
+            "nothing was dispatched"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_socket_principal_is_restrict_only_and_fails_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = principal_state(dir.path(), Surface::Socket);
+
+        // An actor this vault does not declare is refused, never run anonymously.
+        let ghost = wire_principal("ghost", &["tasks:write"]);
+        let (status, body) = principal_call(&st, "shards_task_new", "ghost", &ghost).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert!(body["message"].as_str().unwrap().contains("not declared"));
+
+        // The actor header must name the principal's actor.
+        let bot = wire_principal("bot", &["tasks:write"]);
+        let (status, body) = principal_call(&st, "shards_task_new", "lennard", &bot).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert_eq!(body["kind"], "identity_mismatch");
+
+        // A malformed principal is a refusal, not an unrestricted call.
+        let (status, _) = principal_call(&st, "shards_task_new", "bot", "{}").await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+
+        // Read scope narrows: the write is denied by the principal, the read is served.
+        let reader = wire_principal("bot", &["tasks:read"]);
+        let (status, body) = principal_call(&st, "shards_task_new", "bot", &reader).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert!(
+            body["message"]
+                .as_str()
+                .unwrap()
+                .contains("remote access denied"),
+            "{body}"
+        );
+        let (status, body) = principal_call(&st, "shards_task_list", "bot", &reader).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+
+        let writer = wire_principal("bot", &["tasks:write"]);
+        let (status, body) = principal_call(&st, "shards_task_new", "bot", &writer).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(body["value"]["id"].is_string(), "{body}");
+    }
+
     #[tokio::test]
     async fn shutdown_refuses_while_a_call_is_in_flight() {
         let core = Arc::new(Core::new(None, None));
@@ -1815,6 +2060,7 @@ mod tests {
             host: Host::new(Some("/nonexistent/config.toml".into()), None),
             tx,
             core: core.clone(),
+            surface: Surface::Socket,
         };
         let body = |r: Response| async move {
             let bytes = axum::body::to_bytes(r.into_body(), 1 << 16).await.unwrap();
