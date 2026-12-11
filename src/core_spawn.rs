@@ -167,23 +167,21 @@ pub fn running_daemon(vault: &Path, config: &Path) -> Result<Option<CoreHandle>,
 /// Probe an existing lock without creating a runtime directory or lock file.
 fn lock_held(state: &Path) -> Result<bool, CoreSpawnError> {
     let path = state.join(LOCK_FILE);
-    let fail = |source| CoreSpawnError::State {
-        path: path.clone(),
-        source,
-    };
-    let lock = match OpenOptions::new()
+    match file_lock_held(&path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        result => result.map_err(|source| CoreSpawnError::State { path, source }),
+    }
+}
+
+fn file_lock_held(path: &Path) -> io::Result<bool> {
+    let lock = OpenOptions::new()
         .read(true)
-        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
-        .open(&path)
-    {
-        Ok(lock) => lock,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(fail(error)),
-    };
+        .custom_flags((rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32)
+        .open(path)?;
     match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
         Ok(()) => Ok(false),
         Err(rustix::io::Errno::WOULDBLOCK) => Ok(true),
-        Err(error) => Err(fail(error.into())),
+        Err(error) => Err(error.into()),
     }
 }
 

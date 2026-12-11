@@ -127,36 +127,42 @@ fn still_live<T>(value: io::Result<T>) -> io::Result<Option<T>> {
 
 #[cfg(target_os = "macos")]
 pub(super) fn check(key: &str, canonical: &Path) -> io::Result<()> {
-    // Darwin's system lsof reads kernel vnode and advisory lock metadata. NUL-delimited
-    // names preserve paths containing spaces or newlines. Select our account, never by executable name.
+    // Enumerate candidate paths from our account. Darwin lsof can omit flock status,
+    // so probe the actual file lock. NUL fields preserve spaces and newlines in filenames.
     let account = rustix::process::geteuid().as_raw().to_string();
     let output = std::process::Command::new("/usr/sbin/lsof")
-        .args(["-nP", "-a", "-u", &account, "-F0fln"])
+        .args(["-nP", "-a", "-u", &account, "-F0fn"])
         .output()?;
     if !output.status.success() {
         return Err(io::Error::other(
             "cannot verify exclusive daemon ownership with the system lsof",
         ));
     }
-    check_lsof(&output.stdout, key, canonical, |pid| {
-        // lsof may have no vnode information for an unrelated protected process.
-        // Unlimited-width arguments preserve the predecessor's required --service switch.
-        let args = std::process::Command::new("/bin/ps")
-            .args(["-ww", "-p", &pid.to_string(), "-o", "command="])
-            .output()?;
-        if !args.status.success() {
-            if args.stdout.is_empty() && args.stderr.is_empty() {
-                return Ok(false);
+    check_lsof(
+        &output.stdout,
+        key,
+        canonical,
+        super::file_lock_held,
+        |pid| {
+            // lsof may have no vnode information for an unrelated protected process.
+            // Unlimited-width arguments preserve the predecessor's required --service switch.
+            let args = std::process::Command::new("/bin/ps")
+                .args(["-ww", "-p", &pid.to_string(), "-o", "command="])
+                .output()?;
+            if !args.status.success() {
+                if args.stdout.is_empty() && args.stderr.is_empty() {
+                    return Ok(false);
+                }
+                return Err(io::Error::other(
+                    "cannot inspect a potential legacy daemon service",
+                ));
             }
-            return Err(io::Error::other(
-                "cannot inspect a potential legacy daemon service",
-            ));
-        }
-        Ok(args
-            .stdout
-            .windows(b"--service".len())
-            .any(|part| part == b"--service"))
-    })
+            Ok(args
+                .stdout
+                .windows(b"--service".len())
+                .any(|part| part == b"--service"))
+        },
+    )
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -164,12 +170,12 @@ fn check_lsof(
     records: &[u8],
     key: &str,
     canonical: &Path,
+    is_held: impl Fn(&Path) -> io::Result<bool>,
     may_serve: impl Fn(u32) -> io::Result<bool>,
 ) -> io::Result<()> {
     use std::ffi::OsStr;
     let suffix = PathBuf::from(key).join(LOCK_FILE);
     let mut pid = None;
-    let mut locked = false;
     for field in records.split(|byte| *byte == 0) {
         let field = field.strip_prefix(b"\n").unwrap_or(field);
         match field.split_first() {
@@ -188,11 +194,14 @@ fn check_lsof(
                     "cannot inspect a same-account process for legacy daemon locks",
                 ));
             }
-            Some((b'f', _)) => locked = false,
-            Some((b'l', lock)) => locked = matches!(lock, b"W" | b"w" | b"u" | b"U"),
-            Some((b'n', name)) if locked => {
-                let path = Path::new(OsStr::from_bytes(name));
-                if matches(path, &suffix, canonical) {
+            Some((b'n', name)) => {
+                let path = Path::new(OsStr::from_bytes(
+                    name.strip_suffix(b" (deleted)").unwrap_or(name),
+                ));
+                // An escaped or deleted path cannot prove that the lock is free.
+                if matches(path, &suffix, canonical)
+                    && (name.contains(&b'\\') || name.ends_with(b" (deleted)") || is_held(path)?)
+                {
                     return Err(refuse(path));
                 }
             }
@@ -213,14 +222,38 @@ pub(super) fn check(_: &str, _: &Path) -> io::Result<()> {
 mod tests {
     use super::*;
     #[test]
-    fn darwin_lock_inventory_refuses_only_an_open_legacy_vault_lock() {
-        let own = Path::new("/user/run/key");
-        let records = b"p10\0\nf1\0lW\0n/user/run/key/core.lock\0\nf2\0l \0n/elsewhere/key/core.lock\0\nf3\0lW\0n/elsewhere/other/core.lock\0\n";
-        assert!(check_lsof(records, "key", own, |_| Ok(true)).is_ok());
+    #[allow(clippy::unwrap_used)]
+    fn darwin_lock_inventory_checks_a_held_flock_without_a_lock_field() {
+        let dir = tempfile::tempdir().unwrap();
+        let same = dir.path().join("canonical/key");
+        let legacy = dir.path().join("legacy with spaces/key");
+        std::fs::create_dir_all(&legacy).unwrap();
+        let own_lock = same.join(LOCK_FILE);
+        let old_lock = legacy.join(LOCK_FILE);
+        let inventory = format!(
+            "p10\0\nf1\0n{}\0\nf2\0n{}\0\n",
+            own_lock.display(),
+            old_lock.display()
+        );
+        let check = || {
+            check_lsof(
+                inventory.as_bytes(),
+                "key",
+                &same,
+                super::super::file_lock_held,
+                |_| Ok(true),
+            )
+        };
+
+        let owner = super::super::SpawnLock::try_acquire(&legacy)
+            .unwrap()
+            .unwrap();
+        assert!(check().unwrap_err().to_string().contains("legacy daemon"));
+        drop(owner);
+        assert!(check().is_ok());
+
         let inaccessible = b"p42\0\nfNOFD\0";
-        assert!(check_lsof(inaccessible, "key", own, |_| Ok(false)).is_ok());
-        assert!(check_lsof(inaccessible, "key", own, |_| Ok(true)).is_err());
-        let locked = b"p10\0\nf3\0lW\0n/path with spaces/key/core.lock\0\n";
-        assert!(check_lsof(locked, "key", own, |_| Ok(true)).is_err());
+        assert!(check_lsof(inaccessible, "key", &same, |_| Ok(false), |_| Ok(false)).is_ok());
+        assert!(check_lsof(inaccessible, "key", &same, |_| Ok(false), |_| Ok(true)).is_err());
     }
 }
