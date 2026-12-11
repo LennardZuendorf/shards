@@ -69,6 +69,57 @@ impl Principal {
             members: members.to_vec(),
         })
     }
+    /// The principal as JSON for the core's local hop (`x-shards-principal`). It carries the
+    /// whole declaration, so the core re-validates it through [`Principal::new`].
+    pub fn to_wire(&self) -> String {
+        let mut scopes: Vec<&String> = self.scopes.iter().collect();
+        scopes.sort();
+        json!({
+            "actor": self.actor,
+            "scopes": scopes,
+            "members": self.members.iter().map(|m| json!({
+                "id": m.id,
+                "kind": m.kind,
+                "sponsor": m.sponsor,
+            })).collect::<Vec<_>>(),
+        })
+        .to_string()
+    }
+    /// The inverse of [`Principal::to_wire`]. Anything malformed is `remote access denied`:
+    /// a principal that does not parse never degrades into an unrestricted local call.
+    pub fn from_wire(text: &str) -> Result<Self> {
+        let value: Json = serde_json::from_str(text).map_err(|_| denied())?;
+        let actor = value
+            .get("actor")
+            .and_then(Json::as_str)
+            .ok_or_else(denied)?;
+        let scopes = value
+            .get("scopes")
+            .and_then(Json::as_array)
+            .ok_or_else(denied)?
+            .iter()
+            .map(|s| s.as_str().map(str::to_string).ok_or_else(denied))
+            .collect::<Result<Vec<_>>>()?;
+        let members = value
+            .get("members")
+            .and_then(Json::as_array)
+            .ok_or_else(denied)?
+            .iter()
+            .map(|m| {
+                let text = |key: &str| m.get(key).and_then(Json::as_str).map(str::to_string);
+                Ok(RemoteMember {
+                    id: text("id").ok_or_else(denied)?,
+                    kind: text("kind").ok_or_else(denied)?,
+                    sponsor: match m.get("sponsor") {
+                        None | Some(Json::Null) => None,
+                        Some(Json::String(s)) => Some(s.clone()),
+                        Some(_) => return Err(denied()),
+                    },
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Self::new(actor, &scopes, &members)
+    }
     pub fn actor(&self) -> &str {
         &self.actor
     }
@@ -572,5 +623,55 @@ pub(crate) fn safe_error(error: ShardsError) -> ShardsError {
         ShardsError::Lock(_) => ShardsError::Lock("requested entity is locked".into()),
         ShardsError::Io(_) => ShardsError::validation("remote storage operation failed"),
         _ => ShardsError::validation("remote operation refused; check authorized inputs"),
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    fn members() -> Vec<RemoteMember> {
+        vec![
+            RemoteMember {
+                id: "lennard".into(),
+                kind: "human".into(),
+                sponsor: None,
+            },
+            RemoteMember {
+                id: "bot".into(),
+                kind: "agent".into(),
+                sponsor: Some("lennard".into()),
+            },
+        ]
+    }
+
+    #[test]
+    fn the_wire_form_round_trips_and_keeps_the_restrictions() {
+        let scopes = vec!["tasks:read".to_string(), "memories:write".to_string()];
+        let principal = Principal::new("bot", &scopes, &members()).unwrap();
+        let back = Principal::from_wire(&principal.to_wire()).unwrap();
+        assert_eq!(back.actor(), "bot");
+        assert_eq!(back.kind(), "agent");
+        assert!(back.allows(Space::Tasks, false));
+        assert!(!back.allows(Space::Tasks, true));
+        assert!(back.allows(Space::Memories, true));
+        assert!(!back.allows(Space::Notes, false));
+        assert_eq!(back.to_wire(), principal.to_wire());
+    }
+
+    #[test]
+    fn a_malformed_or_undeclared_wire_principal_is_denied() {
+        for text in [
+            "",
+            "not json",
+            r#"{"actor":"bot"}"#,
+            r#"{"actor":"bot","scopes":[],"members":[]}"#,
+            r#"{"actor":"bot","scopes":["tasks:admin"],"members":[{"id":"bot","kind":"agent"}]}"#,
+            r#"{"actor":"bot","scopes":[],"members":[{"id":"bot","kind":"agent","sponsor":7}]}"#,
+        ] {
+            let err = Principal::from_wire(text).unwrap_err();
+            assert_eq!(err.to_string(), "remote access denied", "{text}");
+        }
     }
 }

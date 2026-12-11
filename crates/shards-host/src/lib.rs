@@ -23,6 +23,8 @@ use std::time::Duration;
 use serde::Serialize;
 use serde_json::{json, Value};
 use shards::config::{load_config, resolve_config_path};
+use shards::ctx::CallCtx;
+use shards::mcp::remote::Principal;
 use shards::mcp::tools::Server;
 use shards::spaces::Space;
 
@@ -85,6 +87,18 @@ pub fn obsidian_url(path: &Path) -> String {
     out
 }
 
+/// Who a `shape=mcp` call acts as.
+#[derive(Debug, Clone)]
+pub enum Caller {
+    /// No `x-shards-actor`: the identity this process resolved.
+    Core,
+    /// The client's own identity; `None` means it has none.
+    Actor(Option<String>),
+    /// A remote principal the gateway resolved, carried over the local socket only. The call
+    /// runs under its visibility and write rules, exactly as the linked gateway ran it.
+    Principal(Principal),
+}
+
 /// One vault, one dispatcher. Cheap to clone.
 #[derive(Clone)]
 pub struct Host {
@@ -124,6 +138,65 @@ impl Host {
                 message: shards::mcp::tool_error(&e),
             }),
         }
+    }
+
+    /// Blocking. The agent shape (`shape=mcp`): the reply `shards::mcp::tools::Server` gives
+    /// the linked stdio MCP for the same call, never annotated, so an agent sees the same bytes
+    /// through the core as linked. `host_*` names keep their `Host::call` dispatch.
+    pub fn call_agent(
+        &self,
+        tool: &str,
+        args: &Value,
+        caller: &Caller,
+    ) -> Result<Value, CallError> {
+        if tool.starts_with("host_") {
+            return self.call(tool, args);
+        }
+        let result = match caller {
+            Caller::Core => self.server.call(tool, args),
+            // The guide reads no vault: it answers even when no config loads, as linked.
+            Caller::Actor(_) if tool == "shards_guide" => self.server.call(tool, args),
+            Caller::Actor(actor) => load_config(self.config.as_deref(), self.vault.as_deref())
+                .and_then(|mut cfg| {
+                    cfg.core.agent = actor.clone().filter(|a| !a.trim().is_empty());
+                    self.server.call_with(cfg, tool, args)
+                }),
+            Caller::Principal(principal) => {
+                load_config(self.config.as_deref(), self.vault.as_deref()).and_then(|cfg| {
+                    self.server.call_in(
+                        &CallCtx {
+                            cfg: Arc::new(cfg),
+                            principal: Some(principal.clone()),
+                        },
+                        tool,
+                        args,
+                    )
+                })
+            }
+        };
+        match result {
+            Ok(outcome) => Ok(json!({ "value": outcome.value, "list": outcome.list })),
+            Err(e) => Err(CallError::Domain {
+                message: shards::mcp::tool_error(&e),
+            }),
+        }
+    }
+
+    /// Whether this vault's own configuration declares `actor`: a `[tasks].collections` entry
+    /// or a `[[members]]` id. A principal whose actor this core does not know is refused, never
+    /// run as an anonymous local call; an open roster declares no one.
+    pub fn declares(&self, actor: &str) -> bool {
+        if actor.trim().is_empty() {
+            return false;
+        }
+        let Ok(cfg) = load_config(self.config.as_deref(), self.vault.as_deref()) else {
+            return false;
+        };
+        cfg.tasks.collections.iter().any(|c| c == actor)
+            || members::read_host_config(&self.config_path())
+                .members
+                .iter()
+                .any(|m| m.id == actor)
     }
 
     /// Blocking. One forwarded CLI verb (`shape=cli`): decode the tool arguments back into the
