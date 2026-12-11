@@ -1,3 +1,4 @@
+import { ScrollPane } from "@/components/shared/ScrollPane";
 /** Memory detail/editor panel: properties, body editor, supersession chain, forget. */
 import { AlertTriangleIcon, ArrowRightIcon, CalendarClockIcon, CircleSlashIcon, ClockIcon, CopyIcon, FileIcon, GaugeIcon, LinkIcon, LockIcon, MoreHorizontalIcon, PencilIcon, ReplaceIcon, ShapesIcon, Trash2Icon, XIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
@@ -132,7 +133,7 @@ export function MemoryDetail({ id, all = [], onClose, onNavigate, className }: M
         </div>
       </PanelBar>
 
-      <div data-detail-scroll className="min-h-0 flex-1 overflow-y-auto">
+      <ScrollPane label="Memory content" detail>
         <div className="space-y-4 px-5 py-4">
           <EditableTitle value={memory.title} onSave={(title) => set({ title })} struck={!!memory.superseded_by} />
 
@@ -271,7 +272,7 @@ export function MemoryDetail({ id, all = [], onClose, onNavigate, className }: M
 
           <Chain id={memory.id} all={all} onNavigate={onNavigate} />
         </div>
-      </div>
+      </ScrollPane>
       <MemoryDialog open={supersedeOpen} onOpenChange={setSupersedeOpen} supersede={memory} onCreated={(m) => onNavigate(m.id)} />
     </div>
   );

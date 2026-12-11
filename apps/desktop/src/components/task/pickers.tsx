@@ -229,6 +229,7 @@ export function RecurList({ recur, recurFrom, onPick }: { recur: string | null; 
   const from = recurFrom ?? "due";
   return (
     <div className="flex flex-col">
+      {recur && <div className="mb-1 px-1 text-xs text-muted-foreground">{describeRecur(recur, recurFrom)}</div>}
       <input
         value={text}
         onChange={(e) => setText(e.target.value)}

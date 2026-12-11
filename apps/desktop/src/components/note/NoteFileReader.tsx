@@ -1,3 +1,4 @@
+import { ScrollPane } from "@/components/shared/ScrollPane";
 /** Read-only reader for one file of the notes space (R22): rendered Markdown + "Open in" (R41). */
 import { TriangleAlertIcon, XIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
@@ -42,7 +43,7 @@ export function NoteFileReader({ path, fallback, onClose }: { path: string; fall
     <article className="flex h-full min-h-0 flex-col" aria-label={file.title}>
       <header className="flex shrink-0 items-start gap-3 border-b px-7 py-6 md:px-10">
         <div className="min-w-0 flex-1">
-          <h1 className="truncate font-heading text-[26px] leading-tight font-medium tracking-[-0.03em] text-foreground">{file.title}</h1>
+          <h2 className="break-words font-heading text-[26px] leading-tight font-medium tracking-[-0.03em] text-foreground">{file.title}</h2>
           <p className="mt-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 font-mono text-xs text-muted-foreground">
             <span className="truncate font-mono" title={file.abs_path}>
               {file.path}
@@ -69,7 +70,7 @@ export function NoteFileReader({ path, fallback, onClose }: { path: string; fall
           </Button>
         )}
       </header>
-      <div data-detail-scroll className="min-h-0 flex-1 overflow-y-auto px-7 py-7 md:px-10 md:py-9">
+      <ScrollPane label="Note content" detail viewportClassName="px-7 py-7 md:px-10 md:py-9">
         {q.data?.body === undefined ? (
           <div className="space-y-2">
             <Skeleton className="h-4 w-full" />
@@ -80,7 +81,7 @@ export function NoteFileReader({ path, fallback, onClose }: { path: string; fall
         ) : (
           <p className="text-sm text-muted-foreground">This file is empty.</p>
         )}
-      </div>
+      </ScrollPane>
     </article>
   );
 }

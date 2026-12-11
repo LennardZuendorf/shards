@@ -15,6 +15,7 @@ import { EmptyState } from "@/components/shared/EmptyState";
 import { Kbd } from "@/components/shared/Kbd";
 import { usePersistentState } from "@/components/task/hooks";
 import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { relativeTime } from "@/lib/dates";
 import { useHotkey } from "@/lib/hotkeys";
 import { useNoteFiles } from "@/lib/hooks";
@@ -91,8 +92,10 @@ export function NotesView() {
   const now = useNow();
   // Side-by-side only when the reader keeps ~500 px next to the 340 px list (sidebar included).
   const twoPane = useMedia("(min-width: 1100px)");
+  const treeDocked = useMedia("(min-width: 640px)");
   // The 240px tree column; `⌘\` or the header button toggles it, remembered with the tree prefs.
   const treeOpen = expanded.has(TREE_COLUMN);
+  const [treePopoverOpen, setTreePopoverOpen] = useState(false);
   const setTreeToggle = (open: boolean) => setExpanded(TREE_COLUMN, open);
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -135,7 +138,7 @@ export function NotesView() {
   useHotkey("j", () => move(1), { description: "Next file", group: "Notes" });
   useHotkey("k", () => move(-1), { description: "Previous file", group: "Notes" });
   useHotkey("f", () => searchRef.current?.focus(), { description: "Filter files", group: "Notes" });
-  useHotkey("mod+\\", () => setTreeToggle(!treeOpen), { description: "Toggle folder and tag trees", group: "Notes" });
+  useHotkey("mod+\\", () => treeDocked ? setTreeToggle(!treeOpen) : setTreePopoverOpen(!treePopoverOpen), { description: "Toggle folder and tag trees", group: "Notes" });
 
   // Open the newest file on wide screens so the reader is never blank.
   useEffect(() => {
@@ -153,7 +156,7 @@ export function NotesView() {
 
   return (
     <div className="flex h-full min-h-0">
-      {showList && treeOpen && all.length > 0 && (
+      {showList && treeDocked && treeOpen && all.length > 0 && (
         <div className="flex w-[220px] shrink-0 flex-col border-r bg-muted/20">
           <NotesTree folders={folderTree} tags={tagTree} expanded={expanded} onExpandedChange={setExpanded} selection={{ folder, tag }} onSelect={setSelection}
             mode={prefs.mode} onModeChange={mode => setPrefs(p => ({ ...DEFAULT_PREFS, ...p, mode }))}
@@ -189,17 +192,25 @@ export function NotesView() {
               <Kbd keys="f" className="pointer-events-none absolute top-1/2 right-1.5 -translate-y-1/2" />
             </label>
             <div className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
-              {!treeOpen && all.length > 0 && (
+              {!treeDocked && all.length > 0 && (
+                <Popover open={treePopoverOpen} onOpenChange={setTreePopoverOpen}>
+                  <PopoverTrigger asChild><Button variant="ghost" size="sm">Folders &amp; tags</Button></PopoverTrigger>
+                  <PopoverContent align="start" className="h-80 w-64 p-0">
+                    <NotesTree folders={folderTree} tags={tagTree} expanded={expanded} onExpandedChange={setExpanded} selection={{ folder, tag }} onSelect={(selection) => { setSelection(selection); setTreePopoverOpen(false); }} mode={prefs.mode} onModeChange={mode => setPrefs(p => ({ ...DEFAULT_PREFS, ...p, mode }))} />
+                  </PopoverContent>
+                </Popover>
+              )}
+              {treeDocked && !treeOpen && all.length > 0 && (
                 <button type="button" aria-label="Show folders and tags" title="Show folders and tags (⌘\)" onClick={() => setTreeToggle(true)} className="-ml-0.5 rounded p-0.5 hover:text-foreground">
                   <PanelLeftOpenIcon className="size-3.5" />
                 </button>
               )}
               {treeLabel ? (
-                <span data-testid="notes-filter" className="inline-flex min-w-0 items-center gap-1 rounded-full bg-muted px-2 py-1 text-foreground">
-                  <span className="truncate">
+                <span data-testid="notes-filter" className="inline-flex min-w-0 items-center gap-1 rounded-lg bg-muted px-2 py-1 text-foreground">
+                  <span className="min-w-0 [overflow-wrap:anywhere]">
                     {treeLabel} · <span className="tabular-nums">{rows.length}</span> {rows.length === 1 ? "file" : "files"}
                   </span>
-                  <button type="button" aria-label="Clear folder and tag filter" onClick={() => setSelection({ folder: null, tag: null })} className="rounded hover:text-foreground">
+                  <button type="button" aria-label="Clear folder and tag filter" onClick={() => setSelection({ folder: null, tag: null })} className="shrink-0 rounded hover:text-foreground">
                     <XIcon className="size-3" />
                   </button>
                 </span>

@@ -268,9 +268,9 @@ function TaskRowImpl({
       );
     }
   }
-  if (showDue && task.due) chips.push(<DueChip key="due" due={task.due} recur={task.recur} recurFrom={task.recur_from} />);
-  else if (task.recur) chips.push(<DueChip key="due" due={task.due} recur={task.recur} recurFrom={task.recur_from} />);
-  if (task.deadline) chips.push(<DeadlineChip key="deadline" deadline={task.deadline} />);
+  if (showDue && task.due) chips.push(<DueChip inactive={done} key="due" due={task.due} recur={task.recur} recurFrom={task.recur_from} />);
+  else if (task.recur) chips.push(<DueChip inactive={done} key="due" due={task.due} recur={task.recur} recurFrom={task.recur_from} />);
+  if (task.deadline) chips.push(<DeadlineChip inactive={done} key="deadline" deadline={task.deadline} />);
   if (subtaskCount > 0 && !onToggleCollapse)
     chips.push(
       <Chip key="sub" title={`${subtaskCount} subtask${subtaskCount > 1 ? "s" : ""}`}>
@@ -363,8 +363,7 @@ function TaskRowImpl({
           ? "rounded-xl bg-card px-4 py-3.5 shadow-[0_0_0_1px_var(--sh-line)] transition-[box-shadow,background-color] duration-(--dur-instant) hover:shadow-[0_0_0_1px_var(--sh-input)]"
           : "@container/task-row rounded-xl pr-3 pl-3.5 transition-colors duration-(--dur-instant)",
         !card && (selected || open || picked ? "bg-(--task-row-selected)" : "hover:bg-(--task-row-hover)"),
-        card && (selected || open || picked) && "ring-2 ring-ring",
-        card && picked && "bg-accent",
+        card && (selected || open || picked) && "bg-(--task-row-selected) ring-2 ring-ring",
         drag?.isDragging && "opacity-40",
         drag?.isOverlay && (card ? "rotate-[1.5deg] shadow-lg" : "rounded-xl border bg-background shadow-lg"),
         (completing || done) && "text-muted-foreground",
@@ -385,6 +384,7 @@ function TaskRowImpl({
           <span aria-hidden className={cn("pointer-events-none absolute top-0 -left-[15px] w-2.5 rounded-bl-sm border-b border-l border-input", compact ? "h-[18px]" : "h-[26px]")} />
         )}
         <PriorityCheckbox
+          cancelled={task.status === "cancelled"}
           priority={task.priority}
           checked={checked}
           recurring={!!task.recur}

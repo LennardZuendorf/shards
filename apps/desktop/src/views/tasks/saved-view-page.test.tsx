@@ -133,7 +133,7 @@ describe("ttv/13 SavedViewPage", () => {
   it("shows a calm not-found state with a way back when the id is gone", () => {
     env.id = "v-gone";
     draw();
-    expect(host.textContent).toContain("View not found");
+    expect(host.querySelector("h1")?.textContent).toBe("View not found");
     expect(host.querySelector('a[href="#/today"]')).not.toBeNull();
     expect(host.querySelector("[data-list]")).toBeNull();
     expect(env.headerTitle).toBeNull();
@@ -249,7 +249,7 @@ describe("ttv/13 SavedViewPage", () => {
     draw();
     expect(host.querySelector("[data-list]")).not.toBeNull();
     act(() => void savedViews.remove(env.id));
-    expect(host.textContent).toContain("View not found");
+    expect(host.querySelector("h1")?.textContent).toBe("View not found");
   });
 
   it("works with blocked storage: the view and its edits live for the session", () => {

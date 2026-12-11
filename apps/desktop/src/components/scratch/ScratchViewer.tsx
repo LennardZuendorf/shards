@@ -1,3 +1,4 @@
+import { ScrollPane } from "@/components/shared/ScrollPane";
 /**
  * One scratchpad: rendered/raw body that live-updates while the agent writes, an interactive
  * checklist, full edit (with a conflict check), append box and clear with undo.
@@ -225,7 +226,7 @@ export function ScratchViewer({ agent, name, onClose }: { agent: string; name: s
         )}
       </div>
 
-      <div data-detail-scroll className="min-h-0 flex-1 overflow-y-auto">
+      <ScrollPane label="Scratchpad content" detail>
         <div className="px-5 py-4">
           {editing ? (
             <div className="space-y-2">
@@ -284,7 +285,7 @@ export function ScratchViewer({ agent, name, onClose }: { agent: string; name: s
             </div>
           )}
         </div>
-      </div>
+      </ScrollPane>
 
       {!editing && (
         <div className="shrink-0 border-t bg-muted/20 p-3">

@@ -260,6 +260,8 @@ describe("boardStatusOf", () => {
     expect(boardStatusOf(task("a", { status: "claimed", blocked_by: ["blocker"] }), open)).toBe("blocked");
     expect(boardStatusOf(task("a", { status: "claimed" }), open)).toBe("progress");
     expect(boardStatusOf(task("a", { blocked_by: ["finished"] }), open)).toBe("open");
+    expect(boardStatusOf(task("a", { blocked_by_unsatisfied: ["outside"] }), new Set())).toBe("blocked");
+    expect(boardStatusOf(task("a", { blocked_by: ["blocker"], blocked_by_unsatisfied: [] }), open)).toBe("open");
   });
 });
 

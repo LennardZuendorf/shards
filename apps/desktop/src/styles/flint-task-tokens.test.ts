@@ -25,9 +25,15 @@ describe("ttv/17 task surface tokens", () => {
     expect(css).toMatch(/@media \(min-width: 40rem\)\s*\{\s*:root, \.dark \{ --task-gutter: 32px; \}/);
   });
 
-  it("raises hover at 55% over the card and selection at the full raise", () => {
+  it("keeps neutral hover distinct from warm task selection", () => {
     expect(token("--task-row-hover")).toBe("color-mix(in oklch, var(--sh-raise) 55%, var(--sh-card))");
-    expect(token("--task-row-selected")).toBe("var(--sh-raise)");
+    expect(token("--task-row-selected")).toBe("var(--sh-task-selected)");
+    expect(token("--sh-task-selected")).toBe("#E2DDD4");
+    expect(css).toMatch(/\.dark\s*\{[^}]*--sh-task-selected:\s*#26231F;/s);
+    expect(token("--sidebar-accent")).toBe("var(--sh-selection)");
+    expect(token("--due-overdue")).toBe("var(--sh-carnelian)");
+    expect(token("--success")).toBe("var(--sh-complete)");
+    expect(token("--status-done")).toBe("var(--sh-complete)");
   });
 
   it("keeps the shared hover token that other surfaces consume", () => {

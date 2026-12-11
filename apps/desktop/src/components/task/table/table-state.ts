@@ -2,6 +2,7 @@
  * Pure helpers of the Table layout (task-table-views ttv/15): row state, group roll-ups, column
  * moves and widths, pinned offsets and the treegrid levels. No React.
  */
+import { openBlockers } from "../model";
 import { isOverdue } from "@/lib/dates";
 import { sessionState } from "@/lib/status";
 import { columnSpec } from "@/lib/task-columns";
@@ -11,7 +12,7 @@ import { COLUMN_MAX_WIDTH, COLUMN_MIN_WIDTH, DEFAULT_VIEW_STATE, type ColumnId, 
 
 /* ------------------------------------------------------------ row state */
 
-export type RowStateKind = "needs" | "error" | "working" | "queued" | "blocked" | "ready" | "done";
+export type RowStateKind = "needs" | "error" | "working" | "queued" | "blocked" | "ready" | "scheduled" | "done";
 
 export interface RowState {
   kind: RowStateKind;
@@ -27,15 +28,16 @@ const LABEL: Record<RowStateKind, string> = {
   queued: "Queued",
   blocked: "Blocked",
   ready: "Ready",
+  scheduled: "Scheduled",
   done: "Done",
 };
 
 /** The State column: agent session first, then open blockers, else Ready. */
 export function rowState(task: Task, openIds: ReadonlySet<string>, kindOf?: (id: string) => Member["kind"] | undefined): RowState {
   const s = sessionState(task, kindOf);
-  const blockers = (task.blocked_by ?? []).filter((id) => openIds.has(id)).length;
+  const blockers = openBlockers(task, openIds).length;
   const kind: RowStateKind =
-    s === "done" ? "done" : s === "error" ? "error" : s === "awaiting" ? "needs" : s === "working" ? "working" : s === "queued" ? "queued" : blockers > 0 ? "blocked" : "ready";
+    s === "done" ? "done" : s === "error" ? "error" : s === "awaiting" ? "needs" : s === "working" ? "working" : s === "queued" ? "queued" : blockers > 0 ? "blocked" : task.ready === true && task.available_ready === false ? "scheduled" : "ready";
   return { kind, label: task.status === "cancelled" ? "Cancelled" : LABEL[kind], blockers: kind === "blocked" ? blockers : 0 };
 }
 

@@ -59,6 +59,10 @@ export interface Task {
   updated_by?: string | null;
   /* read-time extras */
   ready?: boolean;
+  /** Desktop host eligibility for the core Ready list, including resting recurring tasks. */
+  available_ready?: boolean;
+  /** Desktop host union of both edge directions, including satisfied blocker IDs. */
+  effective_blockers?: string[];
   body?: string;
   /** `shards_task_get` only: hash of `body`, the baseline `host_task_set_body` takes as `expect_sha256`. */
   body_sha256?: string;
@@ -67,7 +71,7 @@ export interface Task {
   unblocked?: string[];
   /** finish of a recurring task: the next due date. */
   next_due?: string | null;
-  /** claim: blockers still open. */
+  /** Existing, nonterminal blockers. Returned by claim and annotated desktop task reads. */
   blocked_by_unsatisfied?: string[];
   warnings?: string[];
   /**

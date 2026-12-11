@@ -1,7 +1,7 @@
 /* ==========================================================================
    Shards · design tokens (brand v3)
    Tailwind 4 + shadcn/ui. Light = :root, dark = .dark on <html>. Dark is the
-   default mode. One palette (basalt/slate/chalk/ash) plus ONE accent, carnelian.
+   default mode. Warm neutral surfaces use slate selection and semantic accents.
    Spec: docs/spec/tech/design-system/design-tokens.md.
 
    Fonts (SIL OFL, bundled woff2 in /public/fonts, no network):
@@ -15,23 +15,29 @@
 /* ---------- 1. Raw Shards tokens: LIGHT ---------- */
 :root {
   /* surfaces, back -> front (lighter = higher) */
-  --sh-frame:       #F6F4F0;
-  --sh-tray:        #FAF8F5;
+  --sh-frame:       #EDEAE4;
+  --sh-tray:        #F5F2ED;
   --sh-card:        #FFFFFF;
-  --sh-raise:       #EFECE6;
+  --sh-raise:       #F0EDE7;
   --sh-sheet:       #FFFFFF;
   --sh-line:        #E2DED7;  /* hairlines (decorative)               */
   --sh-line-strong: #D3CEC5;  /* selected ring, chip outline          */
-  --sh-input:       #86817A;  /* control boundaries                   */
+  --sh-input:       #716D66;  /* control boundaries                   */
 
   /* text */
   --sh-fg:          #151413;
-  --sh-muted:       #6B665E;
+  --sh-muted:       #605B54;
 
-  /* the one accent: a person is needed (overdue, needs-input, errors) */
-  --sh-carnelian:    #B4471A;
+  /* attention: overdue, needs-input, and errors */
+  --sh-carnelian:    #A83D14;
   --sh-carnelian-bg: transparent;
   --sh-danger:       var(--sh-carnelian);
+
+  --sh-task-selected: #E2DDD4;
+  --sh-selection:    #E6ECF0;
+  --sh-selection-fg: #34566B;
+  --sh-complete:     #356B4B;
+  --sh-on-complete:  #FFFFFF;
 
   /* elevation: hairlines only */
   --sh-shadow-card: 0 0 0 1px var(--sh-line);
@@ -63,20 +69,25 @@
 /* ---------- 2. Raw Shards tokens: DARK (default) ---------- */
 .dark {
   --project-l: 0.76;
-  --sh-frame:       #0F0E0D;
-  --sh-tray:        #131211;
+  --sh-frame:       #100F0D;
+  --sh-tray:        #1A1815;
   --sh-card:        #171614;
-  --sh-raise:       #1F1D1B;
-  --sh-sheet:       #1F1D1B;
+  --sh-raise:       #24211D;
+  --sh-sheet:       #24211D;
   --sh-line:        #2C2A27;
-  --sh-line-strong: #3A3733;
-  --sh-input:       #76716A;
+  --sh-line-strong: #514C46;
+  --sh-input:       #918B82;
 
   --sh-fg:          #ECE9E3;
-  --sh-muted:       #9D988F;
+  --sh-muted:       #B0AAA1;
 
-  --sh-carnelian:    #E8622C;
+  --sh-carnelian:    #F17B4B;
   --sh-carnelian-bg: transparent;
+  --sh-task-selected: #26231F;
+  --sh-selection:    #28353C;
+  --sh-selection-fg: #A8C6D5;
+  --sh-complete:     #89BD99;
+  --sh-on-complete:  #100F0D;
 
   --sh-scrim:       rgb(0 0 0 / 0.6);
 }
@@ -106,8 +117,8 @@
   --sidebar-foreground:         var(--sh-muted);
   --sidebar-primary:            var(--sh-fg);
   --sidebar-primary-foreground: var(--sh-card);
-  --sidebar-accent:             var(--sh-raise);  /* current nav item pill */
-  --sidebar-accent-foreground:  var(--sh-fg);
+  --sidebar-accent:             var(--sh-selection);  /* current nav item pill */
+  --sidebar-accent-foreground:  var(--sh-selection-fg);
   --sidebar-border:             var(--sh-line);
   --sidebar-ring:               var(--sh-muted);
 
@@ -194,7 +205,7 @@
   --carnelian: var(--sh-carnelian);
   --carnelian-bg: var(--sh-carnelian-bg);
   --line-strong: var(--sh-line-strong);
-  --success: var(--sh-fg);
+  --success: var(--sh-complete);
   --warning: var(--sh-carnelian);
   --danger: var(--sh-carnelian);
   --info: var(--sh-muted);
@@ -202,7 +213,7 @@
   --priority-high: var(--sh-fg);
   --priority-normal: var(--sh-muted);
   --priority-low: var(--sh-muted);
-  --due-overdue: var(--sh-fg);
+  --due-overdue: var(--sh-carnelian);
   --due-today: var(--sh-fg);
   --due-tomorrow: var(--sh-fg);
   --due-week: var(--sh-muted);
@@ -210,7 +221,7 @@
   --status-queued: var(--sh-muted);
   --status-working: var(--sh-fg);
   --status-awaiting: var(--sh-carnelian);
-  --status-done: var(--sh-muted);
+  --status-done: var(--sh-complete);
   --status-error: var(--sh-carnelian);
   --identity-human-fill: var(--sh-raise);
   --identity-agent-fill: var(--sh-fg);
@@ -238,9 +249,9 @@
   --task-gh2-h:           38px;
   --task-query-h:         44px;
   --task-popover-pad:     16px;
-  /* hover is raise at 55% over the card; selection is the full raise */
+  /* hover is raise at 55% over the card; selection uses a warm neutral */
   --task-row-hover:    color-mix(in oklch, var(--sh-raise) 55%, var(--sh-card));
-  --task-row-selected: var(--sh-raise);
+  --task-row-selected: var(--sh-task-selected);
 }
 @media (min-width: 40rem) {
   :root, .dark { --task-gutter: 32px; }

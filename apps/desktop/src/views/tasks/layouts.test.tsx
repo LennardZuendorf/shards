@@ -112,7 +112,7 @@ vi.mock("@/components/task/DisplayMenu", () => ({
 }));
 vi.mock("@/components/task/FilterMenu", () => ({ FilterMenu: () => null }));
 vi.mock("@/components/task/FilterChips", () => ({ FilterChips: () => null }));
-vi.mock("@/components/task/TaskComposer", () => ({ TaskComposer: () => null }));
+vi.mock("@/components/task/TaskComposer", () => ({ TaskComposer: () => <button>Add task</button> }));
 vi.mock("@/components/task/GettingStarted", () => ({ GettingStarted: () => null }));
 vi.mock("@/components/task/LabelMenu", () => ({ LabelMenuItems: () => null, LabelDialogs: () => null }));
 vi.mock("@/components/ui/dropdown-menu", () => ({
@@ -269,3 +269,15 @@ describe("ttv/16 List-only lists", () => {
 });
 
 
+
+describe("empty Inbox", () => {
+  it("offers one Add task action", () => {
+    const original = h.tasks.splice(0);
+    try {
+      render("inbox");
+      expect([...host.querySelectorAll("button")].filter((button) => button.textContent?.includes("Add task"))).toHaveLength(1);
+    } finally {
+      h.tasks.push(...original);
+    }
+  });
+});

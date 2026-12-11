@@ -156,11 +156,10 @@ describe("deadline chip on a task row (P12)", () => {
     expect(deadline).not.toContain(">Today<");
   });
 
-  it("keeps an overdue deadline chip neutral chalk (no carnelian)", () => {
-    const deadline = chip(rowHtml(task({ due: NEXT_WEEK, deadline: YESTERDAY })), `title="Deadline ${YESTERDAY}"`);
-    expect(deadline).toContain("text-foreground");
-    expect(deadline).not.toContain("carnelian");
-    expect(deadline).toContain("lucide-target");
+  it("shows an overdue deadline with warning color and its icon", () => {
+    const deadline = chip(rowHtml(task({ due: NEXT_WEEK, deadline: YESTERDAY })), `title="Overdue Deadline ${YESTERDAY}"`);
+    expect(deadline).toContain("text-due-overdue");
+    expect(deadline).toContain("lucide-triangle-alert");
   });
 
   it("shows chalk within two days and muted before, never carnelian", () => {

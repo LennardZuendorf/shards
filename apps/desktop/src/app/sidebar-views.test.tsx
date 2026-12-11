@@ -265,3 +265,10 @@ describe("ttv/13 sidebar Views group", () => {
     act(() => probe.unmount());
   });
 });
+
+describe("sidebar navigation names", () => {
+  it("names the palette button Command menu separately from Search", () => {
+    render();
+    expect(host.querySelector('button[aria-label="Command menu"]')).not.toBeNull();
+  });
+});

@@ -80,7 +80,7 @@ export async function runFlintVisualQa({ browser, baseUrl, fixtures, installFixt
     return { context, page };
   };
 
-  for (const mode of ["light", "dark"]) for (const width of [1280, 900, 720]) for (const density of ["comfortable", "compact"]) {
+  for (const mode of ["light", "dark"]) for (const width of [1280, 900, 720, 390]) for (const density of ["comfortable", "compact"]) {
     await check(`task hover and keyboard actions preserve metadata · ${mode}/${width}/${density}`, async () => {
       const data = structuredClone(fixtures);
       data.me = "codex";
@@ -136,7 +136,7 @@ export async function runFlintVisualQa({ browser, baseUrl, fixtures, installFixt
               }
             }
             await page.screenshot({ path: path.join(output, `task-${id}-${interaction}-${mode}-${width}-${density}.png`) });
-            assert.equal(geometry.controls.length, 3, "date, priority and menu controls must stay reachable");
+            assert.equal(geometry.controls.length, width === 390 ? 2 : 3, "required first-line actions must stay reachable");
             assert.deepEqual(intersections, [], "row actions must reserve space rather than paint over readable metadata");
             assert.deepEqual(textIntersections, [], "task titles and metadata must not paint over each other");
           }
@@ -167,7 +167,7 @@ export async function runFlintVisualQa({ browser, baseUrl, fixtures, installFixt
         return { belowHeader: firstBounds.top - divider.bottom, betweenRows: second.getBoundingClientRect().top - firstBounds.bottom };
       });
       assert.equal(geometry.belowHeader, tier === "flat" ? 4 : 0);
-      assert.equal(geometry.betweenRows, 0, "spacing belongs above the list, not between rows");
+      assert.equal(geometry.betweenRows, 4, "adjacent task targets have a visible gap");
       const collapse = header.getByRole("button", { name: /^Collapse/ });
       const collapsedName = (await collapse.getAttribute("aria-label")).replace(/^Collapse/, "Expand");
       await collapse.click();
@@ -365,7 +365,7 @@ export async function runFlintVisualQa({ browser, baseUrl, fixtures, installFixt
       const detail = page.locator("[data-task-detail]");
       await expect(detail.getByText("Todoist · read-only", { exact: true })).toBeVisible();
       const scroller = detail.locator("[data-detail-scroll]");
-      const down = detail.getByRole("button", { name: "Scroll task details down" });
+      const down = detail.getByRole("button", { name: "More below ↓" });
       await expect(down).toBeVisible();
       await expect(scroller).toHaveCSS("background-image", "none");
       const close = detail.getByRole("button", { name: "Close details" });
@@ -419,7 +419,7 @@ export async function runFlintVisualQa({ browser, baseUrl, fixtures, installFixt
       const detail = page.locator("[data-task-detail]");
       const readDescription = detail.getByText("Short description.", { exact: true });
       const scroller = detail.locator("[data-detail-scroll]");
-      const down = detail.getByRole("button", { name: "Scroll task details down" });
+      const down = detail.getByRole("button", { name: "More below ↓" });
       await expect(readDescription).toBeVisible();
       await expect.poll(() => scroller.evaluate(el => el.scrollHeight <= el.clientHeight)).toBe(true);
       await expect(down).toHaveCount(0);
@@ -474,7 +474,7 @@ export async function runFlintVisualQa({ browser, baseUrl, fixtures, installFixt
         await page.goto(`${baseUrl}/${hash}`);
         const heading = page.locator("#main").getByRole("heading", { name: title, exact: true, level: 1 });
         await expect(heading).toBeVisible();
-        const titleBox = await heading.locator(".truncate").boundingBox();
+        const titleBox = await heading.locator(":scope > span").boundingBox();
         if (glyph) {
           const iconBox = await heading.locator(glyph).boundingBox();
           assert.ok(iconBox && iconBox.width === 24 && iconBox.height === 24, "destination icons should occupy a 24px slot beside the title");
@@ -536,6 +536,21 @@ export async function runFlintVisualQa({ browser, baseUrl, fixtures, installFixt
     data.notes = [note("projects/alpha/plan.md", "projects/alpha", "Alpha plan", ["work/launch"]), note("projects/beta/notes.md", "projects/beta", "Beta notes", ["work/research"]), note("personal.md", "", "Personal notes", ["personal"])];
     return data;
   };
+  for (const mode of ["light", "dark"]) await check(`note reader scroll cue reaches the final content · ${mode}`, async () => {
+    const data = noteData();
+    data.notes[0].body = Array.from({ length: 60 }, (_, i) => `Paragraph ${i + 1}`).join("\n\n");
+    const { context, page } = await create({ mode, data, hash: "#/notes" });
+    try {
+      await page.getByRole("button", { name: /Alpha plan/ }).click();
+      const reader = page.getByRole("article", { name: "Alpha plan" });
+      const viewport = reader.locator("[data-detail-scroll]");
+      const cue = reader.getByRole("button", { name: /More below ↓/ });
+      await expect(cue).toBeVisible();
+      await viewport.evaluate(el => { el.scrollTop = el.scrollHeight; });
+      await expect(cue).toHaveCount(0);
+      await expect(reader.getByText("Paragraph 60", { exact: true })).toBeInViewport();
+    } finally { await context.close(); }
+  });
   for (const mode of ["light", "dark"]) for (const width of [1280, 900, 720]) await check(`Notes uses keyboard-accessible folder/tag tabs and preserves filters · ${mode}/${width}`, async () => {
     const { context, page } = await create({ width, mode, data: noteData(), hash: "#/notes" });
     try {
