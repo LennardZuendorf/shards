@@ -340,6 +340,13 @@ fn a_week_offline_loses_nothing_and_reconnects_with_every_edit_delivered_once() 
     shards(f, &["task", "finish", &id105]);
     shards(f, &["task", "delete", &id104, "--force"]);
     shards(f, &["task", "append", &id106, "A note taken offline"]);
+    // The local daemon settles editor ticks independently of the remote sync.
+    // Capture the baseline after both locally completed tasks have moved.
+    wait_for("the daemon to settle both offline editor ticks", || {
+        [&id102, &id103]
+            .iter()
+            .all(|id| f.vault.join(format!("tasks/done/{id}.md")).is_file())
+    });
     // Todoist moves one of the same fields meanwhile (a real conflict on 101's title).
     {
         let mut state = fake.state();
