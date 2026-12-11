@@ -42,7 +42,7 @@ test('renders fixed architecture URLs and hashes with one command owner', async 
   assert.match(formula, /x86_64-unknown-linux-gnu\.tar\.gz/);
   assert.match(formula, /aarch64-unknown-linux-gnu\.tar\.gz/);
   assert.match(formula, /conflicts_with "crystal"/);
-  assert.match(formula, /bin\.install "bin\/shards", "bin\/shards-mcp"/);
+  assert.match(formula, /bin\.install "bin\/shards", "bin\/shards-mcp", "bin\/shards-daemon"/);
   assert.match(formula, /assert_equal version\.to_s, shell_output/);
   assert.match(formula, /bash_completion/); assert.match(formula, /zsh_completion/); assert.match(formula, /fish_completion/);
   assert.match(cask, /depends_on formula: "LennardZuendorf\/tap\/shards-cli"/);

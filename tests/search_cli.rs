@@ -727,11 +727,11 @@ fn health_short_circuits_a_query_and_never_shells_indexed() {
 }
 
 #[test]
-fn health_reports_watcher_liveness_as_daemon_up() {
+fn health_reports_resident_daemon_without_a_foreground_watcher() {
     let f = seeded();
     let out = run(&f, &["search", "--health"]);
     let json: Json = serde_json::from_str(stdout_of(&out).trim_end()).expect("json");
-    assert_eq!(json["daemon_up"], Json::Bool(false));
+    assert_eq!(json["daemon_up"], Json::Bool(true));
 }
 
 // ---------------------------------------------------------------- the indexed path
@@ -2043,4 +2043,51 @@ fn a_blank_search_filter_is_a_validation_error_not_an_empty_page() {
     let out = run(&f, &["search", "--status", ""]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr_of(&out));
     assert!(!hits(&f, &["search", "--status", ""]).is_empty());
+}
+
+/// Full-duration release checks against the actual daemon watchdogs.
+#[test]
+#[ignore = "release acceptance: waits for a six-second indexed timeout"]
+fn daemon_clock_slow_search_finishes_with_fallback_results() {
+    let f = seeded_with(&hybrid_config());
+    install_fake(&f, "hang.sh");
+    let started = std::time::Instant::now();
+    let out = f
+        .cmd()
+        .env("SHARDS_INDEXED_TIMEOUT_MS", "6000")
+        .args(["search", "zebra"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr_of(&out));
+    assert!(started.elapsed() > std::time::Duration::from_secs(5));
+    assert!(stderr_of(&out).contains(FALLBACK_NOTICE));
+    assert!(!serde_json::from_slice::<Vec<Json>>(&out.stdout)
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+#[ignore = "release acceptance: exceeds the sixty-second mutation watchdog"]
+fn daemon_clock_reindex_waits_for_one_successful_slow_ingest() {
+    let f = seeded_with(&hybrid_config());
+    let receipt = f.dir.path().join("ingest.log");
+    f.write_bin(
+        "indexed",
+        &format!(
+            "#!/bin/sh\necho \"$*\" >> '{}'\nsleep 62\n",
+            receipt.display()
+        ),
+    );
+    let out = f
+        .cmd()
+        .env("SHARDS_INDEXED_TIMEOUT_MS", "90000")
+        .arg("reindex")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr_of(&out));
+    assert!(out.stderr.is_empty(), "{}", stderr_of(&out));
+    assert_eq!(
+        std::fs::read_to_string(receipt).unwrap(),
+        "index update test-vault\n"
+    );
 }

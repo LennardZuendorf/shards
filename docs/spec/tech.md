@@ -1,11 +1,11 @@
 ---
 type: hub
-updated: 2026-12-05
+updated: 2026-12-10
 ---
 
 # Shards — Tech
 
-Current tech contracts, decisions and navigation.
+The [daemon design](tech/architecture/tech-resident-core-design.md) defines the process boundary. The [consumer contract](tech/architecture/tech-resident-core-consumers.md) covers the UI, CLI, local MCP and the future server connection.
 
 - [architecture](tech/architecture/README.md).
 - [Resident core spec sets](decisions/resident-core-spec-sets.md): `tech-resident-core-*` is the one canonical set; `tech-core-service-*` was the folded draft.

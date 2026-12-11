@@ -24,7 +24,8 @@ pub const ENV_MODE: &str = "SHARDS_TRASH";
 pub const VAULT_TRASH: [&str; 2] = [".shards", "trash"];
 
 /// How deletes are handled.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Mode {
     /// The platform Trash, and the vault's own Trash when that is unreachable. The default.
     Auto,
@@ -32,6 +33,41 @@ pub enum Mode {
     Vault,
     /// No Trash: the delete is refused and nothing is removed.
     Off,
+}
+
+/// The invoking process supplies its trash mode and platform location together.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Policy {
+    mode: Mode,
+    // OsString preserves non-UTF-8 paths across local IPC.
+    system_root: Option<OsString>,
+}
+
+impl Policy {
+    pub fn from_environment() -> Result<Self> {
+        let mode = mode()?;
+        let root = if mode == Mode::Auto {
+            system_root()
+        } else {
+            None
+        };
+        let system_root = root
+            .map(std::path::absolute)
+            .transpose()?
+            .map(PathBuf::into_os_string);
+        Ok(Self { mode, system_root })
+    }
+
+    pub fn remove(&self, vault: &Path, path: &Path) -> Result<Placed> {
+        let root = self.system_root.as_deref().map(Path::new);
+        if root.is_some_and(|p| !p.is_absolute()) {
+            return Err(ShardsError::validation(
+                "system Trash location must be absolute",
+            ));
+        }
+        remove_with(self.mode, root, vault, path)
+    }
 }
 
 /// Where a removed file went.
@@ -109,10 +145,10 @@ fn parse_mode(raw: &str) -> Result<Mode> {
 /// Nothing is removed on an error: a failed platform move falls back to the vault's own Trash,
 /// and [`Mode::Off`] refuses before touching the file.
 pub fn remove(vault: &Path, path: &Path) -> Result<Placed> {
-    remove_with(mode()?, vault, path)
+    Policy::from_environment()?.remove(vault, path)
 }
 
-fn remove_with(mode: Mode, vault: &Path, path: &Path) -> Result<Placed> {
+fn remove_with(mode: Mode, root: Option<&Path>, vault: &Path, path: &Path) -> Result<Placed> {
     match mode {
         Mode::Off => Err(ShardsError::Validation(format!(
             "{ENV_MODE}=off: nothing was deleted, {} is still there — unset it to move the file \
@@ -120,7 +156,7 @@ fn remove_with(mode: Mode, vault: &Path, path: &Path) -> Result<Placed> {
             path.display()
         ))),
         Mode::Vault => vault_trash(vault, path, format!("{ENV_MODE}=vault")),
-        Mode::Auto => match platform(path) {
+        Mode::Auto => match platform(root, path) {
             Ok(location) => Ok(Placed::System(location)),
             Err(why) => vault_trash(vault, path, why),
         },
@@ -190,19 +226,19 @@ fn move_file(from: &Path, to: &Path) -> Result<()> {
 /// Move `path` into the platform Trash. `Err` carries the reason the Trash is unreachable, so
 /// the caller can name it when it falls back.
 #[cfg(target_os = "macos")]
-fn platform(path: &Path) -> std::result::Result<PathBuf, String> {
-    let home =
-        dirs::home_dir().ok_or_else(|| "no home directory, so there is no ~/.Trash".to_string())?;
-    let dir = home.join(".Trash");
-    let location = place(&dir, path)?;
+fn platform(root: Option<&Path>, path: &Path) -> std::result::Result<PathBuf, String> {
+    let dir = root.ok_or_else(|| "no home directory, so there is no ~/.Trash".to_string())?;
+    let location = place(dir, path)?;
     move_file(path, &location)
         .map_err(|err| format!("{} refused the move: {err}", dir.display()))?;
     Ok(location)
 }
 
 #[cfg(target_os = "linux")]
-fn platform(path: &Path) -> std::result::Result<PathBuf, String> {
-    let root = trash_root()?;
+fn platform(root: Option<&Path>, path: &Path) -> std::result::Result<PathBuf, String> {
+    let root = root.ok_or_else(|| {
+        "no XDG_DATA_HOME or HOME, so there is no Trash directory to move into".to_string()
+    })?;
     let files = root.join("files");
     let info = root.join("info");
     for dir in [&files, &info] {
@@ -231,21 +267,25 @@ fn platform(path: &Path) -> std::result::Result<PathBuf, String> {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn platform(_path: &Path) -> std::result::Result<PathBuf, String> {
+fn platform(_root: Option<&Path>, _path: &Path) -> std::result::Result<PathBuf, String> {
     Err(format!("no system Trash on {}", std::env::consts::OS))
 }
 
 #[cfg(target_os = "linux")]
-fn trash_root() -> std::result::Result<PathBuf, String> {
-    if let Some(data) = non_empty("XDG_DATA_HOME") {
-        return Ok(PathBuf::from(data).join("Trash"));
-    }
-    match non_empty("HOME") {
-        Some(home) => Ok(PathBuf::from(home).join(".local/share/Trash")),
-        None => {
-            Err("no XDG_DATA_HOME or HOME, so there is no Trash directory to move into".to_string())
-        }
-    }
+fn system_root() -> Option<PathBuf> {
+    non_empty("XDG_DATA_HOME")
+        .map(|data| PathBuf::from(data).join("Trash"))
+        .or_else(|| non_empty("HOME").map(|home| PathBuf::from(home).join(".local/share/Trash")))
+}
+
+#[cfg(target_os = "macos")]
+fn system_root() -> Option<PathBuf> {
+    dirs::home_dir().map(|home| home.join(".Trash"))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn system_root() -> Option<PathBuf> {
+    None
 }
 
 #[cfg(target_os = "macos")]
@@ -314,7 +354,7 @@ mod tests {
         let source = vault.join("tasks/open/t-abc.md");
         std::fs::create_dir_all(source.parent().unwrap()).unwrap();
         std::fs::write(&source, "content\n").unwrap();
-        let placed = remove_with(Mode::Vault, &vault, &source).unwrap();
+        let placed = remove_with(Mode::Vault, None, &vault, &source).unwrap();
         assert_eq!(
             placed.location(),
             vault.join(".shards/trash/tasks/open/t-abc.md")
@@ -348,7 +388,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("t-abc.md");
         std::fs::write(&file, "keep me").unwrap();
-        let err = remove_with(Mode::Off, dir.path(), &file).err().unwrap();
+        let err = remove_with(Mode::Off, None, dir.path(), &file)
+            .err()
+            .unwrap();
         assert!(err.to_string().contains("nothing was deleted"), "{err}");
         assert_eq!(err.code(), 2);
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "keep me");

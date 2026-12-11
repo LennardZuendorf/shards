@@ -11,7 +11,7 @@ const source=path.resolve('plugins/shards');
 const releaseVersion=JSON.parse(fs.readFileSync(path.join(source,'plugin.json'),'utf8')).version;
 function setup(t:TestContext) {
  const root=fs.mkdtempSync(path.join(fs.realpathSync(tmpdir()),'shards-package-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
- const binary=path.join(root,'shards-harness');const data=Buffer.alloc(32);data.writeUInt32LE(0xfeedfacf,0);data.writeUInt32LE(0x0100000c,4);data.writeUInt32LE(2,12);fs.writeFileSync(binary,data,{mode:0o755});return {root,binary};
+ const binary=path.join(root,'shards-harness');const data=Buffer.alloc(32);data.writeUInt32LE(0xfeedfacf,0);data.writeUInt32LE(0x0100000c,4);data.writeUInt32LE(2,12);fs.writeFileSync(binary,data,{mode:0o755});fs.copyFileSync(binary,path.join(root,'shards-daemon'));return {root,binary};
 }
 test('per-host legacy layouts ship native executable, verified metadata and two skills',t=>{
  const {root,binary}=setup(t);
@@ -21,6 +21,7 @@ test('per-host legacy layouts ship native executable, verified metadata and two 
   assert.equal(manifest.name,'shards');assert.equal(manifest.version,releaseVersion);assert.ok(!fs.existsSync(path.join(out,'plugin.json')));
   assert.deepEqual(fs.readdirSync(path.join(out,'skills')).sort(),['shards','using-shards']);assert.ok(!fs.existsSync(path.join(out,'scripts')));
   assert.equal(fs.statSync(path.join(out,'bin/shards-harness')).mode&0o777,0o755);
+  assert.equal(fs.statSync(path.join(out,'bin/shards-daemon')).mode&0o777,0o755);
   const metadata=JSON.parse(fs.readFileSync(path.join(out,'native-target.json'),'utf8'));assert.equal(metadata.os,'darwin');assert.equal(metadata.arch,'aarch64');assert.equal(metadata.sha256,createHash('sha256').update(fs.readFileSync(binary)).digest('hex'));
   const mcp=JSON.parse(fs.readFileSync(path.join(out,host==='claude'?'.mcp.json':'mcp.json'),'utf8')).mcpServers.shards;
   assert.equal(mcp.command,host==='claude'?'${CLAUDE_PLUGIN_ROOT}/bin/shards-harness':'${PLUGIN_ROOT}/bin/shards-harness');assert.deepEqual(mcp.args,['--mcp']);
@@ -57,7 +58,8 @@ test('package identity cannot change and malformed JSON fails before output',t=>
 });
 test('ELF target comes from binary headers rather than packaging machine',t=>{
  const {root,binary}=setup(t);const data=Buffer.alloc(64);Buffer.from([127,69,76,70,2,1]).copy(data);data.writeUInt16LE(3,16);data.writeUInt16LE(62,18);fs.writeFileSync(binary,data);
- const output=path.join(root,'linux');packagePlugin({source,output,host:'codex',binary});const meta=JSON.parse(fs.readFileSync(path.join(output,'native-target.json'),'utf8'));assert.equal(meta.os,'linux');assert.equal(meta.arch,'x86_64');
+ const output=path.join(root,'linux');assert.throws(()=>packagePlugin({source,output,host:'codex',binary}),/target/);fs.copyFileSync(binary,path.join(root,'shards-daemon'));
+packagePlugin({source,output,host:'codex',binary});const meta=JSON.parse(fs.readFileSync(path.join(output,'native-target.json'),'utf8'));assert.equal(meta.os,'linux');assert.equal(meta.arch,'x86_64');
 });
 test('CLI requires binary and creates concrete reviewable native artifact',t=>{
  const {root,binary}=setup(t);const output=path.join(root,'cli');const script=path.resolve('scripts/package-agent-plugin.ts');

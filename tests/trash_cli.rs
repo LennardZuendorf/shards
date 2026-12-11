@@ -130,17 +130,22 @@ fn the_xdg_trash_holds_the_file_with_a_restorable_info_record() {
     let path = task_file(&f, &id);
     let original = std::fs::read(&path).expect("read task");
 
-    let payload = json(&ok(&f, &["--json", "task", "delete", &id, "--force"]));
+    // The creation command started the daemon with the fixture's original XDG root.
+    let caller_data = f.dir.path().join("another-xdg");
+    let out = f
+        .cmd()
+        .env("XDG_DATA_HOME", &caller_data)
+        .args(["--json", "task", "delete", &id, "--force"])
+        .output()
+        .expect("delete with caller XDG data home");
+    assert!(out.status.success(), "{out:?}");
+    let payload = json(&String::from_utf8_lossy(&out.stdout));
     let trashed = trashed_at(&payload, &original);
 
-    // The reported location is the XDG one the fixture pinned: `$XDG_DATA_HOME/Trash/files`.
-    let expected = f.xdg_trash().join("files").join(format!("{id}.md"));
-    assert_eq!(trashed, expected, "{}", payload["trash"]);
-    // A file manager can put it back: `Path=` is the absolute original path.
-    let info = f
-        .xdg_trash()
-        .join("info")
-        .join(format!("{id}.md.trashinfo"));
+    let trash = caller_data.join("Trash");
+    assert_eq!(trashed, trash.join("files").join(format!("{id}.md")));
+    assert!(!f.xdg_trash().exists());
+    let info = trash.join("info").join(format!("{id}.md.trashinfo"));
     let record = std::fs::read_to_string(&info).expect("trashinfo");
     assert!(record.starts_with("[Trash Info]\n"), "{record}");
     assert!(

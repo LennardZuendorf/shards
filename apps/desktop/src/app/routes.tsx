@@ -7,17 +7,21 @@ import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { lazy, type ComponentType, type LazyExoticComponent } from "react";
 import type { RouteName } from "@/lib/router";
 
+export interface RouteViewProps {
+  focusAtEntry: Element | null;
+}
+
 export interface RouteDef {
   title: string;
   icon: IconComponent;
   /** Hotkey sequence to jump here (`g i`). */
   hotkey?: string;
-  view: LazyExoticComponent<ComponentType> & { preload: () => Promise<unknown> };
+  view: LazyExoticComponent<ComponentType<RouteViewProps>> & { preload: () => Promise<unknown> };
 }
 
 /** `lazy` for a named export, plus a `preload()` for hover intent. */
 function named<M extends Record<string, unknown>>(load: () => Promise<M>, key: keyof M) {
-  const view = lazy(async () => ({ default: (await load())[key] as ComponentType }));
+  const view = lazy(async () => ({ default: (await load())[key] as ComponentType<RouteViewProps> }));
   return Object.assign(view, { preload: load });
 }
 

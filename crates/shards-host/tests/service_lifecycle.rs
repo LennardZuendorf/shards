@@ -71,7 +71,7 @@ fn health_is_json_naming_the_core() {
     assert_eq!(h["status"], "ok", "{h}");
     assert_eq!(h["ok"], true, "{h}");
     assert_eq!(h["version"], env!("CARGO_PKG_VERSION"), "{h}");
-    assert_eq!(h["protocol"], 1, "{h}");
+    assert_eq!(h["protocol"], shards::core_client::PROTOCOL, "{h}");
     assert_eq!(h["pid"].as_u64(), Some(u64::from(a.pid())), "{h}");
     // `vault` is the per-vault digest the phase-0 client compares; the path is reported beside it.
     assert_eq!(
@@ -157,12 +157,12 @@ fn a_foreign_protocol_is_refused_before_dispatch() {
         )
     };
 
-    let (status, refusal) = call("2");
+    let (status, refusal) = call("1");
     assert_eq!(status, 409, "{refusal}");
     assert_eq!(refusal["kind"], "protocol_mismatch", "{refusal}");
     assert_eq!(refusal["code"], 1, "{refusal}");
     assert_eq!(
-        refusal["message"], "core speaks protocol 1, client 2",
+        refusal["message"], "core speaks protocol 2, client 1",
         "{refusal}"
     );
     assert!(
@@ -171,7 +171,7 @@ fn a_foreign_protocol_is_refused_before_dispatch() {
         task_files(&env)
     );
 
-    let (status, ok) = call("1");
+    let (status, ok) = call("2");
     assert_eq!(status, 200, "{ok}");
     assert_eq!(task_files(&env).len(), 1, "{ok}");
 }
@@ -311,4 +311,268 @@ fn a_service_without_a_config_reports_it_and_exits_2() {
         std::fs::read_dir(&env.xdg).unwrap().next().is_none(),
         "no state dir keyed on a guess"
     );
+}
+
+#[test]
+fn unused_daemon_exits_after_its_idle_interval() {
+    let env = env();
+    let mut daemon = run_with(
+        &env,
+        "idle",
+        &["--service"],
+        &[("SHARDS_CORE_IDLE_TIMEOUT", std::ffi::OsStr::new("1"))],
+    );
+    let manifest = wait_manifest(&env, &mut daemon, DEADLINE);
+    assert_eq!(health(&endpoint(&manifest)).0, 200);
+    assert!(daemon.wait().success());
+    assert!(read_manifest(&env).is_none());
+}
+
+#[test]
+fn different_home_and_runtime_do_not_create_a_second_daemon() {
+    let env = env();
+    let mut first = service(&env, "first");
+    let manifest = wait_manifest(&env, &mut first, DEADLINE);
+    let alternative = env.root.join("alternate");
+    std::fs::create_dir(&alternative).unwrap();
+    let mut other = run_with(
+        &env,
+        "other",
+        &["--service"],
+        &[
+            ("HOME", alternative.as_os_str()),
+            ("XDG_RUNTIME_DIR", alternative.as_os_str()),
+        ],
+    );
+    assert!(other.wait().success(), "{}", other.output());
+    assert!(other.output().contains(&format!("pid {}", first.pid())));
+    assert_eq!(health(&endpoint(&manifest)).1["pid"], first.pid());
+}
+
+#[test]
+fn operator_management_survives_a_data_protocol_upgrade() {
+    let env = env();
+    let mut daemon = service(&env, "original");
+    let manifest = wait_manifest(&env, &mut daemon, DEADLINE);
+    let ep = endpoint(&manifest);
+    let version = [
+        ("x-shards-protocol", "999"),
+        ("x-shards-version", "999.0.0"),
+    ];
+    assert_eq!(http(&ep, "GET", "/api/health", &version, "").0, 409);
+    let (status, observed) = http(&ep, "GET", "/api/daemon/status", &version, "");
+    assert_eq!(status, 200);
+    assert_eq!(observed["pid"], daemon.pid());
+    assert_eq!(observed["config_path"].as_str(), env.config.to_str());
+    assert_eq!(http(&ep, "POST", "/api/shutdown", &version, "{}").0, 200);
+    assert!(daemon.wait().success());
+}
+
+#[test]
+fn modifying_enabled_roots_requires_restart_before_agent_dispatch() {
+    let env = env();
+    let mut daemon = service(&env, "bound");
+    let manifest = wait_manifest(&env, &mut daemon, DEADLINE);
+    let ep = endpoint(&manifest);
+    let headers = [
+        ("x-shards-protocol", "2"),
+        ("x-shards-version", env!("CARGO_PKG_VERSION")),
+    ];
+    let cfg = std::fs::read_to_string(&env.config).unwrap();
+    let new_config = env.root.join("replacement.toml");
+    std::fs::write(
+        &new_config,
+        format!("{cfg}\n[spaces]\nnotes = \"other-notes\"\n"),
+    )
+    .unwrap();
+    std::fs::rename(new_config, &env.config).unwrap();
+    let (status, error) = http(
+        &ep,
+        "POST",
+        "/api/call/shards_note_new",
+        &headers,
+        r#"{"title":"new"}"#,
+    );
+    assert_eq!(status, 422, "{error}");
+    assert!(error.to_string().contains("rebind"), "{error}");
+    assert!(!env.vault.join("other-notes").exists());
+}
+
+#[test]
+fn a_client_must_revalidate_the_binding_after_a_daemon_restart() {
+    let env = env();
+    let mut daemon = service(&env, "first");
+    let manifest = wait_manifest(&env, &mut daemon, DEADLINE);
+    let ep = endpoint(&manifest);
+    let (status, health) = http(&ep, "GET", "/api/health", &[], "");
+    assert_eq!(status, 200);
+    let old = health["instance_id"].as_str().unwrap();
+    let cfg = shards::config::load_config(Some(&env.config), Some(&env.vault)).unwrap();
+    let stable = cfg.binding_id(&env.config);
+    assert_eq!(health["binding_id"], stable);
+    assert!(http(&ep, "POST", "/api/shutdown", &[], "{}").0 == 200);
+    assert!(daemon.wait().success());
+    // Even an identical file can bind a different directory inode after an upgrade.
+    let mut next = service(&env, "next");
+    let next_manifest = wait_manifest(&env, &mut next, DEADLINE);
+    let ep = endpoint(&next_manifest);
+    assert_eq!(
+        http(
+            &ep,
+            "GET",
+            "/api/capabilities",
+            &[
+                ("x-shards-binding", &stable),
+                ("x-shards-protocol", "2"),
+                ("x-shards-version", env!("CARGO_PKG_VERSION"))
+            ],
+            ""
+        )
+        .0,
+        200
+    );
+    let (status, error) = http(
+        &ep,
+        "POST",
+        "/api/call/shards_note_new",
+        &[
+            ("x-shards-binding", &stable),
+            ("x-shards-instance", old),
+            ("x-shards-protocol", "2"),
+            ("x-shards-version", env!("CARGO_PKG_VERSION")),
+        ],
+        r#"{"title":"blocked"}"#,
+    );
+    assert_eq!(status, 409, "{error}");
+    assert_eq!(error["kind"], "binding_mismatch");
+    assert!(!env.vault.join("other-notes").exists());
+}
+
+#[test]
+fn editing_the_idle_timeout_releases_a_previously_continuous_daemon() {
+    let env = env();
+    let cfg = std::fs::read_to_string(&env.config).unwrap();
+    let continuous = cfg.replace("[core]", "[core]\nidle_timeout_s = 0");
+    std::fs::write(&env.config, &continuous).unwrap();
+    let mut daemon = service(&env, "idle-config");
+    let manifest = wait_manifest(&env, &mut daemon, DEADLINE);
+    assert_eq!(health(&endpoint(&manifest)).1["idle_exit_in"], 0);
+    std::fs::write(
+        &env.config,
+        cfg.replace("[core]", "[core]\nidle_timeout_s = 1"),
+    )
+    .unwrap();
+    assert!(daemon.wait().success());
+}
+
+#[test]
+fn management_refuses_to_report_stopped_while_a_lock_owner_is_starting() {
+    let env = env();
+    let dir = state_dir(&env);
+    shards::core_spawn::verify_state_path(&dir, true).unwrap();
+    let _owner = shards_host::core_service::CoreLock::try_acquire(&dir)
+        .unwrap()
+        .unwrap();
+    let result = shards::core_spawn::running_daemon(&env.vault, &env.config);
+    assert!(result.unwrap_err().to_string().contains("lock is held"));
+}
+
+#[test]
+fn management_and_new_launches_refuse_a_legacy_lock_in_an_unrelated_runtime() {
+    let env = env();
+    let old = env
+        .root
+        .join("different-login")
+        .join("shards")
+        .join(shards_host::core_service::vault_key(&env.vault));
+    std::fs::create_dir_all(&old).unwrap();
+    let _legacy = shards_host::core_service::CoreLock::try_acquire(&old)
+        .unwrap()
+        .unwrap();
+    let err = shards::core_spawn::running_daemon(&env.vault, &env.config).unwrap_err();
+    assert!(err.to_string().contains("legacy daemon"), "{err}");
+    let mut next = service(&env, "new");
+    assert!(!next.wait().success());
+    assert!(next.output().contains("legacy daemon"));
+    assert!(read_manifest(&env).is_none());
+}
+
+#[test]
+fn sigterm_drains_an_admitted_job_after_the_http_request_has_finished() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::Instant;
+
+    let env = env();
+    let cfg = std::fs::read_to_string(&env.config).unwrap();
+    std::fs::write(
+        &env.config,
+        format!("{cfg}\n[search]\ncollection = \"test\"\n"),
+    )
+    .unwrap();
+    let indexed = env.root.join("indexed");
+    std::fs::write(
+        &indexed,
+        r#"#!/bin/sh
+touch "$SHARDS_TEST_JOB_DIR/started"
+for i in 1 2 3 4 5; do
+  [ -f "$SHARDS_TEST_JOB_DIR/release" ] && break
+  sleep 1
+done
+touch "$SHARDS_TEST_JOB_DIR/completed"
+echo '{"query":"test","results":[]}'
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&indexed, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let mut daemon = run_with(
+        &env,
+        "busy",
+        &["--service"],
+        &[
+            ("SHARDS_INDEXED_BIN", indexed.as_os_str()),
+            ("SHARDS_TEST_JOB_DIR", env.root.as_os_str()),
+        ],
+    );
+    let ep = endpoint(&wait_manifest(&env, &mut daemon, DEADLINE));
+    let (status, admitted) = http(
+        &ep,
+        "POST",
+        "/api/call/shards_search",
+        &[("x-shards-jobs", "1")],
+        r#"{"query":"test"}"#,
+    );
+    assert_eq!(status, 202, "{admitted}");
+    let until = Instant::now() + DEADLINE;
+    while !env.root.join("started").exists() {
+        assert!(
+            Instant::now() < until,
+            "the admitted job never started: {}",
+            daemon.output()
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(Command::new("kill")
+        .args(["-TERM", &daemon.pid().to_string()])
+        .status()
+        .unwrap()
+        .success());
+    // Wait until the graceful shutdown has stopped accepting connections.
+    let socket = shards_host::core_service::client_socket_path(&env.vault).unwrap();
+    while std::os::unix::net::UnixStream::connect(&socket).is_ok() {
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let lock = std::fs::File::open(state_dir(&env).join("core.lock")).unwrap();
+    let held = rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive);
+    let still_published = read_manifest(&env).is_some();
+    std::fs::write(env.root.join("release"), "").unwrap();
+    assert_eq!(
+        held,
+        Err(rustix::io::Errno::WOULDBLOCK),
+        "the lock must protect the admitted job until it returns"
+    );
+    assert!(still_published, "in-flight job lost its manifest");
+    assert!(daemon.wait().success());
+    assert!(env.root.join("completed").exists());
+    assert!(read_manifest(&env).is_none());
 }

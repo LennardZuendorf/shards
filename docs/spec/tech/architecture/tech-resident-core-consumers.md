@@ -1,57 +1,44 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-12-05
+updated: 2026-12-10
 ---
 
-# tech: Resident core — consumers
-Default is: connect to the core; spawn it if it is absent. Fallback to the linked core is allowed only when no core can exist. A core that exists but
-is unhealthy, mismatched or unauthorized is a hard error — falling back there would create a second writer. [Lifecycle](tech-resident-core-lifecycle/README.md).
-## Consumer matrix
-| Consumer | Default | Core absent | Core wedged (>5 s) | Version mismatch |
-|---|---|---|---|---|
-| `shards` CLI | connect, demand-spawn | spawn; if no core can exist, linked once | exit 1, no fallback | exit 1, name both versions and the fix |
-| stdio MCP | connect at `initialize` | spawn; else linked for that session | tool error, no fallback | calls error, no fallback |
-| Desktop | connect; spawns when absent, passes `--pin` | start it on launch | restart once, then banner | banner, `shards core stop` |
-| `shards-harness` | connect, demand-spawn | **fail the hook**, never link | exit 1 within 5 s | exit 1 |
-| `shards watch` | today standalone, never spawns; target an alias over `--service --no-idle` that keeps serving | n/a | n/a | n/a |
-| `shards-gateway` (tailnet MCP) | calls the network listener with the bearer token | connection refused | client timeout | 409 `protocol_mismatch` |
-| `shards-server` | reserved, not a consumer | n/a | n/a | n/a |
-| Tailnet HTTP | listener answers | no listener: connection refused | client timeout | 409 `protocol_mismatch` |
-## Rules
-- **Which of a verb's two lives moves.** A verb has one implementation in `src/domain`; what moves to the core is **dispatch plus data**, while argv
-  parsing, human rendering, prompts and anything that needs a terminal stay local: `--help`/completion, `--version`, `init` (writes config, not vault),
-  the dashboard and every non-`--json` output. A new verb needs a spec change and explicit sign-off.
-- **`SHARDS_CORE=off`** forces the linked core everywhere: it is the operator's mode, not a rescue, and no new global flag is added. **`SHARDS_HOST_URL`**
-  keeps its meaning as an explicit core URL for one release; it pins the URL and suppresses discovery and spawn, then retires.
-- **Absent means no core can exist.** The spawn failed, `shards-host` is not installed, or a `shards watch` process owns the vault's watch lock, which
-  the core needs to be the one watcher: one stderr notice, then the linked core runs normally. This is the only fallback and it preserves invariant 1.
-- **Present but broken fails closed.** Wedged (5 s wall clock), 401/403, 409 or a vault mismatch exits 1 (2 for a refused scope) naming the fix; the
-  vault is never read locally in that state.
-- **Same answer, one transport difference.** For every request the vault accepts, `auto` and `off` return byte-identical output. Only transport refusals
-  have no linked analogue — the 16 MiB wire cap (`payload_too_large`, exit 2), the queue deadline (`core_busy`, exit 1) and a protocol or version
-  mismatch (exit 1) — and they keep the linked code's exit.
-- **A failed write is reported, never retried.** Only a connection that failed before the body was sent may be retried, once, by any consumer; a write
-  whose outcome is unknown is reconciled by re-reading, never by sending it twice.
-- **No mid-session switch, and one reconnect per call.** A stdio MCP that started linked stays linked until the session ends, and a core appearing later
-  never takes over an open session; a stdio session that loses the core re-runs the spawn protocol on the next call, whose failed call returns its error
-  envelope to the agent. No buffering, no queue across a restart.
-- **The app may spawn, never kill.** If the app exits while the core is serving another consumer, the core keeps serving until idle; if the core exits,
-  the app respawns on its next call like anyone else. `--pin` means "no idle exit", not "killed with the app": a pinned core is shared, so stopping it
-  on quit would cut a CLI or MCP call in flight.
-- **One version per process group.** A consumer whose binary version differs from the core's fails with a version refusal (`protocol_mismatch` or
-  `core_version_mismatch`) instead of calling it; after an upgrade the old core retires on idle, so the window is bounded by the idle timeout, not by a
-  manual restart.
-- **The harness is the strict case.** One writer per receipt: a harness that cannot reach the core fails the hook — naming the socket, the pid and the
-  command to run — and never silently links, because a second writer under a receipt is a correctness bug, not a fallback. Hooks inherit the 5 s deadline,
-  so a spawn race never blocks an agent turn; the desktop never runs the linked core, because the app process would become a second writer.
-- **`shards watch`.** Today it is a standalone foreground watcher that never spawns; the target is an alias over `shards-host --service --no-idle` that
-  keeps serving after the last call. It no longer shares the core's lock — the core holds `core.lock`, `watch` holds the watch lock
-  ([locks](tech-resident-core-lifecycle/spawn.md)) — and `watch --once` stays a one-shot maintenance path.
-- **Exit codes.** Unreachable, wedged or mismatched stays 1 (environment); domain and validation errors keep their existing codes; a network scope
-  refusal is 2 `scope_denied`; a version mismatch is never a domain error.
-- **Desktop transport.** Production uses the Unix socket; the browser dev build may use loopback TCP through the existing Vite proxy, which is a dev
-  path, not a second protocol. `shards_call(tool, args)` stays the one Tauri entry point and `vault://changed` the one change event.
-## Rollout order
-CLI first (it proves the client and the spawn), then stdio MCP, then the harness, then the desktop. Each switch is gated on the previous one's race,
-stale-lock and idle-exit tests: [rollout plan](../../flows/delivery/plan-resident-core-rollout.md).
+# Daemon clients
+
+Each local surface resolves the vault, connects to its daemon and starts it on demand when absent.
+Only the daemon performs Shards vault operations. A caller reports a startup, transport or
+authorization failure without opening the vault to complete the request. [Lifecycle](tech-resident-core-lifecycle/README.md).
+
+| Consumer | Target behavior |
+|---|---|
+| CLI | All vault reads and writes go through the daemon, including human, JSON, quiet, dashboard and maintenance modes. Keep parsing, prompts, tables, styling and exit-code handling local. Help, completion, version and config-only setup can run without a vault. |
+| Desktop UI | The Tauri bridge calls the selected vault's daemon and relays its change stream through `vault://changed`. Browser dev uses guarded loopback. Vault switching follows the call and event rules below. Closing a window only releases its connections. |
+| Local MCP | `shards-mcp` speaks stdio JSON-RPC, binds the selected vault and tool profile at initialization, and dispatches through the daemon with per-request actor context. Existing tool schemas, results, errors and profile exclusions stay stable. |
+| Harness | Hooks retain native receipts and approval handling. Vault checks and actions use the same daemon, config and identity as MCP. A failed hook reports the socket and recovery action within its five-second budget. |
+| Watch | `shards watch` holds a lease on the daemon’s maintenance loop until interrupted or disconnected, including when no files change. One-shot maintenance releases its lease after the run. One watcher owns filesystem invalidation and reconciliation for a vault. |
+| Future server | `shards-server` exposes hosted MCP and routes authorized calls to the selected daemon. A disconnected vault reports unavailability. Hosted requests cannot enable local UI tools or assume the daemon operator's identity. |
+| Existing private remote MCP | The current Rust gateway enforces local grants. Migrating execution to the daemon requires preserving principal-bound authorization, scope and visibility through dispatch. |
+
+## Request behavior
+
+- Bind every call to its vault, actor, profile and config revision. The [binding contract](tech-resident-core-lifecycle/binding-contract.md#changes-to-the-bound-configuration) governs changes through CLI, UI and external editing. Concurrent callers may have different actors.
+- On UI vault switch, suspend new vault actions and retain pending drafts keyed to the old vault. Validate the new binding and subscribe, then atomically switch the call target and event subscription before resuming. Discard old events and late replies from the new view. An earlier switch that finishes late cannot override a newer selection. If connection fails, show the error and keep the original selection or keep actions suspended until recovery. Reconcile in-flight writes in their original vault.
+- Replies carry structured results and existing domain errors. Human rendering stays in the CLI.
+  Keep machine output, exit codes, prompts and selection semantics compatible through the migration.
+- A missing daemon binary or failed start reports how to repair the install. A wrong vault, denied
+  request or version mismatch fails closed. Legacy `SHARDS_CORE=off` cannot enable direct vault access
+  under the target contract. A pinned endpoint suppresses local discovery and spawning.
+- A client may retry a connection once if no request bytes were sent. If a mutation might have
+  started, report `outcome_unknown` and re-read to reconcile. Never replay it automatically.
+- A dropped MCP connection ends the affected call. A later call can reconnect to the same vault
+  and profile. An initialized local MCP session holds a live lease until disconnect; its adapter releases it on EOF or death. The UI holds its lease through its event subscription. A reconnecting UI invalidates its queries, refetches committed data and keeps drafts.
+- The daemon refuses incompatible protocol or binary major versions, naming both versions and the
+  recovery action. Compatible clients [discover available features](tech-resident-core-compatibility.md#discovering-operations) before using optional operations or inputs.
+- A wedged read returns `core_timeout` (exit 1). Domain errors retain existing codes. A network
+  scope refusal is `scope_denied` (exit 2). The operator can inspect or stop the daemon through
+  `shards daemon status` or `shards daemon stop`.
+
+The daemon owns enabled periodic jobs, with the existing configured cadence, serialization and wake conditions. An active run keeps the process alive. Continuous scheduled service requires an explicit keep-running policy.
+
+See the [rollout gates](../../flows/delivery/plan-resident-core-rollout.md) for what is implemented today.

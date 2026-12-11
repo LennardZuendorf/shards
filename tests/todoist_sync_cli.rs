@@ -256,6 +256,23 @@ fn a_task_deleted_in_todoist_is_trashed_not_unlinked() {
     let before = f.read(&file);
     fake.state().tasks.clear();
 
+    // The first sync started this daemon with vault Trash. A later caller can refuse
+    // this removal, preserving both the file and its link for the next sync.
+    let refused = f
+        .cmd()
+        .env("TODOIST_API_TOKEN", TOKEN)
+        .env("SHARDS_TRASH", "off")
+        .args(["todoist", "sync", "--json"])
+        .output()
+        .expect("sync with deletion disabled");
+    let refused: Json = serde_json::from_slice(&refused.stdout).expect("sync report");
+    assert!(
+        refused["failed"].to_string().contains("SHARDS_TRASH=off"),
+        "{refused}"
+    );
+    assert_eq!(f.read(&file), before);
+    assert!(base_path(&f, "101").exists());
+
     let report = sync_json(&f);
     assert!(
         !f.vault.join(&file).exists(),
@@ -1043,6 +1060,17 @@ fn a_missing_tasks_folder_closes_and_trashes_nothing() {
     let fake = FakeTodoist::new();
     let (f, _id) = seeded(&fake, r#"["Work"]"#);
     std::fs::remove_dir_all(f.vault.join("tasks")).expect("remove tasks folder");
+
+    let (stdout, stderr, status) = sync(&f, &["--json"]);
+    assert_ne!(
+        status, 0,
+        "sync requires a rebind after its pinned root disappeared"
+    );
+    assert!(format!("{stdout}{stderr}").contains("rebind"));
+    assert!(fake.state().posts.is_empty());
+    assert!(base_path(&f, "101").exists());
+    assert!(!f.vault.join(".shards/todoist/deleted/101.json").exists());
+    f.cmd().args(["daemon", "stop"]).assert().success();
 
     let report = sync_json(&f);
     assert!(fake.state().posts.is_empty(), "{:?}", fake.state().posts);

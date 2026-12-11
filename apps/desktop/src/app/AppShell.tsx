@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { CloudOffIcon, RotateCwIcon, TriangleAlertIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
-import { Component, Suspense, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { Component, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { DeleteTaskConfirm } from "@/components/task/DeleteTaskConfirm";
 import { TakeBackConfirm } from "@/components/task/TakeBackConfirm";
@@ -213,10 +213,15 @@ function OfflineBanner() {
 function RouteView() {
   const route = useRoute();
   const View = ROUTES[route.name].view;
+  // Search may load after the operator has already focused a toolbar control or dialog.
+  const focusAtEntry = useMemo(
+    () => route.name === "search" && typeof document !== "undefined" ? document.activeElement : null,
+    [route.name],
+  );
   return (
     <ViewBoundary resetKey={route.path}>
       <Suspense fallback={<ViewSkeleton />}>
-        <View key={route.name} />
+        <View key={route.name} focusAtEntry={focusAtEntry} />
       </Suspense>
     </ViewBoundary>
   );

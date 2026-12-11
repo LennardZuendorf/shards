@@ -1,0 +1,145 @@
+name: Daemon upgrade acceptance
+on:
+  workflow_dispatch:
+    inputs:
+      old_source:
+        description: Published predecessor tag or Release workflow run containing the older tools payload
+        type: string
+        required: true
+      new_run:
+        description: Release workflow run containing the candidate tools payload
+        type: string
+        required: true
+      target:
+        description: Native tools target
+        type: choice
+        options: [x86_64-unknown-linux-gnu, aarch64-apple-darwin, x86_64-apple-darwin]
+      scenario:
+        description: Release pair being exercised
+        type: choice
+        options: [compatible, major-mismatch, protocol-mismatch, predecessor-mismatch]
+      features:
+        description: Optional JSON fixture describing an actual additive operation or field
+        type: string
+      provenance:
+        description: Local candidate artifacts or first-family bootstrap builds
+        type: choice
+        options: [local, bootstrap]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ${{ inputs.target == 'aarch64-apple-darwin' && 'macos-15' || inputs.target == 'x86_64-apple-darwin' && 'macos-15-intel' || 'ubuntu-22.04' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24.15.0
+      - name: Verify the selected Release runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OLD_SOURCE: ${{ inputs.old_source }}
+          NEW_RUN: ${{ inputs.new_run }}
+          TARGET: ${{ inputs.target }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          runs=("$NEW_RUN")
+          if [[ "$OLD_SOURCE" != v* ]]; then runs+=("$OLD_SOURCE"); fi
+          for run_id in "${runs[@]}"; do
+            [[ "$run_id" =~ ^[0-9]+$ ]]
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" > "$RUNNER_TEMP/upgrade-run.json"
+            sha=$(jq -er --arg repo "$GITHUB_REPOSITORY" '
+              select(.path == ".github/workflows/release.yml" and
+                     (.event == "push" or .event == "workflow_dispatch") and .head_repository.full_name == $repo)
+              | .head_sha' "$RUNNER_TEMP/upgrade-run.json")
+            [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+            role=OLD
+            if [[ "$run_id" == "$NEW_RUN" ]]; then role=NEW; fi
+            echo "SHARDS_UPGRADE_${role}_SOURCE_SHA=$sha" >> "$GITHUB_ENV"
+            echo "SHARDS_UPGRADE_${role}_SOURCE_REF=run:$run_id" >> "$GITHUB_ENV"
+            gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs?per_page=100" |
+              jq -e --arg job "build ($TARGET)" 'any(.[].jobs[]; .name == $job and .conclusion == "success")'
+          done
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: ${{ !startsWith(inputs.old_source, 'v') }}
+        with:
+          run-id: ${{ inputs.old_source }}
+          name: payload-${{ inputs.target }}
+          path: ${{ runner.temp }}/upgrade-old
+          github-token: ${{ github.token }}
+      - name: Fetch the published predecessor and its manifest
+        if: startsWith(inputs.old_source, 'v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.old_source }}
+          TARGET: ${{ inputs.target }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,tagName |
+            jq -e --arg tag "$RELEASE_TAG" '(.isDraft == false and .tagName == $tag)'
+          archive="shards-cli-${RELEASE_TAG#v}-$TARGET.tar.gz"
+          dst="$RUNNER_TEMP/upgrade-old"
+          mkdir -p "$dst"
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir "$dst" \
+            --pattern release-manifest.json --pattern "$archive"
+          jq -e --arg tag "$RELEASE_TAG" --arg archive "$archive" --arg target "$TARGET" '
+            select(.tag == $tag) | [.artifacts[] | select(.filename == $archive and
+            .target == $target and .variant == "cli")] | select(length == 1) | .[0]' \
+            "$dst/release-manifest.json" > "$dst/$archive.json"
+          sha=$(jq -er .source_sha "$dst/release-manifest.json")
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          echo "SHARDS_UPGRADE_OLD_SOURCE_SHA=$sha" >> "$GITHUB_ENV"
+          echo "SHARDS_UPGRADE_OLD_SOURCE_REF=tag:$RELEASE_TAG" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          run-id: ${{ inputs.new_run }}
+          name: payload-${{ inputs.target }}
+          path: ${{ runner.temp }}/upgrade-new
+          github-token: ${{ github.token }}
+      - name: Verify native package pair
+        env:
+          TARGET: ${{ inputs.target }}
+          SCENARIO: ${{ inputs.scenario }}
+          FEATURE_FIXTURE: ${{ inputs.features }}
+          SHARDS_UPGRADE_PROVENANCE: ${{ inputs.provenance }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s failglob
+          old_archives=("$RUNNER_TEMP"/upgrade-old/shards-cli-*-"$TARGET".tar.gz)
+          new_archives=("$RUNNER_TEMP"/upgrade-new/shards-cli-*-"$TARGET".tar.gz)
+          [[ ${#old_archives[@]} == 1 && ${#new_archives[@]} == 1 ]]
+          SHARDS_UPGRADE_OLD_SHA256=$(jq -er .sha256 "${old_archives[0]}.json")
+          SHARDS_UPGRADE_NEW_SHA256=$(jq -er .sha256 "${new_archives[0]}.json")
+          export SHARDS_UPGRADE_OLD_SHA256 SHARDS_UPGRADE_NEW_SHA256
+          if [[ "$SCENARIO" == compatible && "$TARGET" == *apple-darwin ]]; then
+            # Tools-only historical pairs may contribute feature evidence. The promotion
+            # verifier separately requires a tested native DMG for this exact candidate.
+            shopt -u failglob
+            shopt -s nullglob
+            dmgs=("$RUNNER_TEMP"/upgrade-new/Shards-*-"$TARGET".dmg)
+            if (( ${#dmgs[@]} > 0 )); then
+              [[ ${#dmgs[@]} == 1 ]]
+              SHARDS_UPGRADE_DESKTOP_DMG="${dmgs[0]}"
+              SHARDS_UPGRADE_DESKTOP_SHA256=$(jq -er .sha256 "${dmgs[0]}.json")
+              export SHARDS_UPGRADE_DESKTOP_DMG SHARDS_UPGRADE_DESKTOP_SHA256
+            fi
+          fi
+          args=("${old_archives[0]}" "${new_archives[0]}" "$SCENARIO")
+          if [[ -n "$FEATURE_FIXTURE" ]]; then
+            printf '%s' "$FEATURE_FIXTURE" > "$RUNNER_TEMP/feature-fixture.json"
+            args+=("$RUNNER_TEMP/feature-fixture.json")
+          fi
+          node scripts/release/daemon-upgrade.ts "${args[@]}" > "$RUNNER_TEMP/daemon-upgrade.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: daemon-upgrade-${{ inputs.target }}-${{ inputs.scenario }}
+          path: ${{ runner.temp }}/daemon-upgrade.json
+          if-no-files-found: error

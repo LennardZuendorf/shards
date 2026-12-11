@@ -1,11 +1,11 @@
 ---
 type: hub
-updated: 2026-11-02
+updated: 2026-12-10
 ---
 
 # Shards specification
 
-Current contracts and decisions. Markdown in the vault remains the product source of truth.
+The [product goal](concepts/product/product-overview.md) is one Markdown vault served by `shards-daemon` for the UI, CLI and MCP. Start with the [architecture](tech/architecture/tech-resident-core-design.md) and the [rollout and acceptance criteria](flows/delivery/plan-resident-core-rollout.md) to see what the checkout already supports and what comes next.
 
 - [Product](product.md).
 - [Technical architecture](tech.md).

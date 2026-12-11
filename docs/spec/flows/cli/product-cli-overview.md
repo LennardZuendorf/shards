@@ -1,20 +1,22 @@
 ---
 type: flow
-updated: 2026-11-02
+updated: 2026-12-10
 ---
 
 # product-cli: Overview
 
 # CLI and MCP conventions — Product
 
-`shards` (CLI) and `shards-mcp` (stdio MCP) are the surfaces agents live on, and the desktop app
-reaches the same core through `shards-host`. These conventions span every verb family and every
-feature, so they live here rather than in a feature folder. **Tone:** quiet, deterministic,
-instant. Humans get terse text; agents get strict JSON. A command never depends on another
-process being up. Moved from the pre-Shards `design.md`, which now holds the visual design system.
+The UI, CLI and MCP are peers. Every CLI vault command connects to the selected vault's
+`shards-daemon`, starting it on demand. Human, quiet and JSON output use the same vault
+operation. The CLI handles arguments, prompts, styling, exit codes and terminal interaction.
+Help, version, shell completions and config bootstrap run locally. `shards init` may create
+the vault directory and config before a daemon exists. Vault records go through the daemon.
+`shards daemon` is the operator's lifecycle command family.
 
-**Parent:** [product.md](../../concepts/product/README.md) · **Architecture:** [tech.md](../../tech/architecture/README.md) · **Visual design:** [design.md](../../tech/design-system/README.md)
-
----
+Local MCP speaks stdio to its client and forwards vault tools with that session's tool profile
+and actor. Remote MCP is the same user-facing surface via the future `shards-server`, with
+authenticated grants for the request. The [consumer contract](../../tech/architecture/tech-resident-core-consumers.md)
+governs connection failures, recovery and the desktop connection.
 
 Parent: [Section index](README.md).

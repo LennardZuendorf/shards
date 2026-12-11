@@ -2112,10 +2112,8 @@ fn status_on_an_empty_vault_has_the_pinned_key_order() {
     );
     assert!(payload["freshness"]["mtime"].is_null());
     assert_eq!(payload["agents"], serde_json::json!({}));
-    assert_eq!(
-        payload["daemon"],
-        serde_json::json!({"running": false, "pid": null})
-    );
+    assert_eq!(payload["daemon"]["running"], true);
+    assert!(payload["daemon"]["pid"].as_u64().is_some_and(|pid| pid > 0));
     assert_eq!(
         payload["watcher"],
         serde_json::json!({"running": false, "pid": null})
@@ -2176,7 +2174,7 @@ fn status_human_block_renders_every_group() {
         "tasks: open=3 claimed=1 done=1 cancelled=1",
         "dangling links: 1 (Missing Title)",
         "stale locks: 1",
-        "daemon: stopped",
+        "daemon: running (pid ",
         "agents:",
         "  demo-agent: open=3 claimed=1 stale=0 notes_owned=7 notes_claimed=0",
         "memories: total=0 expired=0 superseded=0",

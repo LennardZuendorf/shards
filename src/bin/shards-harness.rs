@@ -1,4 +1,4 @@
-//! Local cooperative guard and in-process MCP entrypoint.
+//! Local cooperative guard and daemon-backed stdio MCP entrypoint.
 #![forbid(unsafe_code)]
 #![deny(
     clippy::unwrap_used,
@@ -78,6 +78,7 @@ fn execute(options: Options) -> Result<i32, String> {
         {
             if enrollment.enabled {
                 Reader::load(&enrollment.config_path).check_ambient(&enrollment.config_path)?;
+                return Ok(shards::mcp::serve_with_config(Some(enrollment.config_path)));
             }
         }
         return Ok(shards::mcp::serve_stdio_code());

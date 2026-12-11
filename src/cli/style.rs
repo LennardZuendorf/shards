@@ -7,7 +7,7 @@
 use std::io::IsTerminal;
 
 /// The colour depth the accent is rendered at.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Depth {
     /// `#E8622C` as a 24-bit foreground.
     Truecolor,
@@ -18,7 +18,8 @@ pub enum Depth {
 }
 
 /// What the terminal and environment allow, detected once per invocation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Caps {
     stdout_tty: bool,
     stderr_tty: bool,

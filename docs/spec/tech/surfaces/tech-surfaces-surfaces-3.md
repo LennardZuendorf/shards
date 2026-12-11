@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-11-29
+updated: 2026-12-10
 ---
 
 # tech-surfaces: Surfaces (3/4)
@@ -12,13 +12,13 @@ agent census counts only a real `<agent>/<name>.md` pair. `scratch list` with no
   each memory under its own lock and keeps whatever is no longer expired; one unreadable memory
   is skipped, not fatal.
 - **Admin and watch** — `shards reindex` and `shards watch` report the rebuild that actually ran.
-  Reconciliation *moves* a file and never destroys one. `status.deps.cycles` reports strongly
+  In the target both route vault work through the daemon. Reconciliation moves files safely. `status.deps.cycles` reports strongly
   connected components. `status` labels `notes: N (shards-native)` and appends a `notes_foreign`
   count, so `notes: 0` beside a vault of foreign files cannot read as blindness.
 - **Dashboard** — `shards dashboard [--interval]` (default 2 s, minimum 1 s): foreground,
   read-only, human-only terminal view, four fixed panes (agents census incl. note
   ownership/claims, tasks by ready/blocked/claimed, recent activity, vault health). Every number
-  comes from the domain reads the CLI uses (`status_report`, `tasks::list`, the recent-activity
+  comes from the shared domain reads, through the daemon in the target (`status_report`, `tasks::list`, the recent-activity
   lens, the search-health line); the `DashFrame` snapshot is the view model the desktop
   `host_dashboard` tool reuses. A failed refresh keeps the last good frame; terminal restoration
   is a Drop guard; no tty → exit 2 `dashboard needs a terminal`. Keys: `q`/Ctrl-C, `r`, `m`,
@@ -31,7 +31,7 @@ agent census counts only a real `<agent>/<name>.md` pair. `scratch list` with no
   **Memory lifecycle is agent-facing:** `shards_memory_supersede {target, by}` stamps
   `superseded_by` on the old memory through `memories::supersede` (a superseded memory drops out
   of recall and out of `list` unless `include_superseded` is set), and `shards_memory_forget
-  {target}` hard-unlinks it through `memories::forget`. Both reuse the domain functions and the
+  {target}` removes it through `memories::forget` using the core trash policy. Both reuse the domain functions and the
   one recall ordering; neither invents a second path. Forget is non-idempotent by nature: a
   second call on the same id is `not_found`.
   Withheld: every *other* removal verb, asset ingest and gc, and all admin; the test
@@ -48,7 +48,7 @@ agent census counts only a real `<agent>/<name>.md` pair. `scratch list` with no
 - **Local agent integration (source DONE, activation pending)** — `using-shards` supplies enrolled-project lifecycle
   obligations beside the `shards` vault playbook; MCP connect instructions retain standalone
   use and explain `needs-input` / `agent-error`. The native Rust hook runner validates existing
-  lifecycle calls, claims and checkpoints through core readers. TypeScript builds
+  lifecycle calls, claims and checkpoints. Its target vault reader is the shared daemon. TypeScript builds
   target-specific packages; no script runtime is required by installed hooks. No new MCP tool or core
   field is introduced. Native guard and package checks pass;
   candidate hooks are not installed/trusted or observed in real hosts. The persistent

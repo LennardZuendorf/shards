@@ -11,6 +11,7 @@ import { compareByDue, highlight, matchesQuery } from "@/components/task/model";
 import { TaskList } from "@/components/task/TaskList";
 import { TaskQueryError, TaskView } from "@/components/task/TaskView";
 import { openDetail, type DetailKind } from "@/app/detail";
+import type { RouteViewProps } from "@/app/routes";
 import { openQuickAdd } from "@/app/quickadd-store";
 import { search } from "@/lib/api";
 import { relativeTime } from "@/lib/dates";
@@ -48,7 +49,7 @@ function Hl({ text, query }: { text: string; query: string }) {
 }
 
 /** Full-text search: `shards_search` ranked hits + an instant client filter over loaded tasks. */
-export function SearchView() {
+export function SearchView({ focusAtEntry }: RouteViewProps) {
   const routeQ = useRouteQuery().get("q") ?? "";
   const [text, setText] = useState(routeQ);
   const [scope, setScope] = useState<"open" | "all">("open");
@@ -58,7 +59,12 @@ export function SearchView() {
   useEffect(() => {
     setRouteQuery({ q: query || null });
   }, [query]);
-  useEffect(() => input.current?.focus(), []);
+  useEffect(() => {
+    const current = document.activeElement;
+    if (current === focusAtEntry || (current === document.body && !focusAtEntry?.isConnected)) {
+      input.current?.focus();
+    }
+  }, [focusAtEntry]);
 
   const open = useTasks();
   const doneArgs = useMemo(() => ({ status: "done,cancelled" }), []);

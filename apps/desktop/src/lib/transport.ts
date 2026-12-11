@@ -48,6 +48,34 @@ export class CallError extends Error {
   }
 }
 
+/** Discover operations for the admitted UI and selected vault. No trial mutation. */
+export async function uiCapabilities(): Promise<Set<string>> {
+  if (isTauri()) {
+    const reply = await invoke<CallResult<string[]>>("shards_call", { tool: "/api/capabilities", args: {} });
+    return new Set(reply.value);
+  }
+  return new Set((await browserCapabilities()).capabilities);
+}
+
+interface Discovery {
+  capabilities: string[];
+  read_only?: string[];
+  required_inputs?: Record<string, string[]>;
+}
+
+async function browserCapabilities(): Promise<Discovery> {
+  let response: Response;
+  try {
+    response = await fetch("/api/capabilities", { cache: "no-store", signal: AbortSignal.timeout(5_000) });
+  } catch {
+    throw new CallError("network", "Could not reach the vault daemon");
+  }
+  if (!response.ok) throw new CallError("discovery", `Daemon capability discovery failed (${response.status})`);
+  const body = await response.json() as Discovery;
+  if (!Array.isArray(body.capabilities)) throw new CallError("discovery", "Invalid daemon capabilities");
+  return body;
+}
+
 /** One transport, two backends: Tauri IPC in the app, HTTP in a plain browser. */
 export async function call<T>(tool: string, args: Record<string, unknown> = {}): Promise<T> {
   if (isTauri()) {
@@ -59,22 +87,55 @@ export async function call<T>(tool: string, args: Record<string, unknown> = {}):
       throw new CallError(err.kind ?? "unknown", err.message ?? String(e), tool);
     }
   }
+  const discovery = await browserCapabilities();
+  const available = new Set(discovery.capabilities);
+  if (!available.has(tool)) throw new CallError("unknown_tool", `Daemon operation unavailable: ${tool}`, tool);
+  const required = discovery.required_inputs?.[tool];
+  // Early daemons advertised only operation names. Keep the existing additive UI fields gated.
+  const optional = required ? Object.keys(args).filter(key => !required.includes(key))
+    : tool === "host_project_update" ? Object.keys(args).filter(key => key !== "id")
+    : tool === "host_task_set_body" && "expect_sha256" in args ? ["expect_sha256"] : [];
+  for (const key of optional) {
+    if (!available.has(`${tool}.input.${key}`)) {
+      throw new CallError("unsupported_input", `Daemon does not support ${tool}.${key}`, tool);
+    }
+  }
+  const readOnly = discovery.read_only?.includes(tool) ?? false;
+  const uncertain = () => new CallError("outcome_unknown", "Daemon result unavailable. Re-read the vault before retrying.", tool);
   let r: Response;
   try {
     r = await fetch(`/api/call/${tool}`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-shards-client": "1" },
       body: JSON.stringify(args),
+      signal: AbortSignal.timeout(readOnly ? 5_000 : 30_000),
     });
   } catch (e) {
+    if (!readOnly) throw uncertain();
     throw new CallError("network", `Shards host unreachable (${(e as Error).message})`, tool);
+  }
+  if (r.status === 202) {
+    const { job } = await r.json().catch(() => { throw uncertain(); }) as { job?: string };
+    if (!job || !/^[a-f0-9]{64}$/.test(job)) throw uncertain();
+    const statusPath = `/api/jobs/${encodeURIComponent(tool)}/${job}`;
+    while (r.status === 202) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+      try {
+        r = await fetch(statusPath, { cache: "no-store", signal: AbortSignal.timeout(5_000) });
+      } catch {
+        // Retry only the status read. The daemon may already have applied this operation.
+        try { r = await fetch(statusPath, { cache: "no-store", signal: AbortSignal.timeout(5_000) }); }
+        catch { throw uncertain(); }
+      }
+      if ([401,403,404].includes(r.status)) throw uncertain();
+    }
   }
   let body: unknown = null;
   try {
     body = await r.json();
   } catch {
-    // shards-host always answers JSON; anything else is the dev proxy failing to reach it.
-    if (!r.ok) throw new CallError("network", `Shards host unreachable (${r.status} ${r.statusText})`, tool);
+    if (!readOnly) throw uncertain();
+    throw new CallError("network", `Incomplete daemon response (${r.status} ${r.statusText})`, tool);
   }
   if (!r.ok) {
     const b = (body ?? {}) as { kind?: string; message?: string };
@@ -92,7 +153,7 @@ const BACKOFF_MS = [1_000, 2_000, 4_000, 8_000, 15_000];
 
 /**
  * Subscribe to vault change events. `onState` reports the live channel's health
- * (Tauri is always live once the listener attaches).
+ * (native state follows the selected daemon subscription).
  *
  * Browser mode cannot trust EventSource alone: a proxy may keep a dead stream open, keep-alive
  * comments are invisible to scripts, and a failed reconnect (502) closes the EventSource for
@@ -105,10 +166,20 @@ export function onVaultChanged(
   onState?: (s: ConnectionState) => void,
 ): () => void {
   if (isTauri()) {
-    const p = listen<VaultChange>("vault://changed", (e) => cb(e.payload));
-    p.then(() => onState?.("live")).catch(() => onState?.("offline"));
+    let stopped = false;
+    let observed = false;
+    const changes = listen<VaultChange>("vault://changed", (e) => { if (!stopped) cb(e.payload); });
+    const connection = listen<ConnectionState>("vault://connection", (e) => {
+      observed = true;
+      if (!stopped) onState?.(e.payload);
+    });
+    Promise.all([changes, connection]).then(async () => {
+      await call("host_status");
+      if (!stopped && !observed) onState?.("live");
+    }).catch(() => { if (!stopped) onState?.("offline"); });
     return () => {
-      p.then((unlisten) => unlisten()).catch(() => {});
+      stopped = true;
+      for (const listener of [changes, connection]) listener.then((unlisten) => unlisten()).catch(() => {});
     };
   }
   if (typeof EventSource === "undefined") {

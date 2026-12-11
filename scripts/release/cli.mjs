@@ -4,14 +4,14 @@ import { join, resolve } from 'node:path';
 import { ROOT, invariant, main, output, run, version as validateVersion } from './common.mjs';
 import { TARGETS } from './config.mjs';
 import { checkVersions } from './version.mjs';
-import { executable, extractArchive, verifyCli } from './verify.mjs';
+import { LOCAL_BINARIES, executable, extractArchive, verifyCli } from './verify.mjs';
 import { recordArtifact } from './manifest.mjs';
 
 export function packageCli({ root = ROOT, binaryDir, staging, outDir, version, target }) {
   validateVersion(version); invariant(TARGETS.includes(target), 'unsupported target');
-  for (const name of ['shards', 'shards-mcp']) executable(join(binaryDir, name));
+  for (const name of LOCAL_BINARIES) executable(join(binaryDir, name));
   output(join(staging, 'bin')); output(join(staging, 'completions')); output(outDir);
-  for (const name of ['shards', 'shards-mcp']) { copyFileSync(join(binaryDir, name), join(staging, 'bin', name)); chmodSync(join(staging, 'bin', name), 0o755); }
+  for (const name of LOCAL_BINARIES) { copyFileSync(join(binaryDir, name), join(staging, 'bin', name)); chmodSync(join(staging, 'bin', name), 0o755); }
   for (const [shell, name] of [['bash', 'shards.bash'], ['zsh', '_shards'], ['fish', 'shards.fish']])
     writeFileSync(join(staging, 'completions', name), run(join(binaryDir, 'shards'), ['completions', shell]));
   for (const name of ['LICENSE', 'README.md']) copyFileSync(join(root, name), join(staging, name));
@@ -21,7 +21,7 @@ export function packageCli({ root = ROOT, binaryDir, staging, outDir, version, t
 }
 export function buildCli({ target, version, outDir }) {
   invariant(TARGETS.includes(target), 'unsupported target');
-  run('cargo', ['build', '--release', '--locked', '-p', 'shards', '--bins', '--target', target], { env: { ...process.env, MACOSX_DEPLOYMENT_TARGET: '13.3' }, stdio: 'inherit' });
+  run('cargo', ['build', '--release', '--locked', '-p', 'shards', '-p', 'shards-host', '--bin', 'shards', '--bin', 'shards-mcp', '--bin', 'shards-daemon', '--target', target], { env: { ...process.env, MACOSX_DEPLOYMENT_TARGET: '13.3' }, stdio: 'inherit' });
   const work = mkdtempSync(join(tmpdir(), 'shards-cli-build-'));
   const archive = packageCli({ binaryDir: join(ROOT, 'target', target, 'release'), staging: join(work, 'payload'), outDir, version, target });
   const evidence = verifyCli({ directory: extractArchive(archive, join(work, 'verify')), version, target });

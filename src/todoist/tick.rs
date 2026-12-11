@@ -78,6 +78,24 @@ pub fn tick_if_due_observing(
     )
 }
 
+/// [`tick_if_due`] with the schedule's second scaled, the status `source` named, and the failure
+/// streak supplied by the caller's own loop.
+///
+/// `shards watch` passes the streak its in-memory [`Schedule`] holds, exactly as it did before the
+/// tick moved into the core: a freshly started watcher begins at 30 schedule seconds, while a
+/// long-running one keeps counting, and neither inherits a one-shot CLI command's failures. The
+/// host passes the stored count, because it has no loop state of its own. A `unit` of one second
+/// is production; scaling only changes how long a schedule second lasts, never a rule.
+pub(crate) fn tick_in(
+    cfg: &Config,
+    config_path: &Path,
+    unit: Duration,
+    source: Source,
+    failures: u32,
+) -> Result<TickOutcome> {
+    tick_in_observing(cfg, config_path, unit, source, failures, &mut |_| {})
+}
+
 fn tick_in_observing(
     cfg: &Config,
     config_path: &Path,
@@ -94,24 +112,12 @@ fn tick_in_observing(
     }
 
     let vault = cfg.vault();
-    // The status is advisory (a corrupt file reads as a default), so a bad file cannot wedge the
-    // loop. A missing one is a never-synced vault: due now.
-    let stored = status::read(vault).unwrap_or_default();
-    let next_due_in = stored
-        .next_due
-        .as_deref()
-        .and_then(|raw| DateTime::parse_from_rfc3339(raw).ok())
-        .map(|at| {
-            (at.with_timezone(&Utc) - now_utc())
-                .to_std()
-                .unwrap_or(Duration::ZERO)
-        });
     let mut schedule = Schedule::resume(
         todoist.interval_secs,
         todoist.background,
         unit,
         failures,
-        next_due_in,
+        scheduled_delay(vault),
     );
     if !schedule.due(Instant::now()) {
         return Ok(TickOutcome::NotDue);
@@ -162,6 +168,17 @@ fn tick_in_observing(
             Ok(TickOutcome::Failed(message))
         }
     }
+}
+
+/// Time remaining until the persisted next tick. A missing or malformed status is due now.
+pub(crate) fn scheduled_delay(vault: &Path) -> Option<Duration> {
+    let stored = status::read(vault).ok()?;
+    let next = DateTime::parse_from_rfc3339(stored.next_due.as_deref()?).ok()?;
+    Some(
+        (next.with_timezone(&Utc) - now_utc())
+            .to_std()
+            .unwrap_or(Duration::ZERO),
+    )
 }
 
 /// When the next sync is due on the wall clock. The schedule keeps monotonic instants; the status

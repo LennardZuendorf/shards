@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-11-19
+updated: 2026-12-10
 ---
 
 # Private remote admission and lifecycle
@@ -35,6 +35,7 @@ Supervision advertises only after listener readiness and a compatible receiver p
 removes publication on failure, and bounds shutdown/reaps children. Enrollment alone proves
 no readiness. Ephemeral disk is not persistent node identity. Logs contain correlation,
 grant/connector IDs, operation, status and duration, never tokens, arguments/results, bodies,
-titles or host paths. CLI/stdio/app remain independent when these processes stop.
+titles or host paths. Stopping remote components leaves local UI, CLI and MCP connected to the
+vault daemon. An unavailable vault daemon makes remote vault operations unavailable.
 
 Parent: [Section index](README.md).

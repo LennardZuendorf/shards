@@ -1,57 +1,56 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-12-05
+updated: 2026-12-10
 ---
 
-# tech: Resident core — binding contract
-The resident core is a mode of `shards-host`, not a behaviour every host acquires.
+# Daemon binding contract
 
-- **Who binds.** Only a process running as the vault's resident core binds the per-vault socket. It binds exactly one, the client contract path
-  `~/.shards/run/shards-<hash12>.core.sock` (0600, in a 0700 run directory), and writes `shards-<hash12>.core.token` (0600) beside it for the shared
-  client. It takes `core.lock` before it binds or answers, so listening and being the single writer are one act, not two, and keeps its manifest, log,
-  loopback token and persistent network token in the keyed state dir ([state dir](#state-dir)).
-- **What a plain invocation does.** A plain `shards-host` — no core mode requested — is the
-  standalone TCP host the desktop, Vite dev and harness use today: it serves TCP on its port with
-  its token file, creates no socket, takes no core lock and writes no core state. It is not a core,
-  and no consumer may treat it as one. Those callers keep their behaviour unchanged.
-- **When.** A core binds during start, after winning the lock and before it answers `GET /api/health`.
-  A clean exit removes the socket, its token and the manifest only and releases the lock; the log stays and is
-  truncated at the next spawn, and the persistent network token survives. A crash leaves its state
-  for the next consumer to reclaim ([exit and recovery](exit-and-recovery.md)).
-- **How the mode is requested.** Explicitly: the host is started as the core. Today that is
-  `shards-host --service` — the trigger that binds the socket and takes the lock; the contract is the
-  mode, not the spelling of the flag.
-- **Acceptance.** A reviewer reading only this document can state the contract — who binds what,
-  when, under which conditions, and what a plain invocation does — without opening code, and the
-  decision below states explicitly what the losing option would have cost.
-## State dir
-Key = first 16 hex of `sha256(canonical vault path)`; dir `$XDG_RUNTIME_DIR/shards/<key>/` when set, else `~/.shards/run/<key>/`. Directory 0700, files
-0600: `core.lock`, `core.json` (pid, version, protocol, socket, listener, started_at, vault, in_flight), `core.http-token` (loopback listener only),
-`core.token` (the persistent network bearer — [threat model](../tech-resident-core-network-threat-model.md)), `core.log`. The socket is the client
-contract path `~/.shards/run/shards-<hash12>.core.sock`, its 12 hex the first of that same digest, with `shards-<hash12>.core.token` beside it, so the
-client and the core cannot drift. A consumer derives both from its own config, so "which core" is never a guess and a call can never address a second vault. Every other note in this set names paths relative to one of the two and none restates them.
-## Decision: opt-in, not default-bind
-**Chosen 2026-12-05: opt-in.** The socket exists only when the host is started as the core; a plain
-invocation stays the TCP host it is today. The reason in one line: a core is a lifecycle, not a
-listener — it holds the vault lock and owns idle exit — so default binding would silently turn every
-current caller into a single-instance, lock-holding, self-exiting core before any of them is migrated.
+A serving `shards-daemon` holds the vault's exclusive lifetime lock, publishes its local discovery
+endpoint and answers its versioned health check. An on-demand start and an explicit keep-running
+start use the same discovery path. The client attaches to the winner. The desktop and browser-dev
+bridge cannot bind a competing vault service.
 
-**What the losing option would have cost.** Default-bind has two coherent forms, and both are worse:
+## Instance identity and state directory
 
-- *Bind without the lock.* Two hosts can serve one vault and the one-writer invariant becomes false.
-  The socket would then prove only "a host is listening", not "this is the vault's core".
-- *Bind with the lock.* Every host becomes a core, so the desktop's supervised host and a CLI-spawned
-  core contend for one lock: whichever starts second fails to serve instead of connecting to the
-  first, which breaks the desktop until phase 5 can pass `--pin`. A plain host would also inherit
-  idle exit and disappear under the app after 300 s, and a TCP-only caller would start failing
-  whenever another process holds the vault's lock. Phase 1 would have to carry phase 2's lock,
-  cleanup and reclaim work to avoid leaving core state behind, contradicting phase 1's
-  "TCP unchanged".
+For a given OS user and canonical vault, GUI, CLI, MCP, harness and explicit starts resolve a single
+authority directory. Resolve the effective uid's home from the OS account, independent of caller
+environment. Below that directory, use `.shards/run/<key>/`, where `key` is the first 16 hex of
+`sha256(canonical vault path)`. A competing configuration source or incompatible client-side override
+for this vault fails the handshake. Revision changes to the bound source follow the rules below.
+Configuration cannot change which lock is taken. If the owner-private directory or identity cannot be
+verified, fail before spawning or modifying endpoint state. An endpoint override can direct a
+connection, but cannot select a second lifetime lock.
 
-Opt-in's cost is bounded and named: the spawner must ask for the core, and a host started another way
-is not a core. [Spawn](spawn.md) states that consequence exactly; it is not left to a flag name.
+The directory is 0700, files 0600. It holds `core.lock`, `core.json` (pid, version, protocol,
+socket, listener, started_at, vault, in_flight), `core.http-token` for loopback, the persistent
+network `core.token` and `core.log`. Under the same user's `.shards/run/`, the socket is
+`shards-<hash12>.core.sock` with `shards-<hash12>.core.token` beside it. Validate the served vault
+in the handshake. A path-length fallback publishes loopback through the same locked manifest.
 
-**State at decision (2026-12-05), resolved.** #181 named the client path as the contract and #183 bound the core there: the socket is
-`~/.shards/run/shards-<hash12>.core.sock` with its token beside it, and the keyed state dir keeps the lock, the manifest and the logs. The earlier
-`<state-dir>/core.sock` spelling is retired as the outlier; that is a path fix, not a second decision.
+**Acceptance.** Race a desktop-style launcher with no `XDG_RUNTIME_DIR` against CLI and MCP launchers
+with different runtime directories. All see the same owner, endpoint and vault, including after
+restart. Client-specific `HOME`, socket or config overrides cannot create an additional serving
+process or reclaim a live owner's socket. An incompatible request fails without processing vault data.
+
+## Changes to the bound configuration
+
+The daemon binds the canonical config source and holds one validated revision. CLI `config set` and the UI-only `host_config_set` retain their existing key permissions and atomic, format-preserving writes. While the daemon serves the vault, route these edits through the same serialized update path. Check the source revision before committing so an intervening edit is reported as a conflict. Config-only setup before a daemon exists remains local.
+
+For an ordinary setting or configured operator change, publish the complete validated revision before acknowledging success. Each admitted call keeps its original config and actor through completion. Later admissions use the new revision. Signal a config change to subscribers. Session actor overrides keep their existing precedence.
+
+Observe external edits, including replacement by rename. Refresh the bound source before admitting a client with a newer revision. A stale client can refresh its handshake against that source. An invalid edit reports the parse or validation error and blocks new vault admissions until the source is corrected and revalidated.
+
+A change to the vault, enabled roots, pinned path identities or authorization policy requires an explicit local rebind. Stop admitting affected calls under the old authority, drain admitted work and revalidate the new roots, identities and grants before admitting new work. A successful config write reports when rebind is required. An external edit uses the same gate. A local operator can stop the old binding and restart against the corrected source. A vault change connects to the target vault's own lock. Old clients must explicitly rebind before accessing that target. Revocation checks still apply at dispatch. Configuration edits never widen remote grants.
+
+## Transition from the existing host
+
+In the current implementation `shards-host --service` requests the lifetime lock and binds the
+per-vault endpoint. Its lock location depends on the launching environment's `XDG_RUNTIME_DIR` or `HOME`. A mixed-version upgrade must detect and drain the legacy owner, or refuse to start if exclusive ownership cannot be established. It must not unlink or adopt a live legacy endpoint. Plain `shards-host` is an earlier standalone loopback development host and
+holds no daemon authority. The daemon release must use the same lock, vault key and discovery
+protocol on every entry point. An old standalone host is never discovered as the daemon. The
+[transport](../tech-resident-core-transport.md) describes the guarded loopback alternative when
+the Unix socket path cannot fit. A clean stop removes per-launch endpoint state under the lock.
+
+The 2026-12-05 opt-in binding decision applied to the legacy host executable during migration.
+The 2026-12-10 target makes daemon dispatch mandatory for surface vault operations.

@@ -5,6 +5,7 @@
 
 #![allow(dead_code)]
 
+mod daemon;
 pub mod todoist;
 
 use std::path::{Path, PathBuf};
@@ -34,6 +35,7 @@ impl VaultFixture {
         let dir = tempfile::tempdir().expect("tempdir");
         let vault = dir.path().join("vault");
         std::fs::create_dir_all(&vault).expect("create vault");
+        let vault = std::fs::canonicalize(vault).expect("canonical vault");
         let bin_dir = dir.path().join("bin");
         std::fs::create_dir_all(&bin_dir).expect("create bin dir");
         let config = dir.path().join("config.toml");
@@ -65,11 +67,9 @@ impl VaultFixture {
     /// The same command as [`Self::cmd`], as a plain [`std::process::Command`], for the tests that
     /// run two writers at once and need both statuses rather than an assertion on one.
     ///
-    /// The resident core is off unless the suite itself runs under `SHARDS_CORE` (for example
-    /// `SHARDS_CORE=auto`, with `shards-host` built beside `shards`); then every `--json` verb
-    /// forwards to a core keyed on this fixture's own `HOME` and `XDG_RUNTIME_DIR`, stopped
-    /// when the fixture drops.
+    /// Each fixture gets a distinct vault daemon and stops it on drop.
     pub fn std_cmd(&self) -> std::process::Command {
+        daemon::host_bin();
         let mut cmd = std::process::Command::new(assert_cmd::cargo::cargo_bin("shards"));
         cmd.env_remove("SHARDS_CONFIG_PATH")
             .env_remove("SHARDS_AGENT")
@@ -102,7 +102,7 @@ impl VaultFixture {
             .env_remove("SHARDS_VAULT")
             .env_remove("SHARDS_INDEXED_BIN")
             .env_remove("SHARDS_HOST_URL")
-            .env("SHARDS_CORE", "off")
+            .env_remove("SHARDS_CORE")
             .env("SHARDS_CONFIG_PATH", self.dir.path().join("missing.toml"))
             .env("PATH", self.path_env());
         cmd
@@ -215,11 +215,11 @@ impl Drop for VaultFixture {
     /// Stop the core a `SHARDS_CORE=auto` run spawned for this vault, so no core outlives
     /// the temp dir it serves.
     fn drop(&mut self) {
-        if !self.runtime_dir().join("shards").exists() {
-            return;
-        }
         let host = host_bin();
-        if !host.is_file() {
+        if !shards::core_spawn::state_dir(&self.vault)
+            .is_some_and(|p| p.join("core.json").is_file())
+            || !host.is_file()
+        {
             return;
         }
         let _ = std::process::Command::new(host)
@@ -236,12 +236,12 @@ impl Drop for VaultFixture {
     }
 }
 
-/// `SHARDS_CORE` for the binaries under test: the suite's own value when set, else `off`.
+/// `SHARDS_CORE` for the binaries under test: the suite's own value when set, else `auto`.
 pub fn suite_core_mode() -> String {
     std::env::var("SHARDS_CORE")
         .ok()
         .filter(|mode| !mode.trim().is_empty())
-        .unwrap_or_else(|| "off".to_string())
+        .unwrap_or_else(|| "auto".to_string())
 }
 
 /// `shards-host` beside the `shards` binary under test, where the CLI looks for it.

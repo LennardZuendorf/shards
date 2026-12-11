@@ -1,13 +1,15 @@
 ---
 type: flow
-updated: 2026-11-30
+updated: 2026-12-10
 ---
 
 # plan: Spec vs Implementation
 
 ## Spec vs Implementation
 
-Honest remaining gaps, re-measured at `ba255ad` on 2026-11-23; the rebrand and source-line rows below
+The [daemon rollout](plan-resident-core-rollout.md#starting-point) records the current runtime migration gaps separately.
+
+Earlier feature gaps, re-measured at `ba255ad` on 2026-11-23; the rebrand and source-line rows below
 were re-measured at `efcdd94` on 2026-11-25, and the desktop row at `0b76075` later the same day.
 Unit-level rows live in each
 feature plan's § Spec vs Implementation. Rows marked **decide** need an owner decision because they

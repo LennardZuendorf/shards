@@ -84,12 +84,7 @@ impl Fixture {
 impl Drop for Fixture {
     fn drop(&mut self) {
         // The core outlives its caller; kill any service for this vault during teardown.
-        let state = shards_host::core_service::state_dir_for(
-            &self.vault,
-            Some(self.runtime.clone().into_os_string()),
-            None,
-        )
-        .unwrap();
+        let state = shards_host::core_service::state_dir(&self.vault).unwrap();
         if let Ok(text) = std::fs::read_to_string(state.join("core.json")) {
             if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
                 if let Some(pid) = value["pid"].as_u64().and_then(|n| Pid::from_raw(n as i32)) {

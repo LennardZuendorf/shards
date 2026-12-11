@@ -10,6 +10,11 @@
 //! The same client also speaks to a pinned loopback TCP endpoint (`SHARDS_HOST_URL`), which
 //! `src/cli/forward.rs` resolves; only the connection and the guard header differ.
 
+pub mod ui;
+
+pub mod text_frame;
+
+use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::os::unix::ffi::OsStrExt;
@@ -21,10 +26,26 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
+use crate::mcp::ToolProfile;
 use crate::VERSION;
 
 /// The wire protocol integer this client speaks. Additive fields do not bump it.
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
+
+pub const MCP_PROFILE_HEADER: &str = "x-shards-mcp-profile";
+pub const MCP_NAME_HEADER: &str = "x-shards-mcp-client";
+
+pub fn input_capability(tool: &str, key: &str) -> String {
+    format!("{tool}.input.{key}")
+}
+
+fn profile_header(profile: ToolProfile) -> String {
+    let name = match profile {
+        ToolProfile::All => "all",
+        ToolProfile::Memory => "memory",
+    };
+    format!("{MCP_PROFILE_HEADER}: {name}\r\n")
+}
 
 /// The header naming the acting identity of a `shape=cli` call, percent-encoded.
 pub const ACTOR_HEADER: &str = "x-shards-actor";
@@ -32,11 +53,9 @@ pub const ACTOR_HEADER: &str = "x-shards-actor";
 /// A wedged core must fail a consumer instead of hanging it.
 pub const DEFAULT_DEADLINE: Duration = Duration::from_secs(5);
 
-/// The largest reply this client will read. The core never sends more than its wire cap
-/// (`crates/shards-gateway` pins the same 16 MiB above the 4 MiB document limit), so a bigger
-/// body is a protocol violation rather than a payload to buffer. A 1 MiB cap here would refuse
-/// the `/api/call` results this client carries from phase 3 on.
-const MAX_REPLY_BYTES: usize = 16 * 1024 * 1024;
+/// A legal 4 MiB record can expand sixfold in JSON. CLI machine output then quotes that
+/// JSON once inside its stdout field. Leave room for metadata while bounding every reply.
+pub const MAX_REPLY_BYTES: usize = 32 * 1024 * 1024;
 
 /// Every failure the shared core client can report.
 #[derive(Debug, thiserror::Error)]
@@ -54,7 +73,7 @@ pub enum CoreClientError {
     },
     /// No readable token file for this vault.
     #[error(
-        "no resident core token at {}; start the core or run `shards core status`",
+        "no resident core token at {}; start the core or run `shards daemon status`",
         path.display()
     )]
     TokenMissing { path: PathBuf },
@@ -64,7 +83,7 @@ pub enum CoreClientError {
     /// The core and the client disagree on the protocol integer or the semver major.
     #[error(
         "resident core version mismatch: core {core_version} (protocol {core_protocol}), \
-         client {client_version} (protocol {client_protocol}); run `shards core stop`, then retry"
+         client {client_version} (protocol {client_protocol}); run `shards daemon stop`, then retry"
     )]
     VersionMismatch {
         core_version: String,
@@ -77,7 +96,7 @@ pub enum CoreClientError {
     VaultMismatch { expected: String, answered: String },
     /// The wall clock expired before a complete reply arrived.
     #[error(
-        "resident core did not answer within {deadline:?}; run `shards core stop`, then retry"
+        "resident core did not answer within {deadline:?}; run `shards daemon stop`, then retry"
     )]
     Timeout { deadline: Duration },
     /// The socket is missing, not connectable or not readable. `sent` is false only when the
@@ -96,6 +115,9 @@ pub enum CoreClientError {
         #[source]
         source: std::io::Error,
     },
+    /// The peer is reachable, but has a different effective configuration or management state.
+    #[error("{0}")]
+    Binding(String),
     /// The reply is not the HTTP/JSON shape the protocol promises.
     #[error("resident core sent a malformed reply: {0}")]
     Protocol(String),
@@ -118,6 +140,20 @@ impl CoreClientError {
     pub fn before_send(&self) -> bool {
         matches!(self, CoreClientError::Unreachable { sent: false, .. })
             || matches!(self, CoreClientError::TokenMissing { .. })
+    }
+
+    /// An admitted write may already have landed when its reply is lost or unreadable.
+    pub fn uncertain_reply(&self) -> bool {
+        matches!(
+            self,
+            Self::Timeout { .. }
+                | Self::Unreachable { sent: true, .. }
+                | Self::Protocol(_)
+                | Self::Http {
+                    status: 500..=599,
+                    ..
+                }
+        )
     }
 }
 
@@ -164,7 +200,7 @@ impl std::fmt::Debug for Secret {
 }
 
 /// Either stream the client can speak HTTP/1.1 over.
-trait Duplex: Read + Write {}
+trait Duplex: Read + Write + Send {}
 impl Duplex for UnixStream {}
 impl Duplex for TcpStream {}
 
@@ -177,6 +213,12 @@ pub struct Health {
     pub vault: String,
     pub pid: u32,
     pub idle_exit_in: u64,
+    #[serde(default)]
+    pub config_path: Option<PathBuf>,
+    #[serde(default)]
+    pub binding_id: Option<String>,
+    #[serde(default)]
+    pub instance_id: Option<String>,
 }
 
 /// A client bound to one vault and its per-vault socket and token.
@@ -188,6 +230,9 @@ pub struct CoreClient {
     tcp: Option<(String, u16)>,
     /// A token given directly rather than read from `token`.
     inline_token: Option<Secret>,
+    ui_session: Option<Secret>,
+    binding: std::sync::Arc<std::sync::OnceLock<String>>,
+    instance: std::sync::Arc<std::sync::OnceLock<String>>,
     vault: String,
     /// The uid a socket must belong to. Only tests move it, to prove the refusal without root.
     peer_uid: u32,
@@ -197,7 +242,62 @@ pub struct CoreClient {
 impl CoreClient {
     /// Bind to `vault` under the default `~/.shards/run/` directory.
     pub fn new(vault: &Path) -> Result<Self, CoreClientError> {
-        Self::in_run_dir(vault, default_run_dir())
+        let run = default_run_dir();
+        if !run.is_absolute() {
+            return Err(CoreClientError::Protocol(
+                "cannot resolve the daemon OS account home".to_string(),
+            ));
+        }
+        let mut client = Self::in_run_dir(vault, run)?;
+        let canonical = canonical_vault(vault)?;
+        let dir = crate::core_spawn::state_dir(&canonical).ok_or_else(|| {
+            CoreClientError::Protocol("unavailable daemon runtime directory".into())
+        })?;
+        crate::core_spawn::verify_state_path(&dir, false)
+            .map_err(|error| CoreClientError::Protocol(error.to_string()))?;
+        if let Some(socket) = std::env::var_os("SHARDS_CORE_SOCKET").filter(|p| !p.is_empty()) {
+            client.socket = PathBuf::from(socket);
+        }
+        let manifest = dir.join("core.json");
+        match std::fs::read(&manifest) {
+            Ok(raw) => {
+                let info: serde_json::Value = serde_json::from_slice(&raw).map_err(|e| {
+                    CoreClientError::Protocol(format!(
+                        "invalid daemon manifest {}: {e}",
+                        manifest.display()
+                    ))
+                })?;
+                if info["vault"].as_str().map(Path::new) != Some(canonical.as_path()) {
+                    return Err(CoreClientError::Protocol(
+                        "daemon manifest identifies a different vault".into(),
+                    ));
+                }
+                if let Some(path) = info["socket"].as_str() {
+                    client.socket = PathBuf::from(path);
+                } else if let Some(url) = info["listener"].as_str() {
+                    let (host, port) = crate::core_connection::parse_url(url).ok_or_else(|| {
+                        CoreClientError::Protocol(
+                            "daemon manifest has a non-loopback listener".into(),
+                        )
+                    })?;
+                    return Ok(Self::loopback(
+                        &host,
+                        port,
+                        None,
+                        dir.join("core.http-token"),
+                        client.vault,
+                    ));
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(CoreClientError::Protocol(format!(
+                    "read daemon manifest {}: {error}",
+                    manifest.display()
+                )))
+            }
+        }
+        Ok(client)
     }
 
     /// Bind to `vault` under an explicit run directory (embedded use and tests).
@@ -208,6 +308,9 @@ impl CoreClient {
             token: run_dir.join(format!("shards-{digest}.core.token")),
             tcp: None,
             inline_token: None,
+            ui_session: None,
+            binding: Default::default(),
+            instance: Default::default(),
             vault: digest,
             peer_uid: rustix::process::geteuid().as_raw(),
             deadline: DEFAULT_DEADLINE,
@@ -229,6 +332,9 @@ impl CoreClient {
             token: token_file,
             tcp: Some((host.to_string(), port)),
             inline_token: token.map(Secret),
+            ui_session: None,
+            binding: Default::default(),
+            instance: Default::default(),
             vault,
             peer_uid: rustix::process::geteuid().as_raw(),
             deadline: DEFAULT_DEADLINE,
@@ -264,12 +370,134 @@ impl CoreClient {
         &self.vault
     }
 
+    /// Verify that joining a warm daemon cannot switch the caller's effective configuration.
+    pub fn health_for_config(&self, config: &Path) -> Result<Health, CoreClientError> {
+        let health = self.health()?;
+        self.check_config(&health, config)?;
+        Ok(health)
+    }
+
+    /// Pin authority from the caller's effective roots, including explicit vault overrides.
+    pub fn health_for_binding(
+        &self,
+        config: &Path,
+        vault: &Path,
+    ) -> Result<Health, CoreClientError> {
+        let health = self.health_for_config(config)?;
+        let source = health.config_path.as_deref().ok_or_else(|| {
+            CoreClientError::Protocol("missing daemon configuration source".into())
+        })?;
+        let cfg = crate::config::load_config(Some(source), Some(vault))
+            .map_err(|error| CoreClientError::Protocol(error.to_string()))?;
+        let authority = cfg.binding_id(source);
+        if health
+            .binding_id
+            .as_ref()
+            .is_some_and(|id| id != &authority)
+            || self.binding.get_or_init(|| authority.clone()) != &authority
+        {
+            return Err(CoreClientError::Binding("daemon configuration mismatch: effective vault roots or authority differ; rebind before continuing".into()));
+        }
+        if let Some(id) = &health.instance_id {
+            if id.len() != 64 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                return Err(CoreClientError::Protocol(
+                    "invalid daemon instance id".into(),
+                ));
+            }
+            if self.instance.get_or_init(|| id.clone()) != id {
+                return Err(CoreClientError::Binding(
+                    "daemon restarted; reconnect to the current binding".into(),
+                ));
+            }
+        }
+        Ok(health)
+    }
+
+    fn check_config(&self, health: &Health, config: &Path) -> Result<(), CoreClientError> {
+        let expected = std::fs::canonicalize(config).map_err(|error| {
+            CoreClientError::Protocol(format!("resolve config {}: {error}", config.display()))
+        })?;
+        if health.config_path.as_ref() != Some(&expected) {
+            return Err(CoreClientError::Binding(format!(
+                "daemon configuration mismatch for this vault (expected {}); check --config or stop the running daemon",
+                expected.display()
+            )));
+        }
+        Ok(())
+    }
+
+    /// The stable local management path verifies the destination even after a binary upgrade.
+    pub(crate) fn management_health(&self, config: &Path) -> Result<Health, CoreClientError> {
+        if self.tcp.is_none() {
+            self.check_socket_owner()?;
+        }
+        let token = self.read_token()?;
+        let (mut status, mut body) = self.send("GET", "/api/daemon/status", &token, "", &[])?;
+        if status == 404 {
+            (status, body) = self.send("GET", "/api/health?management=1", &token, "", &[])?;
+        }
+        if status != 200 {
+            return Err(CoreClientError::Http {
+                status,
+                kind: body_kind(&body),
+            });
+        }
+        let health: Health =
+            serde_json::from_slice(&body).map_err(|e| CoreClientError::Protocol(e.to_string()))?;
+        if health.vault != self.vault {
+            return Err(CoreClientError::Protocol(
+                "management endpoint serves another vault".into(),
+            ));
+        }
+        self.check_config(&health, config)?;
+        Ok(health)
+    }
+
+    /// Manage the already discovered local service. A management request is never replayed.
+    pub(crate) fn set_running(&self, keep: bool, pid: u32) -> Result<(), CoreClientError> {
+        if self.tcp.is_none() {
+            self.check_socket_owner()?;
+        }
+        let token = self.read_token()?;
+        let path = if keep {
+            "/api/keep-alive"
+        } else {
+            "/api/shutdown"
+        };
+        let (status, body) = self.send(
+            "POST",
+            path,
+            &token,
+            &format!("content-type: application/json\r\nx-shards-expected-pid: {pid}\r\n"),
+            b"{}",
+        )?;
+        if status == 503
+            && (body_kind(&body).as_deref() == Some("core_busy")
+                || serde_json::from_slice::<serde_json::Value>(&body)
+                    .ok()
+                    .is_some_and(|v| v["reason"] == "busy"))
+        {
+            return Err(CoreClientError::Binding(
+                "daemon is busy; wait for its active operations before stopping it".into(),
+            ));
+        }
+        if status != 200 {
+            return Err(CoreClientError::Http {
+                status,
+                kind: body_kind(&body),
+            });
+        }
+        Ok(())
+    }
+
     /// `GET /api/health`, parsed and checked against this client's protocol and vault.
     pub fn health(&self) -> Result<Health, CoreClientError> {
         // The socket gate runs before the token is read: a socket this process does not own is
         // refused without the secret ever being loaded, and a missing socket reports the more
         // actionable `Unreachable` rather than a token problem.
-        self.check_socket_owner()?;
+        if self.tcp.is_none() {
+            self.check_socket_owner()?;
+        }
         let token = self.read_token()?;
         let (status, body) = self.exchange(&token)?;
         match status {
@@ -287,6 +515,70 @@ impl CoreClient {
                 kind: body_kind(&body),
             }),
         }
+    }
+
+    pub fn with_ui_session(mut self, token: &str) -> Self {
+        self.ui_session = Some(Secret(token.to_owned()));
+        self
+    }
+
+    pub fn capabilities(&self) -> Result<BTreeSet<String>, CoreClientError> {
+        self.discover("")
+    }
+
+    pub fn capabilities_for_cli(&self) -> Result<BTreeSet<String>, CoreClientError> {
+        self.discover("x-shards-surface: cli\r\n")
+    }
+
+    pub fn mcp_capabilities(
+        &self,
+        profile: ToolProfile,
+    ) -> Result<BTreeSet<String>, CoreClientError> {
+        self.discover(&profile_header(profile))
+    }
+
+    fn discover(&self, headers: &str) -> Result<BTreeSet<String>, CoreClientError> {
+        #[derive(Deserialize)]
+        struct Discovery {
+            capabilities: BTreeSet<String>,
+        }
+        if self.tcp.is_none() {
+            self.check_socket_owner()?;
+        }
+        let (status, body) = self.send(
+            "GET",
+            "/api/capabilities",
+            &self.read_token()?,
+            headers,
+            &[],
+        )?;
+        match status {
+            200 => serde_json::from_slice::<Discovery>(&body)
+                .map(|d| d.capabilities)
+                .map_err(|e| {
+                    CoreClientError::Protocol(format!("invalid daemon capability list: {e}"))
+                }),
+            401 => Err(CoreClientError::TokenRejected),
+            404 => Err(CoreClientError::Protocol(
+                "daemon lacks required capability discovery".into(),
+            )),
+            _ => Err(refusal(status, &body)),
+        }
+    }
+
+    pub fn call_mcp(
+        &self,
+        tool: &str,
+        args: &serde_json::Value,
+        actor: Option<&str>,
+        profile: ToolProfile,
+        client_name: Option<&str>,
+    ) -> Result<CallReply, CoreClientError> {
+        let mut headers = profile_header(profile);
+        if let Some(name) = client_name {
+            headers.push_str(&format!("{MCP_NAME_HEADER}: {}\r\n", encode_actor(name)));
+        }
+        self.call_with_headers(tool, args, Shape::Mcp, actor, headers)
     }
 
     /// `POST /api/call/{tool}` with the agent-MCP shape; returns the `value` half.
@@ -308,7 +600,20 @@ impl CoreClient {
         shape: Shape,
         actor: Option<&str>,
     ) -> Result<CallReply, CoreClientError> {
-        if tool.is_empty() || !tool.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        self.call_with_headers(tool, args, shape, actor, String::new())
+    }
+
+    fn call_with_headers(
+        &self,
+        tool: &str,
+        args: &serde_json::Value,
+        shape: Shape,
+        actor: Option<&str>,
+        mut extra: String,
+    ) -> Result<CallReply, CoreClientError> {
+        if !(shape == Shape::Cli && tool == "cli.v1")
+            && (tool.is_empty() || !tool.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+        {
             return Err(CoreClientError::Protocol(format!(
                 "not a tool name: '{tool}'"
             )));
@@ -317,18 +622,49 @@ impl CoreClient {
             self.check_socket_owner()?;
         }
         let token = self.read_token()?;
-        let body = serde_json::to_vec(args).map_err(|error| {
+        let json = text_frame::bounded_json(args).map_err(|error| {
             CoreClientError::Protocol(format!("arguments do not serialise: {error}"))
         })?;
+        extra.push_str("x-shards-jobs: 1\r\n");
         let mut path = format!("/api/call/{tool}");
-        let mut extra = String::from("content-type: application/json\r\n");
+        let body = if let Some(body) = json {
+            extra.push_str("content-type: application/json\r\n");
+            body
+        } else {
+            let frame_error = |message: String| CoreClientError::Refused {
+                status: 413,
+                code: Some(2),
+                envelope: serde_json::json!({"kind":"payload_too_large","code":2,"message":message}),
+            };
+            if shape != Shape::Cli || tool != crate::cli::daemon_request::CAPABILITY {
+                return Err(frame_error(
+                    "request body exceeds the 16 MiB wire limit".into(),
+                ));
+            }
+            if !self
+                .capabilities_for_cli()?
+                .contains(crate::cli::daemon_capabilities::TEXT_FRAME)
+            {
+                return Err(frame_error(
+                    "daemon lacks the bounded CLI text transfer capability".into(),
+                ));
+            }
+            extra.push_str(&format!("content-type: {}\r\n", text_frame::MIME));
+            text_frame::encode(args).map_err(frame_error)?
+        };
         if shape == Shape::Cli {
             path.push_str("?shape=cli");
-            if let Some(actor) = actor {
-                extra.push_str(&format!("{ACTOR_HEADER}: {}\r\n", encode_actor(actor)));
-            }
+            extra.push_str("x-shards-surface: cli\r\n");
+        }
+        if let Some(actor) = actor {
+            extra.push_str(&format!("{ACTOR_HEADER}: {}\r\n", encode_actor(actor)));
         }
         let (status, reply) = self.send("POST", &path, &token, &extra, &body)?;
+        let (status, reply) = if status == 202 {
+            self.wait_for_job(tool, &token, &extra, &reply)?
+        } else {
+            (status, reply)
+        };
         match status {
             200 => {
                 let value: serde_json::Value = serde_json::from_slice(&reply).map_err(|error| {
@@ -346,26 +682,31 @@ impl CoreClient {
                         "call reply has no 'value'".to_string(),
                     ));
                 };
+                let (stdout, stderr, exit) = if shape == Shape::Cli {
+                    let stdout = value.get("stdout").and_then(|v| v.as_str());
+                    let stderr = value.get("stderr").and_then(|v| v.as_str());
+                    let exit = value
+                        .get("exit")
+                        .and_then(|v| v.as_u64())
+                        .and_then(|n| u8::try_from(n).ok());
+                    let (Some(stdout), Some(stderr), Some(exit)) = (stdout, stderr, exit) else {
+                        return Err(CoreClientError::Protocol(
+                            "invalid CLI output streams or exit status".into(),
+                        ));
+                    };
+                    (Some(stdout.to_owned()), stderr.to_owned(), i32::from(exit))
+                } else {
+                    (None, String::new(), 0)
+                };
                 Ok(CallReply {
                     value: result.clone(),
                     list: value
                         .get("list")
                         .and_then(serde_json::Value::as_bool)
                         .unwrap_or(false),
-                    stdout: value
-                        .get("stdout")
-                        .and_then(serde_json::Value::as_str)
-                        .map(str::to_string),
-                    stderr: value
-                        .get("stderr")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or_default()
-                        .to_string(),
-                    exit: value
-                        .get("exit")
-                        .and_then(serde_json::Value::as_i64)
-                        .and_then(|code| i32::try_from(code).ok())
-                        .unwrap_or(0),
+                    stdout,
+                    stderr,
+                    exit,
                 })
             }
             401 => Err(CoreClientError::TokenRejected),
@@ -379,6 +720,69 @@ impl CoreClient {
                 code: Some(2),
             }),
             other => Err(refusal(other, &reply)),
+        }
+    }
+
+    /// Once the daemon accepts a job, only status reads may be retried. A client cannot
+    /// infer from a failed poll whether a write landed.
+    fn wait_for_job(
+        &self,
+        tool: &str,
+        token: &str,
+        headers: &str,
+        admission: &[u8],
+    ) -> Result<(u16, Vec<u8>), CoreClientError> {
+        let response = serde_json::from_slice::<serde_json::Value>(admission).ok();
+        let mutation = response
+            .as_ref()
+            .and_then(|v| v.get("mutation"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
+        let unavailable = || {
+            if mutation {
+                CoreClientError::Refused {
+                    status: 504,
+                    code: Some(1),
+                    envelope: serde_json::json!({"kind":"outcome_unknown","code":1,"message":"the admitted job result is unavailable; re-read the vault before retrying"}),
+                }
+            } else {
+                CoreClientError::Protocol("the admitted read result is unavailable".into())
+            }
+        };
+        let response = response.ok_or_else(unavailable)?;
+        let handle = response
+            .get("job")
+            .and_then(|v| v.as_str())
+            .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            .ok_or_else(unavailable)?;
+        let path = format!("/api/jobs/{tool}/{handle}");
+        let mut delay = Duration::from_millis(20);
+        loop {
+            let poll = || self.send("GET", &path, token, headers, &[]);
+            let (status, reply) = poll().or_else(|_| poll()).map_err(|_| unavailable())?;
+            match status {
+                202 => {
+                    let result: serde_json::Value =
+                        serde_json::from_slice(&reply).map_err(|_| unavailable())?;
+                    if result.get("job").and_then(|v| v.as_str()) != Some(handle) {
+                        return Err(unavailable());
+                    }
+                    std::thread::sleep(delay);
+                    delay = (delay * 2).min(Duration::from_millis(250));
+                }
+                503 if body_kind(&reply).as_deref() == Some("core_busy") => {
+                    return Err(unavailable())
+                }
+                401 | 403 | 404 | 409
+                    if !matches!(
+                        body_kind(&reply).as_deref(),
+                        Some("claim_conflict" | "lock_conflict" | "blocked")
+                    ) =>
+                {
+                    return Err(unavailable())
+                }
+                _ => return Ok((status, reply)),
+            }
         }
     }
 
@@ -468,23 +872,60 @@ impl CoreClient {
         body: &[u8],
     ) -> Result<(u16, Vec<u8>), CoreClientError> {
         let started = Instant::now();
+        let mut stream = self.open_request(method, path, token, extra_headers, body)?;
+        self.read_reply(&mut *stream, started)
+    }
+
+    fn binding_header(&self) -> String {
+        let mut headers = String::new();
+        if let Some(binding) = self.binding.get() {
+            headers.push_str(&format!("x-shards-binding: {binding}\r\n"));
+        }
+        if let Some(instance) = self.instance.get() {
+            headers.push_str(&format!("x-shards-instance: {instance}\r\n"));
+        }
+        headers
+    }
+
+    fn open_request(
+        &self,
+        method: &str,
+        path: &str,
+        token: &str,
+        extra_headers: &str,
+        body: &[u8],
+    ) -> Result<Box<dyn Duplex>, CoreClientError> {
         let mut stream = self.connect()?;
         // The loopback TCP guard admits exactly `x-shards-client: 1`; the socket has no guard
         // and takes the client version, which a 409 names back.
-        let client = if self.tcp.is_some() { "1" } else { VERSION };
+        let ui_header = match &self.ui_session {
+            Some(Secret(token))
+                if !token.is_empty() && token.bytes().all(|b| b.is_ascii_graphic()) =>
+            {
+                format!("x-shards-ui-session: {token}\r\n")
+            }
+            Some(_) => return Err(CoreClientError::Protocol("invalid UI session token".into())),
+            None => String::new(),
+        };
         let length = if method == "GET" {
             String::new()
         } else {
             format!("content-length: {}\r\n", body.len())
         };
+        let version = if path == "/api/health?management=1" {
+            String::new()
+        } else {
+            format!("x-shards-protocol: {PROTOCOL}\r\nx-shards-version: {VERSION}\r\n")
+        };
+        let binding_header = self.binding_header();
         let mut request = format!(
             "{method} {path} HTTP/1.1\r\n\
              host: localhost\r\n\
-             x-shards-protocol: {PROTOCOL}\r\n\
-             x-shards-client: {client}\r\n\
+             {version}\
+             x-shards-client: 1\r\n\
              x-shards-vault: {}\r\n\
              x-shards-token: {token}\r\n\
-             {extra_headers}{length}\
+             {binding_header}{ui_header}{extra_headers}{length}\
              connection: close\r\n\
              \r\n",
             self.vault
@@ -494,7 +935,7 @@ impl CoreClient {
         stream
             .write_all(&request)
             .map_err(|source| self.io_failure("write", source))?;
-        self.read_reply(&mut *stream, started)
+        Ok(stream)
     }
 
     /// HTTP/1.1 status line, headers and a body capped at [`MAX_REPLY_BYTES`].
@@ -640,6 +1081,70 @@ impl CoreClient {
     }
 }
 
+/// The open response socket keeps one MCP session registered. Dropping it releases the lease.
+pub struct CoreLease {
+    _stream: Box<dyn Duplex>,
+}
+
+impl CoreClient {
+    pub fn lease(&self) -> Result<CoreLease, CoreClientError> {
+        if self.tcp.is_none() {
+            self.check_socket_owner()?;
+        }
+        let started = Instant::now();
+        let token = self.read_token()?;
+        let mut stream = self.open_request(
+            "GET",
+            "/api/lease",
+            &token,
+            "accept: text/event-stream\r\n",
+            &[],
+        )?;
+        let mut headers = BufReader::new((&mut stream).take(16 * 1024));
+        let mut line = String::new();
+        headers
+            .read_line(&mut line)
+            .map_err(|e| self.io_failure("lease status", e))?;
+        let status = line
+            .split_whitespace()
+            .nth(1)
+            .and_then(|v| v.parse::<u16>().ok());
+        match status {
+            Some(200) => {}
+            Some(status) => return Err(CoreClientError::Http { status, kind: None }),
+            None => return Err(CoreClientError::Protocol("invalid lease response".into())),
+        }
+        let mut events = false;
+        loop {
+            self.ensure_time_left(started)?;
+            line.clear();
+            if headers
+                .read_line(&mut line)
+                .map_err(|e| self.io_failure("lease headers", e))?
+                == 0
+            {
+                return Err(CoreClientError::Protocol("incomplete lease headers".into()));
+            }
+            if line == "\r\n" {
+                break;
+            }
+            if let Some((name, value)) = line.split_once(':') {
+                if name.eq_ignore_ascii_case("content-type") {
+                    events = value.split(';').next().is_some_and(|media| {
+                        media.trim().eq_ignore_ascii_case("text/event-stream")
+                    });
+                }
+            }
+        }
+        if !events {
+            return Err(CoreClientError::Protocol(
+                "lease did not return an event stream".into(),
+            ));
+        }
+        Ok(CoreLease { _stream: stream })
+    }
+}
+
 /// A host as it appears in a URL: an IPv6 literal is bracketed.
 fn url_host(host: &str) -> String {
     if host.contains(':') {
@@ -658,7 +1163,10 @@ fn refusal(status: u16, body: &[u8]) -> CoreClientError {
         .and_then(serde_json::Value::as_i64)
         .and_then(|code| i32::try_from(code).ok());
     if status == 409
-        && value.get("kind").and_then(serde_json::Value::as_str) == Some("version_mismatch")
+        && matches!(
+            value.get("kind").and_then(serde_json::Value::as_str),
+            Some("version_mismatch" | "protocol_mismatch" | "core_version_mismatch")
+        )
     {
         return version_mismatch(body);
     }
@@ -766,6 +1274,9 @@ fn body_kind(body: &[u8]) -> Option<String> {
             | "version_mismatch"
             | "body_too_large"
             | "unknown_tool"
+            | "claim_conflict"
+            | "lock_conflict"
+            | "blocked"
             | "rate_limited"
             | "internal"
     )
@@ -801,13 +1312,25 @@ fn semver_major(version: &str) -> Option<u64> {
     version.split('.').next()?.parse::<u64>().ok()
 }
 
+/// Resolve an absent vault through its nearest existing ancestor. Inspecting its
+/// status must not create it, and its identity survives a later first write.
+pub(crate) fn canonical_vault(vault: &Path) -> Result<PathBuf, CoreClientError> {
+    let path = std::path::absolute(vault).map_err(|source| CoreClientError::VaultUnreadable {
+        path: vault.to_owned(),
+        source,
+    })?;
+    match std::fs::canonicalize(&path) {
+        Ok(resolved) => Ok(resolved),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Ok(crate::storage::realpath(&path))
+        }
+        Err(source) => Err(CoreClientError::VaultUnreadable { path, source }),
+    }
+}
+
 /// The first 12 hex characters of SHA-256 over the canonical vault path.
 pub fn vault_digest(vault: &Path) -> Result<String, CoreClientError> {
-    let canonical =
-        std::fs::canonicalize(vault).map_err(|source| CoreClientError::VaultUnreadable {
-            path: vault.to_path_buf(),
-            source,
-        })?;
+    let canonical = canonical_vault(vault)?;
     let mut hasher = Sha256::new();
     hasher.update(canonical.as_os_str().as_bytes());
     let hex: String = hasher
@@ -818,12 +1341,41 @@ pub fn vault_digest(vault: &Path) -> Result<String, CoreClientError> {
     Ok(hex.chars().take(12).collect())
 }
 
-/// `~/.shards/run/`, where the core keeps its socket and token.
+/// OS account home of the effective uid. Login shells, GUI applications and agent
+/// launchers can have different HOME or XDG_RUNTIME_DIR values.
+fn account_home() -> Option<PathBuf> {
+    let uid = rustix::process::geteuid().as_raw().to_string();
+    #[cfg(target_os = "macos")]
+    let output = std::process::Command::new("/usr/bin/dscacheutil")
+        .args(["-q", "user", "-a", "uid", &uid])
+        .output()
+        .ok()?;
+    #[cfg(not(target_os = "macos"))]
+    let output = std::process::Command::new("/usr/bin/getent")
+        .args(["passwd", &uid])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let record = std::str::from_utf8(&output.stdout).ok()?;
+    #[cfg(target_os = "macos")]
+    let home = record.lines().find_map(|line| line.strip_prefix("dir: "))?;
+    #[cfg(not(target_os = "macos"))]
+    let home = record.trim_end().split(':').nth(5)?;
+    let path = PathBuf::from(home);
+    path.is_absolute().then_some(path)
+}
+
+/// Private rendezvous shared by all launchers of the same uid.
 pub fn default_run_dir() -> PathBuf {
-    dirs::home_dir()
-        .unwrap_or_default()
-        .join(".shards")
-        .join("run")
+    static RUN: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    RUN.get_or_init(|| {
+        account_home()
+            .map(|home| home.join(".shards").join("run"))
+            .unwrap_or_default()
+    })
+    .clone()
 }
 
 #[cfg(test)]
@@ -1083,7 +1635,7 @@ mod tests {
         fx.write_token("tok");
         let request = fx.serve_once(
             "409 Conflict",
-            r#"{"kind":"version_mismatch","message":"core 0.4.0 (protocol 2), client 0.3.0 (protocol 1)","next_action":"run shards core stop, then retry","core_version":"0.4.0","core_protocol":2,"client_version":"0.3.0","client_protocol":1}"#,
+            r#"{"kind":"version_mismatch","message":"core 0.4.0 (protocol 2), client 0.3.0 (protocol 1)","next_action":"run shards daemon stop, then retry","core_version":"0.4.0","core_protocol":2,"client_version":"0.3.0","client_protocol":1}"#,
         );
         let err = fx.client().health().unwrap_err();
         match err {
@@ -1112,7 +1664,7 @@ mod tests {
         let protocol = Fixture::new();
         protocol.write_token("tok");
         let body = format!(
-            r#"{{"status":"ok","version":"0.4.0","protocol":2,"vault":"{}","pid":1,"idle_exit_in":30}}"#,
+            r#"{{"status":"ok","version":"0.4.0","protocol":3,"vault":"{}","pid":1,"idle_exit_in":30}}"#,
             protocol.digest
         );
         let _ = protocol.serve_once("200 OK", &body);
@@ -1124,7 +1676,7 @@ mod tests {
                 ..
             } => {
                 assert_eq!(core_version, "0.4.0");
-                assert_eq!(core_protocol, 2);
+                assert_eq!(core_protocol, 3);
                 assert_eq!(client_protocol, PROTOCOL);
             }
             other => panic!("expected VersionMismatch, got {other:?}"),
@@ -1134,7 +1686,7 @@ mod tests {
         let major = Fixture::new();
         major.write_token("tok");
         let body = format!(
-            r#"{{"status":"ok","version":"1.0.0","protocol":1,"vault":"{}","pid":1,"idle_exit_in":30}}"#,
+            r#"{{"status":"ok","version":"1.0.0","protocol":{PROTOCOL},"vault":"{}","pid":1,"idle_exit_in":30}}"#,
             major.digest
         );
         let _ = major.serve_once("200 OK", &body);
@@ -1142,7 +1694,7 @@ mod tests {
             matches!(
                 major.client().health().unwrap_err(),
                 CoreClientError::VersionMismatch {
-                    core_protocol: 1,
+                    core_protocol: PROTOCOL,
                     ..
                 }
             ),
@@ -1151,7 +1703,7 @@ mod tests {
 
         let vault = Fixture::new();
         vault.write_token("tok");
-        let body = "{\"status\":\"ok\",\"version\":\"0.3.0\",\"protocol\":1,\"vault\":\"ffffffffffff\",\"pid\":1,\"idle_exit_in\":30}";
+        let body = "{\"status\":\"ok\",\"version\":\"0.3.0\",\"protocol\":2,\"vault\":\"ffffffffffff\",\"pid\":1,\"idle_exit_in\":30}";
         let _ = vault.serve_once("200 OK", body);
         match vault.client().health().unwrap_err() {
             CoreClientError::VaultMismatch { expected, answered } => {
@@ -1213,11 +1765,45 @@ mod tests {
     }
 
     #[test]
+    fn discovery_requires_a_well_formed_list_and_keeps_auth_refusals() {
+        for (status, body, expected) in [
+            (
+                "200 OK",
+                r#"{"capabilities":["future.addition","shards_task_list"]}"#,
+                "allowed",
+            ),
+            (
+                "200 OK",
+                r#"{"capabilities":"shards_task_list"}"#,
+                "protocol",
+            ),
+            ("404 Not Found", "{}", "protocol"),
+            ("401 Unauthorized", "{}", "auth"),
+        ] {
+            let fx = Fixture::new();
+            fx.write_token("tok");
+            let request = fx.serve_once(status, body);
+            match fx.client().mcp_capabilities(ToolProfile::Memory) {
+                Ok(list) => {
+                    assert_eq!(expected, "allowed");
+                    assert!(list.contains("future.addition"));
+                }
+                Err(CoreClientError::Protocol(_)) => assert_eq!(expected, "protocol"),
+                Err(CoreClientError::TokenRejected) => assert_eq!(expected, "auth"),
+                other => panic!("unexpected discovery result: {other:?}"),
+            }
+            assert!(recv_head(request)
+                .to_ascii_lowercase()
+                .contains("x-shards-mcp-profile: memory"));
+        }
+    }
+
+    #[test]
     fn a_stub_core_answers_health_with_version_and_protocol() {
         let fx = Fixture::new();
         fx.write_token("tok-good");
         let body = format!(
-            r#"{{"status":"ok","version":"0.3.0","protocol":1,"vault":"{}","pid":4321,"idle_exit_in":300}}"#,
+            r#"{{"status":"ok","version":"0.3.0","protocol":{PROTOCOL},"vault":"{}","pid":4321,"idle_exit_in":300}}"#,
             fx.digest
         );
         let request = fx.serve_once("200 OK", &body);
@@ -1227,10 +1813,13 @@ mod tests {
             Health {
                 status: "ok".to_string(),
                 version: "0.3.0".to_string(),
-                protocol: 1,
+                protocol: PROTOCOL,
                 vault: fx.digest.clone(),
                 pid: 4321,
                 idle_exit_in: 300,
+                config_path: None,
+                binding_id: None,
+                instance_id: None,
             }
         );
         let head = recv_head(request).to_ascii_lowercase();
@@ -1246,10 +1835,31 @@ mod tests {
         // The client identifies itself with its own crate version, so this must not hardcode a
         // literal: a version bump is not a behaviour change and must not redden the suite.
         assert!(
-            head.contains(&format!("x-shards-client: {}", env!("CARGO_PKG_VERSION"))),
+            head.contains(&format!("x-shards-version: {}", env!("CARGO_PKG_VERSION"))),
             "{head}"
         );
         assert!(head.contains("x-shards-token: tok-good"), "{head}");
+    }
+
+    #[test]
+    fn cli_success_requires_the_exit_status_and_both_output_streams() {
+        for body in [
+            r#"{"value":null,"shape":"cli","stderr":"","exit":0}"#,
+            r#"{"value":null,"shape":"cli","stdout":"","exit":0}"#,
+            r#"{"value":null,"shape":"cli","stdout":"","stderr":"","exit":"oops"}"#,
+        ] {
+            let fx = Fixture::new();
+            fx.write_token("tok");
+            let request = fx.serve_once("200 OK", body);
+            let result =
+                fx.client()
+                    .call_shaped("cli.v1", &serde_json::json!({}), Shape::Cli, None);
+            assert!(
+                matches!(result, Err(CoreClientError::Protocol(_))),
+                "{result:?}"
+            );
+            recv_head(request);
+        }
     }
 
     #[test]
@@ -1288,10 +1898,13 @@ mod tests {
             "{head}"
         );
         assert!(
-            lower.contains(&format!("x-shards-client: {VERSION}")),
+            lower.contains(&format!("x-shards-version: {VERSION}")),
             "{head}"
         );
-        assert!(lower.contains("x-shards-protocol: 1"), "{head}");
+        assert!(
+            lower.contains(&format!("x-shards-protocol: {PROTOCOL}")),
+            "{head}"
+        );
         assert!(lower.contains("x-shards-token: tok-call"), "{head}");
         assert!(
             head.contains("x-shards-actor: bob%20smith%2F%C3%BC"),

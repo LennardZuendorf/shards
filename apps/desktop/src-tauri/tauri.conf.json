@@ -43,7 +43,8 @@
     ],
     "externalBin": [
       "binaries/shards",
-      "binaries/shards-mcp"
+      "binaries/shards-mcp",
+      "binaries/shards-daemon"
     ],
     "resources": {
       "../../../LICENSE": "licenses/Shards-LICENSE.txt",

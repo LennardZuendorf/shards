@@ -8,6 +8,8 @@ updated: 2026-12-11
 
 # Release pipeline — Architecture
 
+The matrix below records the release pipeline for this feature. The [daemon rollout](../../flows/delivery/plan-resident-core-rollout.md) adds a compatible local daemon to supported local installations. The server variant remains reserved for the future remote `shards-server`.
+
 **Status:** v0.1.0 published; native lifecycle and public-URL Homebrew installation passed
 on both Mac architectures. **Parent:** [architecture](../../tech/architecture/README.md).
 **Requirements:** [product.md](product.md). **Execution:** [plan.md](plan.md).
@@ -44,8 +46,8 @@ Default candidates build enabled variants. An explicit disabled selection fails 
 
 | Variant | Initial targets | Contents |
 |---|---|---|
-| `cli` | `aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu` | `shards`, `shards-mcp`, completions, license and README |
-| `desktop` | Apple Silicon and Intel macOS 13.3+ | architecture-specific DMG containing `Shards.app`, embedded tools, license |
+| `cli` | `aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu` | `shards`, `shards-mcp`, matching `shards-daemon`, completions, license and README |
+| `desktop` | Apple Silicon and Intel macOS 13.3+ | architecture-specific DMG containing `Shards.app` with matching CLI, MCP and daemon executables, license |
 | `server` | integration contract for `x86_64-unknown-linux-gnu` and OCI `linux/amd64` | future `shards-server` archive and container; unavailable now |
 
 Linux binary builds use an explicit Ubuntu 22.04/glibc 2.35 build environment and are
@@ -62,6 +64,8 @@ Artifact names are `shards-cli-{version}-{target}.tar.gz`,
 `size`, `signing` and exact test evidence identifiers. It never embeds credentials.
 `SHA256SUMS` covers every downloadable artifact and the manifest. The manifest lists
 payload artifacts only, avoiding a circular checksum dependency.
+
+The release evidence includes artifact identities and results of the [mixed-version daemon acceptance](../../flows/delivery/plan-daemon-upgrade-acceptance.md). Exercise the installed native client, CLI and MCP against the running process during an actual package upgrade.
 
 ## Candidate and publication
 
@@ -109,7 +113,7 @@ steps after local implementation review. Missing settings are reported, not trea
 ## Desktop bundle
 
 Stage target-specific binaries under `apps/desktop/src-tauri/binaries/` and use Tauri 2
-`bundle.externalBin` for `shards` and `shards-mcp`. Tauri builds the signed `app` bundle.
+`bundle.externalBin` for `shards`, `shards-mcp` and the matching `shards-daemon`. Tauri builds the signed `app` bundle.
 The release wrapper copies it with metadata-preserving `ditto` into a private volume staging
 directory, adds `Applications -> /Applications`, and creates a compressed UDZO/HFS+ DMG with
 `hdiutil create -srcfolder`. It atomically installs the completed image into the output
@@ -144,7 +148,7 @@ shared with other LennardZuendorf projects, so shards writes only `Formula/shard
 `Casks/shards.rb`. The tap's `packages.json`, README and verification workflow belong to the tap.
 
 - Formula `shards-cli` selects the fixed macOS architecture archive and owns public
-  `bin/shards`, `bin/shards-mcp` and completions. It declares the executable conflict with
+  `bin/shards`, `bin/shards-mcp` and completions. It also installs the matching daemon where both clients can discover it on first use. It declares the executable conflict with
   Crystal's `shards`; the package name alone does not solve that collision. Homebrew infers
   its version from both artifact URLs. Stable-promotion guards compare those versions with
   the cask's explicit version, while retaining support for the older explicit formula version.
@@ -195,7 +199,7 @@ seeded disposable vaults. Exercise the actual shipped `shards-mcp` with bounded 
 `initialize`, `tools/list` and a read-only call. Reject leaked `host_*` agent tools.
 Reuse `scripts/smoke.sh` through `SHARDS_BIN`, then add semantic result assertions.
 Mount DMGs read-only and inspect/run embedded tools. Record native app launch separately;
-fixture Chromium accessibility results cannot substitute for native macOS evidence.
+fixture Chromium accessibility results cannot substitute for native macOS evidence. On clean tools-only and desktop installs, cold-start each included surface with the remote service unavailable. Verify that each finds the packaged daemon and reaches the installed vault. Verify the same vault and daemon identity across clients after one client writes.
 
 Test release orchestration with valid generated fixtures, mutating one property at a time:
 version, variant selection, target, missing binary, unsafe path, checksum, stale source SHA,

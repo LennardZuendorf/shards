@@ -3,7 +3,7 @@
 > **Shards** is the multiplayer task manager for humans and agents, backed by Markdown you own.
 > It has three surfaces over one Rust core: the desktop app, the `shards` CLI and the
 > `shards-mcp` server. They share five spaces (`notes`, `tasks`, `memories`, `scratch`,
-> `assets`) in one folder that serves every agent. The CLI has no daemon.
+> `assets`) in one folder that serves every agent. Vault operations from all three surfaces use one local `shards-daemon` per vault.
 
 ### Active workflow rules
 
@@ -138,10 +138,9 @@ Follow the **ASK → PLAN → CONFIRM → EXECUTE** loop:
 - Quality comes before speed, and the simplest working design wins (KISS).
 - `clippy -D warnings` and `cargo fmt` must be clean.
 - Every behaviour needs meaningful test coverage.
-- **The CLI must start instantly:** cold start under 10 ms, because no warm process exists to
-  hide behind.
-- The desktop app and `shards-host` run for a long time by choice. Nothing in the core or the CLI
-  may depend on them.
+- Keep cold CLI process startup below 10 ms on a warm filesystem. Measure first daemon-backed
+  calls separately from local commands such as help and version.
+- Any local surface can start the vault daemon. The Markdown domain core stays synchronous.
 
 ---
 
@@ -171,13 +170,13 @@ scriptable verbs in the CLI and MCP. No database is the source of truth.
 |---|---|---|
 | **The vault folder** | One Markdown folder divided into five configurable spaces. It is the source of truth. | Shards **owns writes** and direct reads inside the enabled space roots. It **coexists** with any other tool on the same folder: a Markdown editor and its plugins, another MCP server, git. If `[search].collection` is set, `shards reindex` refreshes the whole vault through `indexed`: `index create files` when the collection is missing, `index update` when it exists. Backup stays the vault owner's job. Sync is Shards's own record sync (feature 18). It is never git sync. |
 | **`indexed`** | First-party dense-vector semantic-search engine (ingest + embeddings + ranked retrieval, CLI/MCP). It has no lexical leg, no query-time filters and no graph. | Shards's `search` is a thin wrapper with a 30 s wall clock, and it never sends a negative `--limit` (the CLI reads that as an empty result): an unbounded fetch uses the positive `MAX_FETCH_DOCS` sentinel. The two projects design the Shards↔indexed contract together. A missing, failing or slow binary falls back to the built-in BM25-lite engine. It never causes an error. |
-| **Desktop app** (`apps/desktop`) | The human surface. Tauri 2 shell + React UI. | Calls the core only through `shards-host`'s `Host::call`. It holds no task logic of its own and works on the same folder as the CLI. |
-| **`shards-host`** (`crates/shards-host`) | Transport-agnostic `Host::call(tool, args)` over the MCP dispatcher, plus the UI-only `host_*` tools and a vault change watcher. The bin serves HTTP/SSE on 127.0.0.1 for browser dev mode. | Never exposes `host_*` tools over agent MCP. It binds to loopback only. |
+| **Desktop app** (`apps/desktop`) | The human surface. Tauri 2 shell + React UI. | Uses an admitted UI session on the selected vault daemon for calls and change events. |
+| **`shards-daemon`** (`crates/shards-host`) | Transport-agnostic `Host::call(tool, args)` over the MCP dispatcher, plus the UI-only `host_*` tools and a vault change watcher. The installed daemon serves local IPC. The development entry point can also bind guarded loopback HTTP/SSE. | Never exposes `host_*` tools over agent MCP. It binds to loopback only. |
 | **`shards-server`** (`crates/shards-server`) | **Reserved.** The future sync API + remote MCP (Streamable HTTP + OAuth 2.1). | Not built in the Now horizon. Remote identity is a security boundary. |
 | **Private remote MCP** (16p, local implementation) | TypeScript `services/shards-remote` with official MCP SDK/Node adapter; local Rust `crates/shards-gateway` executes against the vault. | No UI or cloud replica. Gateway owns actor/space grants. Vercel daemon is inactive; image and real Tailscale/Vercel acceptance remain open. See `docs/private-remote-mcp.md`. |
 | **Agents** (Claude Code, Cowork agents, …) | Consumers | Call Shards through the CLI (`--json`) and the 43 `shards_*` MCP tools. |
 | **`$SHARDS_AGENT`** / `[core].me` | Acting identity: per agent session, or the configured human | Drives `--owner` defaults and `--mine`. It is validated against `[tasks].collections` across every space, and `[[members]]` adds display names and kinds. `MESH_*` is read as a fallback for one release. |
-| **`shards watch`** | Optional foreground watcher: folder reconciliation + `indexed index update` | An accelerator, never a dependency. Every command behaves identically with no watcher running. |
+| **`shards watch`** | Foreground subscription to daemon-owned reconciliation and index maintenance | An accelerator, never a dependency. Every command behaves identically with no watcher running. |
 
 ---
 
@@ -256,8 +255,8 @@ emitter is hand-written), `serde_json` with `preserve_order` + `indexmap` (order
 
 ```bash
 # core (lib + CLI + stdio MCP)
-cargo build                                          # debug build
-cargo build --release                                # ./target/release/{shards,shards-mcp}
+cargo build -p shards -p shards-host --bins          # local client and daemon executables
+cargo build --release -p shards -p shards-host --bins # optimized clients and daemon
 cargo fmt --all --check                              # format gate (whole workspace)
 cargo clippy --all-targets --locked -- -D warnings   # lint gate (core; default-members = ["."])
 cargo clippy --workspace --exclude shards-desktop --all-targets --locked -- -D warnings  # CI check job
@@ -266,13 +265,13 @@ cargo test -p shards --test note_cli                 # one integration file
 cargo llvm-cov --locked --fail-under-lines 80        # coverage gate (ratchets up, never down)
 ./scripts/smoke.sh                                   # verb smoke test against a throwaway vault
 cargo run -q --bin shards -- --help                  # CLI help (three bins, no default-run)
-cargo install --path .                               # install `shards` and `shards-mcp`
+./scripts/install.sh                                 # install matching clients and daemon
 
 # host + desktop (desktop-app, feature 16; prototype on this branch)
 bash scripts/demo-vault.sh --force [DIR]             # demo vault + config (default /tmp/shards-demo); needs `cargo build`
 cargo test -p shards-host                            # host tools, guard, token file, identity
 node scripts/release/desktop.mjs stage                # bundled tools before direct desktop Cargo checks
-cargo run -p shards-host -- --config DIR/config.toml [--port N]   # HTTP/SSE on 127.0.0.1 (default 7878)
+cargo run -p shards-host --bin shards-host -- --config DIR/config.toml [--port N]   # HTTP/SSE on 127.0.0.1 (default 7878)
 pnpm -C apps/desktop install                         # frontend deps
 SHARDS_HOST_URL=http://127.0.0.1:N pnpm -C apps/desktop dev --port M --strictPort   # Vite UI (default 5173 → 7878); no `--`, or Vite ignores the port
 SHARDS_CONFIG_PATH=DIR/config.toml pnpm -C apps/desktop tauri dev   # desktop window (Vite on 5173)
@@ -290,9 +289,8 @@ node scripts/release/cli.mjs aarch64-apple-darwin dist/release
 node scripts/release/desktop.mjs build aarch64-apple-darwin dist/release
 ```
 
-> The core is `shards` 0.2.0: five spaces, the live task dependency graph and the 43-tool MCP
-> surface, with no daemon. Task model v2 and the desktop app are on `main`.
-> `docs/spec/plan.md` tracks status and gaps.
+> The local daemon rollout and its outstanding release gates are tracked in
+> [the delivery plan](docs/spec/flows/delivery/plan-resident-core-rollout.md).
 
 **Lints are load-bearing.**
 
@@ -385,12 +383,10 @@ shards/
 
 ## 6. Key Design Constraints
 
-- **No daemon for the CLI or the core.**
-  - Every command reads disk directly and behaves the same whether or not a watcher runs.
-  - `shards watch` is an optional foreground accelerator for search freshness and folder
-    reconciliation. It is never a gatekeeper and never a dependency.
-  - The desktop app, `shards-host` and the future `shards sync --watch` are long-running
-    processes by choice, and nothing depends on them. This is pivot reversal 4.
+- **One daemon owns vault operations.** CLI, desktop and local MCP use authenticated IPC.
+  Keep CLI help, version, completions and configuration bootstrap available locally.
+  Keep the Markdown domain rules in the synchronous core. A lost mutation reply requires
+  reconciliation before another attempt. The hosted server has a separate delivery gate.
 - **Spaces are configuration, not layout.**
   - Each of the five spaces is a folder relative to the vault, an absolute folder, the vault root
     itself, or `false` (disabled).
@@ -483,8 +479,7 @@ playbook shipped to the agents that consume Shards, and `tests/bundle.rs` pins i
 
 **DON'T ❌**
 - Never hand-edit the spec or skip the `spec` skill.
-- Never add a daemon to the CLI or the core, a warm index, or any CLI read path that is not
-  "read the folder".
+- Never bypass daemon admission by reopening the vault in a surface after a connection failure.
 - Never reintroduce a separate memory store or a standalone handoff primitive.
 - Never make an external tracker (Todoist, Linear, …) the task backend. Shards is the backend;
   importers and bridges only copy data in or out.
