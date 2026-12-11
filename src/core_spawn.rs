@@ -195,35 +195,31 @@ pub fn pin_daemon(handle: &CoreHandle) -> Result<(), CoreSpawnError> {
 /// Stop only the verified endpoint. Never send process signals based on a recorded pid.
 pub fn stop_daemon(handle: &CoreHandle, config: &Path) -> Result<(), CoreSpawnError> {
     let client = handle.client();
+    let state = handle
+        .log()
+        .parent()
+        .ok_or_else(|| CoreClientError::Protocol("missing daemon runtime directory".into()))?;
     client.set_running(false, handle.pid())?;
-    let start = Instant::now();
+    let budget = Duration::from_secs(5);
+    let started = Instant::now();
     loop {
-        match client.management_health(config) {
-            Err(error) if absent(&error) => {
-                let state = handle.log().parent().ok_or_else(|| {
-                    CoreClientError::Protocol("missing daemon runtime directory".into())
-                })?;
-                if !lock_held(state)? {
-                    return Ok(());
-                }
-                if start.elapsed() >= Duration::from_secs(5) {
-                    return Err(CoreClientError::Protocol(
-                        "daemon acknowledged shutdown but its lifetime lock is still held".into(),
-                    )
-                    .into());
-                }
-                std::thread::sleep(SPAWN_POLL);
-            }
-            Ok(health) if health.pid != handle.pid() => return Ok(()),
-            Err(error) => return Err(error.into()),
-            Ok(_) if start.elapsed() < Duration::from_secs(5) => std::thread::sleep(SPAWN_POLL),
-            Ok(_) => {
-                return Err(CoreClientError::Protocol(
-                    "daemon acknowledged shutdown but is still serving".to_string(),
-                )
-                .into())
-            }
+        let remaining = budget.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
+            return Err(CoreClientError::Protocol(
+                "daemon acknowledged shutdown but its lifetime lock is still held".into(),
+            )
+            .into());
         }
+        // Once the owner has acknowledged shutdown, a listener may accept and drop a health
+        // probe as it closes. Confirm retirement by the lock or a verified successor.
+        let probe = client
+            .clone()
+            .with_deadline(remaining.min(READY_ATTEMPT))
+            .management_health(config);
+        if probe.is_ok_and(|health| health.pid != handle.pid()) || !lock_held(state)? {
+            return Ok(());
+        }
+        std::thread::sleep(SPAWN_POLL);
     }
 }
 
@@ -563,4 +559,63 @@ pub fn verify_state_path(state: &Path, create: bool) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+
+    #[test]
+    fn a_shutdown_acknowledgment_survives_a_closed_health_probe() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock = SpawnLock::try_acquire(dir.path()).unwrap().unwrap();
+        let config = dir.path().join("config.toml");
+        std::fs::write(&config, "").unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let handle = CoreHandle {
+            client: CoreClient::loopback(
+                "127.0.0.1",
+                listener.local_addr().unwrap().port(),
+                Some("test-token".into()),
+                PathBuf::new(),
+                "test-vault".into(),
+            ),
+            pid: 123,
+            spawned: false,
+            log: dir.path().join(LOG_FILE),
+        };
+        let peer = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(&stream);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            assert_eq!(line, "POST /api/shutdown HTTP/1.1\r\n");
+            loop {
+                line.clear();
+                assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            reader.read_exact(&mut [0; 2]).unwrap();
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+                .unwrap();
+            drop(stream);
+
+            let (stream, _) = listener.accept().unwrap();
+            let mut line = String::new();
+            BufReader::new(&stream).read_line(&mut line).unwrap();
+            assert_eq!(line, "GET /api/daemon/status HTTP/1.1\r\n");
+            drop(stream);
+            drop(lock);
+        });
+        let result = stop_daemon(&handle, &config);
+        peer.join().unwrap();
+        assert!(result.is_ok(), "{result:?}");
+    }
 }

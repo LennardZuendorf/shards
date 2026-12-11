@@ -124,21 +124,38 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
 
   await check("native toolbar preserves navigation, keyboard dialogs and Focus", async () => {
     const { context, page, calls } = await create({ nativeToolbar: true, platform: "MacIntel", data: taskData() });
+    let finishLoading;
+    const loadGate = new Promise(resolve => { finishLoading = resolve; });
     try {
       const toolbar = page.locator('header[aria-label="Window toolbar"]');
       const search = toolbar.getByRole("button", { name: "Search Shards" });
+      // Hold the lazy Search view until after Escape returns focus to the toolbar.
+      // Loading a route must not steal focus from an interaction that happened afterward.
+      await page.route("**/assets/SearchView-*.js", async route => {
+        await loadGate;
+        await route.continue();
+      });
+      const requested = page.waitForRequest("**/assets/SearchView-*.js");
       await page.getByRole("link", { name: /^Search/ }).click();
+      await requested;
       await expect(page.getByRole("navigation", { name: "Breadcrumb" })).toContainText("Search");
       await search.press("Enter");
       const palette = page.getByRole("dialog", { name: "Command menu" });
       await expect(palette.getByRole("combobox")).toBeFocused();
       await page.keyboard.press("Escape");
       await expect(search).toBeFocused();
+      finishLoading();
+      await expect(page.getByRole("textbox", { name: "Search", exact: true })).toBeVisible();
+      await expect(search).toBeFocused();
       await toolbar.getByRole("button", { name: "Add task" }).press("Enter");
       const composer = page.getByRole("dialog", { name: "Quick add task" });
       await expect(composer.getByRole("combobox", { name: "Task name" })).toBeFocused();
       await page.keyboard.press("Escape");
       await expect(composer).toHaveCount(0);
+      await routeTo(page, "#/today");
+      // An ordinary visit still moves focus into the mounted Search view.
+      await page.getByRole("link", { name: /^Search/ }).click();
+      await expect(page.getByRole("textbox", { name: "Search", exact: true })).toBeFocused();
       await routeTo(page, "#/today");
       await page.getByRole("button", { name: /^Focus/ }).click();
       await expect(toolbar.getByRole("button")).toHaveCount(0);
@@ -148,7 +165,7 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
       await page.getByRole("button", { name: /^Quiet/ }).click();
       await expect(toolbar.getByRole("button", { name: "Toggle Sidebar" })).toHaveAttribute("aria-expanded", "true");
       assert.deepEqual(writes(calls), []);
-    } finally { await context.close(); }
+    } finally { finishLoading(); await context.close(); }
   });
 
   for (const nativeToolbar of [false, true]) for (const mode of ["light", "dark"]) await check(`flat center and aligned docked panels · ${nativeToolbar ? "native" : "browser"}/${mode}`, async () => {
@@ -387,9 +404,12 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
       await page.getByRole("button", { name: "Filter tasks" }).click();
       const menu = page.locator("[data-filter-menu]");
       await expect(menu).toBeVisible();
-      await waitForLayout(page); // Radix measures the trigger before placing the popover.
-      const box = await menu.boundingBox();
-      assert.ok(box && box.y >= 0 && box.y + box.height <= 521, `Filter must fit in the viewport: ${JSON.stringify(box)}`);
+      // Motion scales the mounted popup in while Radix measures and places it.
+      await expect(menu).toHaveCSS("opacity", "1");
+      await expect(async () => {
+        const box = await menu.boundingBox();
+        assert.ok(box && box.y >= 0 && box.y + box.height <= 521, `Filter must fit in the viewport: ${JSON.stringify(box)}`);
+      }).toPass({ timeout: 5_000 });
       const blocked = menu.getByRole("checkbox", { name: "Blocked", exact: true });
       await blocked.click();
       await expect(blocked).toBeChecked();

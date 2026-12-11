@@ -430,7 +430,8 @@ fn the_cli_reuses_the_loopback_hosts_vault_daemon() {
     assert!(result.status.success(), "{}", stderr(&result));
     assert_eq!(fx.core_pid(), child.0.id());
     assert_eq!(std::fs::read_to_string(&token).unwrap(), initial_token);
-    assert!(fx.run(&["daemon", "stop"]).status.success());
+    let stopped = fx.run(&["daemon", "stop"]);
+    assert!(stopped.status.success(), "{}", stderr(&stopped));
     assert!(child.0.wait().unwrap().success());
 }
 
@@ -700,7 +701,8 @@ fn a_pinned_loopback_daemon_requires_the_right_credential() {
     assert_eq!(stdout(&wrong), "");
 
     assert_eq!(fx.core_pid(), plain.0.id());
-    assert!(fx.run(&["daemon", "stop"]).status.success());
+    let stopped = fx.run(&["daemon", "stop"]);
+    assert!(stopped.status.success(), "{}", stderr(&stopped));
     assert!(plain.0.wait().unwrap().success());
 }
 
