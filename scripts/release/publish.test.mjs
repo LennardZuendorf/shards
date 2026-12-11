@@ -214,13 +214,16 @@ test('the rule rejection is read from the real push subprocess, not from a synth
   const { join } = await import('node:path');
   const root = workspace(t), tapGit = join(root, 'tap.git'), seed = join(root, 'seed'), work = join(root, 'work');
   run('git', ['init', '--bare', '-q', tapGit]);
-  put(tapGit, 'hooks/pre-receive', '#!/bin/sh\nwhile read old new ref; do\n  if [ "$ref" = "refs/heads/main" ]; then\n    echo "remote: error: GH013: Repository rule violations found for refs/heads/main." >&2\n    echo "remote: - Changes must be made through a pull request." >&2\n    exit 1\n  fi\ndone\n');
-  chmodSync(join(tapGit, 'hooks/pre-receive'), 0o755);
   run('git', ['clone', '-q', tapGit, seed]);
   run('git', ['-c', 'user.name=a', '-c', 'user.email=a@b', 'commit', '-q', '--allow-empty', '-m', 'chore: base'], { cwd: seed });
+  // Seed main before the ruleset hook exists. A tap that rejects direct pushes cannot take its
+  // first commit either, so installing the hook first would break the fixture, not the code.
   run('git', ['push', '-q', 'origin', 'HEAD:main'], { cwd: seed });
   run('git', ['--git-dir', tapGit, 'symbolic-ref', 'HEAD', 'refs/heads/main']);
-  // This account sets a global core.hooksPath, which would shadow the repo's own pre-receive hook.
+  put(tapGit, 'hooks/pre-receive', '#!/bin/sh\nwhile read old new ref; do\n  if [ "$ref" = "refs/heads/main" ]; then\n    echo "remote: error: GH013: Repository rule violations found for refs/heads/main." >&2\n    echo "remote: - Changes must be made through a pull request." >&2\n    exit 1\n  fi\ndone\n');
+  chmodSync(join(tapGit, 'hooks/pre-receive'), 0o755);
+  // A global core.hooksPath shadows the receiving repo's own hook, so pin the bare repo's hooks
+  // directory: without it this test passes on an account that sets one and proves nothing.
   run('git', ['--git-dir', tapGit, 'config', 'core.hooksPath', join(tapGit, 'hooks')]);
   run('git', ['clone', '-q', tapGit, work]);
   put(work, 'Casks/shards.rb', 'cask "shards" do\n  version "0.5.2"\nend\n');
@@ -228,6 +231,8 @@ test('the rule rejection is read from the real push subprocess, not from a synth
   run('git', ['-c', 'user.name=a', '-c', 'user.email=a@b', 'commit', '-q', '-m', 'chore: release shards 0.5.2'], { cwd: work });
   // The production push inherits stderr; this must still classify, so pushTapCommit captures it.
   const git = (args, options = {}) => run('git', args, { cwd: work, ...options });
+  // Prove the fixture blocks the direct push before testing that the code notices it.
+  assert.throws(() => run('git', ['push', '-q', 'origin', 'HEAD:main'], { cwd: work }), /git push/);
   const runner = (_command, args) => (args[1] === 'list' ? '[]' : 'https://github.com/o/tap/pull/7\n');
   assert.throws(() => pushTapCommit({ git, tap: 'o/tap', version: '0.5.2', runner }), /squash-merge https:\/\/github\.com\/o\/tap\/pull\/7/);
   assert.deepEqual(run('git', ['--git-dir', tapGit, 'for-each-ref', '--format=%(refname)', 'refs/heads']).trim().split('\n'), ['refs/heads/main', 'refs/heads/release/shards-0.5.2']);
