@@ -2102,7 +2102,7 @@ async fn serve(
                 if let Ok(config) = config_host.admitted_config() {
                     if shards::cli::watch::watcher_pid(&config).is_none() {
                         for path in &c.paths {
-                            shards::cli::watch::reconcile_path(&config, FsPath::new(path));
+                            shards::cli::watch::reconcile_changed_path(&config, FsPath::new(path));
                         }
                         config_host.observe_created_roots();
                     }

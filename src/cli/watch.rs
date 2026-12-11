@@ -125,7 +125,7 @@ fn handle_path(ctx: &Ctx, cfg: &Config, path: &Path, args: &WatchArgs, indexed: 
     let landed = if args.no_reconcile {
         path.to_path_buf()
     } else {
-        let moved = reconcile_path(cfg, path);
+        let moved = reconcile_changed_path(cfg, path);
         if moved != path {
             event(
                 ctx,
@@ -689,6 +689,15 @@ fn space_of(cfg: &Config, path: &Path) -> Option<Space> {
 /// back **the caller's own path**, never a realpath — returning the canonical path there moves
 /// every edited row into a second path space.
 pub fn reconcile_path(cfg: &Config, path: &Path) -> PathBuf {
+    reconcile(cfg, path, false)
+}
+
+/// Reconcile a watcher event while preserving notes stored under a user-chosen filename.
+pub fn reconcile_changed_path(cfg: &Config, path: &Path) -> PathBuf {
+    reconcile(cfg, path, true)
+}
+
+fn reconcile(cfg: &Config, path: &Path, keep_custom_note_paths: bool) -> PathBuf {
     let own = path.to_path_buf();
     // 1. Not Markdown: a sidecar carrying shards-shaped frontmatter stays where its owner put it.
     if path.extension().and_then(|e| e.to_str()) != Some("md") {
@@ -717,6 +726,10 @@ pub fn reconcile_path(cfg: &Config, path: &Path) -> PathBuf {
         return own;
     };
     if !crate::text::is_id_form(id) {
+        return own;
+    }
+    // Adoption gives a note an id while keeping its original filename and folder.
+    if keep_custom_note_paths && space == Space::Notes && path.file_stem() != Some(id.as_ref()) {
         return own;
     }
     let id = id.to_string();
@@ -893,9 +906,33 @@ mod tests {
         let root = crate::storage::realpath(dir.path());
         let cfg = config_for(&root);
         let src = write(&root, "notes/n-BBBB.md", NOTE_DECISION);
-        let dest = reconcile_path(&cfg, &src);
+        let dest = reconcile_changed_path(&cfg, &src);
         assert_eq!(dest, root.join("notes/decisions/n-BBBB.md"));
         assert_eq!(std::fs::read_to_string(&dest).unwrap(), NOTE_DECISION);
+    }
+
+    #[test]
+    fn automatic_reconciliation_keeps_adopted_notes_at_their_original_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = crate::storage::realpath(dir.path());
+        let cfg = config_for(&root);
+        let loose = write(&root, "notes/Raw/loose.md", "# Loose\n");
+        let decision = write(
+            &root,
+            "notes/Raw/decision.md",
+            "---\ntype: decision\ntitle: Adopted decision\n---\n\nBody\n",
+        );
+        let paths = [loose, decision];
+        let adopted = crate::domain::notes::adopt(&cfg, &paths, None).unwrap();
+
+        for (path, expected) in paths.iter().zip(adopted) {
+            let bytes = std::fs::read(path).unwrap();
+            assert_eq!(reconcile_changed_path(&cfg, path), *path);
+            let repeated =
+                crate::domain::notes::adopt(&cfg, std::slice::from_ref(path), None).unwrap();
+            assert_eq!(repeated[0].id, expected.id);
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+        }
     }
 
     #[test]
