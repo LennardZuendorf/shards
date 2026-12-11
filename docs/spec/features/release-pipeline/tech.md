@@ -3,7 +3,7 @@ type: feature-tech
 feature: release-pipeline
 sibling: product.md
 parent: ../../tech/architecture/README.md
-updated: 2026-12-10
+updated: 2026-12-11
 ---
 
 # Release pipeline — Architecture
@@ -87,6 +87,11 @@ payload artifacts only, avoiding a circular checksum dependency.
    Prereleases remain prereleases and never modify the stable tap.
 6. For stable versions, render and verify the tap payload from the release manifest.
    Updating the tap is independently retryable. Never update the tap to draft/unreachable assets.
+   When the tap's default branch accepts only pull requests, the publisher pushes
+   `release/shards-<version>` and opens or reuses that pull request, then fails once naming its URL:
+   the tap is not current until a human squashes it, and a rerun after the merge reports
+   `tap already at <version>`. A rejected push that is not a repository rule (a race, a credential)
+   is still retried or reported as before, never silently turned into a hand-off.
    Publication is serialized across tags. Numeric stable-version guards prevent an older run
    or retry from moving GitHub latest or the tap backwards.
 
