@@ -267,7 +267,7 @@ pub fn run(ctx: &mut Ctx, mut args: WatchArgs) -> Result<()> {
 
     let cfg = ctx.cfg()?;
     let roots = watched_roots(cfg, args.space.as_deref())?;
-    let _guard = claim(cfg)?;
+    let _guard = claim(&watch_lock_path(cfg))?;
     let _ = indexed_available(ctx, cfg, &args);
     let moved = if args.no_reconcile {
         0
@@ -290,12 +290,11 @@ pub fn run(ctx: &mut Ctx, mut args: WatchArgs) -> Result<()> {
     Ok(())
 }
 
-fn claim(cfg: &Config) -> Result<crate::storage::LockGuard> {
-    let path = watch_lock_path(cfg);
-    crate::storage::acquire(&path).map_err(|e| match e {
+fn claim(path: &Path) -> Result<crate::storage::LockGuard> {
+    crate::storage::acquire(path).map_err(|e| match e {
         ShardsError::Lock(_) => ShardsError::Lock(format!(
             "watch: already running (pid {})",
-            read_pid(&path).unwrap_or(0)
+            read_pid(path).unwrap_or(0)
         )),
         other => other,
     })
@@ -311,7 +310,7 @@ fn indexed_available(ctx: &Ctx, cfg: &Config, args: &WatchArgs) -> bool {
 
 /// A single foreground subscription. The daemon owns the observer and delivers batches here.
 pub struct Maintenance {
-    _guard: crate::storage::LockGuard,
+    guard: crate::storage::LockGuard,
     ctx: Ctx,
     args: WatchArgs,
     roots: Vec<PathBuf>,
@@ -325,9 +324,14 @@ pub struct Maintenance {
 
 impl Maintenance {
     pub fn start(ctx: Ctx, args: WatchArgs) -> Result<Self> {
+        let lock_path = watch_lock_path(ctx.cfg()?);
+        Self::start_with_lock(ctx, args, &lock_path)
+    }
+
+    fn start_with_lock(ctx: Ctx, args: WatchArgs, lock_path: &Path) -> Result<Self> {
         let cfg = ctx.cfg()?;
         let roots = watched_roots(cfg, args.space.as_deref())?;
-        let guard = claim(cfg)?;
+        let guard = claim(lock_path)?;
         let indexed = indexed_available(&ctx, cfg, &args);
         let todoist = TodoistLoop::new(
             cfg,
@@ -351,7 +355,7 @@ impl Maintenance {
             background.announce_off(&ctx, cfg);
         }
         Ok(Self {
-            _guard: guard,
+            guard,
             ctx,
             args,
             roots,
@@ -437,7 +441,7 @@ impl Maintenance {
             .is_some_and(|t| t.tick(&self.ctx, cfg))
             || self.refresh.elapsed() >= LOCK_REFRESH
         {
-            crate::storage::touch(&watch_lock_path(cfg));
+            crate::storage::touch(self.guard.path());
             self.refresh = Instant::now();
         }
         Ok(())
@@ -628,11 +632,14 @@ fn read_pid(lock_path: &Path) -> Option<u32> {
 /// A stale lock — a dead pid, or one aged past `storage::lock::LOCK_TTL` — reads as "not
 /// running", which is exactly what `acquire` would do with it.
 pub fn watcher_pid(cfg: &Config) -> Option<u32> {
-    let path = watch_lock_path(cfg);
-    if !path.is_file() || crate::storage::is_stale(&path) {
+    watcher_pid_at(&watch_lock_path(cfg))
+}
+
+fn watcher_pid_at(path: &Path) -> Option<u32> {
+    if !path.is_file() || crate::storage::is_stale(path) {
         return None;
     }
-    read_pid(&path)
+    read_pid(path)
 }
 
 // --------------------------------------------------------------------------------------------
@@ -1073,17 +1080,14 @@ mod tests {
     #[test]
     fn watcher_pid_reads_the_lock_and_ignores_a_dead_one() {
         let dir = tempfile::tempdir().unwrap();
-        let cfg = config_for(dir.path());
-        let lock = watch_lock_path(&cfg);
-        assert_eq!(watcher_pid(&cfg), None, "no lock, no watcher");
-        std::fs::create_dir_all(lock.parent().unwrap()).unwrap();
+        let lock = dir.path().join("watch.lock");
+        assert_eq!(watcher_pid_at(&lock), None, "no lock, no watcher");
         std::fs::write(&lock, format!("{}\n", std::process::id())).unwrap();
-        assert_eq!(watcher_pid(&cfg), Some(std::process::id()));
+        assert_eq!(watcher_pid_at(&lock), Some(std::process::id()));
         std::fs::write(&lock, "4194303\n").unwrap();
-        assert_eq!(watcher_pid(&cfg), None, "a dead pid is not a watcher");
+        assert_eq!(watcher_pid_at(&lock), None, "a dead pid is not a watcher");
         std::fs::write(&lock, "not-a-pid\n").unwrap();
-        assert_eq!(watcher_pid(&cfg), None);
-        let _ = std::fs::remove_file(&lock);
+        assert_eq!(watcher_pid_at(&lock), None);
     }
 
     #[test]
@@ -1096,7 +1100,8 @@ mod tests {
         let Some(crate::cli::Command::Watch(args)) = cli.command else {
             panic!("expected watch args");
         };
-        let session = Maintenance::start(ctx, args).unwrap();
+        let session =
+            Maintenance::start_with_lock(ctx, args, &dir.path().join("watch.lock")).unwrap();
         assert!(session.wake_after() > LOCK_REFRESH / 2);
         assert!(session.wake_after() <= LOCK_REFRESH);
     }
@@ -1114,7 +1119,8 @@ mod tests {
         let Some(crate::cli::Command::Watch(args)) = cli.command else {
             panic!("expected watch args");
         };
-        let mut session = Maintenance::start(ctx, args).unwrap();
+        let mut session =
+            Maintenance::start_with_lock(ctx, args, &dir.path().join("watch.lock")).unwrap();
         session.advance(cfg, Some(Vec::new())).unwrap();
         assert!(session.wake_after() > Duration::from_secs(20));
         assert!(session.wake_after() <= Duration::from_secs(30));

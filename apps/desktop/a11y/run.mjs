@@ -130,6 +130,13 @@ const inspectZoom = (page, baselineRows) => page.evaluate(({ tolerance, baseline
 const installFixtures = async (page, { data = fixtures, calls = [] } = {}) => page.route("**/api/**", async (intercept) => {
   const fixtures = data;
   const url = new URL(intercept.request().url());
+  // Capability discovery uses its own response shape before the UI dispatches vault calls.
+  if (url.pathname === "/api/capabilities") return intercept.fulfill({ json: fixtures.discovery });
+  if (url.pathname === "/api/health") return intercept.fulfill({ json: { status: "ok" } });
+  if (url.pathname === "/api/events") return intercept.fulfill({ status: 204 });
+  if (intercept.request().method() !== "POST" || !url.pathname.startsWith("/api/call/")) {
+    return intercept.fulfill({ status: 404 });
+  }
   const tool = url.pathname.split("/").at(-1);
   const args = JSON.parse(intercept.request().postData() ?? "{}");
   calls.push({ tool, args });

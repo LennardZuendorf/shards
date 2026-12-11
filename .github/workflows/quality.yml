@@ -336,6 +336,7 @@ jobs:
       # that in its own change, with the measured number.
       - name: Coverage floor
         run: |
+          # shellcheck source=/dev/null
           source <(cargo llvm-cov show-env --sh)
           cargo llvm-cov clean --workspace
           cargo build --locked -p shards-host --bins

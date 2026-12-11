@@ -3,9 +3,6 @@ import path from "node:path";
 import { expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 
-const readTools = new Set(["shards_task_list", "shards_task_get", "shards_note_list", "shards_memory_list", "shards_memory_get", "shards_search", "shards_graph", "shards_recent_activity", "host_projects", "host_members", "host_notes_browse", "host_note_read", "host_status", "host_todoist_status", "host_dashboard", "shards_scratch_list", "shards_scratch_get"]);
-// The existing capability probe deliberately invokes this tool with no target or fields.
-const writes = calls => calls.filter(call => !readTools.has(call.tool) && !["events", "health"].includes(call.tool) && !(call.tool === "host_project_update" && Object.keys(call.args).length === 0));
 const waitForLayout = page => page.evaluate(async () => {
   await document.fonts.ready;
   await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -21,6 +18,8 @@ const emitVaultChange = (page, space) => page.evaluate(space => {
 
 /** Tests the assembled React consumers, including cmdk sorting and Radix wrapper changes. */
 export async function runFlintRegressions({ browser, baseUrl, fixtures, installFixtures, screenshotDir }) {
+  const readTools = new Set(fixtures.discovery.read_only);
+  const writes = calls => calls.filter(({ tool }) => !readTools.has(tool));
   const failures = [];
   let checks = 0;
   const check = async (name, run) => {
