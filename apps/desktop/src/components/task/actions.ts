@@ -282,6 +282,13 @@ function useRemoveFamily() {
   });
 }
 
+/** Avoid rewriting a stored rule when only its anchor changes. */
+export function recurUpdate(previous: string | null | undefined, recur: string | null, from?: "due" | "completion" | null): TaskUpdateArgs {
+  if (!recur) return { recur: null, recur_from: null };
+  if (recur === previous) return { recur_from: from ?? "due" };
+  return { recur, recur_from: from ?? "due" };
+}
+
 /** Everything a row / card / detail needs, bound to the acting identity. */
 export function useTaskActions() {
   const client = useQueryClient();
@@ -335,17 +342,12 @@ export function useTaskActions() {
     meta: { silent: true },
     mutationFn: ({ task, on, unblock }: { task: Task; on: string; unblock?: boolean }) =>
       unblock ? taskUnblock(task.id, { on: [on] }) : taskBlock(task.id, [on]),
-    onMutate: async ({ task, on, unblock }) => ({
-      snap: await patchTaskCaches(client, task.id, (x) => ({
-        ...x,
-        blocked_by: unblock ? x.blocked_by.filter((b) => b !== on) : [...new Set([...x.blocked_by, on])],
-      })),
-    }),
-    onError: (e, _v, ctx) => {
-      restoreSnap(client, ctx?.snap);
+    onError: (e) => {
       toast.error(errorText(e));
     },
-    onSettled: () => invalidate(client),
+    // The dependency can also be declared on the other task, or lie outside this view.
+    // Wait for the host's full-graph projection instead of guessing its new state.
+    onSettled: () => client.invalidateQueries({ queryKey: qk.tasks.all }),
   });
 
   return useMemo(() => {
@@ -380,7 +382,7 @@ export function useTaskActions() {
       },
       setDeadline: (t: Task, deadline: string | null) => update(t, { deadline }),
       setRecur: (t: Task, recur: string | null, recurFrom?: "due" | "completion" | null) =>
-        update(t, recur ? { recur, recur_from: recurFrom ?? "due" } : { recur: null, recur_from: null }),
+        update(t, recurUpdate(t.recur, recur, recurFrom)),
       moveTo: (t: Task, project: string | null, section: string | null = null, label?: string) =>
         update(t, { project: project ?? "", section }, `Moved to ${label ?? (project ? project : "Inbox")}`),
       setSection: (t: Task, section: string | null) => update(t, { section }),

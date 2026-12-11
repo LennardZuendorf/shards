@@ -3,6 +3,7 @@ import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { useHeaderTitle } from "@/app/header";
 import { EmptyState } from "@/components/shared/EmptyState";
+import { PageHeader } from "@/components/shared/PageHeader";
 import { SavedViewIcon } from "@/components/shared/ShardsIcon";
 import { DisplayMenu } from "@/components/task/DisplayMenu";
 import { compareByDue } from "@/components/task/model";
@@ -46,6 +47,7 @@ function ViewNotFound() {
   useHeaderTitle(null);
   return (
     <div className="mx-auto w-full max-w-[940px] px-(--task-gutter) pt-7 pb-10 sm:pt-9">
+      <PageHeader title="View not found" />
       <EmptyState
         icon={BookmarkIcon}
         tone="muted"

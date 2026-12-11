@@ -1,0 +1,8 @@
+# Desktop task correctness implementation plan
+
+**Spec:** [Desktop task correctness](../specs/2026-12-11-desktop-task-correctness-design.md).
+
+1. Readiness owner: trace `shards_task_list` and host dispatch, full graph scan and desktop query consumers. Add one desktop-only batch projection to the existing host read path, using Rust `deps::readiness_all`, effective and unsatisfied blocker IDs, and the core `Availability::Ready` recurring-rest predicate. Reuse the listing snapshot where possible; justify any bounded second scan and never reopen per row without adding a host verb or changing agent MCP/CLI contracts. Test full-graph edges (including cross-project, duplicates, terminal/missing and claimed). Wire view filters, list, table and Waiting to that snapshot while preserving scopes. Verify CLI claim behavior.
+2. Recurrence owner: trace picker and Quick Add flows. Extend recurrence parsing/description to cover valid Rust rules and completion mode, preserve raw unrepresentable rules on editor round-trip, and test dates, picker, detail, due chip and Quick Add. Retain first-occurrence seeding; remove nextOccurrence only after confirming no production callers.
+3. Coordinate shared files: reserve `TaskDetail.tsx`, `table/cells.tsx`, and `lib/types.ts` for integration owner. Each owner supplies required interface changes; integrate sequentially after their independent modules/tests land. Avoid concurrent edits to those files and any overlapping tests.
+4. Run targeted core/host and desktop tests, frontend type/build checks, and `vibe-spec validate`; inspect diffs for unintended transport or scope changes.

@@ -79,6 +79,8 @@ vi.mock("@/components/ui/dropdown-menu", () => ({
   DropdownMenu: ({ children }: { children: unknown }) => <>{children}</>,
   DropdownMenuTrigger: ({ children }: { children: unknown }) => <>{children}</>,
   DropdownMenuContent: ({ children }: { children: unknown }) => <>{children}</>,
+  DropdownMenuSeparator: () => null,
+  DropdownMenuCheckboxItem: ({ children, checked, onCheckedChange, ...props }: { children: React.ReactNode; checked: boolean; onCheckedChange: (value: boolean) => void; "aria-label": string }) => <button role="menuitemcheckbox" aria-checked={checked} onClick={() => onCheckedChange(!checked)} {...props}>{children}</button>,
 }));
 
 vi.mock("@/components/ui/toggle-group", () => ({
@@ -419,5 +421,12 @@ describe("re-review: ProjectView reads the view state through the shared storage
     expect(last().board?.state.grouping).toEqual(["status", "priority"]);
     act(() => h.displays.at(-1)?.setState({ grouping: ["section"] }));
     expect(last().board?.state.grouping).toEqual(["section"]);
+  });
+});
+
+describe("project actions", () => {
+  it("keeps completed task visibility in the project menu", () => {
+    render();
+    expect(host.querySelector('[role="menuitemcheckbox"][aria-label="Show completed tasks"]')).not.toBeNull();
   });
 });

@@ -268,6 +268,14 @@ beforeEach(() => {
 
 /* ------------------------------------------------------------------- tests */
 
+describe("responsive memory controls", () => {
+  it("names sorting and exposes the selected view", () => {
+    const html = render();
+    expect(html).toContain('aria-label="Sort memories"');
+    expect(html).toMatch(/aria-pressed="true"[^>]*>[^<]*<svg[^>]*>.*?<\/svg> Memories/);
+  });
+});
+
 describe("P31 — the memory manager lists what recall would return", () => {
   it("hides expired and superseded memories, and says how many it hid", () => {
     const html = render();

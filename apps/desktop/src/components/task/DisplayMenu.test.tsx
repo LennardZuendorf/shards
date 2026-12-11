@@ -276,3 +276,10 @@ describe("ttv/11 Display menu: v1 options without an engine state", () => {
     expect(patches.at(-1)).toEqual({ group: "default", sort: "manual", dir: "asc", density: "comfortable" });
   });
 });
+
+it("keeps the View label visible at narrow widths", () => {
+  mount(<V2Harness />);
+  const label = byLabel("View options")?.querySelector("span");
+  expect(label?.textContent).toBe("View");
+  expect(label?.classList.contains("hidden")).toBe(false);
+});

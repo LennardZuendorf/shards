@@ -63,10 +63,10 @@ import { ThemeToggle } from "./ThemeControls";
 import { openCommandPalette } from "./ui-store";
 
 const ACTIVE =
-  "data-active:bg-accent data-active:text-foreground data-active:font-medium";
+  "data-active:bg-(--sh-selection) data-active:text-(--sh-selection-fg) data-active:font-medium";
 
-/** Nav routes: the sliding highlight paints the background, so the button only tints its text. */
-const ACTIVE_NAV = `${ACTIVE} data-active:bg-transparent dark:data-active:bg-transparent`;
+/** Nav routes share the selected surface with projects and saved views. */
+const ACTIVE_NAV = ACTIVE;
 
 /** Count that rolls on change; a plain swap under reduced motion. */
 function Count({ n }: { n: number }) {
@@ -131,7 +131,7 @@ function NavItem({
     <HighlightItem asChild value={name}>
       <SidebarMenuItem>
         <SidebarMenuButton asChild isActive={active} className={ACTIVE_NAV} tooltip={r.title}>
-          <a href={`#${to}`} onMouseEnter={() => preloadRoute(name)} onFocus={() => preloadRoute(name)}>
+          <a aria-current={active ? "page" : undefined} href={`#${to}`} onMouseEnter={() => preloadRoute(name)} onFocus={() => preloadRoute(name)}>
             <r.icon />
             <span>{r.title}</span>
             {extra}
@@ -225,6 +225,7 @@ function ProjectRow({
         >
           <SidebarMenuButton asChild isActive={active} className={ACTIVE} tooltip={p.title}>
             <a
+              aria-current={active ? "page" : undefined}
               href={`#${paths.project(p.id)}`}
               onMouseEnter={() => preloadRoute("project")}
               className={cn(p.archived && "text-muted-foreground")}
@@ -563,8 +564,9 @@ export function AppSidebar({ windowToolbar = false }: { windowToolbar?: boolean 
     </>
   );
 
+  const dockedHidden = !isMobile && state === "collapsed";
   return (
-    <Sidebar collapsible="offcanvas" className="h-auto border-sidebar-border [--sidebar:var(--sh-tray)]">
+    <Sidebar collapsible="offcanvas" inert={dockedHidden} aria-hidden={dockedHidden || undefined} className="h-auto border-sidebar-border [--sidebar:var(--sh-tray)]">
       <SidebarHeader className="gap-1 px-3 pt-4 pb-1">
         <div data-tauri-drag-region="deep" className="titlebar-drag @container/brand flex h-8 items-center gap-1 px-1">
           <ShardsLogo size={20} variant="solid" />
@@ -572,7 +574,7 @@ export function AppSidebar({ windowToolbar = false }: { windowToolbar?: boolean 
           {!windowToolbar && (isMobile ? openMobile : state === "expanded") && <div className="ml-auto flex shrink-0 items-center">
             <Tooltip>
               <TooltipTrigger asChild>
-                <Button variant="ghost" size="icon-sm" aria-label="Search" onClick={openCommandPalette}>
+                <Button variant="ghost" size="icon-sm" aria-label="Command menu" onClick={openCommandPalette}>
                   <ShardsGlyph.search />
                 </Button>
               </TooltipTrigger>
@@ -591,7 +593,7 @@ export function AppSidebar({ windowToolbar = false }: { windowToolbar?: boolean 
           value={highlighted}
           click={false}
           exitDelay={0}
-          className="inset-0 rounded-md bg-accent"
+          className="inset-0 rounded-md bg-(--sh-selection)"
           containerClassName="flex flex-col gap-2.5 pb-2"
         >
           <SidebarGroup className="pb-1">

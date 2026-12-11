@@ -7,6 +7,7 @@ import { chromium } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { runFlintRegressions } from "./flint-regressions.mjs";
 import { runFlintVisualQa } from "./flint-visual-qa.mjs";
+import { runSplitLayout } from "./split-layout.mjs";
 
 const a11yDir = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(a11yDir, "..");
@@ -220,12 +221,17 @@ let browser;
 try {
   await waitForApp();
   browser = await chromium.launch({ headless: true, ...(process.env.A11Y_CHROMIUM_PATH ? { executablePath: process.env.A11Y_CHROMIUM_PATH } : {}) });
-  try {
-    if (!process.argv.includes("--visual-only")) await runFlintRegressions({ browser, baseUrl, fixtures, installFixtures, screenshotDir });
-    if (!process.argv.includes("--flint-only")) await runFlintVisualQa({ browser, baseUrl, fixtures, installFixtures, screenshotDir });
-  } catch (error) {
-    console.error(error);
-    process.exitCode = 1;
+  const suites = [];
+  if (!process.argv.includes("--visual-only")) suites.push(runFlintRegressions);
+  if (!process.argv.includes("--flint-only")) suites.push(runFlintVisualQa);
+  if (!process.argv.some(arg => arg === "--flint-only" || arg === "--visual-only")) suites.push(runSplitLayout);
+  for (const runSuite of suites) {
+    try {
+      await runSuite({ browser, baseUrl, fixtures, installFixtures, screenshotDir });
+    } catch (error) {
+      console.error(error);
+      process.exitCode = 1;
+    }
   }
   for (const theme of process.argv.includes("--flint-only") || process.argv.includes("--visual-only") ? [] : ["light", "dark"]) {
     const zoomContext = await browser.newContext({ colorScheme: theme, viewport: ZOOM_VIEWPORT });

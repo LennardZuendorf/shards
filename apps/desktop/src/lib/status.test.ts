@@ -192,3 +192,14 @@ describe("sessionState", () => {
     expect(sessionState(task("t-done", { owner: "claude", status: "done" }), kindOf)).toBe("done");
   });
 });
+
+describe("authoritative blocker projection", () => {
+  it("uses unsatisfied reverse edges while retaining Waiting scope and assignment", () => {
+    const blocker = task("t-human", { owner: "lennard" });
+    const blocked = task("t-agent", { status: "claimed", claimed_by: "claude", blocked_by_unsatisfied: ["t-human"] });
+    expect(ids(waitingOnMe([blocked, blocker], "lennard"))).toEqual(["t-agent"]);
+    expect(waitingOnMe([blocked], "lennard")).toEqual([]);
+    expect(sessionState(blocked)).toBe("awaiting");
+    expect(sessionState({ ...blocked, blocked_by: ["t-human"], blocked_by_unsatisfied: [] })).toBe("working");
+  });
+});

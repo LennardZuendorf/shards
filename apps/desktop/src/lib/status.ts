@@ -22,7 +22,7 @@ export function sessionState(
   if (t.status === "done" || t.status === "cancelled") return "done";
   if (t.tags.some((x) => ERROR_LABELS.includes(x))) return "error";
   if (t.tags.some((x) => NEEDS_INPUT_LABELS.includes(x))) return "awaiting";
-  if (t.status === "claimed") return t.blocked_by.length && t.ready === false ? "awaiting" : "working";
+  if (t.status === "claimed") return (t.blocked_by_unsatisfied ? t.blocked_by_unsatisfied.length > 0 : t.blocked_by.length > 0 && t.ready === false) ? "awaiting" : "working";
   if (!t.claimed_by && t.owner && kindOf?.(t.owner) === "agent") return "queued";
   return "idle";
 }
@@ -148,7 +148,7 @@ export function waitingOnMe(
     } else {
       if (!operator) continue;
       blocker =
-        task.blocked_by
+        (task.blocked_by_unsatisfied ?? task.blocked_by)
           .map((id) => byId.get(id))
           .find((b) => !!b && isOpenTask(b) && (b.owner === operator || b.claimed_by === operator)) ?? null;
       if (!blocker) continue;

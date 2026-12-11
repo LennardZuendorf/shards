@@ -1,6 +1,6 @@
 /**
  * RRULE subset used by task-model-v2: FREQ ∈ DAILY/WEEKLY/MONTHLY/YEARLY, INTERVAL,
- * BYDAY (weekly only), BYMONTHDAY (monthly only). Pure, locale-independent.
+ * BYDAY (weekly), BYMONTH (yearly), and BYMONTHDAY (monthly or yearly with BYMONTH).
  */
 
 export type Freq = "DAILY" | "WEEKLY" | "MONTHLY" | "YEARLY";
@@ -15,29 +15,51 @@ export interface RRule {
   freq: Freq;
   interval: number;
   byday?: Weekday[];
-  bymonthday?: number;
+  bymonthdays?: number[];
+  bymonth?: number[];
 }
 
 export function parseRRule(s: string | null | undefined): RRule | null {
   if (!s) return null;
   const parts = new Map<string, string>();
-  for (const seg of s.replace(/^RRULE:/i, "").split(";")) {
-    const [k, v] = seg.split("=");
-    if (k && v) parts.set(k.trim().toUpperCase(), v.trim().toUpperCase());
+  for (const seg of s.trim().replace(/^RRULE\s*:/i, "").split(";")) {
+    if (!seg.trim()) continue;
+    const match = /^\s*([^=]+?)\s*=\s*([^=]+?)\s*$/.exec(seg);
+    if (!match) return null;
+    const key = match[1].toUpperCase();
+    if (!["FREQ", "INTERVAL", "BYDAY", "BYMONTH", "BYMONTHDAY"].includes(key) || parts.has(key)) return null;
+    parts.set(key, match[2].toUpperCase());
   }
   const freq = parts.get("FREQ") as Freq | undefined;
   if (!freq || !["DAILY", "WEEKLY", "MONTHLY", "YEARLY"].includes(freq)) return null;
-  const interval = Math.max(1, Number.parseInt(parts.get("INTERVAL") ?? "1", 10) || 1);
+  const rawInterval = parts.get("INTERVAL") ?? "1";
+  if (!/^\+?\d+$/.test(rawInterval)) return null;
+  const interval = Number(rawInterval);
+  if (interval < 1 || interval > 1000) return null;
   const rule: RRule = { freq, interval };
   const byday = parts.get("BYDAY");
-  if (byday) {
-    const days = byday.split(",").filter((d): d is Weekday => (WEEKDAYS as string[]).includes(d));
-    if (days.length) rule.byday = sortWeekdays(days);
+  if (byday !== undefined) {
+    const days = byday.split(",").map((d) => d.trim());
+    if (freq !== "WEEKLY" || days.some((d) => !(WEEKDAYS as readonly string[]).includes(d))) return null;
+    rule.byday = sortWeekdays(days as Weekday[]);
   }
-  const bmd = parts.get("BYMONTHDAY");
-  if (bmd) {
-    const n = Number.parseInt(bmd, 10);
-    if (n >= 1 && n <= 31) rule.bymonthday = n;
+  const parseList = (raw: string, min: number, max: number): number[] | null => {
+    const tokens = raw.split(",").map((v) => v.trim());
+    if (tokens.some((v) => !/^[+-]?\d+$/.test(v))) return null;
+    const values = tokens.map(Number);
+    return values.some((n) => n < min || n > max || n === 0) ? null : [...new Set(values)];
+  };
+  const months = parts.get("BYMONTH");
+  if (months !== undefined) {
+    const values = parseList(months, 1, 12);
+    if (freq !== "YEARLY" || !values) return null;
+    rule.bymonth = values.sort((a, b) => a - b);
+  }
+  const monthdays = parts.get("BYMONTHDAY");
+  if (monthdays !== undefined) {
+    const values = parseList(monthdays, -31, 31);
+    if (!values || (freq !== "MONTHLY" && (freq !== "YEARLY" || !rule.bymonth))) return null;
+    rule.bymonthdays = values;
   }
   return rule;
 }
@@ -50,7 +72,9 @@ export function formatRRule(r: RRule): string {
   const out = [`FREQ=${r.freq}`];
   if (r.interval > 1) out.push(`INTERVAL=${r.interval}`);
   if (r.freq === "WEEKLY" && r.byday?.length) out.push(`BYDAY=${sortWeekdays(r.byday).join(",")}`);
-  if (r.freq === "MONTHLY" && r.bymonthday) out.push(`BYMONTHDAY=${r.bymonthday}`);
+  if (r.freq === "YEARLY" && r.bymonth?.length) out.push(`BYMONTH=${r.bymonth.join(",")}`);
+  const days = r.bymonthdays;
+  if ((r.freq === "MONTHLY" || (r.freq === "YEARLY" && r.bymonth?.length)) && days?.length) out.push(`BYMONTHDAY=${days.join(",")}`);
   return out.join(";");
 }
 
@@ -64,7 +88,7 @@ const UNIT: Record<Freq, string> = { DAILY: "day", WEEKLY: "week", MONTHLY: "mon
 /** Human label: "Every weekday", "Every Mon, Wed", "Every 2 weeks", "Every month on the 1st". */
 export function describeRecur(s: string | null | undefined, from?: "due" | "completion" | null): string {
   const r = parseRRule(s);
-  if (!r) return s ? `Repeats (${s})` : "";
+  if (!r) return s ? `Repeats (${s})${from === "completion" ? " after completion" : ""}` : "";
   let base: string;
   const unit = UNIT[r.freq];
   const every = r.interval > 1 ? `Every ${r.interval} ${unit}s` : `Every ${unit}`;
@@ -73,8 +97,10 @@ export function describeRecur(s: string | null | undefined, from?: "due" | "comp
     const days =
       key === "MO,TU,WE,TH,FR" ? "weekday" : key === "SA,SU" ? "weekend day" : r.byday.map((d) => WEEKDAY_SHORT[d]).join(", ");
     base = r.interval > 1 ? `${every} on ${days}` : `Every ${days}`;
-  } else if (r.freq === "MONTHLY" && r.bymonthday) {
-    base = `${every} on the ${ordinal(r.bymonthday)}`;
+  } else if ((r.freq === "MONTHLY" || r.freq === "YEARLY") && (r.bymonthdays?.length || r.bymonth?.length)) {
+    const months = r.bymonth?.map((m) => ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"][m - 1]).join(", ");
+    const days = r.bymonthdays?.map((n) => n === -1 ? "last day" : n < 0 ? `${ordinal(-n)} last day` : ordinal(n)).join(", ");
+    base = `${every}${months ? ` in ${months}` : ""}${days ? ` on the ${days}` : ""}`;
   } else if (r.freq === "DAILY" && r.interval === 1) {
     base = "Every day";
   } else {
@@ -105,11 +131,12 @@ export function firstOccurrence(rule: RRule, from: Date): Date {
       if (rule.byday.includes(JS_DAY[d.getDay()])) return d;
     }
   }
-  if (rule.freq === "MONTHLY" && rule.bymonthday) {
+  const monthDay = rule.bymonthdays?.[0];
+  if (rule.freq === "MONTHLY" && rule.bymonthdays?.length === 1 && monthDay && monthDay > 0) {
     let y = start.getFullYear();
     let m = start.getMonth();
     for (let i = 0; i < 24; i++) {
-      const day = Math.min(rule.bymonthday, daysInMonth(y, m));
+      const day = Math.min(monthDay, daysInMonth(y, m));
       const d = new Date(y, m, day, start.getHours(), start.getMinutes());
       if (d >= new Date(start.getFullYear(), start.getMonth(), start.getDate())) return d;
       m += 1;
@@ -120,34 +147,4 @@ export function firstOccurrence(rule: RRule, from: Date): Date {
     }
   }
   return start;
-}
-
-/** The next occurrence strictly after `after`'s day, stepping from `anchor` (preview only). */
-export function nextOccurrence(rule: RRule, anchor: Date): Date {
-  switch (rule.freq) {
-    case "DAILY":
-      return addDays(anchor, rule.interval);
-    case "WEEKLY": {
-      if (rule.byday?.length) {
-        for (let i = 1; i <= 7 * rule.interval; i++) {
-          const d = addDays(anchor, i);
-          const weeksApart = Math.floor((i + ((anchor.getDay() + 6) % 7)) / 7);
-          if (rule.byday.includes(JS_DAY[d.getDay()]) && (weeksApart === 0 || weeksApart % rule.interval === 0)) return d;
-        }
-      }
-      return addDays(anchor, 7 * rule.interval);
-    }
-    case "MONTHLY": {
-      const y = anchor.getFullYear();
-      const m = anchor.getMonth() + rule.interval;
-      const want = rule.bymonthday ?? anchor.getDate();
-      const ny = y + Math.floor(m / 12);
-      const nm = m % 12;
-      return new Date(ny, nm, Math.min(want, daysInMonth(ny, nm)), anchor.getHours(), anchor.getMinutes());
-    }
-    case "YEARLY": {
-      const ny = anchor.getFullYear() + rule.interval;
-      return new Date(ny, anchor.getMonth(), Math.min(anchor.getDate(), daysInMonth(ny, anchor.getMonth())), anchor.getHours(), anchor.getMinutes());
-    }
-  }
 }

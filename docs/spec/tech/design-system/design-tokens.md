@@ -1,34 +1,18 @@
 ---
 type: tech
 applies: "apps/desktop/src/**"
-updated: 2026-12-09
+updated: 2026-12-11
 ---
 
 # Design tokens
 
-Values are the raw `--sh-*` custom properties in `apps/desktop/src/styles/flint.css`. One palette,
-two modes (dark is the default). No stone variants exist.
-
-| Role | Dark | Light |
-|---|---|---|
-| frame | `#0F0E0D` | `#F6F4F0` |
-| tray | `#131211` | `#FAF8F5` |
-| card | `#171614` | `#FFFFFF` |
-| raise | `#1F1D1B` | `#EFECE6` |
-| sheet | `#1F1D1B` | `#FFFFFF` |
-| line | `#2C2A27` | `#E2DED7` |
-| line-strong | `#3A3733` | `#D3CEC5` |
-| input | `#76716A` | `#86817A` |
-| fg | `#ECE9E3` | `#151413` |
-| muted | `#9D988F` | `#6B665E` |
-| carnelian | `#E8622C` | `#B4471A` |
-| carnelian-bg | transparent | transparent |
-| danger | = carnelian | = carnelian |
-| shadow-* | none, or `0 0 0 1px var(--sh-line)` | same |
-
-Semantic aliases resolve only to neutrals or carnelian: `--status-awaiting` and `--warning` are
-carnelian and `--due-overdue` resolves to the foreground (chalk), not carnelian; priorities, success, info and identity surfaces are neutrals. Default agent glyphs use identity colours. `--color-carnelian`
-is exposed in the Tailwind theme. The `--sh-*` to shadcn mapping stays in `flint.css`.
+The canonical colour values and semantic aliases for both modes live in
+`apps/desktop/src/styles/flint.css`; do not duplicate them here. Dark is the default, with no
+palette preferences. Warm neutral frame, sidebar, card and detail roles are visually distinct.
+Active navigation and tabs use muted cool slate-blue; active and selected task surfaces use a
+background-aligned warm neutral distinct from hover. Overdue, needs-input and danger use
+carnelian independently of selection; completion uses muted green. Status text and icons accompany colour. The `--sh-*` to shadcn mapping stays
+in `flint.css`.
 
 ```yaml
 typography:

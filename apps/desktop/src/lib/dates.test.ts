@@ -21,7 +21,7 @@ import {
   weekdayMonthDay,
 } from "./dates";
 import { resetLocalePrefs, setDateOrder, setHourCycle, setWeekStart } from "./locale";
-import { describeRecur, firstOccurrence, nextOccurrence, parseRRule } from "./recur";
+import { describeRecur, firstOccurrence, formatRRule, parseRRule } from "./recur";
 
 const NOW = new Date(2026, 9, 15, 10, 0); // Thu
 
@@ -111,14 +111,19 @@ describe("recur", () => {
     expect(describeRecur("FREQ=YEARLY")).toBe("Every year");
   });
 
-  it("first and next occurrences", () => {
+  it("describes full stored rules without dropping fields", () => {
+    expect(describeRecur("FREQ=MONTHLY;BYMONTHDAY=1,-1,15", "completion")).toBe("Every month on the 1st, last day, 15th after completion");
+    expect(describeRecur("FREQ=YEARLY;BYMONTH=2,12;BYMONTHDAY=-1,15")).toBe("Every year in February, December on the last day, 15th");
+    expect(describeRecur("FREQ=DAILY;BYDAY=MO", "completion")).toBe("Repeats (FREQ=DAILY;BYDAY=MO) after completion");
+    const yearly = parseRRule("FREQ=YEARLY;BYMONTH=2,12;BYMONTHDAY=-1,15");
+    expect(yearly && formatRRule(yearly)).toBe("FREQ=YEARLY;BYMONTH=2,12;BYMONTHDAY=-1,15");
+  });
+
+  it("first occurrence", () => {
     const r = parseRRule("FREQ=WEEKLY;BYDAY=MO,WE");
     if (!r) throw new Error("rule");
     expect(firstOccurrence(r, NOW).getDate()).toBe(19);
-    expect(nextOccurrence(r, new Date(2026, 9, 19)).getDate()).toBe(21);
-    const m = parseRRule("FREQ=MONTHLY;BYMONTHDAY=31");
-    if (!m) throw new Error("rule");
-    expect(nextOccurrence(m, new Date(2026, 9, 31)).getDate()).toBe(30); // Nov has 30 days
+
   });
 });
 

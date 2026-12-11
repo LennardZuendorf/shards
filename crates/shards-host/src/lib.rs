@@ -159,7 +159,7 @@ pub struct Host {
 impl Host {
     pub fn new(config: Option<PathBuf>, vault: Option<PathBuf>) -> Host {
         Host {
-            server: Arc::new(Server::new(config.clone(), vault.clone())),
+            server: Arc::new(Server::new(config.clone(), vault.clone()).with_desktop_reads()),
             binding: None,
             config,
             vault,
