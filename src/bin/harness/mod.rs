@@ -1,3 +1,4 @@
+pub mod core;
 pub mod hosts;
 pub mod json;
 pub mod reader;

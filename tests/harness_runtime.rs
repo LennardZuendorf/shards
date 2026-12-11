@@ -232,6 +232,8 @@ impl Fixture {
             }
         }
         cmd.env("SHARDS_CONFIG_PATH", &self.config)
+            // The real `HOME` is in play here: never leave a resident core behind in it.
+            .env("SHARDS_CORE", "off")
             .env("XDG_RUNTIME_DIR", self._tmp.path().join("runtime"))
             .current_dir(&self.project)
             .stdin(Stdio::piped())
