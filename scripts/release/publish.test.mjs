@@ -148,3 +148,61 @@ test('tap publication writes only packages the registry lists for this project',
   assert.throws(() => registeredFor({ ...registry, packages: registry.packages.slice(1) }, 'LennardZuendorf/shards', ['shards-cli']), /does not list shards-cli/);
   assert.throws(() => registeredFor(undefined, 'LennardZuendorf/shards', ['shards-cli']), /unreadable/);
 });
+
+test('only a rule-protected default branch is handed off; a race is still retried', async () => {
+  const { protectedDefaultBranch, tapReleaseBranch } = await feature('publish');
+  const rejection = stderr => Object.assign(new Error('Command failed: git push origin HEAD:main'), { stderr });
+  assert.equal(protectedDefaultBranch(rejection('remote: error: GH013: Repository rule violations found for refs/heads/main.\nremote: - Changes must be made through a pull request.')), true);
+  assert.equal(protectedDefaultBranch(rejection('remote: error: GH006: Protected branch update failed for refs/heads/main.')), true);
+  assert.equal(protectedDefaultBranch(rejection(' ! [rejected] HEAD -> main (non-fast-forward)')), false);
+  assert.equal(protectedDefaultBranch(rejection('remote: Permission to LennardZuendorf/homebrew-tap.git denied')), false);
+  assert.equal(protectedDefaultBranch(new Error('spawn git EAGAIN')), false);
+  assert.equal(tapReleaseBranch('0.5.2'), 'release/shards-0.5.2');
+});
+
+test('a pull-request-only tap publishes one branch and one pull request, never a silent green', async () => {
+  const { handOffTapPullRequest } = await feature('publish');
+  const pushed = [], calls = [];
+  const git = args => { pushed.push(args); return ''; };
+  const runner = (command, args) => {
+    calls.push([command, ...args]);
+    if (args[1] === 'list') return '[]';
+    assert.equal(args[1], 'create');
+    return 'https://github.com/o/tap/pull/9\n';
+  };
+  assert.throws(
+    () => handOffTapPullRequest({ tap: 'o/tap', version: '0.5.2', branch: 'release/shards-0.5.2', git, runner }),
+    error => /tap is not current/.test(error.message) && /merge https:\/\/github\.com\/o\/tap\/pull\/9/.test(error.message),
+  );
+  assert.deepEqual(pushed, [['push', '--force', 'origin', 'HEAD:refs/heads/release/shards-0.5.2']]);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[1].slice(0, 7), ['gh', 'pr', 'create', '--repo', 'o/tap', '--base', 'main']);
+  assert.ok(calls[1].includes('--head') && calls[1].includes('release/shards-0.5.2'));
+});
+
+test('a rerun reuses the tap pull request that is already open', async () => {
+  const { handOffTapPullRequest } = await feature('publish');
+  const calls = [];
+  const runner = (command, args) => {
+    calls.push([command, ...args]);
+    if (args[1] === 'list') return JSON.stringify([{ url: 'https://github.com/o/tap/pull/9' }]);
+    assert.fail('an open pull request must not be created twice');
+  };
+  assert.throws(
+    () => handOffTapPullRequest({ tap: 'o/tap', version: '0.5.2', branch: 'release/shards-0.5.2', git: () => '', runner }),
+    /pull\/9/,
+  );
+  assert.equal(calls.length, 1);
+});
+
+test('a token that cannot open the pull request names the compare URL instead of hiding it', async () => {
+  const { handOffTapPullRequest } = await feature('publish');
+  const runner = (_command, args) => {
+    if (args[1] === 'list') return '[]';
+    throw Object.assign(new Error('Command failed: gh pr create'), { stderr: 'gh: Resource not accessible by personal access token (HTTP 403)' });
+  };
+  assert.throws(
+    () => handOffTapPullRequest({ tap: 'o/tap', version: '0.5.2', branch: 'release/shards-0.5.2', git: () => '', runner }),
+    error => /HTTP 403/.test(error.message) && /compare\/main\.\.\.release\/shards-0\.5\.2/.test(error.message),
+  );
+});
