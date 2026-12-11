@@ -165,6 +165,49 @@ export function publishTap(directory, { attempts = 3 } = {}) {
     }
   }
 }
+// A tap whose default branch accepts only pull requests cannot take an automation push, and no
+// retry clears that rule. Publish the commit on a release branch and open the pull request the
+// tap asks for. The tap is not current until a human squashes it, so say exactly that and stop.
+export function protectedDefaultBranch(error) {
+  const text = [error?.stderr, error?.stdout, error?.message].filter(Boolean).join('\n');
+  return /GH013|repository rule violat/i.test(text) || /must be made through a pull request/i.test(text) || /protected branch/i.test(text);
+}
+export function tapReleaseBranch(version) { return `release/shards-${version}`; }
+export function tapPullRequestBody({ version, branch, tap }) {
+  return [
+    `Writes the shards ${version} formula and cask from the published release, as \`scripts/release/publish.mjs tap\` renders them.`,
+    '',
+    `Pushed by the release workflow on \`${branch}\` because \`${tap}\` main accepts only pull requests.`,
+    'Squash-merge to make the tap serve this version; a rerun of the publisher then reports the tap as current.',
+  ].join('\n');
+}
+export function handOffTapPullRequest({ tap, version, branch, git, runner = run, auth = { ...process.env, GH_TOKEN: process.env.HOMEBREW_TAP_TOKEN } }) {
+  git(['push', '--force', 'origin', `HEAD:refs/heads/${branch}`]);
+  const gh = args => runner('gh', args, { env: auth, stdio: ['ignore', 'pipe', 'pipe'] });
+  const open = JSON.parse(gh(['pr', 'list', '--repo', tap, '--head', branch, '--state', 'open', '--json', 'url']));
+  let url = open?.[0]?.url;
+  if (!url) {
+    try {
+      url = gh(['pr', 'create', '--repo', tap, '--base', 'main', '--head', branch, '--title', `chore: release shards ${version}`, '--body', tapPullRequestBody({ version, branch, tap })]).trim();
+    } catch (error) {
+      const line = String(error?.stderr ?? error?.message ?? error).trim().split('\n').pop();
+      throw new Error(`${tap} main accepts only pull requests and the publisher could not open one (${line}); open it from https://github.com/${tap}/compare/main...${branch}?expand=1`);
+    }
+  }
+  if (process.env.GITHUB_STEP_SUMMARY)
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY, `**The tap is not current.** \`${tap}\` main accepts only pull requests, so shards ${version} is published on \`${branch}\` and awaits a squash merge: ${url}\n`);
+  throw new Error(`shards ${version} is published, but the tap is not current: squash-merge ${url} and re-run this job`);
+}
+// The main push must capture stderr: `run()` inherits it by default, so a ruleset rejection would
+// arrive with `error.stderr === null` and be misread as a retryable race.
+export function pushTapCommit({ git, tap, version, branch = tapReleaseBranch(version), runner }) {
+  try { git(['push', 'origin', 'HEAD:main'], { stdio: ['ignore', 'pipe', 'pipe'] }); }
+  catch (error) {
+    if (!protectedDefaultBranch(error)) { error.pushRejected = true; throw error; }
+    return handOffTapPullRequest({ tap, version, branch, git, runner });
+  }
+  return 'tap updated';
+}
 function publishTapAttempt({ manifest, repo, tap }) {
   const temp = mkdtempSync(join(tmpdir(), 'shards-tap-publish-'));
   const env = { ...process.env, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'http.https://github.com/.extraheader', GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${process.env.HOMEBREW_TAP_TOKEN}`).toString('base64')}` };
@@ -173,6 +216,7 @@ function publishTapAttempt({ manifest, repo, tap }) {
   const readExisting = path => existsSync(join(checkout, path)) ? readFileSync(join(checkout, path), 'utf8') : undefined;
   registeredFor(JSON.parse(readExisting('packages.json') ?? 'null'), repo, TAP_PACKAGES.map(pkg => pkg.token));
   const current = tapVersion(readExisting('Formula/shards-cli.rb'), readExisting('Casks/shards.rb'));
+  if (current === manifest.version) return `tap already at ${manifest.version}`;
   if (!stableMayAdvance(manifest.version, current) || !stableMayAdvance(manifest.version, newestPublishedStable(repo)))
     return 'newer stable version exists; tap unchanged';
   const { files } = renderTap({ manifest, releaseRepository: repo, tapRepository: tap, outputDir: payload, requireLinux: true });
@@ -180,13 +224,11 @@ function publishTapAttempt({ manifest, repo, tap }) {
     mkdirSync(join(checkout, file, '..'), { recursive: true });
     copyFileSync(join(payload, file), join(checkout, file));
   }
-  const git = args => run('git', args, { cwd: checkout, env });
+  const git = (args, options = {}) => run('git', args, { cwd: checkout, env, ...options });
   git(['add', '--', ...files]);
   if (!git(['diff', '--cached', '--name-only']).trim()) return 'tap already current';
   git(['-c', 'user.name=github-actions[bot]', '-c', 'user.email=41898282+github-actions[bot]@users.noreply.github.com', 'commit', '-m', `chore: release shards ${manifest.version}`]);
-  try { git(['push', 'origin', 'HEAD:main']); }
-  catch (error) { error.pushRejected = true; throw error; }
-  return 'tap updated';
+  return pushTapCommit({ git, tap, version: manifest.version });
 }
 main(import.meta.url, () => {
   const [command, directory, dist] = process.argv.slice(2);
