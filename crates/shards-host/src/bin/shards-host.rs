@@ -630,7 +630,7 @@ fn call_shape(uri: &axum::http::Uri) -> Result<CallShape, String> {
 
 /// `x-shards-actor`, decoded: `Ok(None)` when absent, `Err` when it is not a percent-encoded
 /// UTF-8 identity.
-fn actor_header(headers: &HeaderMap) -> Result<Option<String>, Response> {
+fn actor_header(headers: &HeaderMap) -> Result<Option<String>, Box<Response>> {
     match headers.get(ACTOR_HEADER) {
         None => Ok(None),
         Some(raw) => raw
@@ -639,12 +639,12 @@ fn actor_header(headers: &HeaderMap) -> Result<Option<String>, Response> {
             .and_then(decode_actor)
             .map(Some)
             .ok_or_else(|| {
-                envelope(
+                Box::new(envelope(
                     StatusCode::BAD_REQUEST,
                     "bad_request",
                     2,
                     format!("{ACTOR_HEADER} is not a percent-encoded UTF-8 identity"),
-                )
+                ))
             }),
     }
 }
@@ -658,26 +658,27 @@ fn mcp_caller(
     shape: CallShape,
     headers: &HeaderMap,
     actor: Option<String>,
-) -> Result<Caller, Response> {
+) -> Result<Caller, Box<Response>> {
     let Some(raw) = headers.get(PRINCIPAL_HEADER) else {
         return Ok(match actor {
             None => Caller::Core,
             Some(actor) => Caller::Actor(Some(actor).filter(|a| !a.is_empty())),
         });
     };
-    let forbidden = |message: String| envelope(StatusCode::FORBIDDEN, "forbidden", 2, message);
+    let forbidden =
+        |message: String| Box::new(envelope(StatusCode::FORBIDDEN, "forbidden", 2, message));
     if surface != Surface::Socket {
         return Err(forbidden(format!(
             "{PRINCIPAL_HEADER} is honoured on the local socket only"
         )));
     }
     if shape != CallShape::Mcp {
-        return Err(envelope(
+        return Err(Box::new(envelope(
             StatusCode::BAD_REQUEST,
             "bad_request",
             2,
             format!("{PRINCIPAL_HEADER} applies to shape=mcp only"),
-        ));
+        )));
     }
     let principal = raw
         .to_str()
@@ -686,12 +687,12 @@ fn mcp_caller(
         .and_then(|text| Principal::from_wire(&text).ok())
         .ok_or_else(|| forbidden(format!("{PRINCIPAL_HEADER} is not a valid principal")))?;
     if actor.as_deref() != Some(principal.actor()) {
-        return Err(envelope(
+        return Err(Box::new(envelope(
             StatusCode::FORBIDDEN,
             "identity_mismatch",
             2,
             format!("{ACTOR_HEADER} must name the principal's actor"),
-        ));
+        )));
     }
     if !host.declares(principal.actor()) {
         return Err(forbidden(format!(
@@ -729,11 +730,11 @@ async fn call(
     };
     let actor = match actor_header(&headers) {
         Ok(actor) => actor,
-        Err(refusal) => return refusal,
+        Err(refusal) => return *refusal,
     };
     let caller = match mcp_caller(&st.host, st.surface, shape, &headers, actor.clone()) {
         Ok(caller) => caller,
-        Err(refusal) => return refusal,
+        Err(refusal) => return *refusal,
     };
     let args = body
         .map(|Json(v)| v)
