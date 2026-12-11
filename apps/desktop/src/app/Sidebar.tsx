@@ -1,5 +1,5 @@
 import { ArchiveIcon, ChevronRightIcon, EllipsisIcon, SlidersHorizontalIcon, TriangleAlertIcon } from "lucide-react";
-import { ProjectShardIcon, ShardsGlyph } from "@/components/shared/ShardsIcon";
+import { SavedViewIcon, ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useReducedMotion } from "motion/react";
 import { useMemo, useState, type ReactNode } from "react";
 import { Avatar } from "@/components/shared/Avatar";
@@ -26,6 +26,7 @@ import {
   SidebarMenuItem,
   SidebarMenuSkeleton,
   SidebarRail,
+  useSidebar,
 } from "@/components/ui/sidebar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
@@ -266,7 +267,7 @@ function ViewRow({ view, active, count, modified, onDialog }: { view: SavedView;
     <SidebarMenuItem data-view-row={view.id}>
       <SidebarMenuButton asChild isActive={active} className={ACTIVE} tooltip={view.name}>
         <a href={`#${paths.view(view.id)}`} onMouseEnter={() => preloadRoute("view")} onFocus={() => preloadRoute("view")}>
-          {view.icon ? <ProjectShardIcon name={view.icon} className="text-muted-foreground" /> : <ShardsGlyph.view className="text-muted-foreground" />}
+          <SavedViewIcon icon={view.icon} className="text-muted-foreground" />
           <span>{view.name}</span>
           {modified && (
             <>
@@ -295,7 +296,8 @@ function ViewRow({ view, active, count, modified, onDialog }: { view: SavedView;
   );
 }
 
-export function AppSidebar() {
+export function AppSidebar({ windowToolbar = false }: { windowToolbar?: boolean }) {
+  const { state, isMobile, openMobile } = useSidebar();
   const route = useRoute();
   const counts = useTaskCounts();
   const projects = useProjects();
@@ -424,11 +426,6 @@ export function AppSidebar() {
                       onDialog={setViewDialog}
                     />
                   ))}
-                  {saved.views.length === 0 && (
-                    <SidebarMenuItem>
-                      <p className="mx-1.5 my-1 rounded-xl border border-dashed border-input p-3 text-[13px] leading-[1.45] text-muted-foreground">Save a filter as a view and it lives here.</p>
-                    </SidebarMenuItem>
-                  )}
                   <SidebarMenuItem>
                     <SidebarMenuButton onClick={() => openNewView()} className="text-muted-foreground">
                       <ShardsGlyph.add />
@@ -567,12 +564,12 @@ export function AppSidebar() {
   );
 
   return (
-    <Sidebar collapsible="offcanvas" className="border-r-sidebar-border">
-      <SidebarHeader className="gap-1 px-3 pt-3 pb-1">
-        <div data-tauri-drag-region="deep" className="titlebar-drag titlebar-inset flex h-8 items-center gap-2 px-1">
+    <Sidebar collapsible="offcanvas" className="h-auto border-sidebar-border [--sidebar:var(--sh-tray)]">
+      <SidebarHeader className="gap-1 px-3 pt-4 pb-1">
+        <div data-tauri-drag-region="deep" className="titlebar-drag @container/brand flex h-8 items-center gap-1 px-1">
           <ShardsLogo size={20} variant="solid" />
-          <span className="font-heading text-xl font-medium tracking-[-0.045em]">shards</span>
-          <div className="ml-auto flex items-center">
+          <span className="hidden font-heading text-xl font-medium tracking-[-0.045em] @min-[7.25rem]/brand:inline">shards</span>
+          {!windowToolbar && (isMobile ? openMobile : state === "expanded") && <div className="ml-auto flex shrink-0 items-center">
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button variant="ghost" size="icon-sm" aria-label="Search" onClick={openCommandPalette}>
@@ -583,7 +580,7 @@ export function AppSidebar() {
                 Command menu <Kbd keys="mod+k" inverted className="ml-1" />
               </TooltipContent>
             </Tooltip>
-          </div>
+          </div>}
         </div>
       </SidebarHeader>
 
@@ -595,12 +592,12 @@ export function AppSidebar() {
           click={false}
           exitDelay={0}
           className="inset-0 rounded-md bg-accent"
-          containerClassName="flex flex-col gap-2.5"
+          containerClassName="flex flex-col gap-2.5 pb-2"
         >
           <SidebarGroup className="pb-1">
             <SidebarGroupContent>
               <SidebarMenu>
-                <SidebarMenuItem>
+                {!windowToolbar && <SidebarMenuItem>
                   <SidebarMenuButton
                     onClick={() => openQuickAdd()}
                     className="group/add font-medium text-foreground hover:bg-accent"
@@ -611,7 +608,7 @@ export function AppSidebar() {
                     <span>Add task</span>
                     <Kbd keys="q" className="ml-auto opacity-0 transition-opacity group-hover/add:opacity-100" />
                   </SidebarMenuButton>
-                </SidebarMenuItem>
+                </SidebarMenuItem>}
                 {SIDEBAR_TOP.map((n) => (
                   <NavItem key={n} name={n} to={(paths[n as "search"] as () => string)()} active={is(n)} />
                 ))}
@@ -628,7 +625,7 @@ export function AppSidebar() {
                 onOpenChange={() => setCollapsed(toggleCollapsed(section.id))}
                 asChild
               >
-                <SidebarGroup className="flint-tray p-2">
+                <SidebarGroup className={cn("p-2", isMobile && "flint-tray")}>
                   <SectionLabel open={open}>{section.label}</SectionLabel>
                   <AnimCollapsibleContent transition={reduceMotion ? { duration: 0 } : undefined}>
                     <SidebarGroupContent>
@@ -643,7 +640,7 @@ export function AppSidebar() {
         </Highlight>
       </SidebarContent>
 
-      <SidebarFooter className="gap-1 px-3 py-3">
+      <SidebarFooter className="gap-1 border-t border-(--sh-line-strong) px-3 py-3">
         <div className="flex items-center gap-2">
           {identityReady && me ? (
             <Avatar id={me} name={meMember?.name} kind={meMember?.kind ?? "human"} color={meMember?.color} avatar={meMember?.avatar} size="md" />

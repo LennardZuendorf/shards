@@ -6,6 +6,8 @@ import { DeadlineChip, DueChip } from "@/components/shared/DueChip";
 import { LabelChip } from "@/components/shared/LabelChip";
 import { MemberAvatar } from "@/components/shared/Avatar";
 import { PriorityFlag } from "@/components/shared/PriorityFlag";
+import { PaneResizeHandle } from "@/components/shared/PaneResizeHandle";
+import { usePaneWidth } from "@/hooks/use-pane-width";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -149,6 +151,7 @@ function ResponsiveDetailPane() {
   const registered = useDetailRenderer(target?.kind);
   const Renderer = registered ?? (target && loaders[target.kind] ? LoadingDetail : FallbackDetail);
   const wide = useWide();
+  const pane = usePaneWidth("details");
   const [last, setLast] = useState(target);
   if (target && target !== last) setLast(target);
   const shown = target ?? last;
@@ -200,17 +203,21 @@ function ResponsiveDetailPane() {
   return (
     <aside
       aria-label="Details"
+      id="desktop-detail-pane"
+      style={{ width: target ? pane.width : 0 }}
       data-detail-root=""
       aria-hidden={!target}
       className={cn(
-        "relative my-3 mr-3 h-[calc(100%-1.5rem)] shrink-0 overflow-hidden rounded-[16px] bg-(--sh-sheet) ring-1 ring-border transition-[width,opacity] duration-200 ease-out",
-        target ? "w-[372px] opacity-100" : "mr-0 w-0 opacity-0",
+        "relative min-h-0 shrink-0 self-stretch overflow-hidden rounded-[16px] bg-(--sh-sheet) ring-1 ring-border transition-[width,opacity] duration-200 ease-out",
+        pane.resizing && "transition-none",
+        target ? "ml-2 opacity-100" : "opacity-0",
       )}
       onTransitionEnd={() => !target && setLast(null)}
     >
       {/* Pinned to the right edge at its final width: the opening transition reveals the
           content instead of sliding it, so skeleton and content never shift sideways. */}
-      <div className="absolute inset-y-0 right-0 w-[372px]">{body}</div>
+      {target && <PaneResizeHandle pane={pane} controls="desktop-detail-pane" />}
+      <div className="absolute inset-y-0 right-0" style={{ width: pane.width }}>{body}</div>
     </aside>
   );
 }

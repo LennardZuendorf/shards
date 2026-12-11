@@ -9,7 +9,7 @@ export const LOCAL_BINARIES = ['shards', 'shards-mcp', 'shards-daemon'];
 export function executable(path) { regular(path); invariant((lstatSync(path).mode & 0o111) !== 0, `not executable: ${path}`); return path; }
 export function assertCliVersion(text, expected) { invariant(text.trim() === expected, 'CLI version mismatch'); }
 export function assertNativeTarget(target, platform = process.platform, arch = process.arch) {
-  const native = { 'darwin/arm64': 'aarch64-apple-darwin', 'darwin/x64': 'x86_64-apple-darwin', 'linux/x64': 'x86_64-unknown-linux-gnu' }[`${platform}/${arch}`];
+  const native = { 'darwin/arm64': 'aarch64-apple-darwin', 'darwin/x64': 'x86_64-apple-darwin', 'linux/x64': 'x86_64-unknown-linux-gnu', 'linux/arm64': 'aarch64-unknown-linux-gnu' }[`${platform}/${arch}`];
   invariant(target === native, `runtime verification requires native target ${native ?? 'unsupported'}, got ${target}`);
 }
 export function validateArchiveEntries(entries) {

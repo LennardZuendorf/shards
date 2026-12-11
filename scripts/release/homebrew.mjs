@@ -1,9 +1,17 @@
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { ROOT, invariant, main, output, repository } from './common.mjs';
+import { loadConfig } from './config.mjs';
 import { validateManifest, verifyManifest } from './manifest.mjs';
 
-export function renderTap({ manifest, releaseRepository, tapRepository, outputDir, mode = 'stable', baseUrl, previousWithoutDaemon = false }) {
+// The only tap files shards owns. The tap is shared by every LennardZuendorf project, so
+// the tap-level README, workflow and packages.json belong to the tap, not to this renderer.
+export const TAP_PACKAGES = [
+  { file: 'Formula/shards-cli.rb', token: 'shards-cli', template: 'Formula/shards-cli.rb.in' },
+  { file: 'Casks/shards.rb', token: 'shards', template: 'Casks/shards.rb.in' },
+];
+
+export function renderTap({ manifest, releaseRepository, tapRepository, outputDir, mode = 'stable', baseUrl, requireLinux = false, previousWithoutDaemon = false }) {
   validateManifest(manifest); repository(releaseRepository); repository(tapRepository);
   invariant(['stable', 'candidate-local'].includes(mode), 'unknown tap mode');
   invariant(mode !== 'stable' || !manifest.version.includes('-'), 'stable tap rejects prerelease');
@@ -29,18 +37,40 @@ export function renderTap({ manifest, releaseRepository, tapRepository, outputDi
       values[`${prefix}_${arch}_SHA`] = artifact.sha256;
     }
   }
-  values.DESKTOP_URL = `${base}/Shards-${manifest.version}-#{arch}.dmg`;
-  const templates = [['Formula/shards-cli.rb.in', 'Formula/shards-cli.rb'], ['Casks/shards.rb.in', 'Casks/shards.rb'], ['README.md.in', 'README.md'], ['verify.yml.in', '.github/workflows/verify.yml']];
+  // Interpolate the cask's own version so `brew audit --strict` sees a versioned URL. The manifest
+  // pins the tag to `v${version}`, so this resolves to the same release asset.
+  const desktopBase = mode === 'stable' ? `https://github.com/${releaseRepository}/releases/download/v#{version}` : base;
+  values.DESKTOP_URL = `${desktopBase}/Shards-#{version}-#{arch}.dmg`;
+  // The CLI formula used to be macOS-only, which made it unloadable on Linux ("formula requires at
+  // least a URL") even though the release ships a linux artifact. The stanza is rendered only when
+  // that artifact exists and carries the same smoke evidence as the macOS ones, so a release that
+  // somehow lacks Linux still produces a valid macOS-only formula rather than a broken one.
+  const linuxStanza = (() => {
+    const arches = [];
+    for (const [target, arch] of [['aarch64-unknown-linux-gnu', 'on_arm'], ['x86_64-unknown-linux-gnu', 'on_intel']]) {
+      const artifact = manifest.artifacts.find(a => a.variant === 'cli' && a.target === target);
+      // Fail closed for a tap we publish: a formula without a Linux arch leaves that arch with no
+      // URL, which every gate passes and which then breaks tap load on Linux. Historical manifests
+      // (the upgrade fixture renders the previous release) legitimately predate the target, so the
+      // requirement is opt-in rather than unconditional.
+      if (requireLinux) invariant(artifact, `missing cli/${target} artifact: the formula needs a URL for that arch`);
+      if (!artifact || !artifact.evidence.includes('cli-smoke')) return '';
+      arches.push([`    ${arch} do`, `      url "${base}/${artifact.filename}"`, `      sha256 "${artifact.sha256}"`, '    end']);
+    }
+    return arches.length ? ['  on_linux do', ...arches.flat(), '  end'].join('\n') : '';
+  })();
+  values.CLI_LINUX_STANZA = linuxStanza;
   const directory = output(outputDir);
-  for (const [source, destination] of templates) {
-    const content = readFileSync(join(ROOT, 'packaging/homebrew', source), 'utf8').replace(/\{\{([A-Z_]+)\}\}/g, (_, key) => { invariant(key in values, `missing template value ${key}`); return values[key]; });
-    const path = join(directory, destination);
+  for (const { file, template } of TAP_PACKAGES) {
+    const content = readFileSync(join(ROOT, 'packaging/homebrew', template), 'utf8').replace(/\{\{([A-Z_]+)\}\}/g, (_, key) => { invariant(key in values, `missing template value ${key}`); return values[key]; });
+    const path = join(directory, file);
     mkdirSync(join(path, '..'), { recursive: true }); writeFileSync(path, content);
   }
-  return { directory, files: templates.map(([, destination]) => destination) };
+  return { directory, files: TAP_PACKAGES.map(pkg => pkg.file) };
 }
 main(import.meta.url, () => {
   const [dist, outputDir, mode = 'stable', baseUrl] = process.argv.slice(2);
   invariant(dist && outputDir, 'usage: homebrew.mjs DIST OUTPUT [stable|candidate-local] [LOCAL_BASE_URL]');
-  console.log(JSON.stringify(renderTap({ manifest: verifyManifest(dist), releaseRepository: 'LennardZuendorf/shards', tapRepository: 'LennardZuendorf/homebrew-tap', outputDir, mode, baseUrl })));
+  const config = loadConfig();
+  console.log(JSON.stringify(renderTap({ manifest: verifyManifest(dist), releaseRepository: config.release_repository, tapRepository: config.tap_repository, outputDir, mode, baseUrl, requireLinux: true })));
 });

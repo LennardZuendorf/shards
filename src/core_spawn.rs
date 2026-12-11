@@ -427,7 +427,7 @@ impl SpawnLock {
     }
 }
 
-/// The binary to start: `$SHARDS_CORE_BIN`, then  `shards-daemon` beside this executable, then
+/// The binary to start: `$SHARDS_CORE_BIN`, then `shards-daemon` beside this executable, then
 /// `PATH`. A distribution ships the two binaries together.
 fn host_binary() -> Result<PathBuf, CoreSpawnError> {
     if let Some(raw) = std::env::var_os(BIN_ENV).filter(|value| !value.is_empty()) {

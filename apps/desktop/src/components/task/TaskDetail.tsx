@@ -5,10 +5,10 @@ import type { IconComponent } from "@/components/shared/ShardsIcon";
  */
 import { HarnessChip } from "@/components/agent/HarnessChip";
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronRightIcon, CopyIcon, EllipsisIcon, FileIcon, FlagIcon, InboxIcon, LinkIcon, PencilIcon, SendHorizontalIcon, XIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, CopyIcon, EllipsisIcon, FileIcon, FlagIcon, InboxIcon, LinkIcon, PencilIcon, SendHorizontalIcon, XIcon } from "lucide-react";
 import { TargetIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { changedOnDisk, copied, refusedSave } from "@/lib/copy";
 import { Avatar, MemberAvatar } from "@/components/shared/Avatar";
@@ -110,6 +110,37 @@ export function TaskDetail({ id, onClose }: DetailRendererProps) {
 }
 
 function Shell({ children, onClose, header, actions }: { children: ReactNode; onClose: () => void; header?: ReactNode; actions?: ReactNode }) {
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const downRef = useRef<HTMLButtonElement>(null);
+  const scrollId = useId();
+  const [moreBelow, setMoreBelow] = useState(false);
+
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    const scroller = scrollRef.current;
+    const content = contentRef.current;
+    if (!body || !scroller || !content) return;
+
+    const update = () => {
+      // The row changes the scroller's height. Compare against the full body so it
+      // can disappear as the user approaches the end without changing its own threshold.
+      const more = scroller.scrollHeight - Math.max(scroller.scrollTop, 0) > body.clientHeight + 1;
+      if (!more && document.activeElement === downRef.current) scroller.focus({ preventScroll: true });
+      setMoreBelow(more);
+    };
+    const observer = new ResizeObserver(update);
+    observer.observe(body);
+    observer.observe(content);
+    scroller.addEventListener("scroll", update, { passive: true });
+    update();
+    return () => {
+      observer.disconnect();
+      scroller.removeEventListener("scroll", update);
+    };
+  }, []);
+
   return (
     <div data-task-detail className="flex h-full flex-col bg-(--sh-sheet)">
       <div className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
@@ -126,7 +157,37 @@ function Shell({ children, onClose, header, actions }: { children: ReactNode; on
           </TooltipContent>
         </Tooltip>
       </div>
-      <div data-detail-scroll className="min-h-0 flex-1 overflow-y-auto">{children}</div>
+      <div ref={bodyRef} className="flex min-h-0 flex-1 flex-col">
+        <div
+          ref={scrollRef}
+          id={scrollId}
+          data-detail-scroll
+          role="region"
+          aria-label="Task content"
+          tabIndex={0}
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+        >
+          <div ref={contentRef} className="flow-root">{children}</div>
+        </div>
+        {moreBelow && (
+          <div className="flex h-7 shrink-0 items-center justify-end px-3">
+            <Button
+              ref={downRef}
+              variant="ghost"
+              size="icon-xs"
+              aria-label="Scroll task details down"
+              aria-controls={scrollId}
+              className="w-8 text-muted-foreground"
+              onClick={() => {
+                const scroller = scrollRef.current;
+                scroller?.scrollBy(0, scroller.clientHeight);
+              }}
+            >
+              <ChevronDownIcon className="size-4" />
+            </Button>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -235,8 +296,20 @@ function TitleEditor({ task, actions }: { task: Task; actions: TaskActions }) {
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    el.style.height = "0px";
-    el.style.height = `${el.scrollHeight}px`;
+    const fitTitle = () => {
+      el.style.height = "0px";
+      el.style.height = `${el.scrollHeight}px`;
+    };
+    fitTitle();
+    let width = el.getBoundingClientRect().width;
+    const observer = new ResizeObserver(() => {
+      const nextWidth = el.getBoundingClientRect().width;
+      if (nextWidth === width) return;
+      width = nextWidth;
+      fitTitle();
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
   }, [value]);
   const save = () => actions.rename(task, value);
   return (

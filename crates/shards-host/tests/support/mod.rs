@@ -124,17 +124,19 @@ impl Proc {
 
     /// Wait for exit within the deadline; panics with the captured output on timeout.
     pub fn wait(&mut self) -> std::process::ExitStatus {
-        let until = Instant::now() + DEADLINE;
+        self.wait_within(DEADLINE)
+    }
+
+    /// Wait for exit within `within`; panics with the captured output on timeout.
+    pub fn wait_within(&mut self, within: Duration) -> std::process::ExitStatus {
+        let until = Instant::now() + within;
         loop {
             if let Some(status) = self.child.try_wait().unwrap() {
                 return status;
             }
             if Instant::now() > until {
                 let _ = self.child.kill();
-                panic!(
-                    "process did not exit within {DEADLINE:?}\n{}",
-                    self.output()
-                );
+                panic!("process did not exit within {within:?}\n{}", self.output());
             }
             std::thread::sleep(POLL);
         }
@@ -169,7 +171,8 @@ pub fn run_with(env: &Env, label: &str, args: &[&str], vars: &[(&str, &OsStr)]) 
         .env_remove("SHARDS_CONFIG_PATH")
         .env_remove("SHARDS_VAULT")
         .env_remove("SHARDS_AGENT")
-        .env_remove("SHARDS_CORE_SOCKET");
+        .env_remove("SHARDS_CORE_SOCKET")
+        .env_remove("SHARDS_CORE_IDLE_TIMEOUT");
     for (k, v) in vars {
         cmd.env(k, v);
     }
@@ -186,7 +189,14 @@ pub fn service(env: &Env, label: &str) -> Proc {
     run(env, label, &["--service"])
 }
 
-/// `$XDG_RUNTIME_DIR/shards/<key>/`: the one key directory a service created.
+/// The authoritative state directory, precreated so a test can plant earlier service state.
+pub fn planted_state_dir(env: &Env) -> PathBuf {
+    let dir = state_dir(env);
+    shards_host::core_service::ensure_private_dir(&dir).unwrap();
+    dir
+}
+
+/// The one key directory a service creates for the canonical vault.
 pub fn state_dir(env: &Env) -> PathBuf {
     shards_host::core_service::state_dir(&env.vault).unwrap()
 }

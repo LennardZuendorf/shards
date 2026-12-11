@@ -7,7 +7,10 @@ use std::time::Duration;
 use serde_json::{Map, Value as Json};
 
 use crate::cli::globals::GlobalOpts;
-use crate::cli::{out, Command, OutFlags, RecentActivityArgs, TaskArgs, TaskSub};
+use crate::cli::{
+    out, AssetSub, Command, MemorySub, NoteSub, OutFlags, RecentActivityArgs, ScratchSub, TaskArgs,
+    TaskSub,
+};
 use crate::config::resolve_config_path;
 use crate::core_client::{CoreClient, CoreClientError, Shape};
 use crate::core_connection::{client_error, connect};
@@ -30,13 +33,14 @@ pub const READ_DEADLINE: Duration = Duration::from_secs(5);
 /// A mutation may legitimately wait out the 15 s entity-lock budget inside the core.
 pub const WRITE_DEADLINE: Duration = Duration::from_secs(30);
 
-/// A task affected by an uncertain write can be read back through the same daemon.
-struct TaskEffect {
+/// The affected record can be read back through the same daemon when a write is uncertain.
+struct MutationEffect {
     tool: &'static str,
     target: Option<String>,
+    reread: Option<(&'static str, Json)>,
 }
 
-fn task_effect(command: &Command) -> Option<TaskEffect> {
+fn task_effect(command: &Command) -> Option<MutationEffect> {
     let Command::Task(TaskArgs { sub: Some(sub) }) = command else {
         return None;
     };
@@ -55,9 +59,79 @@ fn task_effect(command: &Command) -> Option<TaskEffect> {
         TaskSub::Delete { task_id, .. } => ("task delete", Some(task_id)),
         _ => return None,
     };
-    Some(TaskEffect {
+    Some(MutationEffect {
         tool,
         target: target.cloned(),
+        reread: target.map(|id| ("shards_task_get", serde_json::json!({ "id": id }))),
+    })
+}
+
+fn mutation_effect(command: &Command, actor: Option<&str>) -> Option<MutationEffect> {
+    let (tool, target, read_tool, args) = match command {
+        Command::Note(args) => {
+            let (tool, target) = match args.sub.as_ref()? {
+                NoteSub::Append { target, .. } => ("shards_note_append", target),
+                NoteSub::Update { target, .. } => ("shards_note_update", target),
+                NoteSub::Claim { target, .. } => ("shards_note_claim", target),
+                NoteSub::Release { target, .. } => ("shards_note_release", target),
+                _ => return None,
+            };
+            (
+                tool,
+                target,
+                "shards_note_get",
+                serde_json::json!({ "id": target }),
+            )
+        }
+        Command::Memory(args) => {
+            let (tool, target) = match args.sub.as_ref()? {
+                MemorySub::Append { target, .. } => ("shards_memory_append", target),
+                MemorySub::Update { target, .. } => ("shards_memory_update", target),
+                MemorySub::Forget {
+                    target,
+                    expired: false,
+                    ..
+                } => ("shards_memory_forget", target),
+                _ => return None,
+            };
+            (
+                tool,
+                target,
+                "shards_memory_get",
+                serde_json::json!({ "target": target }),
+            )
+        }
+        Command::Scratch(args) => {
+            let (tool, name, agent) = match args.sub.as_ref()? {
+                ScratchSub::Set { name, agent, .. } => ("shards_scratch_set", name, agent),
+                ScratchSub::Append { name, agent, .. } => ("shards_scratch_append", name, agent),
+                _ => return None,
+            };
+            let agent = agent.as_deref().or(actor)?;
+            (
+                tool,
+                name,
+                "shards_scratch_get",
+                serde_json::json!({ "name": name, "agent": agent }),
+            )
+        }
+        Command::Asset(args) => {
+            let AssetSub::Attach { asset_id, .. } = args.sub.as_ref()? else {
+                return None;
+            };
+            (
+                "shards_asset_attach",
+                asset_id,
+                "shards_asset_get",
+                serde_json::json!({ "asset_id": asset_id }),
+            )
+        }
+        _ => return task_effect(command),
+    };
+    Some(MutationEffect {
+        tool,
+        target: Some(target.clone()),
+        reread: Some((read_tool, args)),
     })
 }
 
@@ -77,7 +151,7 @@ pub fn run(ctx: &mut Ctx, command: Command) -> Result<i32> {
             return crate::cli::dispatch(ctx, command);
         }
     }
-    let metadata = task_effect(&command);
+    let metadata = mutation_effect(&command, ctx.actor());
     let mut request = Invocation::prepare(ctx, command)?;
     let config = resolve_config_path(ctx.g.config.as_deref());
     let vault = ctx.cfg()?.vault().to_owned();
@@ -155,11 +229,11 @@ pub(super) fn require_cli(client: &CoreClient, args: &mut Json) -> Result<()> {
     super::daemon_capabilities::prepare(args, &offered)
 }
 
-/// A mutation the core did not answer in time may have landed. Re-read the task it addressed
+/// A mutation the core did not answer in time may have landed. Re-read the record it addressed
 /// so the caller sees what the vault holds now, and never claim the write did not happen.
 fn outcome_unknown(
     client: &CoreClient,
-    request: &TaskEffect,
+    request: &MutationEffect,
     actor: Option<&str>,
     error: &CoreClientError,
 ) -> ShardsError {
@@ -191,15 +265,12 @@ fn outcome_unknown(
     envelope.insert("tool".into(), Json::String(request.tool.to_string()));
     if let Some(id) = target {
         envelope.insert("target".into(), Json::String(id.to_string()));
+    }
+    if let Some((tool, args)) = &request.reread {
         let reread = client
             .clone()
             .with_deadline(deadline_for_read(timeout_override().as_deref()))
-            .call_shaped(
-                "shards_task_get",
-                &serde_json::json!({ "id": id }),
-                Shape::Cli,
-                actor,
-            );
+            .call_shaped(tool, args, Shape::Cli, actor);
         match reread {
             Ok(reply) => {
                 envelope.insert("observed".into(), reply.value);
@@ -785,9 +856,10 @@ mod tests {
 
     #[test]
     fn an_unknown_outcome_names_the_tool_and_never_claims_the_write_failed() {
-        let request = TaskEffect {
+        let request = MutationEffect {
             tool: "shards_task_new",
             target: None,
+            reread: None,
         };
         let err = outcome_unknown(
             &unreachable_client(),
@@ -813,9 +885,10 @@ mod tests {
 
     #[test]
     fn an_unknown_outcome_whose_re_read_fails_reports_that_failure() {
-        let request = TaskEffect {
+        let request = MutationEffect {
             tool: "shards_task_append",
             target: Some("t-1".into()),
+            reread: Some(("shards_task_get", serde_json::json!({ "id": "t-1" }))),
         };
         let err = outcome_unknown(
             &unreachable_client(),

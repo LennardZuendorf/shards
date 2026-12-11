@@ -62,13 +62,15 @@ runtime compatibility on macOS 13.3. Linux desktop and Windows are not release t
    the reusable `quality` workflow prefix; compare the actual check names and update branch
    protection before requiring them. The pipeline does not change repository protection.
 2. Create or reuse the public `LennardZuendorf/homebrew-tap` repository with default branch
-   `main`. Initialize it with a README. Generated formula, cask, README and tap CI are owned
-   under `packaging/homebrew/` in the Shards source repository.
+   `main`. The tap is shared by several LennardZuendorf projects. Its `packages.json` registry,
+   `README.md` and `.github/workflows/verify.yml` belong to the tap. Shards renders and owns only
+   `Formula/shards-cli.rb` and `Casks/shards.rb`, from `packaging/homebrew/` in this repository,
+   and only after `packages.json` lists both for `LennardZuendorf/shards`.
 3. Add `HOMEBREW_TAP_TOKEN` to the Shards repository or its `release` environment. Scope it
-   to the tap repository. It needs **Contents: read and write** and **Workflows: read and write**
-   to push package definitions and generated verification CI. A GitHub App installation token
-   can use the same repository-scoped permissions. Do not use a broadly scoped personal token
-   when a repository-scoped token suffices.
+   to the tap repository with **Contents: read and write**. The publisher never writes tap
+   workflows, so Workflows permission is not needed. A GitHub App installation token can use
+   the same repository-scoped permission. Do not use a broadly scoped personal token when a
+   repository-scoped token suffices.
 4. Permit the publisher's declared GitHub Actions permissions: release contents writes,
    Actions artifact reads, OIDC and artifact attestations. The built-in token publishes
    Shards releases; it cannot independently push to another repository's tap.

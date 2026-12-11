@@ -729,7 +729,7 @@ pub fn reconcile_path(cfg: &Config, path: &Path) -> PathBuf {
     };
     // 6. Already correct: the caller's own path space, never the realpath.
     if src == dest {
-        if space == Space::Tasks {
+        if space == Space::Tasks && taskline::line_moved(&doc.meta, &doc.body, &id) {
             settle_task_file(cfg, &doc, path, &id);
         }
         return own;
@@ -763,7 +763,10 @@ pub fn reconcile_path(cfg: &Config, path: &Path) -> PathBuf {
     }
     // An editor's tick is a completion: write what it means before the file changes folder,
     // so the frontmatter and the folder agree. A plain move still never reserialises.
-    if space == Space::Tasks && taskline::canonical(&doc.meta, &doc.body).1 != doc.body {
+    if space == Space::Tasks
+        && (taskline::line_moved(&doc.meta, &doc.body, &id)
+            || taskline::canonical(&doc.meta, &doc.body).1 != doc.body)
+    {
         let _ = crate::domain::tasks::persist(cfg, &src, &doc, cfg.agent());
     }
     if std::fs::rename(&src, &dest).is_err() {
@@ -774,12 +777,11 @@ pub fn reconcile_path(cfg: &Config, path: &Path) -> PathBuf {
 
 /// Give a task file the state its frontmatter now describes, when the file disagrees.
 ///
-/// Takes the entity lock first. Idempotent: a file whose body already is the canonical body —
-/// the line it renders, or none when it never had one — is never rewritten.
+/// Takes the entity lock first. The caller has already established that the line moved or has
+/// no baseline, so persist the reconciled metadata even when the body is already canonical. This
+/// write is not a no-op: it stores the new `line_digest`, or later events would keep seeing the
+/// stale baseline and repeat the settle.
 fn settle_task_file(cfg: &Config, doc: &crate::fm::Doc, path: &Path, id: &str) {
-    if taskline::canonical(&doc.meta, &doc.body).1 == doc.body {
-        return;
-    }
     let Ok(space_root) = cfg.root(Space::Tasks) else {
         return;
     };
@@ -898,6 +900,66 @@ mod tests {
         // The caller's path space, verbatim — not a realpath.
         assert_eq!(reconcile_path(&cfg, &src), src);
         assert!(src.exists());
+    }
+
+    #[test]
+    fn a_frontmatter_only_edit_with_matching_line_digest_is_byte_identical() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = crate::storage::realpath(dir.path());
+        let cfg = config_for(&root);
+        let line = "- [x] Ship ✅ 2026-12-09 🆔 t-AAAA";
+        let initial = format!(
+            "---\nid: t-AAAA\ntype: task\ntitle: Ship\nstatus: done\ncompleted: 2026-12-09T00:00:00Z\nline_digest: {}\n---\n\n{line}\nBody\n",
+            taskline::digest(line)
+        );
+        let path = write(&root, "tasks/done/t-AAAA.md", &initial);
+        let before = std::fs::read(&path).unwrap();
+        let edited = String::from_utf8(before).unwrap().replace(
+            "completed: 2026-12-09T00:00:00Z",
+            "completed: 2026-12-01T00:00:00Z",
+        );
+        std::fs::write(&path, edited).unwrap();
+        let edited_bytes = std::fs::read(&path).unwrap();
+
+        assert_eq!(reconcile_path(&cfg, &path), path);
+        assert_eq!(std::fs::read(&path).unwrap(), edited_bytes);
+    }
+
+    #[test]
+    fn a_moved_managed_line_is_settled_and_its_digest_updated() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = crate::storage::realpath(dir.path());
+        let cfg = config_for(&root);
+        let path = write(
+            &root,
+            "tasks/open/t-AAAA.md",
+            "---\nid: t-AAAA\ntype: task\ntitle: Ship\nstatus: open\nline_digest: deadbeefdeadbeef\n---\n\n- [ ] Renamed 🆔 t-AAAA\nBody\n",
+        );
+
+        assert_eq!(reconcile_path(&cfg, &path), path);
+        let doc = crate::fm::read_doc(&path).unwrap();
+        assert_eq!(
+            crate::model::common::meta_str(&doc.meta, "title"),
+            Some("Renamed")
+        );
+        let line = doc.body.lines().next().unwrap();
+        assert_eq!(
+            crate::model::common::meta_str(&doc.meta, "line_digest"),
+            Some(taskline::digest(line).as_str())
+        );
+    }
+
+    #[test]
+    fn a_correctly_filed_legacy_task_without_line_is_migrated() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = crate::storage::realpath(dir.path());
+        let cfg = config_for(&root);
+        let path = write(&root, "tasks/done/t-AAAA.md", TASK_DONE);
+
+        assert_eq!(reconcile_path(&cfg, &path), path);
+        let doc = crate::fm::read_doc(&path).unwrap();
+        assert!(taskline::managed(&doc.body, "t-AAAA").is_some());
+        assert!(crate::model::common::meta_str(&doc.meta, "line_digest").is_some());
     }
 
     #[test]

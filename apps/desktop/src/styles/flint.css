@@ -56,12 +56,13 @@
   --project-gray:   oklch(0.65 0.01 286);
   --project-grey:   var(--project-gray);
   /* hashed fallback hue: oklch(var(--project-l) var(--project-c) <hue>) */
-  --project-l: 0.64;
+  --project-l: 0.50;
   --project-c: 0.15;
 }
 
 /* ---------- 2. Raw Shards tokens: DARK (default) ---------- */
 .dark {
+  --project-l: 0.76;
   --sh-frame:       #0F0E0D;
   --sh-tray:        #131211;
   --sh-card:        #171614;
@@ -247,7 +248,6 @@
 
 /* Shared surfaces; screen composition stays in typed React components. */
 .flint-tray { background: var(--sh-tray); border-radius: var(--radius-tray); box-shadow: var(--sh-shadow-tray); }
-.flint-main { background: var(--sh-card); border-radius: var(--radius-card); box-shadow: var(--sh-shadow-card); }
 .flint-sheet { background: var(--sh-sheet); border-radius: var(--radius-sheet); box-shadow: var(--sh-shadow-lift); }
 .flint-needs-you { background: var(--sh-carnelian-bg); color: var(--sh-carnelian); outline: 1px solid var(--sh-carnelian); outline-offset: -1px; }
 .flint-focus { --task-row-height: max(48px, var(--task-row-h)); }

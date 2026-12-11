@@ -4,7 +4,7 @@
  */
 import { CloudOffIcon, RotateCwIcon, ShieldAlertIcon, TriangleAlertIcon } from "lucide-react";
 import type { UseQueryResult } from "@tanstack/react-query";
-import { useEffect, useLayoutEffect, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useRoute } from "@/lib/router";
 import { canFocus, focusModeStore } from "@/app/focus-mode";
 import { FocusToggle } from "@/app/FocusControls";
@@ -23,6 +23,7 @@ import { addDays, startOfDay } from "date-fns";
 import { toast } from "sonner";
 import { usePatchMany, useTaskActions } from "./actions";
 import { BulkBar } from "./BulkBar";
+import { FilterEditorContext } from "./filter-editor";
 import { planIndent, planMove, planOutdent } from "./model";
 import {
   clearMulti,
@@ -60,6 +61,13 @@ export interface TaskViewProps {
   below?: ReactNode;
 }
 
+function FilterEditorProvider({ children }: { children: ReactNode }) {
+  const [editing, setEditing] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  return <FilterEditorContext.Provider value={{ editing, setEditing, trigger, input }}>{children}</FilterEditorContext.Provider>;
+}
+
 export function TaskView({ title, subtitle, toolbar, icon, children, className, wide, layout, below }: TaskViewProps) {
   useTaskKeyboard();
   const route = useRoute();
@@ -69,8 +77,10 @@ export function TaskView({ title, subtitle, toolbar, icon, children, className, 
   useHotkey("mod+\\", focusModeStore.toggle, { enabled: eligible, allowInInput: false, description: "Toggle Focus mode", group: "General" });
   return (
     <div className={cn("@container/view mx-auto w-full px-(--task-gutter) pt-7 pb-10 sm:pt-9", wide ? "max-w-none" : focus ? "max-w-[700px] pt-10 sm:pt-16" : "max-w-[940px]", className)}>
-      <PageHeader title={title} subtitle={subtitle} actions={<><FocusToggle />{toolbar}</>} icon={icon} className={cn(below && "mb-2", focus && "[&_h1]:text-[44px]")} />
-      {below}
+      <FilterEditorProvider key={route.path}>
+        <PageHeader title={title} subtitle={subtitle} actions={<><FocusToggle />{toolbar}</>} icon={icon} className={cn(below && "mb-2", focus && "[&_h1]:text-[44px]")} />
+        {below}
+      </FilterEditorProvider>
       {children}
       <BulkBar />
     </div>

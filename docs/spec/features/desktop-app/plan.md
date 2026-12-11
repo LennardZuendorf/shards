@@ -3,14 +3,14 @@ type: feature-plan
 feature: desktop-app
 sibling: tech.md
 parent: ../../flows/delivery/README.md
-updated: 2026-12-10
+updated: 2026-12-11
 ---
 
 # Feature: Desktop App — Implementation Plan
 
 The original units and their verification below document the desktop feature. Use the [daemon rollout](../../flows/delivery/plan-resident-core-rollout.md) for daemon packaging, transport and lifecycle acceptance. An embedded-host test alone cannot close those gates.
 
-Delivers the host library and binary, the Tauri shell and the React app in 48 units (42–48 delivered 2026-10-28): core seams,
+Delivers the host library and binary, the Tauri shell and the React app in 54 units (42–48 delivered 2026-10-28): core seams,
 the agent signalling contract and a seeded demo vault first, then the host (dispatch, tools, watcher, HTTP), then the shell, then
 the app from scaffold to every screen, then live refresh, polish and the acceptance run, with CI for the new crates and the app landing
 before the first screen. Units 25–31 (added 2026-10-16) close the MVP parity rows the spec
@@ -54,7 +54,7 @@ owner can dogfood from desktop-app/12 onward.
 
 | ID | Requirement | Units |
 |---|---|---|
-| R1 | [Navigation shell](product.md#requirement-navigation-shell-r1) | desktop-app/7, desktop-app/9, desktop-app/21 |
+| R1 | [Navigation shell](product.md#requirement-navigation-shell-r1) | desktop-app/7, desktop-app/9, desktop-app/21, /51, /52, /54 |
 | R2 | [Inbox](product.md#requirement-inbox-r2) | desktop-app/10 |
 | R3 | [Today](product.md#requirement-today-r3) | desktop-app/10 |
 | R4 | [Upcoming](product.md#requirement-upcoming-r4) | desktop-app/10 |
@@ -62,9 +62,9 @@ owner can dogfood from desktop-app/12 onward.
 | R6 | [Project board view](product.md#requirement-project-board-view-r6) | desktop-app/13 |
 | R7 | [Labels](product.md#requirement-labels-r7) | desktop-app/10 |
 | R8 | [Search](product.md#requirement-search-r8) | desktop-app/18 |
-| R9 | [Task rows and completion](product.md#requirement-task-rows-and-completion-r9) | desktop-app/10 |
+| R9 | [Task rows and completion](product.md#requirement-task-rows-and-completion-r9) | desktop-app/10, /49 |
 | R10 | [Task detail pane](product.md#requirement-task-detail-pane-r10) | desktop-app/12 |
-| R11 | [Subtasks and blockers](product.md#requirement-subtasks-and-blockers-r11) | desktop-app/12 |
+| R11 | [Subtasks and blockers](product.md#requirement-subtasks-and-blockers-r11) | desktop-app/12, /49 |
 | R12 | [Activity and comments](product.md#requirement-activity-and-comments-r12) | desktop-app/12 |
 | R13 | [Quick add](product.md#requirement-quick-add-r13) | desktop-app/11 |
 | R14 | [Command palette](product.md#requirement-command-palette-r14) | desktop-app/18 |
@@ -97,12 +97,12 @@ owner can dogfood from desktop-app/12 onward.
 | R41 | [Open in the operator's Markdown editor](product.md#requirement-open-in-the-operators-markdown-editor-r41) | desktop-app/33 |
 | R42 | [Folder and tag trees](product.md#requirement-folder-and-tag-trees-for-notes-r42) | desktop-app/34, /37, /48 |
 | R43 | [View options](product.md#requirement-view-options-for-task-lists-r43) | desktop-app/38, /39 |
-| R44 | [Task filters](product.md#requirement-filters-for-task-lists-r44) | desktop-app/40 |
-| R45 | [Flint visual system](product.md#requirement-flint-visual-system-r45) | desktop-app/42, /43, /46, /47, /48 |
+| R44 | [Task filters](product.md#requirement-filters-for-task-lists-r44) | desktop-app/40, /50, /54 |
+| R45 | [Flint visual system](product.md#requirement-flint-visual-system-r45) | desktop-app/42, /43, /46, /47, /48, /49, /51, /52, /53 |
 | R46 | [Quiet and Focus modes](product.md#requirement-quiet-and-focus-modes-r46) | desktop-app/44, /47 |
-| R47 | [Flint identities and agent overview](product.md#requirement-flint-identities-and-agent-overview-r47) | desktop-app/42, /43, /46, /47, /48 |
+| R47 | [Flint identities and agent overview](product.md#requirement-flint-identities-and-agent-overview-r47) | desktop-app/42, /43, /46, /47, /48, /53 |
 | R48 | [Truthful contextual handoff](product.md#requirement-truthful-contextual-handoff-r48) | desktop-app/45, /47 |
-| R49 | [Redesign preserves the working app](product.md#requirement-redesign-preserves-the-working-app-r49) | desktop-app/43–48 |
+| R49 | [Redesign preserves the working app](product.md#requirement-redesign-preserves-the-working-app-r49) | desktop-app/43–48, /52 |
 
 Every unit below cites the R-IDs it satisfies. New work gets a new unit id; ids are never renumbered.
 
@@ -1910,6 +1910,65 @@ introduced above, `docs/screenshots/*`, `README.md` where screenshots/copy chang
   desktop and narrow widths. Save before/after evidence and obtain independent visual review.
 - [x] Run affected tests, lint, build, accessibility and spec validation; record limitations.
 
+### desktop-app/49 — Keep task rows readable when content wraps
+
+**Requirements:** R9, R11, R45. **Dependencies:** desktop-app/48.
+
+- [x] In TaskRow, give the task title a readable width when a long parent breadcrumb and
+  several metadata chips are present. Let secondary content wrap without squeezing the title
+  into a letter-by-letter column.
+- [x] Align the first title line with the checkbox, avatars and row actions. Let additional
+  title and metadata lines grow below it. Check the shared row in List and Board.
+- [x] Verify in the browser with a long parent and subtask title, multiple chips, a project path
+  and an assignee. Check desktop and narrow widths, plus hover and keyboard focus.
+
+### desktop-app/50 — Show the filter strip on demand
+
+**Requirements:** R44. **Dependencies:** desktop-app/40.
+
+- [x] Hide the empty Chips/Query strip by default. Keep the Filter button visible and let it
+  open the filter controls and query editor even when the query is empty.
+- [x] Keep active filters visible under the header. Check that clearing the last filter restores
+  the clean default after closing the controls, and that filter state stays specific to each view.
+
+### desktop-app/51 — Align destination icons with page titles
+
+**Requirements:** R1, R45. **Dependencies:** desktop-app/43.
+
+- [x] Align the icon and title as a single heading in PageHeader. Check the different glyph
+  sizes used by saved views, projects and labels against the heading's visible letter height.
+- [x] Check that the icon and text identify the same destination when switching between
+  saved views, projects and labels. Verify alignment with short and truncated titles.
+
+### desktop-app/52 — Keep the collapsed sidebar clear of macOS window controls
+
+**Requirements:** R1, R45, R49. **Dependencies:** desktop-app/43.
+
+- [x] Reproduce the reported overlap in the native macOS window by collapsing the sidebar
+  from Scratchpads. Check the title bar inset and content frame during and after collapse.
+- [x] Keep the window controls, sidebar toggle and breadcrumb clear of each other and keep
+  the controls clickable. Verify collapse and reopen by button and shortcut in the native
+  window, and check that browser mode has no extra title bar inset.
+
+### desktop-app/53 — Make default project shards legible at sidebar size
+
+**Requirements:** R45, R47. **Dependencies:** desktop-app/51.
+
+- [x] Keep the existing stable choice among shard variants for projects with no icon set.
+  Adjust the shared project glyphs so variants such as chip have a comparable visible size
+  and still read as shards at 14 and 16 pixels.
+- [x] Preserve the chosen icon for projects with an explicit icon. Compare default and chosen
+  icons in sidebar rows, project headers and pickers in both themes.
+
+### desktop-app/54 — Compact the empty Views section in the sidebar
+
+**Requirements:** R1, R44. **Dependencies:** desktop-app/40.
+
+- [x] Replace the padded empty Views card with a single New view row. Keep the Views section
+  and its create and manage actions reachable.
+- [x] Check the empty, first-view and collapsed states at the normal and narrow sidebar widths.
+  Update the focused sidebar test to cover the creation action in the empty state.
+
 ## Dependencies
 
 | Unit | Blocks | Blocked by |
@@ -1949,8 +2008,15 @@ introduced above, `docs/screenshots/*`, `README.md` where screenshots/copy chang
 | desktop-app/37 | 41 | 32, 34 |
 | desktop-app/38 | 39, 41 | 34 |
 | desktop-app/39 | 40, 41 | 34, 38 |
-| desktop-app/40 | 41 | 39 |
+| desktop-app/40 | 41, 50, 54 | 39 |
 | desktop-app/41 | 21, 22 | 35–40 |
+| desktop-app/48 | 49 | 47 |
+| desktop-app/49 | — | 48 |
+| desktop-app/50 | — | 40 |
+| desktop-app/51 | 53 | 43 |
+| desktop-app/52 | — | 43 |
+| desktop-app/53 | — | 51 |
+| desktop-app/54 | — | 40 |
 
 Same-feature dependencies only. Cross-feature order is the gate above and the root
 [plan.md](../../flows/delivery/README.md) Feature Sequence.
@@ -1979,7 +2045,6 @@ lives in [tech.md](tech.md) § Contract / API, and each row below is design that
 | Agent signalling guidance is in the MCP instructions and the `using-shards` skill; it is not in the `shards` skill, and live host acceptance remains open | desktop-app/24 | `src/mcp/instructions.rs:40` tells agents to tag `+needs-input`/`+agent-error` and the app reads the labels; `tests/bundle.rs` carries no pin; candidate package installation, trust and observed lifecycle execution remain pending |
 | Task lists are not virtualised (the notes tree is); budgets unmeasured | desktop-app/21 | 5k-task budget unverified; `views/notes/NotesView.tsx:120` is the only `useVirtualizer` |
 | Quick-add corpus is 59 cases (target ≥ 60 with a 95 % gate); no token disable or `\` escape | desktop-app/11 | `lib/quickadd/parse.test.ts` cases |
-| Bulk delete has no count confirmation (R36); multi-select and the bulk bar landed | desktop-app/27 | `Delete` (`BulkBar.tsx:68`) runs `bulk.ts:remove` with no confirm step; `x` selects at `TaskView.tsx:181` |
 | No VoiceOver run (R37); locale overrides and the week start landed with R38 | desktop-app/28 | The axe-core check and the simulated 200 % zoom pass are the `a11y (axe-core)` CI job, green at `479b6c0` (`docs/design/flint-verification.md`: zoom findings 0); reduced motion delivered globally in `index.css`; R38 is in `lib/locale.ts` + `lib/dates.ts` with `views/tasks/upcoming-week-start.test.tsx` |
 | No reminders (R40) | desktop-app/30 | Reversal of the 2026-10-15 decision |
 
@@ -2015,7 +2080,7 @@ lives in [tech.md](tech.md) § Contract / API, and each row below is design that
 | desktop-app/24 | PARTIAL | `src/mcp/instructions.rs:40` carries `+needs-input`/`+agent-error`; `plugins/shards/skills/using-shards/SKILL.md:146-151` has it (3 matches), `plugins/shards/skills/shards/SKILL.md` has 0; no pin in `tests/bundle.rs`; live host acceptance open |
 | desktop-app/25 | DONE | Completed view + ⌘K "Go to Completed" (`views/tasks/CompletedView.tsx`), `completedLog`/`completedDayGroups` in `components/task/model.ts`; `views/tasks/completed-log.test.ts`; real host: `apps/desktop/e2e/host-workflow.mjs` lists three ids newest-first with the 31-day-old absent, leaves every vault sha256 unchanged on open, and Reopen leaves the log with `status: open` and no `completed` in the file; screenshot of the real-host run, `docs/screenshots/completed-log.png`; the actor reads `updated_by`, which task-model-v2 R19 now writes on every task write ("unknown" only for a file no Shards write has touched since the field landed) |
 | desktop-app/26 | DONE | `AddProjectDialog.tsx`, `project-actions.ts` (+ test), `ProjectMenu.tsx`; sidebar drag order writes `order` on the project note (`app/project-order.ts` + `.test.ts`, `app/project-drag.tsx` + `.test.tsx`, `host_project_update {order}` in `crates/shards-host/tests/host_tools.rs`) and the palette "Add project" entry opens the create dialog (`app/project-dialog-store.ts`, `palette-selection.test.tsx`); archived-task exclusion delivered by #57 |
-| desktop-app/27 | PARTIAL | `components/task/BulkBar.tsx:29` (schedule, priority, move, label, assign, complete, delete) rendered by `TaskView.tsx:71`; `x` selects at `TaskView.tsx:181` (`toggleMulti` at `:184`); `bulk.test.tsx`; one undo per batch; bulk delete has no count confirmation |
+| desktop-app/27 | DONE | `components/task/BulkBar.tsx` (schedule, priority, move, label, assign, complete, delete) rendered by `TaskView.tsx:71`; `x` selects at `TaskView.tsx:181` (`toggleMulti` at `:184`); `bulk.test.tsx`; one undo per batch; bulk delete of 2+ now confirms with the count (R36) — choosing Delete writes nothing, confirming writes the batch once, Cancel and Esc write nothing, list shortcuts are inert while the question is open, and the question carries the live count (`bulk-delete-confirm.test.tsx`, 7 jsdom tests; whole desktop suite 128 files / 1633 tests, `tsc -b` and `oxlint` clean; 2026-12-09) |
 | desktop-app/28 | PARTIAL | `pnpm -C apps/desktop a11y` (axe-core + simulated 200 % zoom) is the `a11y (axe-core)` CI job, green at `479b6c0`; `docs/design/flint-verification.md` records zoom findings 0; `prefers-reduced-motion` rule in `src/index.css`; locale overrides and the week start delivered with R38 (`lib/locale.ts`, `lib/dates.ts`, `views/tasks/upcoming-week-start.test.tsx`); open: VoiceOver run |
 | desktop-app/29 | DONE | `lib/status.test.ts` (exactly the needs-input task among one per state; oldest wait first; the operator's own stamps never start a wait; a task in an archived project absent, present with the filter disabled; a task blocked by the operator's own open task listed once); `views/tasks/waiting-view.test.tsx` (project, agent, wait age, question and answer box on the row); `pnpm -C apps/desktop test` 62 files / 909 tests passed, `lint` and `build` green; real host (`apps/desktop/e2e/host-workflow.mjs`, workflow `waiting`): the queue listed only the needs-input task of the active project, every vault sha256 unchanged on open (16 files), and answering dropped the row, cleared `needs-input` and left the operator's stamp in the file — `--readonly-at waiting` red at its CLI write; no host verb answers a waiting task, so the action composes `shards_task_append` + `shards_task_update --tags -needs-input` (2026-11-25) |
 | desktop-app/30 | DONE | `apps/desktop/src/lib/reminders.test.ts` 13 passed under `TZ=UTC` and `TZ=Europe/Stockholm`: fires once, a second tick silent, the negative control (fired set disabled) failing the same body, completed/cancelled silent, dismiss stops it, untimed never, closed-window time skipped on reopen while a later one fires, floating due local vs `Z` due absolute, and the notice resolving a project title (never its id); the "fires once" case goes red under a `log.has`-disabled mutation (3 failed / 10 passed), green restored; `pnpm -C apps/desktop build` + `lint` green; live in Chromium against the real host: two tasks due at the next minute raised one toast each ("Reminder probe A/B · Home · Open"), a date-only task raised none, a second tick repeated none, "Open" opened the task and finishing one from the CLI removed its toast, no console errors; `app/Reminders.tsx` mounts the scheduler on the shared minute clock (`lib/now.ts`); OS notification permission, tray and closed-window delivery stay AP1 (2026-11-24) |
@@ -2037,3 +2102,9 @@ lives in [tech.md](tech.md) § Contract / API, and each row below is design that
 | desktop-app/46 | DONE | Needs-you/crew/people/memory overview and all library surfaces; memory/scratch draft and external title conflict browser cases (2026-10-28) |
 | desktop-app/47 | DONE | Initial automated baseline: 730 frontend, 1,477 core, 46 host tests, 30 browser cases, zero axe/zoom findings. Visual gaps found by the owner are corrected and reviewed in the built-in browser under /48 (2026-10-28) |
 | desktop-app/48 | DONE | Reserved row actions and wrapping/first-line alignment, 10px aligned sidebar trays, accessible persistent Notes tabs, generated app icons. 731 frontend tests; 18 visual cases plus original 30 state/capture cases; actual built-in-browser subagent review at 1280/900/720 light/dark; see docs/design/flint-verification.md (2026-10-28) |
+| desktop-app/49 | DONE | Task title wrapping and row alignment from local desktop feedback |
+| desktop-app/50 | DONE | Filter strip collapsed by default when empty |
+| desktop-app/51 | DONE | Align saved view, project and label heading icons |
+| desktop-app/52 | DONE | Correct native window chrome when the sidebar is collapsed |
+| desktop-app/53 | DONE | Make default project shard variants easier to read at small sizes |
+| desktop-app/54 | DONE | Compact the empty sidebar Views section |

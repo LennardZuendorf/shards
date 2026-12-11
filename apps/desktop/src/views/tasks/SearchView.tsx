@@ -149,7 +149,7 @@ export function SearchView() {
       </div>
 
       {panel.state === "idle" ? (
-        <EmptyState art="search" title="Search everything" description="Titles, labels, sections and ids match instantly; full text comes from the vault index." />
+        <EmptyState title="Search everything" description="Titles, labels, sections and ids match instantly; full text comes from the vault index." />
       ) : panel.state === "loading" ? (
         <div className="space-y-3">
           {Array.from({ length: 4 }, (_, i) => (
@@ -160,7 +160,6 @@ export function SearchView() {
         <TaskQueryError error={hits.error} onRetry={() => void hits.refetch()} />
       ) : panel.state === "empty" ? (
         <EmptyState
-          art="search"
           title={`No results for “${query}”`}
           description={scope === "open" ? "Choose All to include completed tasks." : "Fewer or different words may match."}
           action={

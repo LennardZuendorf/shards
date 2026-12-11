@@ -55,11 +55,15 @@ export function ScratchView() {
   const [hideStale, setHideStale] = useState(false);
   const [newOpen, setNewOpen] = useState(false);
 
+  const scopedPads = useMemo(() => {
+    const pads = list.data ?? [];
+    return agent && !name ? pads.filter((pad) => pad.agent === agent) : pads;
+  }, [list.data, agent, name]);
+
   const groups = useMemo(() => {
     const t = text.trim().toLowerCase();
     const map = new Map<string, Scratch[]>();
-    for (const s of list.data ?? []) {
-      if (agent && !name && s.agent !== agent) continue;
+    for (const s of scopedPads) {
       const full = bodies.get(`${s.agent}/${s.name}`);
       if (hideStale && liveness(full?.updated ?? s.updated, now) === "stale") continue;
       if (t && !`${s.agent} ${s.name} ${full?.body ?? ""}`.toLowerCase().includes(t)) continue;
@@ -74,7 +78,7 @@ export function ScratchView() {
         return { agent: a, items: sorted, bytes, last: sorted[0]?.updated ?? null, live: sorted.some((s) => liveness(s.updated, now) === "live"), active: sorted.some((s) => liveness(s.updated, now) === "active") };
       })
       .sort((a, b) => Number(b.live) - Number(a.live) || (b.last ?? "").localeCompare(a.last ?? ""));
-  }, [list.data, bodies, text, hideStale, agent, name, now]);
+  }, [scopedPads, bodies, text, hideStale, now]);
 
   const flat = groups.flatMap((g) => g.items);
   const idx = flat.findIndex((s) => s.agent === agent && s.name === name);
@@ -92,40 +96,48 @@ export function ScratchView() {
 
   const viewing = !!agent && !!name;
   const boardHidden = viewing && !wide;
-  const total = list.data?.length ?? 0;
+  const empty = list.data !== undefined && !list.error && scopedPads.length === 0;
+  const showEmptyAction = empty && !boardHidden;
+  const addScratchpad = (
+    <Button size="sm" variant={showEmptyAction ? "outline" : "ghost"} onClick={() => setNewOpen(true)}>
+      <ShardsGlyph.add /> Add scratchpad <Kbd keys="n" className="ml-0.5" />
+    </Button>
+  );
 
   return (
     <div className="flex h-full min-h-0">
-      <HeaderActions>
-        <Button size="sm" variant="ghost" className="text-muted-foreground" onClick={() => setNewOpen(true)}>
-          <ShardsGlyph.add /> Add scratchpad <Kbd keys="n" className="ml-0.5" />
-        </Button>
-      </HeaderActions>
+      {!showEmptyAction && <HeaderActions>{addScratchpad}</HeaderActions>}
       {!boardHidden && (
         <div className="flex min-w-0 flex-1 flex-col">
-          <div className="flex h-12 shrink-0 items-center gap-3 border-b px-4">
-            {agent && !name && (
-              <Link to={paths.scratch()} className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
-                <ArrowLeftIcon className="size-3.5" /> All agents
-              </Link>
-            )}
-            <label className="relative w-56">
-              <ShardsGlyph.search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-              <input
-                value={text}
-                onChange={(e) => setText(e.target.value)}
-                placeholder="Filter scratchpads"
-                aria-label="Filter scratchpads"
-                className="h-8 w-full rounded-[10px] border-0 bg-muted/65 pl-7 text-[13px] outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
-              />
-            </label>
-            <label className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-              <Switch size="sm" checked={hideStale} onCheckedChange={setHideStale} /> Hide stale
-            </label>
-            <span className="ml-auto text-xs text-muted-foreground tabular-nums">
-              {total} file{total === 1 ? "" : "s"} · {groups.length} agent{groups.length === 1 ? "" : "s"}
-            </span>
-          </div>
+          {(scopedPads.length > 0 || (agent && !name)) && (
+            <div className="flex min-h-12 shrink-0 flex-wrap items-center gap-3 border-b px-4 py-1.5">
+              {agent && !name && (
+                <Link to={paths.scratch()} className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
+                  <ArrowLeftIcon className="size-3.5" /> All agents
+                </Link>
+              )}
+              {scopedPads.length > 0 && (
+                <>
+                  <label className="relative w-56">
+                    <ShardsGlyph.search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                    <input
+                      value={text}
+                      onChange={(e) => setText(e.target.value)}
+                      placeholder="Filter scratchpads"
+                      aria-label="Filter scratchpads"
+                      className="h-8 w-full rounded-[10px] border-0 bg-muted/65 pl-7 text-[13px] outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                    />
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <Switch size="sm" checked={hideStale} onCheckedChange={setHideStale} /> Hide stale
+                  </label>
+                  <span className="ml-auto text-xs text-muted-foreground tabular-nums">
+                    {flat.length} file{flat.length === 1 ? "" : "s"} · {groups.length} agent{groups.length === 1 ? "" : "s"}
+                  </span>
+                </>
+              )}
+            </div>
+          )}
           <div className="min-h-0 flex-1 overflow-y-auto">
             {list.isLoading ? (
               <div className="grid grid-cols-[repeat(auto-fill,minmax(230px,1fr))] gap-3 p-5">
@@ -139,19 +151,15 @@ export function ScratchView() {
               ) : (
                 <EmptyState icon={TriangleAlertIcon} tone="muted" title="Couldn’t load scratchpads" description={(list.error as Error).message} />
               )
-            ) : total === 0 ? (
+            ) : empty ? (
               <EmptyState
-                art="scratch"
+                compact
                 title="Nothing in progress"
-                description={<>Agents keep plans and checklists here; they write with <code className="font-mono text-xs">shards scratch set</code>.</>}
-                action={
-                  <Button size="sm" variant="outline" onClick={() => setNewOpen(true)}>
-                    <ShardsGlyph.add /> Add scratchpad
-                  </Button>
-                }
+                description="Scratchpads hold an agent’s plans and checklists."
+                action={addScratchpad}
               />
             ) : groups.length === 0 ? (
-              <EmptyState compact art="search" title="No scratchpads match" />
+              <EmptyState compact title="No scratchpads match" />
             ) : (
               <div className={cn("space-y-8 px-5 py-6", !viewing && "mx-auto w-full max-w-[1180px] sm:px-10")}>
                 {groups.map((g) => (

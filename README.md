@@ -16,13 +16,13 @@
 </div>
 
 > [!NOTE]
-> **Public preview, v0.4.1.** The `shards` CLI, the `shards-mcp` stdio server and a macOS 13.3+
+> **Public preview, v0.5.1.** The `shards` CLI, the `shards-mcp` stdio server and a macOS 13.3+
 > desktop app (ad-hoc signed, not notarized). Sync, hosted MCP and teams are planned, not shipped.
 > Claims are a cooperation signal between agents you trust, not a security boundary.
 
 ---
 
-**v0.4.1 is the current public preview:** the `shards` CLI, the `shards-mcp` stdio server and a
+**v0.5.1 is the current public preview:** the `shards` CLI, the `shards-mcp` stdio server and a
 macOS desktop app. Task model v2 is in — due dates, deadlines, recurrence, subtasks, sections and
 the `urgent` priority. Sync, hosted MCP and teams are not.
 
@@ -137,11 +137,11 @@ Building the desktop app from source — browser mode, the Tauri window, a debug
 
 One Rust core, three surfaces, one folder:
 
-| Surface | For | State in 0.4.1 |
+| Surface | For | State in 0.5.1 |
 |---|---|---|
 | **Desktop app** — Tauri 2 + React (`apps/desktop`) | People. Monochrome UI; colour only for priority, due dates, agent state and errors. List, Table and Board layouts with grouping, sorting, a filter query bar and saved views; ⌘K, quick add, a detail pane, and live refresh when an agent edits a file. Agents appear as teammates with their memories and scratchpads, and a **Waiting on me** queue collects everything blocked on you. | macOS preview, ad-hoc signed |
-| **`shards` CLI** | Scripts, terminals and agents: granular verbs over the five spaces, `--json` everywhere, optional resident host in the published 0.4.1 release. | 0.4.1 |
-| **`shards-mcp`** | Agents in Claude Code, Cowork and any MCP client: 43 `shards_*` tools over the same verbs, mountable as a memory-only profile. | 0.4.1 |
+| **`shards` CLI** | Scripts, terminals and agents: granular verbs over the five spaces, `--json` everywhere, optional resident host in the published 0.5.1 release. | 0.5.1 |
+| **`shards-mcp`** | Agents in Claude Code, Cowork and any MCP client: 43 `shards_*` tools over the same verbs, mountable as a memory-only profile. | 0.5.1 |
 
 In the source build, the first vault operation starts `shards-daemon`. The desktop, CLI and local MCP share one process per vault. Use `shards daemon status` to see which process owns it, `shards daemon start` to keep it running, and `shards daemon stop` for a deliberate restart after upgrading the tools. A demand-started daemon exits after five idle minutes. The hosted `shards-server` is a later milestone.
 

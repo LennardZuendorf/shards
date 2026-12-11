@@ -635,3 +635,72 @@ fn the_todoist_scheduler_ticks_by_itself_and_stops_on_drop() {
         "no tick runs after the scheduler is stopped"
     );
 }
+
+/// The failure path the retired long-form `shards watch` loop used to cover lives here now: a
+/// sync that fails records the failure with the backoff-shaped `next_due` — 30 schedule seconds
+/// after one failure, not the one-second interval the config asks for — and the loop survives
+/// the error: it stops cleanly when the vault unwatches.
+#[test]
+fn the_scheduler_records_a_failure_backs_off_and_survives_it() {
+    let fake = Fake::new();
+    fake.force(500);
+    let fx = fixture(Some(&format!("{}\ninterval_secs = 1", body_for(&fake))));
+    fx.set_token(TOKEN);
+    let started = shards::timefmt::now_utc();
+    let mut scheduler = shards_host::Scheduler::start(&fx.host);
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while fx.status()["consecutive_failures"] != json!(1) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the first tick records its failure: {}",
+            fx.status()
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+    let status = fx.status();
+    assert_eq!(status["state"], json!("error"));
+    assert_eq!(status["source"], json!("host"));
+    assert!(
+        status["last_error"].is_string(),
+        "the error is on record: {status}"
+    );
+    let backoff_floor = shards::timefmt::iso_z(&(started + Duration::from_secs(25)));
+    assert!(
+        status["next_due"].as_str().unwrap_or_default() > backoff_floor.as_str(),
+        "one failure backs off by 30 schedule seconds, not the 1 s interval: {status}"
+    );
+    assert_eq!(fake.requests(), 1, "the one failed sync is the only call");
+    assert!(scheduler.stop(), "the failing loop still stops cleanly");
+}
+
+/// With no token stored, the scheduler records `no_token`, calls nothing and keeps its schedule:
+/// the retired watch loop printed one notice and went on reconciling; the host loop notes the
+/// state and looks again later. `next_due` stays set, so a token added later syncs on time.
+#[test]
+fn the_scheduler_records_no_token_calls_nothing_and_keeps_its_schedule() {
+    let fake = Fake::new();
+    let fx = fixture(Some(&format!("{}\ninterval_secs = 1", body_for(&fake))));
+    let mut scheduler = shards_host::Scheduler::start(&fx.host);
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while fx.status()["state"] != json!("no_token") {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the first tick records no_token: {}",
+            fx.status()
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+    let status = fx.status();
+    assert_eq!(status["source"], json!("host"));
+    assert_eq!(
+        status["consecutive_failures"],
+        json!(0),
+        "a missing token is not a failure streak: {status}"
+    );
+    assert!(
+        status["next_due"].is_string(),
+        "the next look is still scheduled: {status}"
+    );
+    assert_eq!(fake.requests(), 0, "no token, no calls");
+    assert!(scheduler.stop());
+}

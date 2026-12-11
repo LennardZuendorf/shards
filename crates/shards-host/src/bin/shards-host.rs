@@ -92,7 +92,7 @@ const USAGE: &str = "\
 shards-host — the Shards UI API on 127.0.0.1 (browser dev mode)
 
 Usage: shards-host [--port <PORT>] [--config <PATH>] [--vault <PATH>]
-       shards-host --service [--port <PORT>] [--config <PATH>] [--vault <PATH>]
+       shards-host --service [--no-idle] [--port <PORT>] [--config <PATH>] [--vault <PATH>]
        shards-host --print-endpoint | --shutdown [--config <PATH>] [--vault <PATH>]
        shards-host 127.0.0.1:<PORT>      (legacy form; same as --port)
 
@@ -106,6 +106,7 @@ Options:
                      serving the per-vault socket
                      ~/.shards/run/shards-<hash12>.core.sock (or $SHARDS_CORE_SOCKET)
                      and its token beside it
+  --no-idle          Disable idle exit for --service
   --print-endpoint   Print the running core's endpoint from its core.json
   --shutdown         Ask the running core to exit, or clear a dead core's manifest
   -h, --help         Print this help
@@ -385,6 +386,7 @@ impl Drop for InFlight {
 struct Guard {
     token: String,
     token_file: String,
+    network: Option<String>,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -394,6 +396,7 @@ struct Cli {
     vault: Option<PathBuf>,
     help: bool,
     service: bool,
+    no_idle: bool,
     print_endpoint: bool,
     shutdown: bool,
 }
@@ -415,6 +418,7 @@ fn parse_args(args: &[String]) -> Result<Cli, String> {
         match flag {
             "-h" | "--help" => cli.help = true,
             "--service" => cli.service = true,
+            "--no-idle" => cli.no_idle = true,
             "--print-endpoint" => cli.print_endpoint = true,
             "--shutdown" => cli.shutdown = true,
             "--port" => {
@@ -442,6 +446,9 @@ fn parse_args(args: &[String]) -> Result<Cli, String> {
     }
     if cli.port.is_some() && (cli.print_endpoint || cli.shutdown) {
         return Err("--port applies only when serving".to_string());
+    }
+    if cli.no_idle && !cli.service {
+        return Err("--no-idle applies only with --service".into());
     }
     Ok(cli)
 }
@@ -548,9 +555,17 @@ fn check(headers: &HeaderMap, path: &str, guard: &Guard) -> Result<(), Refusal> 
         }
     }
     if needs_client || path.starts_with("/api/events") {
-        let ok = headers
-            .get(TOKEN_HEADER)
-            .is_some_and(|v| token_matches(v.as_bytes(), guard.token.as_bytes()));
+        let ok = headers.get(TOKEN_HEADER).is_some_and(|v| {
+            let launch = token_matches(v.as_bytes(), guard.token.as_bytes());
+            let network = (path.starts_with("/api/call/")
+                || path.starts_with("/api/events")
+                || path == "/api/shutdown")
+                && guard
+                    .network
+                    .as_ref()
+                    .is_some_and(|token| token_matches(v.as_bytes(), token.as_bytes()));
+            launch | network
+        });
         if !ok {
             return Err((
                 StatusCode::UNAUTHORIZED,
@@ -1464,7 +1479,7 @@ pub(crate) fn main() {
         return;
     }
     let usage = if named_daemon {
-        "Usage: shards-daemon [--service | --print-endpoint | --shutdown] [--vault <PATH>] [--config <PATH>] [--port <PORT>]
+        "Usage: shards-daemon [--service | --print-endpoint | --shutdown] [--no-idle] [--vault <PATH>] [--config <PATH>] [--port <PORT>]
        shards-daemon --version
 
 Serve one local Markdown vault. Without a mode, start the service.
@@ -1495,6 +1510,14 @@ Serve one local Markdown vault. Without a mode, start the service.
     if cli.shutdown {
         std::process::exit(shutdown_core(config.as_deref(), vault.as_deref()));
     }
+    let dev = !named_daemon && !cli.service;
+    let idle_override = match idle_timeout_override(dev || cli.no_idle) {
+        Ok(value) => value,
+        Err(message) => {
+            eprintln!("{}: {message}", env!("CARGO_BIN_NAME"));
+            std::process::exit(2);
+        }
+    };
     // The lock comes before the runtime, the scheduler and the watcher: a loser starts nothing.
     let port = if named_daemon || cli.service {
         cli.port
@@ -1519,8 +1542,24 @@ Serve one local Markdown vault. Without a mode, start the service.
             std::process::exit(1);
         }
     };
-    let code = runtime.block_on(serve(port, config, vault, service));
+    let code = runtime.block_on(serve(port, config, vault, service, dev, idle_override));
     std::process::exit(code);
+}
+
+fn idle_timeout_override(disabled: bool) -> Result<Option<u64>, &'static str> {
+    if disabled {
+        return Ok(Some(0));
+    }
+    std::env::var("SHARDS_CORE_IDLE_TIMEOUT")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .map(|value| {
+            value
+                .trim()
+                .parse()
+                .map_err(|_| "SHARDS_CORE_IDLE_TIMEOUT must be a non-negative integer of seconds")
+        })
+        .transpose()
 }
 
 /// A won `core.lock` and the canonical vault it is keyed on.
@@ -1836,7 +1875,12 @@ struct Tcp {
 
 /// Bind 127.0.0.1:`port` and write its launch token: `core.http-token` for a service, else
 /// `host-<port>.token`.
-async fn bind_tcp(port: u16, service: &Service, dev: bool) -> Result<Tcp, String> {
+async fn bind_tcp(
+    port: u16,
+    service: &Service,
+    publish_port_token: bool,
+    network_service: bool,
+) -> Result<Tcp, String> {
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
     let listener = tokio::net::TcpListener::bind(addr)
         .await
@@ -1859,7 +1903,7 @@ async fn bind_tcp(port: u16, service: &Service, dev: bool) -> Result<Tcp, String
     };
     // Existing browser-dev launchers locate their token by the TCP port. Both copies name
     // this launch and are removed only while they still contain its secret.
-    let dev_token = if dev {
+    let dev_token = if publish_port_token {
         let path = token_path(addr.port()).ok_or("no path for the development token")?;
         if path == token_file {
             None
@@ -1879,12 +1923,19 @@ async fn bind_tcp(port: u16, service: &Service, dev: bool) -> Result<Tcp, String
     } else {
         None
     };
+    // The persistent bearer is read only and remains untouched across service exits.
+    let network = network_service
+        .then(|| service.lock.dir().join(core_service::NETWORK_TOKEN_FILE))
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .map(|token| token.trim().to_owned())
+        .filter(|token| !token.is_empty());
     Ok(Tcp {
         listener,
         url: format!("http://{addr}"),
         guard: Arc::new(Guard {
             token,
             token_file: token_file.display().to_string(),
+            network,
         }),
         token: token_guard,
         dev_token,
@@ -1896,6 +1947,8 @@ async fn serve(
     config: Option<PathBuf>,
     vault: Option<PathBuf>,
     mut service: Service,
+    dev: bool,
+    idle_override: Option<u64>,
 ) -> i32 {
     let signal = match shutdown_signal() {
         Ok(signal) => signal,
@@ -1908,7 +1961,7 @@ async fn serve(
         Ok(host) => host,
         Err(error) => return report(&error),
     };
-    let dev = port.is_some();
+    let publish_port_token = port.is_some();
     let Some(path) = core_service::core_socket_path(&service.vault) else {
         eprintln!("shards-daemon: no path for the per-vault socket");
         return 2;
@@ -1952,7 +2005,7 @@ async fn serve(
         _ => None,
     };
     let tcp = match port {
-        Some(port) => match bind_tcp(port, &service, dev).await {
+        Some(port) => match bind_tcp(port, &service, publish_port_token, !dev).await {
             Ok(t) => Some(t),
             Err(e) => {
                 eprintln!("shards-host: {e}");
@@ -2020,9 +2073,6 @@ async fn serve(
     };
     core.binding_id = Some(config.binding_id(&config_file));
     core.instance_id = Some(launch_id);
-    let idle_override = std::env::var("SHARDS_CORE_IDLE_TIMEOUT")
-        .ok()
-        .and_then(|value| value.parse::<u64>().ok());
     core.idle_secs.store(
         idle_override.unwrap_or(config.core.idle_timeout_s),
         Ordering::Relaxed,
@@ -2037,6 +2087,22 @@ async fn serve(
                 config_core
                     .idle_secs
                     .store(config.core.idle_timeout_s, Ordering::Relaxed);
+            }
+        }
+        if !dev && !c.paths.is_empty() {
+            let _gate = config_core
+                .maintenance_gate
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            if let Some(_work) = config_core.admit_work(false) {
+                if let Ok(config) = config_host.admitted_config() {
+                    if shards::cli::watch::watcher_pid(&config).is_none() {
+                        for path in &c.paths {
+                            shards::cli::watch::reconcile_path(&config, FsPath::new(path));
+                        }
+                        config_host.observe_created_roots();
+                    }
+                }
             }
         }
         eprintln!("vault-changed {} path(s) in {:?}", c.paths.len(), c.spaces);
@@ -2184,6 +2250,7 @@ mod tests {
         Guard {
             token: TOKEN.to_string(),
             token_file: "/run/host-7878.token".to_string(),
+            network: None,
         }
     }
 

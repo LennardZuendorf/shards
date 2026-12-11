@@ -1,7 +1,7 @@
 import { ROOT, exactKeys, invariant, json, main, repository } from './common.mjs';
 import { join } from 'node:path';
 
-export const TARGETS = ['aarch64-apple-darwin', 'x86_64-apple-darwin', 'x86_64-unknown-linux-gnu'];
+export const TARGETS = ['aarch64-apple-darwin', 'x86_64-apple-darwin', 'x86_64-unknown-linux-gnu', 'aarch64-unknown-linux-gnu'];
 export function loadConfig(path = join(ROOT, 'release/config.json')) {
   const c = json(path);
   exactKeys(c, ['schema_version', 'macos_minimum', 'release_repository', 'tap_repository', 'variants'], 'config');

@@ -225,7 +225,7 @@ export function NotesView() {
             ) : all.length === 0 ? (
               <EmptyState
                 compact
-                art="notes"
+
                 title="No Markdown files in notes"
                 description="Notes you write in any editor appear here."
                 action={
@@ -237,7 +237,7 @@ export function NotesView() {
             ) : rows.length === 0 ? (
               <EmptyState
                 compact
-                art="search"
+
                 title="No files match"
                 action={
                   <Button variant="outline" size="sm" onClick={clearFilters}>

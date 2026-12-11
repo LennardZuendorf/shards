@@ -380,7 +380,7 @@ function TaskListBody({ model, rowProps, static: staticProp, className, onBefore
         {!common.collapsed && (
           <>
             {ids.length > 0 && (
-              <div role="list">
+              <div role="list" className={common.titled && tier === "flat" ? "pt-1" : undefined}>
                 <SortableContext id={spec.key} items={ids} strategy={verticalListSortingStrategy} disabled={isStatic}>
                   {ids.map((id) => {
                     const node = rootsByGroup.get(spec.key)?.get(id) ?? nodeById.get(id);
@@ -393,7 +393,7 @@ function TaskListBody({ model, rowProps, static: staticProp, className, onBefore
                         collapsedParents={collapsedParents}
                         toggleParent={toggleParent}
                         openIds={openIds}
-                        parentTitle={(n) => (n.orphanOf ? (openMap.get(n.orphanOf)?.title ?? null) : null)}
+                        parentTitle={(n) => (n.orphanOf ? (openMap.get(n.orphanOf)?.title ?? n.orphanOf) : null)}
                         projectOf={(t) => (t.project ? (projects.get(t.project) ?? null) : null)}
                         rowProps={rowProps}
                       />

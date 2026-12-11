@@ -589,6 +589,32 @@ mod tests {
     }
 
     #[test]
+    fn the_core_idle_timeout_is_a_non_negative_integer_or_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = dir.path().display();
+        let cfg = parse(&format!("[core]\nvault_path = \"{v}\"\n")).unwrap();
+        assert_eq!(
+            cfg.core.idle_timeout_s, 300,
+            "absent leaves the core's default"
+        );
+        for (raw, want) in [("0", 0), ("1", 1), ("300", 300)] {
+            let cfg = parse(&format!(
+                "[core]\nvault_path = \"{v}\"\nidle_timeout_s = {raw}\n"
+            ))
+            .unwrap();
+            assert_eq!(cfg.core.idle_timeout_s, want, "{raw}");
+        }
+        for raw in ["-1", "1.5", "\"120\"", "true"] {
+            let err = parse(&format!(
+                "[core]\nvault_path = \"{v}\"\nidle_timeout_s = {raw}\n"
+            ))
+            .unwrap_err();
+            assert_eq!(err.code(), 2, "{raw}");
+            assert!(err.to_string().contains("idle_timeout_s"), "{raw}: {err}");
+        }
+    }
+
+    #[test]
     fn unknown_tables_and_keys_are_ignored() {
         let dir = tempfile::tempdir().unwrap();
         let cfg = parse(&format!(

@@ -492,6 +492,70 @@ fn a_mutation_past_its_deadline_is_outcome_unknown_and_not_retried() {
     );
 }
 
+/// (6b) The deadline guarantee outside tasks: a note append cut off by the deadline is
+/// `outcome_unknown` naming the note, its one re-read predates the write, and the held write
+/// lands exactly once after the lock is released.
+#[test]
+fn a_note_mutation_past_its_deadline_is_outcome_unknown_and_not_retried() {
+    let fx = Fixture::new();
+    let id = json(&fx.linked(&["note", "new", "Held note", "--body", "held body", "--json"]))["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // Warm the core so the deadline measures the call, not the spawn.
+    assert!(fx.run(&["task", "list", "--json"]).status.success());
+
+    // Hold the note's entity lock as a live process: the core's append waits on it.
+    let lock = fx
+        .vault
+        .join("notes")
+        .join(".locks")
+        .join(format!("{id}.lock"));
+    std::fs::create_dir_all(lock.parent().unwrap()).unwrap();
+    std::fs::write(&lock, std::process::id().to_string()).unwrap();
+
+    let started = Instant::now();
+    let out = fx.run_with(
+        &["note", "append", &id, "exactly once", "--json"],
+        &[("SHARDS_CORE_TIMEOUT_MS", "700")],
+    );
+    let elapsed = started.elapsed();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert!(
+        elapsed < Duration::from_secs(5),
+        "cut at the deadline: {elapsed:?}"
+    );
+    assert_eq!(stdout(&out), "");
+    let envelope: Json = serde_json::from_str(stderr(&out).trim()).unwrap();
+    assert_eq!(envelope["kind"], "outcome_unknown", "{envelope}");
+    assert_eq!(envelope["tool"], "shards_note_append");
+    assert_eq!(envelope["target"], id.as_str());
+    let observed = envelope["observed"]["body"].as_str().unwrap_or_default();
+    assert!(
+        !observed.contains("exactly once"),
+        "re-read before the write: {envelope}"
+    );
+
+    // Release the lock: the one request the core holds now lands, once.
+    std::fs::remove_file(&lock).unwrap();
+    let body = || {
+        let got = fx.run(&["note", "get", &id, "--json"]);
+        assert!(got.status.success(), "{}", stderr(&got));
+        json(&got)["body"].as_str().unwrap_or_default().to_string()
+    };
+    wait_for(
+        "the held note append to land",
+        Duration::from_secs(20),
+        || body().contains("exactly once"),
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(
+        body().matches("exactly once").count(),
+        1,
+        "the client never resent the mutation"
+    );
+}
+
 /// Desktop-only metadata stays off both public CLI and agent responses.
 #[test]
 fn the_cli_shape_skips_the_desktop_annotation() {
@@ -661,4 +725,31 @@ fn disabling_or_removing_the_daemon_refuses_vault_access() {
         assert!(walk(&fx.vault).is_empty());
         assert!(fx.service_pids().is_empty());
     }
+}
+
+/// (7) A CLI call that lands after the core idled out respawns it through the spawn protocol:
+/// the caller sees its answer, never `core_timeout` or `core_unavailable`.
+#[test]
+fn a_call_after_an_idle_exit_succeeds_through_a_respawn() {
+    let fx = Fixture::with_core("idle_timeout_s = 1\n");
+    let id = fx.task("Respawned");
+    let warm = fx.run(&["task", "list", "--json"]);
+    assert!(warm.status.success(), "{}", stderr(&warm));
+    let first = fx.core_pid();
+    wait_for("the idle core to exit", Duration::from_secs(5), || {
+        !fx.socket().exists() && fx.manifest().is_none()
+    });
+
+    let out = fx.run(&["task", "get", &id, "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(
+        stdout(&out),
+        stdout(&fx.linked(&["task", "get", &id, "--json"]))
+    );
+    for (name, text) in [("stdout", stdout(&out)), ("stderr", stderr(&out))] {
+        for kind in ["core_timeout", "core_unavailable"] {
+            assert!(!text.contains(kind), "{name} names {kind}: {text}");
+        }
+    }
+    assert_ne!(fx.core_pid(), first, "a fresh core answered");
 }

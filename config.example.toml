@@ -37,6 +37,14 @@ vault_path = "~/shards-vault"
 # me = "operator"
 agent = "my-agent"
 
+# How long, in seconds, the resident core (`shards-host --service`, spawned on
+# demand by the CLI) keeps serving with no call in flight, no `/api/events`
+# subscriber and no new call before it exits on its own. `0` means never.
+# `$SHARDS_CORE_IDLE_TIMEOUT` overrides this key and `--no-idle` (what
+# `shards watch` passes) overrides both. A negative or non-integer value is an
+# error. Default: 120.
+# idle_timeout_s = 120
+
 [spaces]
 # The five spaces. This whole table is optional, and so is every key in it:
 # omitting it reproduces the pre-rewrite layout exactly, so a shards 0.1.0 config
