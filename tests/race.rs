@@ -71,13 +71,16 @@ fn race(f: &VaultFixture, argvs: &[Vec<String>]) -> Vec<i32> {
         .collect();
     children
         .into_iter()
-        .map(|child| {
-            child
-                .wait_with_output()
-                .expect("wait")
-                .status
-                .code()
-                .unwrap_or(-1)
+        .zip(argvs)
+        .map(|(child, argv)| {
+            let output = child.wait_with_output().expect("wait");
+            if !output.status.success() {
+                eprintln!(
+                    "shards {argv:?}: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+            }
+            output.status.code().unwrap_or(-1)
         })
         .collect()
 }

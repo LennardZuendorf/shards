@@ -1,6 +1,6 @@
 ---
 type: flow
-updated: 2026-11-02
+updated: 2026-12-10
 ---
 
 # plan: Feature Sequence (2/3)
@@ -39,6 +39,6 @@ and native parser discovery do not establish these candidate acceptance checks.
   This brings the distribution foundation forward from AP8; signing, the in-app updater and
   the other app-polish outcomes keep their existing ownership. It does not mark 14–16 DONE.
   Local implementation was approved in this chat on 2026-10-30; publication has
-  its later verify→ship gate.
+  its later verify→ship gate. The [shared daemon rollout](plan-resident-core-rollout.md) adds the matching daemon to local release artifacts and tests discovery from the installed CLI, plugin and desktop.
 
 Parent: [Section index](README.md).

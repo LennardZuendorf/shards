@@ -3,10 +3,12 @@ type: feature-tech
 feature: desktop-app
 sibling: product.md
 parent: ../../tech/architecture/README.md
-updated: 2026-12-06
+updated: 2026-12-10
 ---
 
 # Feature: Desktop App — Architecture
+
+The embedded host described below is the desktop implementation baseline. The [daemon design](../../tech/architecture/tech-resident-core-design.md) moves vault calls and the watcher into the shared process. Tauri forwards UI calls and change events. Closing a window releases its subscription while other clients keep working.
 
 Three new pieces over the synchronous core. **`crates/shards-host`** is a library whose
 `Host::call(tool, args)` dispatches every `shards_*` tool through the existing MCP dispatcher

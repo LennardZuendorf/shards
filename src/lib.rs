@@ -15,6 +15,7 @@
 pub mod cli;
 pub mod config;
 pub mod core_client;
+pub mod core_connection;
 pub mod core_spawn;
 pub mod ctx;
 pub mod domain;

@@ -1,6 +1,6 @@
 ---
 type: flow
-updated: 2026-11-02
+updated: 2026-12-10
 ---
 
 # plan: Validation Summary
@@ -25,7 +25,7 @@ Run on 2026-10-16 against the uncommitted working tree:
   --workspace --all-targets -- -D warnings` clean, `pnpm -C apps/desktop build` and `lint`,
   `pnpm -C apps/desktop tauri build --debug --bundles app`, and the local run of every CI job.
 
-What exists:
+Implementation snapshot from that period (current daemon coverage is tracked in the [rollout](plan-resident-core-rollout.md)):
 
 - **Built (code is truth):** `shards` 0.2.0 core (lib + CLI + stdio MCP, 42 `shards_*` tools),
   renamed to Shards with `MESH_*` / `~/.mesh` read fallbacks.

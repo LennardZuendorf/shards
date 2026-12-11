@@ -22,15 +22,12 @@ const TASK_DONE: &str = "---\nid: t-AAAA\ntype: task\ntitle: Ship it\nstatus: do
 const NOTE_DECISION: &str =
     "---\nid: n-BBBB\ntype: decision\ntitle: Pick one\nextra: keep\n---\n\nThe body.\n";
 
-/// The watch lock for this fixture's vault, straight from the `daemon` shim.
+/// Legacy watch lock, kept separate from daemon management.
 fn watch_lock(fixture: &VaultFixture) -> PathBuf {
-    let out = fixture
-        .cmd()
-        .args(["--json", "daemon", "status"])
-        .output()
-        .expect("run daemon status");
-    let payload: Json = serde_json::from_str(stdout_of(&out).trim()).expect("json");
-    PathBuf::from(payload["socket"].as_str().expect("socket path"))
+    let digest = shards::core_client::vault_digest(&fixture.vault).expect("vault digest");
+    fixture
+        .runtime_dir()
+        .join(format!("shards-{digest}.watch.lock"))
 }
 
 /// Claim the watch lock with a pid that is definitely alive: this test process.
@@ -322,42 +319,21 @@ fn the_second_watcher_envelope_is_a_lock_conflict() {
 }
 
 #[test]
-fn a_held_lock_makes_the_daemon_shim_report_a_running_watcher() {
+fn daemon_management_never_signals_a_watcher() {
     let fixture = VaultFixture::new();
     let lock = watch_lock(&fixture);
     hold_lock(&lock);
-    let me = std::process::id();
-
-    let status = fixture
-        .cmd()
-        .args(["--json", "daemon", "status"])
-        .output()
-        .expect("run daemon status");
-    let payload: Json = serde_json::from_str(stdout_of(&status).trim()).expect("json");
-    assert_eq!(payload["running"], Json::Bool(true));
-    assert_eq!(payload["pid"], Json::from(me));
-
-    let human = fixture
-        .cmd()
-        .args(["daemon", "status"])
-        .output()
-        .expect("run daemon status");
-    assert!(
-        stdout_of(&human).starts_with(&format!("running (pid {me}) — socket ")),
-        "{}",
-        stdout_of(&human)
-    );
-
-    let start = fixture
-        .cmd()
-        .args(["daemon", "start"])
-        .output()
-        .expect("run daemon start");
-    assert_eq!(
-        stdout_of(&start),
-        format!("daemon already running (pid {me})\n")
-    );
-    let _ = std::fs::remove_file(&lock);
+    for command in ["status", "stop"] {
+        let out = fixture
+            .cmd()
+            .args(["--json", "daemon", command])
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        let reply: Json = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(reply["running"], false);
+        assert!(lock.exists());
+    }
 }
 
 #[test]
@@ -445,6 +421,11 @@ fn a_live_watcher_reports_the_file_it_healed() {
     .expect("json");
     assert_eq!(start["event"], "start");
     assert!(start["pid"].is_number());
+    assert_ne!(
+        start["pid"],
+        child.id(),
+        "maintenance must execute in the vault daemon"
+    );
 
     // The watcher creates every space root before it starts listening.
     fixture.write("tasks/open/t-AAAA.md", TASK_DONE);

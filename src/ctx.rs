@@ -15,6 +15,14 @@ use crate::cli::style::{Caps, Style};
 use crate::config::{load_config, Config};
 use crate::error::{Result, ShardsError};
 
+#[derive(Debug, Default)]
+pub(crate) enum DeleteApproval {
+    #[default]
+    Local,
+    AskClient,
+    Confirmed(String),
+}
+
 /// Everything a verb needs that is not its own arguments.
 ///
 /// The config is loaded lazily through [`Ctx::cfg`], so `init`, `completions`, `config path`,
@@ -24,7 +32,9 @@ pub struct Ctx {
     cfg: OnceCell<Config>,
     pub g: GlobalOpts,
     pub tty: bool,
-    caps: Caps,
+    pub(crate) caps: Caps,
+    pub(crate) delete_approval: DeleteApproval,
+    pub(crate) config_revision: Option<String>,
 }
 
 impl Ctx {
@@ -37,6 +47,8 @@ impl Ctx {
             cfg: OnceCell::new(),
             g,
             tty,
+            delete_approval: DeleteApproval::Local,
+            config_revision: None,
             caps: Caps::detect(),
         }
     }
@@ -51,6 +63,8 @@ impl Ctx {
             cfg: cell,
             g,
             tty,
+            delete_approval: DeleteApproval::Local,
+            config_revision: None,
             caps: Caps::OFF,
         }
     }

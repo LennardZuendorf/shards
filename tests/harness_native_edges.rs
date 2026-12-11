@@ -16,6 +16,15 @@ struct Fixture {
     vault: PathBuf,
     config: PathBuf,
 }
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = self
+            .command(env!("CARGO_BIN_EXE_shards"))
+            .args(["daemon", "stop"])
+            .output();
+    }
+}
+
 impl Fixture {
     fn new() -> Self {
         let temp = tempfile::tempdir().unwrap();
@@ -55,8 +64,7 @@ impl Fixture {
         command
             .current_dir(&self.project)
             .env("SHARDS_CONFIG_PATH", &self.config)
-            // The real `HOME` is in play here: never leave a resident core behind in it.
-            .env("SHARDS_CORE", "off")
+            .env("SHARDS_CORE", "auto")
             .env("XDG_RUNTIME_DIR", self.root.join("runtime"));
         command
     }
@@ -376,6 +384,28 @@ fn hook_with_command(mut command: Command, event: &Value) -> std::process::Outpu
         .unwrap();
     child.wait_with_output().unwrap()
 }
+
+#[test]
+fn enrolled_guard_refuses_vault_work_without_its_daemon() {
+    let f = Fixture::new();
+    let event = f.event(
+        "codex",
+        "PreToolUse",
+        "mcp__shards__shards_task_new",
+        json!({"title":"Enrolled task"}),
+        "create",
+        None,
+    );
+    let mut command = f.command(env!("CARGO_BIN_EXE_shards-harness"));
+    command
+        .env("SHARDS_CORE", "auto")
+        .env("SHARDS_CORE_BIN", f.root.join("missing-daemon"));
+    let out = hook_with_command(command, &event);
+    let value: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(value["hookSpecificOutput"]["permissionDecision"], "deny");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("missing-daemon"));
+}
+
 fn runtime_symlink_is_refused(component: usize) {
     use std::os::unix::fs::symlink;
     let f = Fixture::new();

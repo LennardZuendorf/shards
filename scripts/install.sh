@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Install the `shards` and `shards-mcp` binaries from this checkout.
+# Install the local Shards executables from this checkout.
 #
 #   ./scripts/install.sh              # into ~/.cargo/bin
 #   ./scripts/install.sh --root /usr/local
@@ -17,8 +17,9 @@ if ! command -v cargo >/dev/null 2>&1; then
   exit 1
 fi
 
+cargo install --path "$ROOT/crates/shards-host" --bin shards-daemon --locked "$@"
 cargo install --path "$ROOT" --locked "$@"
 
 echo
-echo "installed: shards, shards-mcp"
+echo "installed: shards, shards-mcp, shards-harness, shards-daemon"
 echo "next: shards init   (writes ~/.shards/config.toml, or \$SHARDS_CONFIG_PATH when set)"

@@ -2,10 +2,12 @@
 type: feature-research
 feature: remote-mcp
 parent: product.md
-updated: 2026-11-19
+updated: 2026-12-10
 ---
 
 # remote-mcp — Research
+
+These dated proposals supply research for feature 19. The [daemon design](../../tech/architecture/tech-resident-core-design.md) supersedes both server-replica execution and independent local execution for daemon-backed hosted MCP.
 
 Discovery artifacts for remote MCP, condensed from the 2026-10-15 MCP + OAuth research. Deleted
 with the feature folder at wrap-up. Durable findings go to root `tech.md` through the merge blocks

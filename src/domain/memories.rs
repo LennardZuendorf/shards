@@ -840,7 +840,7 @@ pub fn forget(cfg: &Config, target: &str) -> Result<(String, Placed)> {
     let root = cfg.root(Space::Memories)?.to_path_buf();
     let _guard = hold(&entity_lock(&root, &id)?)?;
     let path = resolve(cfg, &id)?;
-    let placed = crate::storage::trash::remove(cfg.vault(), &path)?;
+    let placed = cfg.trash_file(&path)?;
     Ok((id, placed))
 }
 
@@ -907,7 +907,7 @@ pub fn forget_expired(cfg: &Config) -> Result<Vec<(String, Placed)>> {
         if !still_expired {
             continue;
         }
-        if let Ok(placed) = crate::storage::trash::remove(cfg.vault(), &path) {
+        if let Ok(placed) = cfg.trash_file(&path) {
             removed.push((id, placed));
         }
     }

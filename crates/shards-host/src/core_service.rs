@@ -4,7 +4,6 @@
 //! The holder of the flock owns every file in the state dir. A loser never removes anything,
 //! and the kernel drops the lock when the holder dies, so no pid or TTL heuristic is needed.
 
-use std::ffi::OsString;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
@@ -19,7 +18,7 @@ use shards::core_client::{default_run_dir, vault_digest};
 use crate::uds::{self, SocketId};
 
 /// The wire protocol this core speaks; `x-shards-protocol` must match it.
-pub const PROTOCOL: u32 = 1;
+pub use shards::core_client::PROTOCOL;
 /// The binary version the manifest and health report.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -38,28 +37,31 @@ pub fn vault_key(vault: &Path) -> String {
     digest.iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
 
-/// `$XDG_RUNTIME_DIR/shards/<key>/` when that is set and non-empty, else
-/// `$HOME/.shards/run/<key>/`. `None` when neither names a directory.
-pub fn state_dir_for(
-    vault: &Path,
-    xdg: Option<OsString>,
-    home: Option<OsString>,
-) -> Option<PathBuf> {
-    let key = vault_key(vault);
-    if let Some(xdg) = xdg.filter(|x| !x.is_empty()) {
-        return Some(PathBuf::from(xdg).join("shards").join(key));
-    }
-    let home = home.filter(|h| !h.is_empty())?;
-    Some(PathBuf::from(home).join(".shards").join("run").join(key))
+/// Same authoritative directory used by native clients and the management CLI.
+pub fn state_dir(vault: &Path) -> Option<PathBuf> {
+    shards::core_spawn::state_dir(vault)
 }
 
-/// [`state_dir_for`] with the process environment.
-pub fn state_dir(vault: &Path) -> Option<PathBuf> {
-    state_dir_for(
-        vault,
-        std::env::var_os("XDG_RUNTIME_DIR"),
-        std::env::var_os("HOME"),
-    )
+pub use shards::core_spawn::check_legacy_owner;
+
+/// A live Unix socket may belong to a prior version using another lock layout.
+/// Reclaim a refused socket under our authority lock only if its inode is unchanged.
+pub fn reclaim_socket(path: &Path) -> std::io::Result<()> {
+    let Some(id) = uds::socket_id(path)? else {
+        return Ok(());
+    };
+    match std::os::unix::net::UnixStream::connect(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused => {
+            uds::remove_socket(path, Some(id))?;
+            Ok(())
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+        Ok(_) => Err(std::io::Error::new(
+            std::io::ErrorKind::AddrInUse,
+            "another process serves this vault socket; stop it before upgrading",
+        )),
+    }
 }
 
 /// The phase-0 client's run directory, `~/.shards/run`. It is the one place the core's socket
@@ -219,7 +221,7 @@ impl CoreLock {
         }
         let _ = match &self.socket {
             Some((path, id)) => uds::remove_socket(path, Some(*id)),
-            None => uds::remove_socket(&uds::socket_path(&self.dir), None),
+            None => Ok(false),
         };
     }
 }
@@ -304,23 +306,9 @@ mod tests {
     }
 
     #[test]
-    fn the_state_dir_prefers_a_non_empty_xdg_runtime_dir() {
-        let v = Path::new("/v");
-        let key = vault_key(v);
-        assert_eq!(
-            state_dir_for(v, Some("/run/u".into()), Some("/h".into())),
-            Some(PathBuf::from(format!("/run/u/shards/{key}")))
-        );
-        assert_eq!(
-            state_dir_for(v, Some("".into()), Some("/h".into())),
-            Some(PathBuf::from(format!("/h/.shards/run/{key}")))
-        );
-        assert_eq!(
-            state_dir_for(v, None, Some("/h".into())),
-            Some(PathBuf::from(format!("/h/.shards/run/{key}")))
-        );
-        assert_eq!(state_dir_for(v, None, Some("".into())), None);
-        assert_eq!(state_dir_for(v, None, None), None);
+    fn daemon_state_uses_the_canonical_user_rendezvous() {
+        let v = Path::new("/example/vault");
+        assert_eq!(state_dir(v), Some(default_run_dir().join(vault_key(v))));
     }
 
     #[test]
@@ -414,6 +402,7 @@ mod tests {
         // A dead core's socket goes when the lock is taken.
         drop(std::os::unix::net::UnixListener::bind(&sock).unwrap());
         let lock = CoreLock::try_acquire(tmp.path()).unwrap().unwrap();
+        reclaim_socket(&sock).unwrap();
         lock.clear_state();
         assert!(
             std::fs::symlink_metadata(&sock).is_err(),
@@ -423,6 +412,10 @@ mod tests {
         // The holder's own socket goes on drop; a replacement inode does not.
         let mut lock = lock;
         let first = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        assert_eq!(
+            reclaim_socket(&sock).unwrap_err().kind(),
+            std::io::ErrorKind::AddrInUse
+        );
         let id = uds::socket_id(&sock).unwrap().unwrap();
         lock.record_socket(sock.clone(), id);
         drop(first);

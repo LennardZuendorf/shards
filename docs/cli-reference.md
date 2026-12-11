@@ -47,6 +47,18 @@ owner is whoever created it), while `SHARDS_AGENT=comet shards task list --mine`
 Timestamps render identically everywhere: `YYYY-MM-DDTHH:MM:SS[.ffffff]Z`, microseconds only when
 non-zero. Human previews are a plain 200-code-point slice of the body.
 
+## `shards daemon`
+
+The desktop, CLI and local MCP adapter connect to the same daemon for the selected vault. A vault command starts it on demand. Help, version, completions and configuration bootstrap run locally.
+
+| Command | Behavior |
+|---|---|
+| `shards daemon status` | Check whether the vault has a running daemon and see its PID. |
+| `shards daemon start` | Start the daemon or keep the existing process running until explicitly stopped. |
+| `shards daemon stop` | Ask the verified owner to shut down. Finish active work and close live subscriptions if it reports busy. |
+
+After upgrading the package, compatible clients can continue using the running daemon. To switch it to the installed version, stop it and issue a new vault command. A client reports incompatible versions before dispatch. If a mutation reports `outcome_unknown`, read the affected record before attempting another write.
+
 ## `shards note`
 
 `new` · `adopt` · `append` · `update` · `get` · `list` · `delete`

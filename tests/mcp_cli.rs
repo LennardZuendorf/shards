@@ -23,6 +23,8 @@ fn session(f: &VaultFixture, lines: &[String]) -> Vec<Json> {
 fn shim_session(f: &VaultFixture, lines: &[String]) -> Vec<Json> {
     let mut cmd = assert_cmd::Command::cargo_bin("shards-mcp").expect("shards-mcp binary");
     cmd.env_remove("SHARDS_AGENT")
+        .env("HOME", f.dir.path().join("home"))
+        .env("XDG_RUNTIME_DIR", f.runtime_dir())
         .env_remove("SHARDS_VAULT")
         .env_remove("SHARDS_INDEXED_BIN")
         .env("SHARDS_CONFIG_PATH", &f.config);
@@ -48,6 +50,8 @@ fn profile_session(f: &VaultFixture, profile: &str, lines: &[String]) -> Vec<Jso
 fn shim_session_with_tools(f: &VaultFixture, tools: &str, lines: &[String]) -> Vec<Json> {
     let mut cmd = assert_cmd::Command::cargo_bin("shards-mcp").expect("shards-mcp binary");
     cmd.env_remove("SHARDS_AGENT")
+        .env("HOME", f.dir.path().join("home"))
+        .env("XDG_RUNTIME_DIR", f.runtime_dir())
         .env_remove("SHARDS_VAULT")
         .env_remove("SHARDS_INDEXED_BIN")
         .env("SHARDS_CONFIG_PATH", &f.config)
@@ -154,6 +158,49 @@ fn seed_task(f: &VaultFixture, title: &str) -> String {
         .expect("seed a task");
     let value: Json = serde_json::from_slice(&out.stdout).expect("task new --json");
     value["id"].as_str().expect("an id").to_string()
+}
+
+#[test]
+fn unavailable_daemon_cannot_turn_a_stdio_write_into_a_local_write() {
+    let f = VaultFixture::new();
+    let out = frames(
+        f.cmd()
+            .arg("mcp")
+            .env("SHARDS_CORE", "auto")
+            .env("SHARDS_CORE_BIN", f.dir.path().join("missing-daemon"))
+            .write_stdin(script(&[call(
+                1,
+                "shards_task_new",
+                json!({"title":"Lost task"}),
+            )]))
+            .output(),
+    );
+    assert_eq!(envelope(&out[0]["result"])["kind"], "core_spawn");
+    assert!(!f.vault.join("tasks/open").exists());
+}
+
+#[test]
+fn two_stdio_agents_keep_their_own_actor_on_the_same_daemon() {
+    let f =
+        VaultFixture::with("[core]\nvault_path = '{VAULT}'\nagent = 'legacy'\nme = 'operator'\n");
+    for (actor, name) in [("alice", "First agent"), ("bob", "Second agent")] {
+        let mut cmd = f.cmd();
+        cmd.env("SHARDS_AGENT", actor).arg("mcp");
+        if actor == "bob" {
+            // This client can only use the daemon the first agent already started.
+            cmd.env("SHARDS_CORE_BIN", f.dir.path().join("missing-daemon"));
+        }
+        let out = frames(
+            cmd.write_stdin(script(&[
+                initialize(),
+                call(2, "shards_task_new", json!({"title":name})),
+            ]))
+            .output(),
+        );
+        assert_eq!(structured(&out[1]["result"])["created_by"], actor);
+    }
+    let out = tool(&f, "shards_task_new", json!({"title":"Configured human"}));
+    assert_eq!(structured(&out)["created_by"], "operator");
 }
 
 // ---------------------------------------------------------------------------------------

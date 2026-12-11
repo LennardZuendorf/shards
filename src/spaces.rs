@@ -36,6 +36,10 @@ impl Space {
         }
     }
 
+    pub(crate) fn disabled_error(self) -> ShardsError {
+        ShardsError::validation(format!("space '{}' is disabled in [spaces]", self.name()))
+    }
+
     /// The built-in folder, relative to the vault root.
     pub fn default_dir(self) -> &'static str {
         self.name()
@@ -169,10 +173,7 @@ impl Spaces {
     pub fn root(&self, space: Space) -> Result<&Path> {
         match self.roots.get(space.index()).and_then(Option::as_ref) {
             Some(p) => Ok(p.as_path()),
-            None => Err(ShardsError::Validation(format!(
-                "space '{}' is disabled in [spaces]",
-                space.name()
-            ))),
+            None => Err(space.disabled_error()),
         }
     }
 

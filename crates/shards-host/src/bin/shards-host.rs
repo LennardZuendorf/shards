@@ -10,8 +10,8 @@
 //! path overflows `sun_path`. `--print-endpoint` and `--shutdown` find that core through the same
 //! state dir.
 //!
-//! A plain `shards-host` — no `--service` — is the standalone TCP host the desktop, Vite dev and
-//! harness use: it binds no core socket, takes no core lock and writes no core state
+//! A plain `shards-host` retains its browser-development loopback listener and claims the
+//! same vault authority as the named daemon
 //! (`tech-resident-core-lifecycle/binding-contract.md`).
 //!
 //! Any web page can make the browser send requests to localhost, and any local process can
@@ -35,6 +35,9 @@
     clippy::string_slice
 )]
 
+#[path = "daemon/jobs.rs"]
+mod jobs;
+
 use std::convert::Infallible;
 use std::io::{Read, Write};
 use std::path::{Path as FsPath, PathBuf};
@@ -49,13 +52,17 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use futures_util::stream::Stream;
+use serde::Deserialize;
 use serde_json::{json, Value};
-use shards::core_client::{decode_actor, vault_digest, ACTOR_HEADER};
+use shards::core_client::{
+    decode_actor, input_capability, vault_digest, ACTOR_HEADER, MCP_NAME_HEADER, MCP_PROFILE_HEADER,
+};
+use shards::mcp::{schema, ToolProfile};
 use shards::spaces::Space;
 use shards::ShardsError;
 use shards_host::core_service::{self, CoreLock, Manifest, HTTP_TOKEN_FILE, PROTOCOL, VERSION};
 use shards_host::uds::{self, PeerListener};
+use shards_host::ui_session::{secret as new_token, UiSessions, BOOTSTRAP_FILE};
 use shards_host::{Host, VaultChange};
 use tokio::sync::{broadcast, watch, Notify};
 use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
@@ -65,8 +72,9 @@ use tokio_stream::StreamExt;
 const DEFAULT_PORT: u16 = 7878;
 const CLIENT_HEADER: &str = "x-shards-client";
 const TOKEN_HEADER: &str = "x-shards-token";
-/// The wire protocol a client speaks. Absent means protocol 1: today's desktop and Vite clients
-/// predate the header.
+#[path = "service/watch_stream.rs"]
+mod watch_stream;
+
 const PROTOCOL_HEADER: &str = "x-shards-protocol";
 /// How long a `--service` that lost the lock waits for the owner's manifest.
 const OWNER_MANIFEST_WAIT: Duration = Duration::from_secs(2);
@@ -75,8 +83,7 @@ const SHUTDOWN_WAIT: Duration = Duration::from_secs(5);
 const POLL: Duration = Duration::from_millis(20);
 /// Overrides where the per-launch token is written (default `~/.shards/run/host-<port>.token`).
 const TOKEN_FILE_ENV: &str = "SHARDS_HOST_TOKEN_FILE";
-/// The idle countdown a core reports until phase 2 enforces it. The field is part of the
-/// phase-0 client's health contract; a core that reports zero would look wedged.
+/// Default time a demand-started daemon stays available after its last active lease.
 const IDLE_EXIT_SECS: u64 = 300;
 /// Change events buffered per SSE subscriber before it lags (and gets a full refresh).
 const EVENT_BUFFER: usize = 1024;
@@ -114,6 +121,7 @@ the socket path is too long for the platform.
 
 #[derive(Clone)]
 struct AppState {
+    ui: Arc<UiSessions>,
     host: Host,
     tx: broadcast::Sender<VaultChange>,
     core: Arc<Core>,
@@ -122,6 +130,8 @@ struct AppState {
 /// This process as health and the manifest describe it, plus the live call counter.
 struct Core {
     pid: u32,
+    jobs: jobs::Jobs,
+    permits: Arc<tokio::sync::Semaphore>,
     vault: Option<String>,
     /// The per-vault digest every reply states and the client compares. `None` when the vault
     /// cannot be canonicalised (a standalone host whose config did not load).
@@ -134,8 +144,35 @@ struct Core {
     /// `--service` only: the state dir and the manifest kept in it. `None` inside the mutex
     /// once the core is closing, so a late call cannot rewrite a removed manifest.
     manifest: Option<(PathBuf, Mutex<Option<Manifest>>)>,
+    // Serializes new calls and leases with shutdown admission.
+    lifecycle: Mutex<Lifecycle>,
+    maintenance_gate: Mutex<()>,
+    observer_error: std::sync::OnceLock<String>,
+    idle_secs: AtomicU64,
+    config_path: Option<PathBuf>,
+    binding_id: Option<String>,
+    instance_id: Option<String>,
     /// Notified by `POST /api/shutdown`.
     quit: Notify,
+}
+
+#[derive(Default)]
+struct Lifecycle {
+    closing: bool,
+    keep_running: bool,
+    leases: usize,
+}
+
+struct Lease(Arc<Core>);
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        let mut state = self.0.lifecycle.lock().unwrap_or_else(|p| p.into_inner());
+        state.leases -= 1;
+        self.0
+            .last_call_ms
+            .store(self.0.elapsed_ms(), Ordering::Relaxed);
+    }
 }
 
 impl Core {
@@ -146,6 +183,8 @@ impl Core {
             .and_then(|path| vault_digest(FsPath::new(path)).ok());
         Core {
             pid: std::process::id(),
+            jobs: jobs::Jobs::default(),
+            permits: Arc::new(tokio::sync::Semaphore::new(8)),
             vault,
             vault_digest: digest,
             started: Instant::now(),
@@ -159,21 +198,101 @@ impl Core {
             started_at,
             in_flight: AtomicU64::new(0),
             last_call_ms: AtomicU64::new(0),
+            lifecycle: Mutex::new(Lifecycle::default()),
+            maintenance_gate: Mutex::new(()),
+            observer_error: std::sync::OnceLock::new(),
+            idle_secs: AtomicU64::new(IDLE_EXIT_SECS),
+            config_path: None,
+            binding_id: None,
+            instance_id: None,
             quit: Notify::new(),
         }
+    }
+
+    fn observer_refusal(&self) -> Option<Response> {
+        self.observer_error.get().map(|message| {
+            envelope(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "observer_unavailable",
+                1,
+                format!("filesystem observation is unavailable: {message}"),
+            )
+        })
     }
 
     fn elapsed_ms(&self) -> u64 {
         u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX)
     }
 
-    fn enter(self: &Arc<Self>) -> InFlight {
-        self.last_call_ms
-            .store(self.elapsed_ms(), Ordering::Relaxed);
+    fn try_enter(self: &Arc<Self>) -> Option<InFlight> {
+        self.admit_work(true)
+    }
+
+    fn admit_work(self: &Arc<Self>, refresh_idle: bool) -> Option<InFlight> {
+        let state = self.lifecycle.lock().unwrap_or_else(|p| p.into_inner());
+        if state.closing {
+            return None;
+        }
+        if refresh_idle {
+            self.last_call_ms
+                .store(self.elapsed_ms(), Ordering::Relaxed);
+        }
         let rose = self.in_flight.fetch_add(1, Ordering::SeqCst) == 0;
-        InFlight {
+        Some(InFlight {
             core: self.clone(),
             rose,
+            refresh_idle,
+        })
+    }
+
+    fn lease(self: &Arc<Self>) -> Option<Lease> {
+        let mut state = self.lifecycle.lock().unwrap_or_else(|p| p.into_inner());
+        if state.closing {
+            return None;
+        }
+        state.leases += 1;
+        Some(Lease(self.clone()))
+    }
+
+    fn close_if_idle(&self, timer: bool) -> bool {
+        let mut state = self.lifecycle.lock().unwrap_or_else(|p| p.into_inner());
+        if self.in_flight.load(Ordering::SeqCst) != 0 {
+            return false;
+        }
+        if timer
+            && (state.keep_running
+                || self.idle_secs.load(Ordering::Relaxed) == 0
+                || state.leases != 0
+                || self
+                    .elapsed_ms()
+                    .saturating_sub(self.last_call_ms.load(Ordering::Relaxed))
+                    < self.idle_secs.load(Ordering::Relaxed).saturating_mul(1000))
+        {
+            return false;
+        }
+        state.closing = true;
+        self.quit.notify_one();
+        true
+    }
+
+    async fn idle_exit(&self) {
+        if self.manifest.is_none() {
+            std::future::pending::<()>().await;
+        }
+        loop {
+            let since = self
+                .elapsed_ms()
+                .saturating_sub(self.last_call_ms.load(Ordering::Relaxed));
+            let seconds = self.idle_secs.load(Ordering::Relaxed);
+            let remaining = if seconds == 0 {
+                1000
+            } else {
+                seconds.saturating_mul(1000).saturating_sub(since)
+            };
+            tokio::time::sleep(Duration::from_millis(remaining.clamp(100, 1000))).await;
+            if self.close_if_idle(true) {
+                return;
+            }
         }
     }
 
@@ -213,7 +332,10 @@ impl Core {
             "protocol": PROTOCOL,
             "vault": self.vault_digest.clone().or_else(|| self.vault.clone()),
             "pid": self.pid,
-            "idle_exit_in": IDLE_EXIT_SECS,
+            "idle_exit_in": if self.lifecycle.lock().unwrap_or_else(|p| p.into_inner()).keep_running { 0 } else { self.idle_secs.load(Ordering::Relaxed).saturating_sub(now.saturating_sub(self.last_call_ms.load(Ordering::Relaxed)) / 1000) },
+            "config_path": self.config_path,
+            "binding_id": self.binding_id,
+            "instance_id": self.instance_id,
             // Retained for the TCP consumers that predate the client contract: desktop's
             // watchdog only reads the status, and the manifest mirrors the same snapshot.
             "ok": true,
@@ -230,9 +352,15 @@ impl Core {
 struct InFlight {
     core: Arc<Core>,
     rose: bool,
+    refresh_idle: bool,
 }
 
 impl InFlight {
+    fn finish_scheduled_tick(&mut self, outcome: &shards::todoist::tick::TickOutcome) {
+        use shards::todoist::tick::TickOutcome;
+        self.refresh_idle = matches!(outcome, TickOutcome::Synced(_) | TickOutcome::Failed(_));
+    }
+
     fn announce(&self) {
         if self.rose {
             let _ = self.core.write_manifest();
@@ -242,6 +370,11 @@ impl InFlight {
 
 impl Drop for InFlight {
     fn drop(&mut self) {
+        if self.refresh_idle {
+            self.core
+                .last_call_ms
+                .store(self.core.elapsed_ms(), Ordering::Relaxed);
+        }
         if self.core.in_flight.fetch_sub(1, Ordering::SeqCst) == 1 {
             let _ = self.core.write_manifest();
         }
@@ -393,7 +526,18 @@ fn check(headers: &HeaderMap, path: &str, guard: &Guard) -> Result<(), Refusal> 
             return forbidden("origin not allowed".to_string());
         }
     }
-    let needs_client = path.starts_with("/api/call") || path == "/api/shutdown";
+    let needs_client = path.starts_with("/api/call")
+        || path == "/api/capabilities"
+        || path.starts_with("/api/jobs/")
+        || path.starts_with("/api/ui/")
+        || matches!(
+            path,
+            "/api/shutdown"
+                | "/api/keep-alive"
+                | "/api/lease"
+                | "/api/watch"
+                | "/api/daemon/status"
+        );
     if needs_client {
         let ok = headers
             .get(CLIENT_HEADER)
@@ -436,65 +580,185 @@ fn envelope(status: StatusCode, kind: &str, code: i32, message: String) -> Respo
         .into_response()
 }
 
-/// 409 `protocol_mismatch` when the client names a protocol other than ours. An absent header
-/// is protocol 1.
-fn protocol_refusal(headers: &HeaderMap) -> Option<Response> {
-    let raw = headers.get(PROTOCOL_HEADER)?;
-    let text = raw.to_str().unwrap_or("").trim();
-    let parsed = text.parse::<u32>().ok();
-    if parsed == Some(PROTOCOL) {
+/// Health without a negotiation header is also available for operator diagnostics.
+fn version_refusal(headers: &HeaderMap) -> Option<Response> {
+    if !headers.contains_key(PROTOCOL_HEADER) && !headers.contains_key("x-shards-version") {
         return None;
     }
-    let err = ShardsError::ProtocolMismatch {
-        core: PROTOCOL,
-        client: parsed.unwrap_or(0),
-    };
-    let message = match parsed {
-        Some(_) => err.to_string(),
-        None => format!("core speaks protocol {PROTOCOL}, client {text}"),
-    };
-    Some(envelope(
-        StatusCode::CONFLICT,
-        err.kind(),
-        err.code(),
-        message,
-    ))
+    protocol_refusal(headers)
 }
 
-/// 409 `version_mismatch` when the health probe names a protocol other than ours. This is the
-/// body the phase-0 client maps onto `CoreClientError::VersionMismatch`; an absent header is
-/// protocol 1. `protocol_refusal` stays the `/api/call` envelope (kind `protocol_mismatch`).
-fn version_refusal(headers: &HeaderMap) -> Option<Response> {
-    let raw = headers.get(PROTOCOL_HEADER)?;
-    let text = raw.to_str().unwrap_or("").trim();
-    let parsed = text.parse::<u32>().ok();
-    if parsed == Some(PROTOCOL) {
-        return None;
-    }
-    let client_protocol = parsed.unwrap_or(0);
-    let client_version = headers
-        .get(CLIENT_HEADER)
-        .and_then(|value| value.to_str().ok())
-        .filter(|value| !value.is_empty())
-        .unwrap_or(VERSION)
-        .to_string();
-    Some(
+fn protocol_refusal(headers: &HeaderMap) -> Option<Response> {
+    let get = |key| headers.get(key).and_then(|v| v.to_str().ok());
+    let protocol = get(PROTOCOL_HEADER)
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(0);
+    let version = get("x-shards-version").unwrap_or("unknown");
+    let major = |v: &str| v.split('.').next().and_then(|n| n.parse::<u64>().ok());
+    let (kind, message) = if protocol != PROTOCOL {
         (
-            StatusCode::CONFLICT,
-            Json(json!({
-                "kind": "version_mismatch",
-                "message": format!(
-                    "core {VERSION} (protocol {PROTOCOL}), client {client_version} (protocol {client_protocol})"
-                ),
-                "next_action": "run shards core stop, then retry",
-                "core_version": VERSION,
-                "core_protocol": PROTOCOL,
-                "client_version": client_version,
-                "client_protocol": client_protocol,
-            })),
+            "protocol_mismatch",
+            format!("core speaks protocol {PROTOCOL}, client {protocol}"),
         )
-            .into_response(),
+    } else if major(version) != major(VERSION) {
+        (
+            "core_version_mismatch",
+            format!("core version {VERSION} is incompatible with client {version}"),
+        )
+    } else {
+        return None;
+    };
+    Some((StatusCode::CONFLICT, Json(json!({
+        "kind":kind, "code":1, "message":message, "core_protocol":PROTOCOL, "core_version":VERSION,
+        "client_protocol":protocol, "client_version":version,
+        "next_action":"finish active work, run shards daemon stop, then shards daemon start from the intended installation"
+    }))).into_response())
+}
+
+fn request_refusal(headers: &HeaderMap, core: &Core) -> Option<Response> {
+    if let Some(response) = protocol_refusal(headers) {
+        return Some(response);
+    }
+    for (header, expected) in [
+        ("x-shards-binding", core.binding_id.as_deref()),
+        ("x-shards-instance", core.instance_id.as_deref()),
+    ] {
+        if headers
+            .get(header)
+            .is_some_and(|value| value.to_str().ok() != expected)
+        {
+            return Some(envelope(
+                StatusCode::CONFLICT,
+                "binding_mismatch",
+                1,
+                "daemon authority differs; reconnect to the selected configuration".into(),
+            ));
+        }
+    }
+    if let Some(expected) = headers.get("x-shards-vault") {
+        if expected.to_str().ok() != core.vault_digest.as_deref() {
+            return Some(envelope(
+                StatusCode::FORBIDDEN,
+                "vault_mismatch",
+                1,
+                "daemon serves another vault".into(),
+            ));
+        }
+    }
+    None
+}
+
+fn mcp_profile(headers: &HeaderMap) -> Option<ToolProfile> {
+    match headers.get(MCP_PROFILE_HEADER) {
+        Some(raw) => raw.to_str().ok().and_then(ToolProfile::parse),
+        None => Some(ToolProfile::All),
+    }
+}
+
+fn unknown_operation() -> Response {
+    envelope(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "unknown_tool",
+        2,
+        "operation unavailable for this caller".into(),
     )
+}
+
+async fn capabilities(State(st): State<AppState>, headers: HeaderMap) -> Response {
+    if let Some(r) = request_refusal(&headers, &st.core) {
+        return r;
+    }
+    let Some(profile) = mcp_profile(&headers) else {
+        return unknown_operation();
+    };
+    let ui = !headers.contains_key(MCP_PROFILE_HEADER) && st.ui.admits(&headers);
+    if headers.contains_key(shards_host::ui_session::SESSION_HEADER) && !ui {
+        return ui_refusal();
+    }
+    let cli = !headers.contains_key(MCP_PROFILE_HEADER)
+        && headers
+            .get("x-shards-surface")
+            .and_then(|v| v.to_str().ok())
+            == Some("cli");
+    let Some(in_flight) = st.core.try_enter() else {
+        return busy_response();
+    };
+    let result = tokio::task::spawn_blocking(move || {
+        in_flight.announce();
+        let _active = in_flight;
+        let spaces = st.host.enabled_spaces()?;
+        let mut ids = Vec::new();
+        for tool in &schema::TOOLS {
+            if !profile.mounts(tool.name)
+                || shards_host::tool_space(tool.name).is_some_and(|s| !spaces.contains(&s))
+            {
+                continue;
+            }
+            ids.push(tool.name.to_owned());
+            ids.extend(
+                tool.params
+                    .iter()
+                    .filter(|p| !p.kind.is_required())
+                    .map(|p| input_capability(tool.name, p.name)),
+            );
+        }
+        if ui {
+            for name in shards_host::HOST_TOOLS {
+                if shards_host::tool_space(name).is_some_and(|s| !spaces.contains(&s)) {
+                    continue;
+                }
+                ids.push(name.to_owned());
+                if let Some((_, optional)) = shards_host::ui_inputs(name) {
+                    ids.extend(optional.iter().map(|k| input_capability(name, k)));
+                }
+            }
+        }
+        if cli {
+            ids.extend(shards::cli::daemon_capabilities::ids(&spaces));
+            ids.push(shards::cli::watch::STREAM_CAPABILITY.to_owned());
+        }
+        let mut response = json!({"capabilities":ids});
+        if ui {
+            let mut required = serde_json::Map::new();
+            for name in ids.iter().filter(|id| !id.contains('.')) {
+                if let Some((keys, _)) = shards_host::ui_inputs(name) {
+                    required.insert(name.clone(), json!(keys));
+                } else if let Some(tool) = schema::find(name) {
+                    required.insert(
+                        name.clone(),
+                        json!(tool
+                            .params
+                            .iter()
+                            .filter(|p| p.kind.is_required())
+                            .map(|p| p.name)
+                            .collect::<Vec<_>>()),
+                    );
+                }
+            }
+            response["required_inputs"] = Value::Object(required);
+            response["read_only"] = json!(ids
+                .iter()
+                .filter(|id| !id.contains('.') && !shards_host::tool_mutates(id))
+                .collect::<Vec<_>>());
+        }
+        Ok::<_, ShardsError>(response)
+    })
+    .await;
+    match result {
+        Ok(Ok(response)) => Json(response).into_response(),
+        Ok(Err(e)) => envelope(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            e.kind(),
+            e.code(),
+            e.to_string(),
+        ),
+        Err(e) => envelope(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal",
+            1,
+            e.to_string(),
+        ),
+    }
 }
 
 /// The `shape` query parameter of `/api/call`: `Ok(true)` for `shape=cli`, `Ok(false)` when
@@ -521,10 +785,10 @@ async fn call(
     Path(tool): Path<String>,
     uri: axum::http::Uri,
     headers: HeaderMap,
-    body: Option<Json<Value>>,
+    body: Result<axum::body::Bytes, axum::extract::rejection::BytesRejection>,
 ) -> Response {
     // Before spawn_blocking: a refused call never reaches the dispatcher.
-    if let Some(refusal) = protocol_refusal(&headers) {
+    if let Some(refusal) = request_refusal(&headers, &st.core) {
         return refusal;
     }
     let cli = match cli_shape(&uri) {
@@ -538,69 +802,302 @@ async fn call(
             )
         }
     };
-    let args = body
-        .map(|Json(v)| v)
-        .unwrap_or_else(|| Value::Object(Default::default()));
-    let host = st.host.clone();
-    if cli {
-        let actor = match headers.get(ACTOR_HEADER) {
-            None => None,
-            Some(raw) => match raw.to_str().ok().and_then(decode_actor) {
-                Some(actor) => Some(actor),
-                None => {
-                    return envelope(
-                        StatusCode::BAD_REQUEST,
-                        "bad_request",
-                        2,
-                        format!("{ACTOR_HEADER} is not a percent-encoded UTF-8 identity"),
-                    )
-                }
-            },
-        };
-        let in_flight = st.core.enter();
-        let work = move || {
-            in_flight.announce();
-            let result = host.call_cli(&tool, &args, actor.as_deref());
-            drop(in_flight);
-            result
-        };
-        return match tokio::task::spawn_blocking(work).await {
-            Ok(Ok(v)) => (StatusCode::OK, Json(v)).into_response(),
-            // The same 422 `domain` body the MCP shape sends, plus the exit status.
-            Ok(Err(failure)) => (
-                StatusCode::UNPROCESSABLE_ENTITY,
-                Json(json!({"kind": "domain", "message": failure.envelope, "code": failure.code})),
+    let body = match body {
+        Ok(v) => v,
+        Err(e) if e.status() == StatusCode::PAYLOAD_TOO_LARGE => {
+            return envelope(
+                e.status(),
+                "payload_too_large",
+                2,
+                "daemon call exceeds the 16 MiB wire limit".into(),
             )
-                .into_response(),
-            Err(e) => (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"kind": "unknown", "message": e.to_string()})),
+        }
+        Err(_) => {
+            return envelope(
+                StatusCode::BAD_REQUEST,
+                "bad_request",
+                2,
+                "invalid JSON request body".into(),
             )
-                .into_response(),
-        };
-    }
-    let in_flight = st.core.enter();
-    // The counter is released when the blocking call returns, even if this request was
-    // dropped: the call is still running until then.
-    let work = move || {
-        in_flight.announce();
-        let result = host.call(&tool, &args);
-        drop(in_flight);
-        result
+        }
     };
-    match tokio::task::spawn_blocking(work).await {
-        Ok(Ok(v)) => (StatusCode::OK, Json(v)).into_response(),
-        Ok(Err(e)) => (
-            StatusCode::UNPROCESSABLE_ENTITY,
-            Json(serde_json::to_value(e).unwrap_or(Value::Null)),
-        )
-            .into_response(),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({"kind": "unknown", "message": e.to_string()})),
-        )
-            .into_response(),
+    let mime = headers
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim();
+    let args = if mime == shards::core_client::text_frame::MIME {
+        if !cli
+            || tool != shards::cli::daemon_request::CAPABILITY
+            || headers.contains_key(MCP_PROFILE_HEADER)
+            || headers
+                .get("x-shards-surface")
+                .and_then(|v| v.to_str().ok())
+                != Some("cli")
+        {
+            return unknown_operation();
+        }
+        match shards::core_client::text_frame::decode(&body) {
+            Ok(v) => v,
+            Err(e) => return envelope(StatusCode::BAD_REQUEST, "bad_request", 2, e),
+        }
+    } else if body.is_empty() {
+        json!({})
+    } else if mime.eq_ignore_ascii_case("application/json") {
+        match serde_json::from_slice(&body) {
+            Ok(v) => v,
+            Err(_) => {
+                return envelope(
+                    StatusCode::BAD_REQUEST,
+                    "bad_request",
+                    2,
+                    "invalid JSON request body".into(),
+                )
+            }
+        }
+    } else {
+        return envelope(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "bad_request",
+            2,
+            "unsupported daemon request format".into(),
+        );
+    };
+    let host = st.host.clone();
+    let mcp = headers.contains_key(MCP_PROFILE_HEADER);
+    let ui = !mcp && st.ui.admits(&headers);
+    if headers.contains_key(shards_host::ui_session::SESSION_HEADER) && !ui {
+        return ui_refusal();
     }
+    if tool.starts_with("host_") && !ui {
+        return ui_refusal();
+    }
+    let Some(profile) = mcp_profile(&headers) else {
+        return unknown_operation();
+    };
+    if cli
+        && (mcp
+            || headers
+                .get("x-shards-surface")
+                .and_then(|v| v.to_str().ok())
+                != Some("cli"))
+    {
+        return unknown_operation();
+    }
+    if !cli && !tool.starts_with("host_") {
+        let Some(def) = schema::find(&tool).filter(|_| profile.mounts(&tool)) else {
+            return unknown_operation();
+        };
+        let Some(map) = args.as_object() else {
+            return envelope(
+                StatusCode::BAD_REQUEST,
+                "bad_request",
+                2,
+                "tool arguments must be an object".into(),
+            );
+        };
+        if let Some(key) = map
+            .keys()
+            .find(|k| !def.params.iter().any(|p| p.name == k.as_str()))
+        {
+            return envelope(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "unsupported_input",
+                2,
+                format!("{tool} does not accept {key}"),
+            );
+        }
+    }
+    if ui && tool.starts_with("host_") {
+        let Some((required, optional)) = shards_host::ui_inputs(&tool) else {
+            return unknown_operation();
+        };
+        let Some(fields) = args.as_object() else {
+            return envelope(
+                StatusCode::BAD_REQUEST,
+                "bad_request",
+                2,
+                "UI arguments must be an object".into(),
+            );
+        };
+        if let Some(key) = fields
+            .keys()
+            .find(|k| !required.contains(&k.as_str()) && !optional.contains(&k.as_str()))
+        {
+            return envelope(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "unsupported_input",
+                2,
+                format!("{tool} does not accept {key}"),
+            );
+        }
+    }
+    let read_identity = |key| {
+        headers
+            .get(key)
+            .map(|h| h.to_str().ok().and_then(decode_actor).ok_or(()))
+            .transpose()
+    };
+    let (Ok(actor), Ok(client_name)) =
+        (read_identity(ACTOR_HEADER), read_identity(MCP_NAME_HEADER))
+    else {
+        return envelope(
+            StatusCode::BAD_REQUEST,
+            "bad_request",
+            2,
+            "invalid encoded caller identity".into(),
+        );
+    };
+    let spec = if cli && tool == shards::cli::daemon_request::CAPABILITY {
+        match shards::cli::daemon_request::Invocation::deserialize(&args) {
+            Ok(invocation) => (invocation.long_running(), invocation.mutates()),
+            Err(e) => {
+                return envelope(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "validation",
+                    2,
+                    e.to_string(),
+                )
+            }
+        }
+    } else {
+        let long = matches!(
+            tool.as_str(),
+            "shards_search" | "shards_memory_recall" | "host_todoist_sync" | "host_todoist_connect"
+        );
+        (long, shards_host::tool_mutates(&tool))
+    };
+    let Ok(Ok(permit)) = tokio::time::timeout(
+        Duration::from_secs(1),
+        st.core.permits.clone().acquire_owned(),
+    )
+    .await
+    else {
+        return busy_response();
+    };
+    let Some(in_flight) = st.core.try_enter() else {
+        return busy_response();
+    };
+    let accepts_jobs = headers.get("x-shards-jobs").is_some_and(|v| v == "1");
+    let id = if spec.0 && accepts_jobs {
+        let Ok(id) = new_token() else {
+            return envelope(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal",
+                1,
+                "unable to allocate a job handle".into(),
+            );
+        };
+        if !st.core.jobs.reserve(&id, jobs::scope(&tool, &headers)) {
+            return busy_response();
+        }
+        Some(id)
+    } else {
+        None
+    };
+    let core = st.core.clone();
+    let job_id = id.clone();
+    let work = tokio::task::spawn_blocking(move || {
+        let _slot = permit;
+        in_flight.announce();
+        let reply = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            if cli {
+                match host.call_cli(&tool, &args, actor.as_deref()) {
+                    Ok(v) => (StatusCode::OK, v),
+                    Err(failure) => (
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        json!({"kind":"domain","message":failure.envelope,"code":failure.code}),
+                    ),
+                }
+            } else {
+                let r = if ui {
+                    host.call_ui(&tool, &args, actor.as_deref())
+                } else {
+                    host.call_agent(&tool, &args, profile, actor, client_name)
+                };
+                match r {
+                    Ok(v) => (StatusCode::OK, v),
+                    Err(e) => (
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        serde_json::to_value(e).unwrap_or(Value::Null),
+                    ),
+                }
+            }
+        }))
+        .unwrap_or_else(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"kind":"internal","code":1,"message":"daemon operation failed"}),
+            )
+        });
+        host.observe_created_roots();
+        if let Some(id) = job_id {
+            core.jobs.complete(&id, reply.0, &reply.1, spec.1);
+        }
+        drop(in_flight);
+        reply
+    });
+    if let Some(id) = id {
+        return (
+            StatusCode::ACCEPTED,
+            Json(json!({"job":id,"mutation":spec.1})),
+        )
+            .into_response();
+    }
+    // cli.v1 bootstrap clients require the final result on this same connection.
+    if spec.0 {
+        return match work.await {
+            Ok((status, value)) => (status, Json(value)).into_response(),
+            Err(_) => envelope(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal",
+                1,
+                "daemon operation failed".into(),
+            ),
+        };
+    }
+    let deadline = if spec.1 { 60 } else { 10 };
+    match tokio::time::timeout(Duration::from_secs(deadline), work).await {
+        Ok(Ok((status, value))) => (status, Json(value)).into_response(),
+        Ok(Err(_)) => envelope(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal",
+            1,
+            "daemon operation failed".into(),
+        ),
+        Err(_) if spec.1 => envelope(
+            StatusCode::GATEWAY_TIMEOUT,
+            "outcome_unknown",
+            1,
+            "operation timed out after admission; reconcile before retrying".into(),
+        ),
+        Err(_) => envelope(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "core_timeout",
+            1,
+            "operation timed out".into(),
+        ),
+    }
+}
+
+async fn job_status(
+    State(st): State<AppState>,
+    Path((tool, id)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    if let Some(response) = request_refusal(&headers, &st.core) {
+        return response;
+    }
+    if headers.contains_key("x-shards-ui-session") && !st.ui.admits(&headers) {
+        return ui_refusal();
+    }
+    let Some(_active) = st.core.try_enter() else {
+        return busy_response();
+    };
+    st.core.jobs.poll(&id, jobs::scope(&tool, &headers))
 }
 
 /// What a subscriber gets for one broadcast item. A subscriber that fell behind lost some
@@ -624,9 +1121,29 @@ async fn health(State(st): State<AppState>, headers: HeaderMap) -> Response {
 
 /// Stop serving once idle. The full drain under the flock is idle exit's job; this refuses
 /// while any call is in flight and otherwise triggers the graceful shutdown.
-async fn shutdown(State(st): State<AppState>) -> Response {
+fn management_refusal(headers: &HeaderMap, core: &Core) -> Option<Response> {
+    let bad_vault = headers
+        .get("x-shards-vault")
+        .is_some_and(|v| v.to_str().ok() != core.vault_digest.as_deref());
+    let bad_pid = headers
+        .get("x-shards-expected-pid")
+        .is_some_and(|v| v.to_str().ok().and_then(|p| p.parse::<u32>().ok()) != Some(core.pid));
+    (bad_vault || bad_pid).then(|| {
+        envelope(
+            StatusCode::CONFLICT,
+            "daemon_changed",
+            1,
+            "daemon identity changed; check status before retrying".into(),
+        )
+    })
+}
+
+async fn shutdown(State(st): State<AppState>, headers: HeaderMap) -> Response {
+    if let Some(refusal) = management_refusal(&headers, &st.core) {
+        return refusal;
+    }
     let n = st.core.in_flight.load(Ordering::SeqCst);
-    if n > 0 {
+    if !st.core.close_if_idle(false) {
         return envelope(
             StatusCode::SERVICE_UNAVAILABLE,
             "core_busy",
@@ -634,27 +1151,169 @@ async fn shutdown(State(st): State<AppState>) -> Response {
             format!("core has {n} call(s) in flight; retry when idle"),
         );
     }
-    st.core.quit.notify_one();
     (StatusCode::OK, Json(json!({"ok": true}))).into_response()
 }
 
-async fn events(State(st): State<AppState>) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
-    let stream = BroadcastStream::new(st.tx.subscribe()).map(|item| {
-        Ok(Event::default()
-            .event("vault-changed")
-            .data(serde_json::to_string(&change_event(item)).unwrap_or_default()))
+fn ui_refusal() -> Response {
+    envelope(
+        StatusCode::FORBIDDEN,
+        "host_tool_refused",
+        2,
+        "an admitted local UI session is required".into(),
+    )
+}
+
+async fn open_ui_session(State(st): State<AppState>, headers: HeaderMap) -> Response {
+    if let Some(response) = request_refusal(&headers, &st.core) {
+        return response;
+    }
+    match st.ui.issue(&headers) {
+        Ok(Some(session)) => Json(json!({ "session": session })).into_response(),
+        Ok(None) => ui_refusal(),
+        Err(e) => envelope(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "core_busy",
+            1,
+            e.to_string(),
+        ),
+    }
+}
+
+async fn close_ui_session(State(st): State<AppState>, headers: HeaderMap) -> Response {
+    if let Some(response) = request_refusal(&headers, &st.core) {
+        return response;
+    }
+    if !st.ui.revoke(&headers) {
+        return ui_refusal();
+    }
+    Json(json!({ "ok": true })).into_response()
+}
+
+async fn ui_open_path(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(args): Json<Value>,
+) -> Response {
+    if let Some(response) = request_refusal(&headers, &st.core) {
+        return response;
+    }
+    if !st.ui.admits(&headers) {
+        return ui_refusal();
+    }
+    let Some(in_flight) = st.core.try_enter() else {
+        return busy_response();
+    };
+    let result = tokio::task::spawn_blocking(move || {
+        let _keep_alive = in_flight;
+        st.host
+            .openable_path(args["path"].as_str().unwrap_or_default())
+    })
+    .await;
+    match result {
+        Ok(Ok(path)) => Json(json!({ "path": path })).into_response(),
+        Ok(Err(err)) => (StatusCode::UNPROCESSABLE_ENTITY, Json(err)).into_response(),
+        Err(error) => envelope(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal",
+            1,
+            error.to_string(),
+        ),
+    }
+}
+
+fn busy_response() -> Response {
+    envelope(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "core_busy",
+        1,
+        "daemon is shutting down".to_string(),
+    )
+}
+
+async fn keep_alive(State(st): State<AppState>, headers: HeaderMap) -> Response {
+    if let Some(refusal) = management_refusal(&headers, &st.core) {
+        return refusal;
+    }
+    let mut lifecycle = st.core.lifecycle.lock().unwrap_or_else(|p| p.into_inner());
+    if lifecycle.closing {
+        return busy_response();
+    }
+    lifecycle.keep_running = true;
+    Json(json!({"ok": true})).into_response()
+}
+
+async fn session_lease(State(st): State<AppState>) -> Response {
+    let Some(lease) = st.core.lease() else {
+        return busy_response();
+    };
+    let stream = futures_util::stream::pending::<Result<Event, Infallible>>().map(move |event| {
+        let _ = &lease;
+        event
     });
-    Sse::new(stream).keep_alive(KeepAlive::default())
+    Sse::new(stream)
+        .keep_alive(KeepAlive::new().interval(Duration::from_secs(1)))
+        .into_response()
+}
+
+async fn events(State(st): State<AppState>, headers: HeaderMap) -> Response {
+    if let Some(response) = request_refusal(&headers, &st.core) {
+        return response;
+    }
+    let Some(mut admitted) = st.ui.subscribe(&headers) else {
+        return ui_refusal();
+    };
+    if let Some(response) = st.core.observer_refusal() {
+        return response;
+    }
+    let Some(lease) = st.core.lease() else {
+        return busy_response();
+    };
+    let stream = BroadcastStream::new(st.tx.subscribe()).map(move |item| {
+        let _ = &lease;
+        Ok::<_, Infallible>(
+            Event::default()
+                .event("vault-changed")
+                .data(serde_json::to_string(&change_event(item)).unwrap_or_default()),
+        )
+    });
+    let stream = futures_util::StreamExt::take_until(stream, async move {
+        let _ = admitted.changed().await;
+    });
+    Sse::new(stream)
+        .keep_alive(KeepAlive::default())
+        .into_response()
 }
 
 /// The routes every listener serves, with no middleware. The Unix socket serves this as is.
-fn router(host: Host, tx: broadcast::Sender<VaultChange>, core: Arc<Core>) -> Router {
+fn router(
+    host: Host,
+    tx: broadcast::Sender<VaultChange>,
+    core: Arc<Core>,
+    ui: Arc<UiSessions>,
+) -> Router {
     Router::new()
-        .route("/api/call/{tool}", post(call))
+        .route(
+            "/api/call/{tool}",
+            post(call).layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)),
+        )
+        .route("/api/capabilities", get(capabilities))
+        .route("/api/jobs/{tool}/{id}", get(job_status))
         .route("/api/events", get(events))
+        .route(
+            "/api/ui/session",
+            post(open_ui_session).delete(close_ui_session),
+        )
+        .route("/api/ui/open-path", post(ui_open_path))
         .route("/api/health", get(health))
+        .route("/api/lease", get(session_lease))
+        .route("/api/watch", post(watch_stream::subscribe))
+        .route("/api/keep-alive", post(keep_alive))
+        .route(
+            "/api/daemon/status",
+            get(|State(st): State<AppState>| async move { Json(st.core.health()) }),
+        )
         .route("/api/shutdown", post(shutdown))
-        .with_state(AppState { host, tx, core })
+        .with_state(AppState { host, tx, core, ui })
 }
 
 /// [`router`] behind the loopback guard: what loopback TCP serves.
@@ -663,8 +1322,9 @@ fn app(
     tx: broadcast::Sender<VaultChange>,
     core: Arc<Core>,
     guard_state: Arc<Guard>,
+    ui: Arc<UiSessions>,
 ) -> Router {
-    router(host, tx, core).layer(middleware::from_fn_with_state(guard_state, guard))
+    router(host, tx, core, ui).layer(middleware::from_fn_with_state(guard_state, guard))
 }
 
 /// `$SHARDS_HOST_TOKEN_FILE`, else `~/.shards/run/host-<port>.token`: keyed by port so
@@ -682,13 +1342,6 @@ fn token_path(port: u16) -> Option<PathBuf> {
             .join("run")
             .join(format!("host-{port}.token")),
     )
-}
-
-/// 32 bytes from the OS CSPRNG, hex-encoded.
-fn new_token() -> std::io::Result<String> {
-    let mut bytes = [0u8; 32];
-    std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 /// Write the token to a fresh 0600 file. A stale file or symlink at the path is unlinked first
@@ -787,42 +1440,47 @@ fn sweep_stale_tokens(dir: &FsPath, own: u16) -> Vec<PathBuf> {
     removed
 }
 
-/// Resolves on Ctrl-C (SIGINT) or SIGTERM.
-async fn shutdown_signal() {
-    let ctrl_c = async {
-        let _ = tokio::signal::ctrl_c().await;
-    };
-    #[cfg(unix)]
-    let term = async {
-        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
-            Ok(mut s) => {
-                s.recv().await;
-            }
-            Err(_) => std::future::pending::<()>().await,
+/// Register both signals before publishing any socket, token or manifest.
+fn shutdown_signal() -> std::io::Result<impl std::future::Future<Output = ()>> {
+    use tokio::signal::unix::{signal, SignalKind};
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    let mut terminate = signal(SignalKind::terminate())?;
+    Ok(async move {
+        tokio::select! {
+            _ = interrupt.recv() => {}
+            _ = terminate.recv() => {}
         }
-    };
-    #[cfg(not(unix))]
-    let term = std::future::pending::<()>();
-    tokio::select! {
-        () = ctrl_c => {}
-        () = term => {}
-    }
+    })
 }
 
 /// How long open connections (SSE streams never end on their own) get after a shutdown signal.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 
-fn main() {
+pub(crate) fn main() {
     let raw: Vec<String> = std::env::args().skip(1).collect();
+    let named_daemon = env!("CARGO_BIN_NAME") == "shards-daemon";
+    if raw.as_slice() == ["--version"] || raw.as_slice() == ["-V"] {
+        println!("{}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
+    let usage = if named_daemon {
+        "Usage: shards-daemon [--service | --print-endpoint | --shutdown] [--vault <PATH>] [--config <PATH>] [--port <PORT>]
+       shards-daemon --version
+
+Serve one local Markdown vault. Without a mode, start the service.
+"
+    } else {
+        USAGE
+    };
     let cli = match parse_args(&raw) {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("shards-host: {e}\n\n{USAGE}");
+            eprintln!("{}: {e}\n\n{usage}", env!("CARGO_BIN_NAME"));
             std::process::exit(2);
         }
     };
     if cli.help {
-        print!("{USAGE}");
+        print!("{usage}");
         return;
     }
     let config = cli
@@ -838,31 +1496,19 @@ fn main() {
         std::process::exit(shutdown_core(config.as_deref(), vault.as_deref()));
     }
     // The lock comes before the runtime, the scheduler and the watcher: a loser starts nothing.
-    let service = if cli.service {
-        match claim_service(config.as_deref(), vault.as_deref()) {
-            Claim::Serve(s) => Some(s),
-            Claim::Exit(code) => std::process::exit(code),
-        }
+    let port = if named_daemon || cli.service {
+        cli.port
     } else {
-        None
-    };
-    let port = match &service {
-        // A service serves TCP only when asked to; it is found through its manifest.
-        Some(_) => cli.port,
-        None => Some(
+        Some(
             cli.port
-                .or_else(|| {
-                    std::env::var("SHARDS_HOST_PORT")
-                        .ok()
-                        .and_then(|p| p.parse().ok())
-                })
+                .or_else(|| std::env::var("SHARDS_HOST_PORT").ok()?.parse().ok())
                 .unwrap_or(DEFAULT_PORT),
-        ),
+        )
     };
-
-    // Before any thread exists: it sets $SHARDS_AGENT for the whole process.
-    let me = shards_host::adopt_configured_identity(config.as_deref());
-
+    let service = match claim_service(config.as_deref(), vault.as_deref(), port) {
+        Claim::Serve(s) => s,
+        Claim::Exit(code) => std::process::exit(code),
+    };
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -873,7 +1519,7 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let code = runtime.block_on(serve(port, config, vault, me, service));
+    let code = runtime.block_on(serve(port, config, vault, service));
     std::process::exit(code);
 }
 
@@ -916,30 +1562,26 @@ fn locate(
 }
 
 /// Take the vault's `core.lock`, or report the core that holds it and exit 0.
-fn claim_service(config: Option<&FsPath>, vault: Option<&FsPath>) -> Claim {
+fn claim_service(config: Option<&FsPath>, vault: Option<&FsPath>, port: Option<u16>) -> Claim {
     let (vault, dir) = match locate(config, vault) {
         Ok(v) => v,
         Err(e) => return Claim::Exit(report(&e)),
     };
-    if let Err(e) = core_service::ensure_private_dir(&dir) {
-        eprintln!("shards-host: state dir {}: {e}", dir.display());
+    if let Err(error) = shards::core_spawn::verify_state_path(&dir, true) {
+        eprintln!("shards-daemon: {}: {error}", dir.display());
         return Claim::Exit(1);
     }
-    // The socket and token live in the client's run dir; create it private before binding, or
-    // the bind would fail ENOENT on a fresh home.
-    if let Some(run) = core_service::client_run_dir() {
-        if let Err(e) = core_service::ensure_private_dir(&run) {
-            eprintln!("shards-host: run dir {}: {e}", run.display());
-            return Claim::Exit(1);
-        }
+    if let Err(error) = core_service::check_legacy_owner(&vault, &dir) {
+        eprintln!("shards-daemon: {error}");
+        return Claim::Exit(1);
     }
     match CoreLock::try_acquire(&dir) {
         Ok(Some(lock)) => {
-            // Whatever is here belongs to a core that died holding this lock. Its socket and
-            // token live at the client contract path, not in the state dir, so reclaim them
-            // here — a stale socket is unlinked only while we hold the lock.
             if let Some(socket) = core_service::core_socket_path(&vault) {
-                let _ = uds::remove_socket(&socket, None);
+                if let Err(error) = core_service::reclaim_socket(&socket) {
+                    eprintln!("shards-daemon: {}: {error}", socket.display());
+                    return Claim::Exit(1);
+                }
             }
             if let Some(token) = core_service::client_token_path(&vault) {
                 let _ = std::fs::remove_file(&token);
@@ -947,7 +1589,7 @@ fn claim_service(config: Option<&FsPath>, vault: Option<&FsPath>) -> Claim {
             lock.clear_state();
             Claim::Serve(Service { lock, vault })
         }
-        Ok(None) => Claim::Exit(report_owner(&vault, &dir)),
+        Ok(None) => Claim::Exit(report_owner(&vault, &dir, port)),
         Err(e) => {
             eprintln!(
                 "shards-host: {}: {e}",
@@ -960,10 +1602,20 @@ fn claim_service(config: Option<&FsPath>, vault: Option<&FsPath>) -> Claim {
 
 /// The lock is held: name its owner from the manifest (it may still be starting) and exit 0.
 /// Nothing is removed and this process never turns into a client.
-fn report_owner(vault: &FsPath, dir: &FsPath) -> i32 {
+fn report_owner(vault: &FsPath, dir: &FsPath, port: Option<u16>) -> i32 {
     let until = Instant::now() + OWNER_MANIFEST_WAIT;
     loop {
         if let Some(m) = Manifest::read(dir) {
+            if let Some(port) = port {
+                let bound = m
+                    .listener
+                    .as_deref()
+                    .and_then(|u| u.rsplit_once(':')?.1.parse::<u16>().ok());
+                if !bound.is_some_and(|p| port == 0 || p == port) {
+                    eprintln!("vault daemon pid {} already serves {} without the requested development listener; finish active work, run `shards daemon stop`, then retry",m.pid,vault.display());
+                    return 1;
+                }
+            }
             println!(
                 "core already running for {} (pid {}); run `shards-host --shutdown` to stop it",
                 vault.display(),
@@ -1179,11 +1831,12 @@ struct Tcp {
     url: String,
     guard: Arc<Guard>,
     token: TokenFile,
+    dev_token: Option<TokenFile>,
 }
 
 /// Bind 127.0.0.1:`port` and write its launch token: `core.http-token` for a service, else
 /// `host-<port>.token`.
-async fn bind_tcp(port: u16, service: Option<&Service>) -> Result<Tcp, String> {
+async fn bind_tcp(port: u16, service: &Service, dev: bool) -> Result<Tcp, String> {
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
     let listener = tokio::net::TcpListener::bind(addr)
         .await
@@ -1195,11 +1848,7 @@ async fn bind_tcp(port: u16, service: Option<&Service>) -> Result<Tcp, String> {
 
     // The token file is written only after the port is ours, so a second host that failed
     // to bind never replaces the running host's token.
-    let token_file = match service {
-        Some(s) => Some(s.lock.dir().join(HTTP_TOKEN_FILE)),
-        None => token_path(port),
-    }
-    .ok_or_else(|| format!("no home directory for the token file; set {TOKEN_FILE_ENV}"))?;
+    let token_file = service.lock.dir().join(HTTP_TOKEN_FILE);
     let token = new_token()
         .and_then(|t| write_token(&token_file, &t).map(|()| t))
         .map_err(|e| format!("cannot write the token file {}: {e}", token_file.display()))?;
@@ -1208,15 +1857,28 @@ async fn bind_tcp(port: u16, service: Option<&Service>) -> Result<Tcp, String> {
         path: token_file.clone(),
         token: token.clone(),
     };
-    // Only the default run folder is swept; an explicit $SHARDS_HOST_TOKEN_FILE is the
-    // caller's to manage, and a service's state dir is its lock's.
-    if service.is_none() && std::env::var_os(TOKEN_FILE_ENV).is_none_or(|p| p.is_empty()) {
-        if let Some(dir) = token_file.parent() {
-            for stale in sweep_stale_tokens(dir, port) {
-                eprintln!("shards-host: removed stale token {}", stale.display());
+    // Existing browser-dev launchers locate their token by the TCP port. Both copies name
+    // this launch and are removed only while they still contain its secret.
+    let dev_token = if dev {
+        let path = token_path(addr.port()).ok_or("no path for the development token")?;
+        if path == token_file {
+            None
+        } else {
+            write_token(&path, &token)
+                .map_err(|e| format!("cannot publish development token: {e}"))?;
+            if std::env::var_os(TOKEN_FILE_ENV).is_none_or(|v| v.is_empty()) {
+                if let Some(dir) = path.parent() {
+                    let _ = sweep_stale_tokens(dir, addr.port());
+                }
             }
+            Some(TokenFile {
+                path,
+                token: token.clone(),
+            })
         }
-    }
+    } else {
+        None
+    };
     Ok(Tcp {
         listener,
         url: format!("http://{addr}"),
@@ -1225,6 +1887,7 @@ async fn bind_tcp(port: u16, service: Option<&Service>) -> Result<Tcp, String> {
             token_file: token_file.display().to_string(),
         }),
         token: token_guard,
+        dev_token,
     })
 }
 
@@ -1232,47 +1895,43 @@ async fn serve(
     port: Option<u16>,
     config: Option<PathBuf>,
     vault: Option<PathBuf>,
-    me: Option<String>,
-    mut service: Option<Service>,
+    mut service: Service,
 ) -> i32 {
-    let host = Host::new(config, vault);
-    // The same tick the desktop runs: keeping this process up is enough to keep Todoist fresh.
-    let _scheduler = shards_host::Scheduler::start(&host);
-
-    // A service serves its socket, plus TCP when asked for; a socket path that cannot be
-    // bound for length falls back to an ephemeral loopback port and its token.
-    let (socket, port) = match &service {
-        Some(s) => {
-            let Some(path) = core_service::core_socket_path(&s.vault) else {
-                eprintln!(
-                    "shards-host: no home directory for the per-vault socket; set $HOME or ${}",
-                    uds::SOCKET_ENV
-                );
-                return 2;
-            };
-            if uds::fits(&path) {
-                (Some(path), port)
-            } else {
-                eprintln!(
-                    "shards-host: socket path {} does not fit sun_path ({} bytes); serving loopback TCP instead",
-                    path.display(),
-                    uds::SUN_PATH_LEN
-                );
-                (None, Some(port.unwrap_or(0)))
-            }
+    let signal = match shutdown_signal() {
+        Ok(signal) => signal,
+        Err(error) => {
+            eprintln!("shards-daemon: cannot register shutdown signals: {error}");
+            return 1;
         }
-        None => (None, port),
     };
-    let unix = match (&socket, service.as_mut()) {
-        (Some(path), Some(s)) => match uds::bind(path) {
+    let host = match Host::bind(config, vault) {
+        Ok(host) => host,
+        Err(error) => return report(&error),
+    };
+    let dev = port.is_some();
+    let Some(path) = core_service::core_socket_path(&service.vault) else {
+        eprintln!("shards-daemon: no path for the per-vault socket");
+        return 2;
+    };
+    let (socket, port) = if uds::fits(&path) {
+        (Some(path), port)
+    } else {
+        eprintln!(
+            "shards-daemon: socket {} exceeds sun_path; serving authenticated loopback",
+            path.display()
+        );
+        (None, Some(port.unwrap_or(0)))
+    };
+    let unix = match &socket {
+        Some(path) => match uds::bind(path) {
             Ok((listener, id)) => {
                 // The phase-0 client reads this 0600 token beside the socket before every call.
                 // It is written only while the socket serves, and removed with it on release.
-                if let Some(token_path) = core_service::client_token_path(&s.vault) {
+                if let Some(token_path) = core_service::client_token_path(&service.vault) {
                     let written = new_token()
                         .and_then(|token| core_service::write_core_token(&token_path, &token));
                     match written {
-                        Ok(()) => s.lock.record_token(token_path),
+                        Ok(()) => service.lock.record_token(token_path),
                         Err(e) => {
                             eprintln!(
                                 "shards-host: cannot write the core token {}: {e}",
@@ -1282,7 +1941,7 @@ async fn serve(
                         }
                     }
                 }
-                s.lock.record_socket(path.clone(), id);
+                service.lock.record_socket(path.clone(), id);
                 Some(listener)
             }
             Err(e) => {
@@ -1293,7 +1952,7 @@ async fn serve(
         _ => None,
     };
     let tcp = match port {
-        Some(port) => match bind_tcp(port, service.as_ref()).await {
+        Some(port) => match bind_tcp(port, &service, dev).await {
             Ok(t) => Some(t),
             Err(e) => {
                 eprintln!("shards-host: {e}");
@@ -1303,27 +1962,27 @@ async fn serve(
         None => None,
     };
 
-    let (tx, _) = broadcast::channel::<VaultChange>(EVENT_BUFFER);
-    let tx2 = tx.clone();
-    let _watcher = match shards_host::watch(&host, Duration::from_millis(150), move |c| {
-        eprintln!("vault-changed {} path(s) in {:?}", c.paths.len(), c.spaces);
-        let _ = tx2.send(c);
+    let path = service.lock.dir().join(BOOTSTRAP_FILE);
+    let secret = match new_token().and_then(|token| {
+        core_service::write_private_atomic(&path, token.as_bytes()).map(|()| token)
     }) {
-        Ok(w) => Some(w),
+        Ok(token) => token,
         Err(e) => {
-            eprintln!("watcher disabled: {e}");
-            None
+            eprintln!("cannot initialize desktop admission: {e}");
+            return 1;
         }
     };
+    let ui = Arc::new(UiSessions::new(secret.clone()));
+    let _bootstrap_file = TokenFile {
+        path,
+        token: secret,
+    };
 
+    let (tx, _) = broadcast::channel::<VaultChange>(EVENT_BUFFER);
     eprintln!("shards-host config {}", host.config_path().display());
     match host.vault_root() {
         Some(v) => eprintln!("shards-host vault  {}", v.display()),
         None => eprintln!("shards-host vault  (config did not load; calls will report it)"),
-    }
-    match &me {
-        Some(me) => eprintln!("shards-host acting as {me} ([core].me)"),
-        None => eprintln!("shards-host acting as the agent identity ([core].me is not set)"),
     }
     if let Some(t) = &tcp {
         eprintln!("shards-host token  {}", t.token.path.display());
@@ -1331,33 +1990,95 @@ async fn serve(
 
     let socket_text = socket.as_ref().map(|p| p.display().to_string());
     let listener_url = tcp.as_ref().map(|t| t.url.clone());
-    let core = match &service {
-        Some(s) => {
-            let vault = s.vault.display().to_string();
-            let manifest = Manifest {
-                pid: std::process::id(),
-                version: VERSION.to_string(),
-                protocol: PROTOCOL,
-                socket: socket_text.clone(),
-                listener: listener_url.clone(),
-                started_at: String::new(),
-                vault: vault.clone(),
-                in_flight: 0,
-            };
-            Core::new(Some(vault), Some((s.lock.dir().to_path_buf(), manifest)))
-        }
-        None => Core::new(host.vault_root().map(|v| v.display().to_string()), None),
+    let vault = service.vault.display().to_string();
+    let manifest = Manifest {
+        pid: std::process::id(),
+        version: VERSION.to_string(),
+        protocol: PROTOCOL,
+        socket: socket_text.clone(),
+        listener: listener_url.clone(),
+        started_at: String::new(),
+        vault: vault.clone(),
+        in_flight: 0,
     };
+    let mut core = Core::new(
+        Some(vault),
+        Some((service.lock.dir().to_path_buf(), manifest)),
+    );
+    let config_file = host.config_path();
+    core.config_path = std::fs::canonicalize(&config_file).ok();
+    let config = match host.admitted_config() {
+        Ok(config) => config,
+        Err(error) => return report(&error),
+    };
+    let launch_id = match shards_host::ui_session::secret() {
+        Ok(id) => id,
+        Err(error) => {
+            eprintln!("shards-daemon: cannot identify the launch: {error}");
+            return 1;
+        }
+    };
+    core.binding_id = Some(config.binding_id(&config_file));
+    core.instance_id = Some(launch_id);
+    let idle_override = std::env::var("SHARDS_CORE_IDLE_TIMEOUT")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok());
+    core.idle_secs.store(
+        idle_override.unwrap_or(config.core.idle_timeout_s),
+        Ordering::Relaxed,
+    );
     let core = Arc::new(core);
+    let config_host = host.clone();
+    let config_core = core.clone();
+    let tx2 = tx.clone();
+    let _watcher = match shards_host::watch(&host, Duration::from_millis(150), move |c| {
+        if idle_override.is_none() && c.paths.is_empty() {
+            if let Ok(config) = config_host.admitted_config() {
+                config_core
+                    .idle_secs
+                    .store(config.core.idle_timeout_s, Ordering::Relaxed);
+            }
+        }
+        eprintln!("vault-changed {} path(s) in {:?}", c.paths.len(), c.spaces);
+        let _ = tx2.send(c);
+    }) {
+        Ok(w) => Some(w),
+        Err(e) => {
+            eprintln!("watcher disabled: {e}");
+            let _ = core.observer_error.set(e.to_string());
+            None
+        }
+    };
+
+    let scheduler_core = core.clone();
+    let scheduler_host = host.clone();
+    let _scheduler = shards_host::Scheduler::periodic(move || {
+        let _gate = scheduler_core
+            .maintenance_gate
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let Some(mut work) = scheduler_core.admit_work(false) else {
+            return;
+        };
+        let Ok(cfg) = scheduler_host.admitted_config() else {
+            return;
+        };
+        if cfg.todoist.is_some() && shards::cli::watch::watcher_pid(&cfg).is_none() {
+            if let Ok(outcome) =
+                shards::todoist::tick::tick_if_due(&cfg, &scheduler_host.config_path())
+            {
+                scheduler_host.observe_created_roots();
+                work.finish_scheduled_tick(&outcome);
+            }
+        }
+    });
     // Published after the listeners are bound and before they serve: a client that reads the
     // manifest can connect at once.
     if let Err(e) = core.write_manifest() {
         eprintln!("shards-host: cannot write the core manifest: {e}");
         return 1;
     }
-    if let Some(s) = &service {
-        eprintln!("shards-host state  {}", s.lock.dir().display());
-    }
+    eprintln!("shards-host state  {}", service.lock.dir().display());
     for endpoint in socket_text.iter().chain(listener_url.iter()) {
         println!("shards-host listening on {endpoint}");
     }
@@ -1370,7 +2091,7 @@ async fn serve(
     let unix_server = unix.map(|l| {
         axum::serve(
             PeerListener::new(l),
-            router(host.clone(), tx.clone(), core.clone()),
+            router(host.clone(), tx.clone(), core.clone(), ui.clone()),
         )
         .with_graceful_shutdown(until_stopped(stopped.clone()))
     });
@@ -1378,10 +2099,10 @@ async fn serve(
     let (tcp_server, _token_guard) = match tcp {
         Some(t) => (
             Some(
-                axum::serve(t.listener, app(host, tx, core.clone(), t.guard))
+                axum::serve(t.listener, app(host, tx, core.clone(), t.guard, ui))
                     .with_graceful_shutdown(until_stopped(stopped.clone())),
             ),
-            Some(t.token),
+            Some((t.token, t.dev_token)),
         ),
         None => (None, None),
     };
@@ -1400,27 +2121,35 @@ async fn serve(
         };
         tokio::try_join!(unix, tcp).map(|_| ())
     };
-    let quit = core.clone();
-    let code = tokio::select! {
-        res = servers => match res {
-            Ok(()) => 0,
-            Err(e) => {
-                eprintln!("shards-host: serve: {e}");
-                1
-            }
-        },
-        () = async {
-            tokio::select! {
-                () = shutdown_signal() => {}
-                () = quit.quit.notified() => {}
-            }
-            eprintln!("shards-host: shutting down");
-            stop.send_replace(true);
-            // Graceful shutdown waits for open connections; an SSE stream never closes on
-            // its own, so cap the wait.
-            tokio::time::sleep(SHUTDOWN_GRACE).await;
-        } => 0,
+    tokio::pin!(servers);
+    let stopped_early = tokio::select! {
+        result = &mut servers => Some(result),
+        () = signal => None,
+        () = core.quit.notified() => None,
+        () = core.idle_exit() => None,
     };
+    core.lifecycle
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .closing = true;
+    stop.send_replace(true);
+    let code = match stopped_early {
+        Some(Err(error)) => {
+            eprintln!("shards-daemon: serve: {error}");
+            1
+        }
+        Some(Ok(())) => 0,
+        None => {
+            eprintln!("shards-daemon: shutting down");
+            // SSE leases may stay connected. Limit their grace independently of
+            // admitted jobs, which can run long after the last HTTP request finished.
+            let _ = tokio::time::timeout(SHUTDOWN_GRACE, &mut servers).await;
+            0
+        }
+    };
+    while core.in_flight.load(Ordering::SeqCst) != 0 {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     // `service` drops after this returns: the token guard first, then the lock, which removes
     // the manifest and the socket it bound before it releases the flock.
     core.close_manifest();
@@ -1516,17 +2245,22 @@ mod tests {
     }
 
     #[test]
-    fn the_protocol_header_defaults_to_1_and_refuses_anything_else() {
+    fn dispatch_requires_the_discovery_protocol_and_a_compatible_major() {
+        let version = "x-shards-version";
+        assert!(version_refusal(&headers(&[])).is_none());
+        assert!(protocol_refusal(&headers(&[])).is_some());
         assert!(
-            protocol_refusal(&headers(&[])).is_none(),
-            "absent is protocol 1"
+            protocol_refusal(&headers(&[(PROTOCOL_HEADER, "2"), (version, "0.99.0")])).is_none()
         );
-        assert!(protocol_refusal(&headers(&[(PROTOCOL_HEADER, "1")])).is_none());
-        assert!(protocol_refusal(&headers(&[(PROTOCOL_HEADER, " 1 ")])).is_none());
-        for other in ["2", "0", "v1", ""] {
-            let refusal = protocol_refusal(&headers(&[(PROTOCOL_HEADER, other)]));
-            let status = refusal.map(|r| r.status());
-            assert_eq!(status, Some(StatusCode::CONFLICT), "{other:?}");
+        for (protocol, release) in [
+            ("1", VERSION),
+            ("v2", VERSION),
+            ("2", "1.0.0"),
+            ("2", "invalid"),
+        ] {
+            let refusal =
+                protocol_refusal(&headers(&[(PROTOCOL_HEADER, protocol), (version, release)]));
+            assert_eq!(refusal.map(|r| r.status()), Some(StatusCode::CONFLICT));
         }
     }
 
@@ -1549,7 +2283,7 @@ mod tests {
         // And the fields the existing TCP consumers see.
         assert_eq!(h["ok"], true);
         assert_eq!(h["in_flight"], 0);
-        let call = core.enter();
+        let call = core.try_enter().unwrap();
         assert_eq!(core.health()["in_flight"], 1);
         drop(call);
         assert_eq!(core.health()["in_flight"], 0);
@@ -1559,11 +2293,89 @@ mod tests {
         );
     }
 
+    #[test]
+    fn idle_time_starts_after_a_scheduled_sync_finishes() {
+        use shards::todoist::tick::TickOutcome;
+        for (outcome, refreshed) in [
+            (TickOutcome::NotDue, false),
+            (TickOutcome::Busy, false),
+            (TickOutcome::NoToken, false),
+            (TickOutcome::Synced(Default::default()), true),
+            (TickOutcome::Failed(String::from("offline")), true),
+        ] {
+            let mut core = Core::new(None, None);
+            core.started -= Duration::from_secs(15);
+            let core = Arc::new(core);
+            let mut work = core.admit_work(false).unwrap();
+            work.finish_scheduled_tick(&outcome);
+            drop(work);
+            assert_eq!(
+                core.last_call_ms.load(Ordering::Relaxed) >= 15_000,
+                refreshed,
+                "{outcome:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn observer_failure_refuses_event_subscriptions_but_allows_other_leases() {
+        let core = Arc::new(Core::new(None, None));
+        core.observer_error
+            .set("watch limit exhausted".into())
+            .unwrap();
+        let st = AppState {
+            ui: Arc::new(UiSessions::new("test-bootstrap".into())),
+            host: Host::new(Some("/nonexistent/config.toml".into()), None),
+            tx: broadcast::channel(1).0,
+            core,
+        };
+        let cli = headers(&[
+            (PROTOCOL_HEADER, "2"),
+            ("x-shards-version", VERSION),
+            ("x-shards-surface", "cli"),
+        ]);
+        let request = serde_json::from_value(json!({
+            "quiet": true, "args": {"once":false, "no_index": true, "no_reconcile": false,
+            "debounce": 250, "space": null, "no_todoist": true, "json": true}
+        }))
+        .unwrap();
+        let ui_session = st
+            .ui
+            .issue(&headers(&[(
+                shards_host::ui_session::BOOTSTRAP_HEADER,
+                "test-bootstrap",
+            )]))
+            .unwrap()
+            .unwrap();
+        let ui = headers(&[
+            (PROTOCOL_HEADER, "2"),
+            ("x-shards-version", VERSION),
+            (shards_host::ui_session::SESSION_HEADER, &ui_session),
+        ]);
+        for response in [
+            watch_stream::subscribe(State(st.clone()), cli, Json(request)).await,
+            events(State(st.clone()), ui).await,
+        ] {
+            assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+            let bytes = axum::body::to_bytes(response.into_body(), 4096)
+                .await
+                .unwrap();
+            let body: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(body["kind"], "observer_unavailable");
+            assert!(body["message"]
+                .as_str()
+                .unwrap()
+                .contains("watch limit exhausted"));
+        }
+        assert_eq!(session_lease(State(st)).await.status(), StatusCode::OK);
+    }
+
     #[tokio::test]
     async fn shutdown_refuses_while_a_call_is_in_flight() {
         let core = Arc::new(Core::new(None, None));
         let (tx, _) = broadcast::channel(1);
         let st = AppState {
+            ui: Arc::new(UiSessions::new(new_token().unwrap())),
             host: Host::new(Some("/nonexistent/config.toml".into()), None),
             tx,
             core: core.clone(),
@@ -1573,8 +2385,8 @@ mod tests {
             serde_json::from_slice::<Value>(&bytes).unwrap()
         };
 
-        let call = core.enter();
-        let busy = shutdown(State(st.clone())).await;
+        let call = core.try_enter().unwrap();
+        let busy = shutdown(State(st.clone()), HeaderMap::new()).await;
         assert_eq!(busy.status(), StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(
             body(busy).await,
@@ -1582,7 +2394,7 @@ mod tests {
         );
         drop(call);
 
-        let ok = shutdown(State(st)).await;
+        let ok = shutdown(State(st), HeaderMap::new()).await;
         assert_eq!(ok.status(), StatusCode::OK);
         assert_eq!(body(ok).await, json!({"ok": true}));
         // The permit is stored, so the serve loop sees it even if it was not yet waiting.
@@ -1611,10 +2423,10 @@ mod tests {
         core.write_manifest().unwrap();
         let on_disk = || Manifest::read(dir.path()).unwrap();
         assert_eq!(on_disk().started_at, core.started_at);
-        let first = core.enter();
+        let first = core.try_enter().unwrap();
         first.announce();
         assert_eq!(on_disk().in_flight, 1);
-        let second = core.enter();
+        let second = core.try_enter().unwrap();
         second.announce();
         assert_eq!(on_disk().in_flight, 1, "only the 0->1 edge rewrites");
         drop(second);
@@ -1622,7 +2434,7 @@ mod tests {
         assert_eq!(on_disk().in_flight, 0);
         core.close_manifest();
         std::fs::remove_file(dir.path().join(core_service::MANIFEST_FILE)).unwrap();
-        let late = core.enter();
+        let late = core.try_enter().unwrap();
         late.announce();
         drop(late);
         assert!(

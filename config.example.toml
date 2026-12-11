@@ -31,11 +31,10 @@
 # unrelated files indexed.
 vault_path = "~/shards-vault"
 
-# This agent's default identity. Used as the default `owner` on every write and
-# as the implicit claimer for `task claim` / `task release` / `session-start`,
-# and as the scratch namespace. Optional — `$SHARDS_AGENT` may supply it instead
-# and always wins over this key when both are set and non-empty. Commands that
-# need an identity fail with a clear message when neither is set.
+# The configured human identity and default actor for local CLI/MCP calls.
+# An agent session supplies SHARDS_AGENT to act as itself; an explicit --owner
+# takes precedence. The legacy agent key supplies the default when me is unset.
+# me = "operator"
 agent = "my-agent"
 
 [spaces]

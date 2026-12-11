@@ -9,12 +9,10 @@
 //! Nothing here panics: a sync or a config reload that fails is recorded in the status file (by
 //! the core) and the loop carries on. Dropping the [`Scheduler`] stops and joins the thread.
 
-use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use shards::config::{load_config, resolve_config_path};
 use shards::todoist::tick;
 
 use crate::Host;
@@ -35,12 +33,32 @@ impl Scheduler {
     /// Start the thread for this host's config and vault. It ticks immediately, then every
     /// [`TICK_EVERY`]. A host with no readable config simply has nothing to tick.
     pub fn start(host: &Host) -> Scheduler {
-        let (config, vault) = host.sources();
+        let host = host.clone();
+        Self::spawn(true, move || {
+            if let Ok(cfg) = host.admitted_config() {
+                let _ = tick::tick_if_due(&cfg, &host.config_path());
+            }
+        })
+    }
+
+    /// The daemon waits for initial clients before starting its independent periodic tick.
+    pub fn periodic(tick: impl Fn() + Send + 'static) -> Scheduler {
+        Self::spawn(false, tick)
+    }
+
+    fn spawn(immediate: bool, tick: impl Fn() + Send + 'static) -> Scheduler {
         let state = Arc::new((Mutex::new(false), Condvar::new()));
         let thread_state = Arc::clone(&state);
         let handle = std::thread::Builder::new()
             .name("todoist-tick".to_string())
-            .spawn(move || run(config, vault, thread_state))
+            .spawn(move || {
+                if immediate {
+                    tick();
+                }
+                while !wait(&thread_state, TICK_EVERY) {
+                    tick();
+                }
+            })
             .ok();
         Scheduler { state, handle }
     }
@@ -67,19 +85,6 @@ impl Scheduler {
 impl Drop for Scheduler {
     fn drop(&mut self) {
         let _ = self.stop();
-    }
-}
-
-fn run(config: Option<PathBuf>, vault: Option<PathBuf>, state: Arc<(Mutex<bool>, Condvar)>) {
-    loop {
-        if let Ok(cfg) = load_config(config.as_deref(), vault.as_deref()) {
-            let config_path = resolve_config_path(config.as_deref());
-            // The outcome is already in the status file; a failure here is never the host's.
-            let _ = tick::tick_if_due(&cfg, &config_path);
-        }
-        if wait(&state, TICK_EVERY) {
-            return;
-        }
     }
 }
 

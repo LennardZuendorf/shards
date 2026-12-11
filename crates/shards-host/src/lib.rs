@@ -10,11 +10,14 @@
 )]
 
 mod avatar;
+mod binding;
 pub mod core_service;
+pub mod desktop_bridge;
 pub mod members;
 mod schedule;
 mod tools;
 pub mod uds;
+pub mod ui_session;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -85,10 +88,70 @@ pub fn obsidian_url(path: &Path) -> String {
     out
 }
 
+/// A surface cannot discover or call operations whose owning space is disabled.
+pub fn tool_space(tool: &str) -> Option<Space> {
+    let name = tool
+        .strip_prefix("shards_")
+        .or_else(|| tool.strip_prefix("host_"))?;
+    match name.split('_').next()? {
+        "note" | "notes" | "project" | "projects" => Some(Space::Notes),
+        "task" => Some(Space::Tasks),
+        "memory" => Some(Space::Memories),
+        "scratch" => Some(Space::Scratch),
+        "asset" => Some(Space::Assets),
+        _ => None,
+    }
+}
+
+/// The same write classification drives daemon job recovery and desktop response-loss handling.
+pub fn tool_mutates(tool: &str) -> bool {
+    if let Some(def) = shards::mcp::schema::find(tool) {
+        return def.ann != shards::mcp::schema::Ann::ReadOnly;
+    }
+    !matches!(
+        tool,
+        "host_status"
+            | "host_notes_browse"
+            | "host_note_read"
+            | "host_members"
+            | "host_projects"
+            | "host_dashboard"
+            | "host_todoist_status"
+    )
+}
+
+/// Wire inputs for the private UI methods. Value types and required fields are checked by
+/// the existing host implementations; an unsupported field is never silently discarded.
+pub fn ui_inputs(tool: &str) -> Option<(&'static [&'static str], &'static [&'static str])> {
+    if !HOST_TOOLS.contains(&tool) {
+        return None;
+    }
+    Some(match tool {
+        "host_config_set" => (&["key", "value"], &["expected_revision"]),
+        "host_project_update" => (
+            &["id"],
+            &[
+                "title", "color", "icon", "archived", "order", "sections", "renames",
+            ],
+        ),
+        "host_todoist_token_set" | "host_todoist_connect" => (&["token"], &[]),
+        "host_note_read" => (&["path"], &[]),
+        "host_task_delete" | "host_note_delete" | "host_memory_forget" => (&["id"], &[]),
+        "host_scratch_clear" => (&["name"], &["agent"]),
+        "host_restore" => (&["path", "content"], &[]),
+        "host_task_set_body" => (&["id", "body"], &["expect_sha256"]),
+        "host_note_set_body" | "host_memory_set_body" | "host_memory_update_body" => {
+            (&["id", "body"], &[])
+        }
+        _ => (&[], &[]),
+    })
+}
+
 /// One vault, one dispatcher. Cheap to clone.
 #[derive(Clone)]
 pub struct Host {
     server: Arc<Server>,
+    binding: Option<Arc<binding::Binding>>,
     config: Option<PathBuf>,
     vault: Option<PathBuf>,
 }
@@ -97,8 +160,42 @@ impl Host {
     pub fn new(config: Option<PathBuf>, vault: Option<PathBuf>) -> Host {
         Host {
             server: Arc::new(Server::new(config.clone(), vault.clone())),
+            binding: None,
             config,
             vault,
+        }
+    }
+
+    /// Bind the daemon to one initial authority. Ordinary config edits are loaded
+    /// into a fresh snapshot; changing the vault, root identities or grants needs a restart.
+    pub fn bind(config: Option<PathBuf>, vault: Option<PathBuf>) -> shards::Result<Host> {
+        let config_path = resolve_config_path(config.as_deref()).canonicalize()?;
+        let binding = binding::Binding::new(&config_path, vault.as_deref())?;
+        let mut host = Self::new(Some(config_path), vault);
+        host.binding = Some(Arc::new(binding));
+        Ok(host)
+    }
+
+    fn snapshot(&self) -> shards::Result<binding::Snapshot> {
+        match &self.binding {
+            Some(binding) => binding.snapshot(),
+            None => Ok(binding::Snapshot {
+                config: load_config(self.config.as_deref(), self.vault.as_deref())?,
+                members: members::read_host_config(&self.config_path()),
+            }),
+        }
+    }
+
+    /// The complete validated config for one operation, including scheduled work.
+    pub fn admitted_config(&self) -> shards::Result<shards::config::Config> {
+        self.snapshot().map(|snapshot| snapshot.config)
+    }
+
+    /// Remember roots created lazily by admitted work before its result becomes visible.
+    /// A concurrent external replacement is reported by the next admission.
+    pub fn observe_created_roots(&self) {
+        if let Some(binding) = &self.binding {
+            let _ = binding.check_directories();
         }
     }
 
@@ -107,23 +204,89 @@ impl Host {
     /// `host_*` names are the UI-only tools this crate implements; every other name is
     /// forwarded to the agent MCP dispatcher unchanged. Both answer `{value, list}`.
     pub fn call(&self, tool: &str, args: &Value) -> Result<Value, CallError> {
-        let result = if tool.starts_with("host_") {
-            let src = tools::Sources {
-                config: self.config.as_deref(),
-                vault: self.vault.as_deref(),
-            };
-            tools::call(&src, tool, args)
-        } else {
-            self.server
-                .call(tool, args)
-                .map(|o| (self.annotated(tool, o.value), o.list))
-        };
+        self.call_ui(tool, args, None)
+    }
+
+    /// The UI's configured human takes precedence over its local session fallback.
+    pub fn call_ui(
+        &self,
+        tool: &str,
+        args: &Value,
+        caller_actor: Option<&str>,
+    ) -> Result<Value, CallError> {
+        let result = (|| {
+            let binding::Snapshot {
+                mut config,
+                members,
+            } = self.snapshot()?;
+            if self.binding.is_some() {
+                if let Some(actor) = members.me.as_deref().or(caller_actor) {
+                    config.core.agent = Some(actor.to_owned());
+                }
+                if tool_space(tool).is_some_and(|space| !config.spaces.enabled(space)) {
+                    return Err(shards::ShardsError::validation(
+                        "operation unavailable for this vault",
+                    ));
+                }
+            }
+            if tool.starts_with("host_") {
+                let src = tools::Sources {
+                    config: &config,
+                    path: self.config_path(),
+                    members: &members,
+                };
+                tools::call(&src, tool, args)
+            } else {
+                self.server.call_with(config.clone(), tool, args).map(|o| {
+                    let mut value = o.value;
+                    if matches!(tool, "shards_task_list" | "shards_task_get") {
+                        shards::todoist::linkstate::annotate(&config, &mut value);
+                    }
+                    (value, o.list)
+                })
+            }
+        })();
         match result {
             Ok((value, list)) => Ok(json!({ "value": value, "list": list })),
             Err(e) => Err(CallError::Domain {
                 message: shards::mcp::tool_error(&e),
             }),
         }
+    }
+
+    /// Agent dispatch on the daemon: never use the UI's augmented task view or host tools.
+    pub fn call_agent(
+        &self,
+        tool: &str,
+        args: &Value,
+        profile: shards::mcp::ToolProfile,
+        actor: Option<String>,
+        client_name: Option<String>,
+    ) -> Result<Value, CallError> {
+        let run = || {
+            let mut cfg = self.admitted_config()?;
+            if tool_space(tool).is_some_and(|s| !cfg.spaces.enabled(s)) {
+                return Err(shards::ShardsError::validation(
+                    "operation unavailable for this vault",
+                ));
+            }
+            cfg.core.agent = actor;
+            let server = Server::for_daemon_request(cfg, profile, client_name);
+            server.call(tool, args)
+        };
+        run()
+            .map(|o| json!({"value":o.value, "list":o.list}))
+            .map_err(|e| CallError::Domain {
+                message: shards::mcp::tool_error(&e),
+            })
+    }
+
+    pub fn enabled_spaces(&self) -> shards::Result<Vec<Space>> {
+        let cfg = self.admitted_config()?;
+        Ok(Space::ALL
+            .into_iter()
+            .filter(|s| cfg.spaces.enabled(*s))
+            .collect())
     }
 
     /// Blocking. One forwarded CLI verb (`shape=cli`): decode the tool arguments back into the
@@ -140,11 +303,21 @@ impl Host {
         args: &Value,
         actor: Option<&str>,
     ) -> Result<Value, CliFailure> {
+        let mut cfg = self.admitted_config().map_err(|e| CliFailure::of(&e))?;
+        cfg.core.agent = actor.map(str::to_owned);
+        if tool == shards::cli::daemon_request::CAPABILITY {
+            let invocation: shards::cli::daemon_request::Invocation =
+                serde_json::from_value(args.clone()).map_err(|e| {
+                    CliFailure::of(&shards::ShardsError::validation(format!(
+                        "invalid CLI operation: {e}"
+                    )))
+                })?;
+            return invocation
+                .execute(cfg, self.config_path())
+                .map_err(|e| CliFailure::of(&e));
+        }
         let (globals, command) =
             shards::cli::forward::decode(tool, args).map_err(|e| CliFailure::of(&e))?;
-        let mut cfg = load_config(self.config.as_deref(), self.vault.as_deref())
-            .map_err(|e| CliFailure::of(&e))?;
-        cfg.core.agent = actor.map(str::to_string);
         let mut ctx = shards::ctx::Ctx::with_config(globals, cfg, false);
         let (result, captured) =
             shards::cli::out::capture(|| shards::cli::dispatch(&mut ctx, command));
@@ -186,40 +359,19 @@ impl Host {
         }
     }
 
-    /// The desktop's task reads carry two derived fields the agent tools do not: `source` and
-    /// `sync_state` (see `shards::todoist::linkstate`). They are added here, on the host side of
-    /// the dispatcher, so the agent MCP schema and replies stay unchanged. Only `shards_task_list`
-    /// and `shards_task_get` are annotated. A config that no longer loads leaves the reply as is.
-    fn annotated(&self, tool: &str, mut value: Value) -> Value {
-        if matches!(tool, "shards_task_list" | "shards_task_get") {
-            if let Ok(cfg) = load_config(self.config.as_deref(), self.vault.as_deref()) {
-                shards::todoist::linkstate::annotate(&cfg, &mut value);
-            }
-        }
-        value
-    }
-
     /// The config file this host reads (`--config`, `$SHARDS_CONFIG_PATH`, then the default).
     pub fn config_path(&self) -> PathBuf {
         resolve_config_path(self.config.as_deref())
     }
 
-    /// The config and vault overrides this host was built with, for the background scheduler:
-    /// it reloads the config each tick so a token saved in the app is seen without a restart.
-    pub(crate) fn sources(&self) -> (Option<PathBuf>, Option<PathBuf>) {
-        (self.config.clone(), self.vault.clone())
-    }
-
     /// The resolved vault root, when the config loads.
     pub fn vault_root(&self) -> Option<PathBuf> {
-        load_config(self.config.as_deref(), self.vault.as_deref())
-            .ok()
-            .map(|c| c.vault().to_path_buf())
+        self.admitted_config().ok().map(|c| c.vault().to_path_buf())
     }
 
     /// Every enabled space root, deduplicated, with the space name.
     pub fn roots(&self) -> Vec<(String, PathBuf)> {
-        let Ok(cfg) = load_config(self.config.as_deref(), self.vault.as_deref()) else {
+        let Ok(cfg) = self.admitted_config() else {
             return Vec::new();
         };
         let mut out: Vec<(String, PathBuf)> = Vec::new();
@@ -235,7 +387,7 @@ impl Host {
 }
 
 /// The batched payload of one `vault://changed` event.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 pub struct VaultChange {
     pub spaces: Vec<String>,
     pub paths: Vec<String>,
@@ -244,34 +396,39 @@ pub struct VaultChange {
 /// Same rule as shards' private `cli::watch::interesting` (watch.rs:94-115): only
 /// create/modify/remove, no directories, and no dot-path component below a root.
 /// Skipping dot paths is what stops `.locks/` writes (and read-triggered events) from looping.
-pub fn interesting(kind: &notify::EventKind, path: &Path, roots: &[PathBuf]) -> bool {
-    use notify::EventKind;
-    if !matches!(
-        kind,
-        EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_)
-    ) {
-        return false;
-    }
-    if path.is_dir() {
-        return false;
-    }
-    let relative = roots
-        .iter()
-        .filter_map(|root| path.strip_prefix(root).ok())
-        .min_by_key(|rest| rest.components().count())
-        .unwrap_or_else(|| Path::new(path.file_name().unwrap_or(path.as_os_str())));
-    !relative
-        .components()
-        .any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
-}
+pub use shards::cli::watch::interesting;
 
-/// Start a passive observer (no lock, no reconcile). Calls `emit` once per debounce tick
-/// with every interesting path. Returns the debouncer: drop it to stop watching.
-/// A running vault watcher; dropping it stops watching.
-pub type Watcher = notify_debouncer_full::Debouncer<
+type Debouncer = notify_debouncer_full::Debouncer<
     notify::RecommendedWatcher,
     notify_debouncer_full::RecommendedCache,
 >;
+type Targets = std::collections::BTreeMap<PathBuf, notify::RecursiveMode>;
+
+/// Dropping the last handle stops this vault's filesystem subscriptions.
+pub struct Watcher {
+    _state: Arc<std::sync::Mutex<Option<(Debouncer, Targets)>>>,
+}
+
+fn watch_targets(roots: &[PathBuf], config: &Path) -> Targets {
+    let mut targets = Targets::new();
+    if let Some(parent) = config.parent().filter(|d| d.is_dir()) {
+        targets.insert(parent.to_owned(), notify::RecursiveMode::NonRecursive);
+    }
+    for root in roots {
+        if let Some(ancestor) = root.ancestors().find(|p| p.is_dir()) {
+            if ancestor == root {
+                targets.insert(root.clone(), notify::RecursiveMode::Recursive);
+            } else {
+                // A missing root is lazy. Observe the first missing component's
+                // parent and advance the watch after each directory is created.
+                targets
+                    .entry(ancestor.to_owned())
+                    .or_insert(notify::RecursiveMode::NonRecursive);
+            }
+        }
+    }
+    targets
+}
 
 pub fn watch<F>(host: &Host, debounce: Duration, emit: F) -> notify::Result<Watcher>
 where
@@ -279,40 +436,72 @@ where
 {
     let named = host.roots();
     let roots: Vec<PathBuf> = named.iter().map(|(_, r)| r.clone()).collect();
-    let roots_cb = roots.clone();
+    let config = host.config_path();
+    let targets = watch_targets(&roots, &config);
+    let state: Arc<std::sync::Mutex<Option<(Debouncer, Targets)>>> = Arc::default();
+    let weak = Arc::downgrade(&state);
     let mut debouncer = notify_debouncer_full::new_debouncer(
         debounce,
         None,
-        move |res: notify_debouncer_full::DebounceEventResult| {
-            let Ok(events) = res else { return };
-            let mut paths: Vec<PathBuf> = Vec::new();
+        move |result: notify_debouncer_full::DebounceEventResult| {
+            let Ok(events) = result else { return };
+            let Some(state) = weak.upgrade() else { return };
+            let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
+            let Some((watcher, registered)) = state.as_mut() else {
+                return;
+            };
+            let next = watch_targets(&roots, &config);
+            let mut invalidate_all = next != *registered;
+            if invalidate_all {
+                registered.retain(|path, mode| {
+                    if next.get(path) == Some(mode) {
+                        return true;
+                    }
+                    let _ = watcher.unwatch(path);
+                    false
+                });
+                for (path, mode) in next {
+                    if !registered.contains_key(&path) && watcher.watch(&path, mode).is_ok() {
+                        registered.insert(path, mode);
+                    }
+                }
+            }
+            drop(state);
+            let mut paths = Vec::new();
             for ev in events {
                 for p in &ev.event.paths {
-                    if interesting(&ev.event.kind, p, &roots_cb) && !paths.contains(p) {
+                    if p == &config {
+                        invalidate_all |= matches!(
+                            ev.event.kind,
+                            notify::EventKind::Create(_)
+                                | notify::EventKind::Modify(_)
+                                | notify::EventKind::Remove(_)
+                        );
+                    } else if roots.iter().any(|root| p.starts_with(root))
+                        && interesting(&ev.event.kind, p, &roots)
+                        && !paths.contains(p)
+                    {
                         paths.push(p.clone());
                     }
                 }
             }
-            if paths.is_empty() {
+            if paths.is_empty() && !invalidate_all {
                 return;
             }
-            let mut spaces: Vec<String> = Vec::new();
-            for p in &paths {
-                if let Some((name, _)) = named.iter().find(|(_, r)| p.starts_with(r)) {
-                    if !spaces.contains(name) {
-                        spaces.push(name.clone());
-                    }
-                }
-            }
+            let spaces = named
+                .iter()
+                .filter(|(_, r)| invalidate_all || paths.iter().any(|p| p.starts_with(r)))
+                .map(|(name, _)| name.clone())
+                .collect();
             emit(VaultChange {
                 spaces,
                 paths: paths.iter().map(|p| p.display().to_string()).collect(),
             });
         },
     )?;
-    for root in &roots {
-        let _ = std::fs::create_dir_all(root);
-        debouncer.watch(root, notify::RecursiveMode::Recursive)?;
+    for (path, mode) in &targets {
+        debouncer.watch(path, *mode)?;
     }
-    Ok(debouncer)
+    *state.lock().unwrap_or_else(|e| e.into_inner()) = Some((debouncer, targets));
+    Ok(Watcher { _state: state })
 }

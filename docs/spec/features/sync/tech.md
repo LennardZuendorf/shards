@@ -4,7 +4,7 @@ feature: sync
 status: planned
 sibling: product.md
 parent: ../../tech/architecture/README.md
-updated: 2026-11-29
+updated: 2026-12-10
 ---
 
 # Feature: Sync — Architecture
@@ -15,15 +15,13 @@ pulls ordered revisions after its cursor, and applies them through the existing 
 atomic write. The server orders accepted revisions with one per-workspace `seq`, merges
 frontmatter per key (HLC LWW for scalars, three-way set merge for lists), merges bodies with
 diff3 (`diffy`), arbitrates claims by compare-and-set plus lease, and keeps tombstones and
-history. The pure engine (record, HLC, merge, state) lives in the root `shards` lib so the CLI
-syncs without an async runtime. The server is `crates/shards-server` (axum + sqlx +
+history. The pure engine (record, HLC, merge, state) lives in the root `shards` lib and executes in the vault daemon for UI, CLI and agent requests. The server is `crates/shards-server` (axum + sqlx +
 object_store).
 
 **Parent:** [../../tech.md](../../tech/architecture/README.md)
 **Requirements:** [product.md](product.md)
 **Research:** [research.md](research.md)
-**Consumer:** [../remote-mcp/tech.md](../remote-mcp/tech.md) runs tools against the server
-replica defined in § Server replica.
+**Execution boundary.** The [daemon design](../../tech/architecture/tech-resident-core-design.md) routes hosted MCP to the reachable vault daemon. The server replica below belongs to this separately designed sync service.
 
 ---
 
@@ -235,8 +233,8 @@ local no-op rule.
 - **Arbiter seam.** Domain functions stay pure. `domain::tasks::claim`/`release` and the note
   claim/release take an `Option<&dyn ClaimArbiter>` (`src/sync/claims.rs`):
   `fn arbitrate(&self, key, op, expect, claimant) -> Result<Arbitration, ShardsError>`.
-  Implementations: `HttpArbiter` (ureq, CLI and `shards-host` when `[sync]` is set),
-  `InProcessArbiter` (`shards-server` workspace actor; used by remote MCP and the lease sweeper),
+  Implementations: `HttpArbiter` (ureq in the vault daemon when `[sync]` is set),
+  `InProcessArbiter` (`shards-server` workspace actor for sync-side lease sweeping),
   and `None` (no `[sync]`: today's local `O_EXCL` behaviour, unchanged).
 - **Online.** With `HttpArbiter`, a claim verb never holds the entity lock across the network
   call. Order: 1) read the base `claimed_by` and `status` without the lock; 2) call
@@ -340,8 +338,7 @@ SQLite + local FS.
 
 Each active workspace has a materialized vault at `<data>/ws/<ws_id>/vault/`, owned by a
 single-writer workspace actor (tokio task + mpsc). The actor applies every accepted revision to
-the replica through the same `sync::apply` path, so the replica is a normal Shards vault. Server-
-side writers (remote MCP tools, the lease sweeper) run the unchanged domain functions against the
+the replica through the same `sync::apply` path, so the replica is a normal Shards vault. Sync-side maintenance writers (such as the lease sweeper) run the unchanged domain functions against the
 replica inside the actor, then commit the resulting file diff through the same merge path as
 device `d_server`. Domain date logic reads "today" only through the clock function
 (`timefmt::today_in(cfg)`, zone carried in `Config`, default `Local`). The replica `Config` for

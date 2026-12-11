@@ -1,4 +1,4 @@
-//! `init`, `status`, `reindex`, `config`, `completions` and the hidden `daemon` shim,
+//! `init`, `status`, `reindex`, `config`, `completions` and daemon lifecycle management,
 //! driven through the real binary.
 
 mod common;
@@ -358,7 +358,7 @@ fn a_daemon_table_earns_exactly_one_notice() {
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(
         stderr_of(&out),
-        "config: [daemon] is ignored — the daemon was removed; see 'shards watch'\n"
+        "config: legacy [daemon] settings are ignored; see 'shards daemon --help'\n"
     );
     // `--quiet` suppresses the notice; the payload still prints.
     let quiet = fixture
@@ -860,7 +860,7 @@ fn completions_never_need_a_config_file() {
 // --------------------------------------------------------------------------------------------
 
 #[test]
-fn daemon_status_reports_the_watch_lock_and_a_stopped_watcher() {
+fn daemon_status_reports_the_daemon_socket_without_spawning() {
     let fixture = VaultFixture::new();
     let out = fixture
         .cmd()
@@ -870,7 +870,7 @@ fn daemon_status_reports_the_watch_lock_and_a_stopped_watcher() {
     assert_eq!(out.status.code(), Some(0), "{}", stderr_of(&out));
     let human = stdout_of(&out);
     assert!(human.starts_with("stopped — socket "), "{human}");
-    assert!(human.trim_end().ends_with(".watch.lock"), "{human}");
+    assert!(human.trim_end().ends_with(".core.sock"), "{human}");
 
     let json = fixture
         .cmd()
@@ -890,35 +890,21 @@ fn daemon_status_reports_the_watch_lock_and_a_stopped_watcher() {
     assert!(payload["socket"]
         .as_str()
         .expect("socket")
-        .ends_with(".watch.lock"));
+        .ends_with(".core.sock"));
 }
 
 #[test]
-fn daemon_start_never_spawns_and_says_so() {
+fn daemon_start_with_a_missing_binary_reports_an_installation_error() {
     let fixture = VaultFixture::new();
     let out = fixture
         .cmd()
+        .env_remove("SHARDS_CORE")
+        .env("SHARDS_CORE_BIN", fixture.dir.path().join("missing"))
         .args(["daemon", "start"])
         .output()
         .expect("run daemon start");
-    assert_eq!(out.status.code(), Some(0));
-    assert_eq!(stderr_of(&out), "daemon: removed — use 'shards watch'\n");
-    assert_eq!(stdout_of(&out), "daemon not running\n");
-
-    let json = fixture
-        .cmd()
-        .args(["--json", "daemon", "start"])
-        .output()
-        .expect("run daemon start");
-    let payload = json_of(&json);
-    let keys: Vec<&str> = payload
-        .as_object()
-        .expect("object")
-        .keys()
-        .map(String::as_str)
-        .collect();
-    assert_eq!(keys, ["running", "started", "pid"]);
-    assert_eq!(payload["started"], Json::Bool(false));
+    assert_eq!(out.status.code(), Some(1));
+    assert!(stderr_of(&out).contains("shards-daemon"));
 }
 
 #[test]
@@ -946,14 +932,60 @@ fn daemon_stop_is_idempotent_when_nothing_runs() {
 }
 
 #[test]
-fn the_daemon_shim_stays_hidden_from_help() {
+fn daemon_management_is_visible_in_help() {
     let fixture = VaultFixture::new();
     let out = fixture.cmd().arg("--help").output().expect("run help");
     assert!(
-        !stdout_of(&out).contains("\n  daemon"),
+        stdout_of(&out).contains("\n  daemon"),
         "{}",
         stdout_of(&out)
     );
     // It is still reachable.
     fixture.cmd().args(["daemon", "status"]).assert().success();
+}
+
+#[test]
+fn live_config_writes_preserve_the_daemon_and_report_an_authority_change() {
+    let fixture = VaultFixture::new();
+    let before = fixture
+        .cmd()
+        .args(["--json", "daemon", "start"])
+        .output()
+        .expect("start");
+    assert!(before.status.success(), "{}", stderr_of(&before));
+    let before = json_of(&before);
+    let ordinary = fixture
+        .cmd()
+        .args(["--json", "config", "set", "core.me", "new-human"])
+        .output()
+        .expect("set operator");
+    assert!(ordinary.status.success(), "{}", stderr_of(&ordinary));
+    fixture
+        .cmd()
+        .args(["config", "get", "core.me"])
+        .assert()
+        .success()
+        .stdout("new-human\n");
+    let status = fixture
+        .cmd()
+        .args(["--json", "status"])
+        .output()
+        .expect("status");
+    assert!(status.status.success(), "{}", stderr_of(&status));
+    assert_eq!(json_of(&status)["daemon"]["pid"], before["pid"]);
+    let change = fixture
+        .cmd()
+        .args(["--json", "config", "set", "spaces.notes", "elsewhere"])
+        .output()
+        .expect("set root");
+    assert!(change.status.success(), "{}", stderr_of(&change));
+    assert_eq!(json_of(&change)["rebind_required"], true);
+    let refusal = fixture
+        .cmd()
+        .args(["note", "list"])
+        .output()
+        .expect("refuse old binding");
+    assert!(!refusal.status.success());
+    assert!(!fixture.vault.join("elsewhere").exists());
+    fixture.cmd().args(["daemon", "stop"]).assert().success();
 }

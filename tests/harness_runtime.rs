@@ -26,6 +26,16 @@ struct Fixture {
     deps: Dependencies,
     task: String,
 }
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = Command::new(env!("CARGO_BIN_EXE_shards"))
+            .arg("--config")
+            .arg(&self.config)
+            .args(["daemon", "stop"])
+            .output();
+    }
+}
+
 impl Fixture {
     fn new() -> Self {
         let tmp = tempfile::tempdir().unwrap();
@@ -56,13 +66,23 @@ impl Fixture {
         )
         .unwrap()
         .id;
+        // The policy runs inside this test executable in target/debug/deps. Start its
+        // real per-vault daemon through the installed-layout CLI beside the daemon.
+        let startup = Command::new(env!("CARGO_BIN_EXE_shards"))
+            .arg("--config")
+            .arg(&config)
+            .args(["daemon", "start"])
+            .output()
+            .unwrap();
+        assert!(
+            startup.status.success(),
+            "{}",
+            String::from_utf8_lossy(&startup.stderr)
+        );
         let deps = Dependencies {
             state_root: root.join("state"),
             executable: PathBuf::from(env!("CARGO_BIN_EXE_shards-harness")),
-            reader: Reader {
-                selected: Ok(cfg.clone()),
-                ambient: Ok(cfg),
-            },
+            reader: Reader::new(&config, Ok(cfg.clone()), Ok(cfg)),
             package: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("plugins/shards"),
         };
         Self {
@@ -737,7 +757,7 @@ fn duplicate_stdin_fails_closed_and_nonpre_malformed_yields() {
     );
 }
 #[test]
-fn mcp_runs_in_process_and_ambient_disagreement_is_rejected() {
+fn enrolled_stdio_uses_the_bound_daemon_and_refuses_ambient_disagreement() {
     let f = Fixture::new();
     let requests="{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}\n";
     let out = f.hook(requests, &[], true).success();
@@ -754,7 +774,7 @@ fn mcp_runs_in_process_and_ambient_disagreement_is_rejected() {
         .rejected();
     assert!(String::from_utf8_lossy(&out.stderr).contains("contexts differ"));
     fs::remove_file(f.project.join(".shards-harness.json")).unwrap();
-    // No enrollment: the child is supposed to fall through to in-process MCP and read the
+    // No enrollment: the child serves the ordinary stdio adapter and reads the
     // whole payload, so a clean exit is asserted together with the delivered stdin.
     f.hook(requests, &[], true).success();
 }
@@ -1271,7 +1291,7 @@ fn post_claim_result_must_carry_observed_session() {
         );
     }
 }
-/// The structured result of a real `shards_task_claim` call through the in-process MCP server.
+/// The structured result of a real stdio MCP claim through this fixture's daemon.
 fn real_claim_result(f: &Fixture, args: Value) -> Value {
     let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
         "params":{"name":"shards_task_claim","arguments":args}})

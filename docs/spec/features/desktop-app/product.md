@@ -3,7 +3,7 @@ type: feature-product
 feature: desktop-app
 sibling: tech.md
 parent: ../../concepts/product/README.md
-updated: 2026-11-30
+updated: 2026-12-10
 ---
 
 # Feature: Desktop App — Product
@@ -12,8 +12,7 @@ The Shards desktop app is the first human face of the vault. It gives the operat
 Todoist-grade task manager (Inbox, Today, Upcoming, projects with list and board, labels, search,
 quick add, a detail pane, a command palette) and, in the same window, the agent layer no task app
 has: who each agent is, what it holds, what it remembers and what it is scribbling right now. Every
-screen reads and writes the same Markdown folder the CLI and the agents use, and refreshes on its
-own when an agent edits a file. The same app also runs in a plain browser against a local host
+screen works with the same Markdown vault as the CLI and agents. Under the [daemon design](../../tech/architecture/tech-resident-core-design.md), the UI subscribes to changes through the shared local process, including edits made in another Markdown editor. Closing the window leaves other clients connected. The same app also runs in a plain browser against a local host
 process, so it can be tested and driven without the native window.
 
 **Parent:** [../../product.md](../../concepts/product/README.md)

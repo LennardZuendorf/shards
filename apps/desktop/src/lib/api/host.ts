@@ -5,7 +5,7 @@
 import type { BodyUpdate, DeletedFile, HostStatus, JsonObject, Member, NoteFile, Project, Task } from "../types";
 import type { ProjectIcon } from "../shards-icons";
 import { isUnknownToolError } from "../errors";
-import { CallError } from "../transport";
+import { uiCapabilities } from "../transport";
 import { noteList } from "./notes";
 import { taskList } from "./tasks";
 import { invokeTool } from "./util";
@@ -48,19 +48,9 @@ export interface ProjectUpdate {
 }
 export const hostProjectUpdate = (id: string, set: ProjectUpdate) => invokeTool<Project>("host_project_update", { id, ...set });
 
-/**
- * Does this host implement `host_project_update`? Probes with no arguments: a host that has
- * the tool rejects the call as invalid input; one that lacks it says "unknown tool".
- */
+/** Ask the admitted daemon which operations this UI can use. */
 export async function hostProjectUpdateSupported(): Promise<boolean> {
-  try {
-    await invokeTool("host_project_update", {});
-    return true;
-  } catch (e) {
-    if (isUnknownToolError(e)) return false;
-    if (e instanceof CallError && e.offline) throw e;
-    return true;
-  }
+  return (await uiCapabilities()).has("host_project_update");
 }
 
 /**

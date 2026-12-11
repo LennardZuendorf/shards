@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use serde_json::{Map, Value as Json};
 
+use super::presentation::DetailFormat;
 use crate::cli::out;
 use crate::cli::MemorySub;
 use crate::ctx::Ctx;
@@ -17,7 +18,6 @@ use crate::model::memory::{Memory, MEMORY_FIELDS};
 use crate::render;
 use crate::search;
 use crate::spaces::Space;
-use crate::text::preview;
 use crate::timefmt::{now_utc, parse_since};
 
 /// The sort keys `memory list` accepts, in the order the rejection message names them.
@@ -214,7 +214,11 @@ struct NewFlags {
 }
 
 /// `--body` beats `--file` beats `$EDITOR` on a tty; a headless path with none is exit 2.
-fn resolve_body(ctx: &Ctx, body: Option<String>, file: Option<PathBuf>) -> Result<String> {
+pub(super) fn resolve_body(
+    ctx: &Ctx,
+    body: Option<String>,
+    file: Option<PathBuf>,
+) -> Result<String> {
     if let Some(text) = body {
         return Ok(text);
     }
@@ -406,7 +410,7 @@ fn string_list(entry: &Json, key: &str) -> Vec<String> {
 
 /// The fifteen-line human metadata block, rendered from the same JSON the payload uses so
 /// the two surfaces cannot print a timestamp differently.
-fn meta_block(entry: &Json) -> String {
+pub(super) fn meta_block(entry: &Json) -> String {
     [
         format!("id: {}", scalar(entry, "id")),
         format!("type: {}", scalar(entry, "type")),
@@ -445,21 +449,15 @@ fn get(ctx: &mut Ctx, target: &str, full: bool, meta_only: bool, related: bool) 
             "related".to_string(),
             Json::Array(ids.iter().map(|i| Json::String(i.clone())).collect()),
         );
-        out::object(ctx, &Json::Object(payload), |_| ids.join("\n"));
+        out::detail(ctx, Json::Object(payload), DetailFormat::Related);
         return Ok(());
     }
     if !meta_only {
         if let Some(map) = entry.as_object_mut() {
-            map.insert("body".to_string(), Json::String(body.clone()));
+            map.insert("body".to_string(), Json::String(body));
         }
     }
-    out::object(ctx, &entry, |value| {
-        if meta_only {
-            meta_block(value)
-        } else {
-            format!("{}\n\n{}", meta_block(value), preview(&body, full))
-        }
-    });
+    out::record(ctx, entry, meta_only, full, DetailFormat::Memory);
     Ok(())
 }
 
@@ -518,15 +516,17 @@ fn list(ctx: &mut Ctx, flags: ListFlags) -> Result<()> {
         .iter()
         .map(|view| render::entry(&view.item.meta, MEMORY_FIELDS.fields(), None, None))
         .collect();
-    out::rows(ctx, &entries, |entry| {
-        format!(
-            "{}  {}  {}",
-            entry.get("id").and_then(Json::as_str).unwrap_or("-"),
-            entry.get("kind").and_then(Json::as_str).unwrap_or("-"),
-            entry.get("title").and_then(Json::as_str).unwrap_or(""),
-        )
-    });
+    out::rows(ctx, &entries, super::presentation::RowFormat::Memory);
     Ok(())
+}
+
+pub(super) fn list_row(entry: &Json) -> String {
+    format!(
+        "{}  {}  {}",
+        entry.get("id").and_then(Json::as_str).unwrap_or("-"),
+        entry.get("kind").and_then(Json::as_str).unwrap_or("-"),
+        entry.get("title").and_then(Json::as_str).unwrap_or(""),
+    )
 }
 
 // ---------------------------------------------------------------------------------------

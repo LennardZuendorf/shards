@@ -15,6 +15,11 @@ path = "src/lib.rs"
 name = "shards-host"
 path = "src/bin/shards-host.rs"
 
+[[bin]]
+name = "shards-daemon"
+path = "src/bin/shards-daemon.rs"
+test = false
+
 [dependencies]
 shards = { path = "../.." }
 notify = { workspace = true }

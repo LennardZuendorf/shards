@@ -241,7 +241,7 @@ fn read(path: &Path) -> String {
 
 #[test]
 fn the_five_todoist_tools_are_host_tools_and_never_agent_tools() {
-    assert_eq!(HOST_TOOLS.len(), 21);
+    assert_eq!(HOST_TOOLS.len(), 22);
     for tool in [
         "host_todoist_status",
         "host_todoist_token_set",

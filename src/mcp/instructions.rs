@@ -53,11 +53,11 @@ No config: run `shards init`, then reconnect. Identity/roster/vault unknown. Sup
     };
     match cfg.agent() {
         None => "## Your identity\n\
-No actor ([core].agent / $SHARDS_AGENT): run `shards init` or supply claimer/owner."
+No actor ([core].me or agent / $SHARDS_AGENT): run `shards init` or supply claimer/owner."
             .to_string(),
         Some(agent) => format!(
             "## Your identity\n\
-Actor `{agent}` ([core].agent / $SHARDS_AGENT). Default claimer/owner."
+Actor `{agent}` ([core].me or agent / $SHARDS_AGENT). Default claimer/owner."
         ),
     }
 }

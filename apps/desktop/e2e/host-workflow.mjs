@@ -178,7 +178,6 @@ const main = async () => {
   const hostLog = [];
   const appLog = [];
   const failedResponses = [];
-  const probes = [];
   const calls = [];
   const rows = [];
   let host = null;
@@ -367,7 +366,7 @@ const main = async () => {
       await waitForHttp(appUrl, "vite preview");
     });
 
-    browser = await chromium.launch();
+    browser = await chromium.launch(process.env.E2E_CHROMIUM_PATH ? { executablePath: process.env.E2E_CHROMIUM_PATH } : {});
     page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
     const consoleErrors = [];
     page.on("pageerror", (e) => consoleErrors.push(String(e)));
@@ -382,13 +381,6 @@ const main = async () => {
       if (r.status() < 400) return;
       const body = entry.body ?? (await r.text().catch(() => ""));
       const sent = r.request().postData()?.slice(0, 300) ?? "";
-      // `hostProjectUpdateSupported` probes the tool with no arguments on purpose: the host's
-      // rejection is its way of saying "yes, I have it". A refused call with a real payload is
-      // what deserves a line here.
-      if (entry.path.endsWith("/host_project_update") && sent === "{}") {
-        probes.push(`${r.status()} ${entry.path}`);
-        return;
-      }
       failedResponses.push(`${r.status()} ${entry.method} ${entry.path} ${String(body).slice(0, 200)}${sent ? ` ← ${sent}` : ""}`);
     });
 
@@ -891,7 +883,6 @@ const main = async () => {
       for (const r of rows) console.log(`${r.workflow.padEnd(9)} ${r.uiId}  ${r.cliId}  ${r.detail}`);
     });
 
-    if (probes.length) console.log(`capability probe answered as designed: ${probes.join(", ")}`);
     if (failedResponses.length) console.log(`refused calls seen (not fatal): ${failedResponses.join(" | ")}`);
     if (consoleErrors.length) console.log(`page errors seen (not fatal): ${consoleErrors.join(" | ")}`);
     done = true;

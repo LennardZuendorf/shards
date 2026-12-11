@@ -1,29 +1,6 @@
-//! Route one CLI invocation to the vault's resident core, or run it linked.
-//!
-//! Resolution, in the order `tech-resident-core-transport.md` fixes:
-//!
-//! 1. `SHARDS_CORE=off` → the linked core for every verb. No state dir, no socket, no spawn.
-//! 2. `SHARDS_HOST_URL` → that pinned loopback endpoint, with `SHARDS_CORE_TOKEN`, else
-//!    `SHARDS_CORE_TOKEN_FILE`, else the legacy `SHARDS_HOST_TOKEN_FILE` /
-//!    `~/.shards/run/host-<port>.token`. Discovery and spawn are suppressed.
-//! 3. Otherwise → [`ensure_core`]: connect to the per-vault socket, spawning the core when none
-//!    serves the vault. Only "no core can exist" (`shards-host` is not installed) falls back to
-//!    the linked core, after one stderr notice; a core that exists but refuses, mismatches or
-//!    wedges fails closed with exit 1, because reading the vault here would be a second writer.
-//!
-//! Only machine output moves: a verb forwards when it renders `--json` without `--quiet` and
-//! every flag it was given has a spelling in its MCP tool's schema. The request names the tool
-//! and its schema arguments; the core decodes them back into the same parsed command
-//! ([`decode`]) and runs the linked verb under `shape=cli`, so the bytes it sends back are the
-//! bytes this process would have printed. Everything else (`--help`, `--version`, `init`,
-//! `mcp`, `watch`, the dashboard, human and `--quiet` output) never reaches this module's
-//! network path.
-//!
-//! Deadlines: reads 5 s, mutating verbs 30 s, both overridden by `SHARDS_CORE_TIMEOUT_MS`. A read
-//! past its deadline is `core_timeout`; a mutation past it is `outcome_unknown`, reconciled by a
-//! re-read and never resent. Only a connection that failed before a byte was written is retried,
-//! once.
+//! Send local vault operations to the shared daemon; terminal-only commands stay local.
 
+#[cfg(test)]
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -32,24 +9,19 @@ use serde_json::{Map, Value as Json};
 use crate::cli::globals::GlobalOpts;
 use crate::cli::{out, Command, OutFlags, RecentActivityArgs, TaskArgs, TaskSub};
 use crate::config::resolve_config_path;
-use crate::core_client::{vault_digest, CoreClient, CoreClientError, Shape};
-use crate::core_spawn::{ensure_core, CoreSpawnError};
+use crate::core_client::{CoreClient, CoreClientError, Shape};
+use crate::core_connection::{client_error, connect};
+#[cfg(test)]
+use crate::core_connection::{parse_url, spawn_error};
+#[cfg(test)]
+use crate::core_spawn::CoreSpawnError;
 use crate::ctx::Ctx;
-use crate::domain::select::parse_csv;
-use crate::domain::tasks::parse_order;
-use crate::error::{exit_code_for_kind, Result, ShardsError};
+use crate::error::{Result, ShardsError};
 use crate::mcp::schema::{self, Ann};
 
-/// The env var pinning an explicit core endpoint, e.g. `http://127.0.0.1:7878`.
-pub const ENV_URL: &str = "SHARDS_HOST_URL";
-/// The legacy env var naming the host token file for [`ENV_URL`].
-pub const ENV_TOKEN_FILE: &str = "SHARDS_HOST_TOKEN_FILE";
-/// The bearer token for [`ENV_URL`], given directly.
-pub const ENV_CORE_TOKEN: &str = "SHARDS_CORE_TOKEN";
-/// The file holding the bearer token for [`ENV_URL`].
-pub const ENV_CORE_TOKEN_FILE: &str = "SHARDS_CORE_TOKEN_FILE";
-/// `off` runs every verb linked.
-pub const ENV_CORE: &str = "SHARDS_CORE";
+pub use crate::core_connection::{
+    url, ENV_CORE, ENV_CORE_TOKEN, ENV_CORE_TOKEN_FILE, ENV_TOKEN_FILE, ENV_URL,
+};
 /// One deadline, in milliseconds, for every forwarded call.
 pub const ENV_TIMEOUT_MS: &str = "SHARDS_CORE_TIMEOUT_MS";
 
@@ -58,163 +30,149 @@ pub const READ_DEADLINE: Duration = Duration::from_secs(5);
 /// A mutation may legitimately wait out the 15 s entity-lock budget inside the core.
 pub const WRITE_DEADLINE: Duration = Duration::from_secs(30);
 
-/// The resident core this process was told to use, if any.
-pub fn url() -> Option<String> {
-    std::env::var(ENV_URL)
-        .ok()
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
+/// A task affected by an uncertain write can be read back through the same daemon.
+struct TaskEffect {
+    tool: &'static str,
+    target: Option<String>,
 }
 
-/// `SHARDS_CORE=off`, the operator's linked mode.
-fn core_off() -> bool {
-    std::env::var(ENV_CORE).is_ok_and(|value| value.trim().eq_ignore_ascii_case("off"))
+fn task_effect(command: &Command) -> Option<TaskEffect> {
+    let Command::Task(TaskArgs { sub: Some(sub) }) = command else {
+        return None;
+    };
+    let (tool, target) = match sub {
+        TaskSub::New { .. } => ("shards_task_new", None),
+        TaskSub::Next { claim: true, .. } => ("shards_task_next", None),
+        TaskSub::Update { task_id, .. } => ("shards_task_update", Some(task_id)),
+        TaskSub::Append { task_id, .. } => ("shards_task_append", Some(task_id)),
+        TaskSub::SetBody { task_id, .. } => ("shards_task_set_body", Some(task_id)),
+        TaskSub::Claim { task_id, .. } => ("shards_task_claim", Some(task_id)),
+        TaskSub::Release { task_id, .. } => ("shards_task_release", Some(task_id)),
+        TaskSub::Finish { task_id, .. } => ("shards_task_finish", Some(task_id)),
+        TaskSub::Cancel { task_id, .. } => ("shards_task_cancel", Some(task_id)),
+        TaskSub::Block { task_id, .. } => ("shards_task_block", Some(task_id)),
+        TaskSub::Unblock { task_id, .. } => ("shards_task_unblock", Some(task_id)),
+        TaskSub::Delete { task_id, .. } => ("task delete", Some(task_id)),
+        _ => return None,
+    };
+    Some(TaskEffect {
+        tool,
+        target: target.cloned(),
+    })
 }
 
-/// One forwardable invocation: the MCP tool and its schema-named arguments.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Request {
-    pub tool: &'static str,
-    pub args: Json,
-    /// The task a mutation addresses, re-read when its outcome is unknown.
-    pub target: Option<String>,
-}
-
-/// Run one parsed command: through the resident core when it is a forwardable `--json` verb,
-/// else linked in this process.
+/// Keep the original CLI semantics (including local flags and prompts) across IPC.
 pub fn run(ctx: &mut Ctx, command: Command) -> Result<i32> {
-    if core_off() {
+    use super::daemon_request::{local, Invocation, CAPABILITY};
+    if local(&command) {
         return crate::cli::dispatch(ctx, command);
     }
-    let Some(request) = plan(ctx, &command) else {
-        return crate::cli::dispatch(ctx, command);
-    };
-    // A local `--json` is folded into the root flags only by the linked verb's coalesce; a
-    // forwarded failure must still render as the JSON envelope.
-    ctx.g.json = true;
-    match resolve(ctx)? {
-        Some(route) => forward(ctx, &route, &request),
-        None => crate::cli::dispatch(ctx, command),
-    }
-}
-
-/// Where a forwarded call goes, and how to reach it again for the one permitted retry.
-struct Route {
-    client: CoreClient,
-    pid: Option<u32>,
-    /// `(vault, config)` to re-run the spawn protocol with; `None` for a pinned endpoint.
-    spawn: Option<(PathBuf, PathBuf)>,
-}
-
-/// Pick the endpoint, or `None` for the linked core.
-fn resolve(ctx: &Ctx) -> Result<Option<Route>> {
-    // A config that does not load is the linked verb's own error, printed by the linked verb.
-    let Ok(cfg) = ctx.cfg() else {
-        return Ok(None);
-    };
-    let vault = cfg.vault().to_path_buf();
-    if let Some(url) = url() {
-        let (host, port) = parse_url(&url).ok_or_else(|| {
-            ShardsError::Validation(format!(
-                "invalid {ENV_URL}: '{url}' (expected http://127.0.0.1:<port>)"
-            ))
-        })?;
-        let inline = std::env::var(ENV_CORE_TOKEN)
-            .ok()
-            .filter(|value| !value.trim().is_empty());
-        let client = CoreClient::loopback(
-            &host,
-            port,
-            inline,
-            token_path(port),
-            vault_digest(&vault).unwrap_or_default(),
-        );
-        return Ok(Some(Route {
-            client,
-            pid: None,
-            spawn: None,
-        }));
-    }
-    let config = resolve_config_path(ctx.g.config.as_deref());
-    match ensure_core(&vault, Some(&config)) {
-        Ok(handle) => Ok(Some(Route {
-            client: handle.client().clone(),
-            pid: Some(handle.pid()),
-            spawn: Some((vault, config)),
-        })),
-        Err(CoreSpawnError::Disabled) => Ok(None),
-        Err(error @ CoreSpawnError::HostMissing { .. }) => {
-            // The one fallback: no core can exist, so the linked core is the only writer.
-            out::err_line(&format!(
-                "shards: no resident core ({error}); running this command in-process"
-            ));
-            Ok(None)
+    if matches!(&command, Command::Config(_)) && crate::core_connection::url().is_none() {
+        let config = resolve_config_path(ctx.g.config.as_deref());
+        if !config.exists()
+            || crate::core_spawn::running_daemon(ctx.cfg()?.vault(), &config)
+                .map_err(crate::core_connection::spawn_error)?
+                .is_none()
+        {
+            return crate::cli::dispatch(ctx, command);
         }
-        Err(error) => Err(spawn_error(error)),
     }
-}
-
-/// Send the request, retrying once only when nothing was sent, and print the core's bytes.
-fn forward(ctx: &Ctx, route: &Route, request: &Request) -> Result<i32> {
-    let deadline = deadline(request.tool, timeout_override().as_deref());
-    let actor = ctx.actor().map(str::to_string);
-    let send = |client: &CoreClient| {
-        client.clone().with_deadline(deadline).call_shaped(
-            request.tool,
-            &request.args,
+    let metadata = task_effect(&command);
+    let mut request = Invocation::prepare(ctx, command)?;
+    let config = resolve_config_path(ctx.g.config.as_deref());
+    let vault = ctx.cfg()?.vault().to_owned();
+    let actor = ctx.actor().map(str::to_owned);
+    let mut client = connect(&vault, &config)?;
+    let mut retry_connection = true;
+    loop {
+        let mut args = serde_json::to_value(&request)
+            .map_err(|e| ShardsError::validation(format!("invalid CLI request: {e}")))?;
+        require_cli(&client, &mut args)?;
+        let budget = parse_override(timeout_override().as_deref()).unwrap_or_else(|| {
+            if request.mutates() {
+                WRITE_DEADLINE
+            } else {
+                READ_DEADLINE
+            }
+        });
+        let result = client.clone().with_deadline(budget).call_shaped(
+            CAPABILITY,
+            &args,
             Shape::Cli,
             actor.as_deref(),
-        )
-    };
-    let mut client = route.client.clone();
-    let mut result = send(&client);
-    if result.as_ref().is_err_and(CoreClientError::before_send) {
-        // The core may have exited between its health answer and this connect. The request
-        // never left this process, so one fresh pass of the spawn protocol is safe.
-        if let Some((vault, config)) = &route.spawn {
-            client = ensure_core(vault, Some(config))
-                .map_err(spawn_error)?
-                .client()
-                .clone();
+        );
+        match result.and_then(|reply| render_reply(ctx, reply)) {
+            Ok(exit) => return Ok(exit),
+            Err(error) if retry_connection && error.before_send() => {
+                retry_connection = false;
+                client = connect(&vault, &config)?;
+            }
+            Err(CoreClientError::Refused { ref envelope, .. })
+                if envelope.get("kind").and_then(Json::as_str) == Some("confirmation_required") =>
+            {
+                let id = envelope
+                    .get("target")
+                    .and_then(Json::as_str)
+                    .ok_or_else(|| ShardsError::validation("invalid delete confirmation"))?;
+                out::delete_guard(ctx, id, false)?;
+                request.confirm(id.to_owned());
+            }
+            Err(error) if request.mutates() && error.uncertain_reply() => {
+                if let Some(info) = metadata.as_ref() {
+                    return Err(outcome_unknown(&client, info, actor.as_deref(), &error));
+                }
+                return Err(ShardsError::OutcomeUnknown(
+                    "the daemon reply was lost; read the affected record before retrying".into(),
+                ));
+            }
+            Err(error) => return Err(client_error(error)),
         }
-        result = send(&client);
     }
-    match result {
-        Ok(reply) => {
-            let stdout = reply.stdout.unwrap_or_else(|| out::json_line(&reply.value));
-            out::emit_rendered(&stdout, &reply.stderr);
-            Ok(reply.exit)
+}
+
+fn render_reply(
+    ctx: &Ctx,
+    mut reply: crate::core_client::CallReply,
+) -> std::result::Result<i32, CoreClientError> {
+    let stdout = reply
+        .stdout
+        .ok_or_else(|| CoreClientError::Protocol("missing CLI reply".into()))?;
+    if let Some(blocks) = reply.value.get_mut("presentation") {
+        let presentation: Vec<super::presentation::Block> = serde_json::from_value(blocks.take())
+            .map_err(|error| {
+            CoreClientError::Protocol(format!("invalid daemon presentation: {error}"))
+        })?;
+        for block in presentation {
+            block.render(ctx);
         }
-        Err(CoreClientError::Timeout { deadline }) if mutating(request.tool) => Err(
-            outcome_unknown(&client, request, actor.as_deref(), deadline),
-        ),
-        Err(CoreClientError::Timeout { deadline }) => Err(ShardsError::CoreTimeout(format!(
-            "resident core at {} (pid {}) did not answer {} within {} ms; stop it with \
-             `shards-host --shutdown`, then retry",
-            client.endpoint().display(),
-            route
-                .pid
-                .map_or_else(|| "unknown".to_string(), |pid| pid.to_string()),
-            request.tool,
-            deadline.as_millis()
-        ))),
-        Err(error) => Err(client_error(error)),
     }
+    out::emit_rendered(&stdout, &reply.stderr);
+    Ok(reply.exit)
+}
+
+pub(super) fn require_cli(client: &CoreClient, args: &mut Json) -> Result<()> {
+    let offered = client.capabilities_for_cli().map_err(client_error)?;
+    super::daemon_capabilities::prepare(args, &offered)
 }
 
 /// A mutation the core did not answer in time may have landed. Re-read the task it addressed
 /// so the caller sees what the vault holds now, and never claim the write did not happen.
 fn outcome_unknown(
     client: &CoreClient,
-    request: &Request,
+    request: &TaskEffect,
     actor: Option<&str>,
-    deadline: Duration,
+    error: &CoreClientError,
 ) -> ShardsError {
     let target = request.target.as_deref();
+    let reason = match error {
+        CoreClientError::Timeout { deadline } => {
+            format!("no reply within {} ms", deadline.as_millis())
+        }
+        other => other.to_string(),
+    };
     let message = format!(
-        "resident core did not answer {} within {} ms; the write may have landed{}",
+        "{}: {reason}; the write may have landed{}",
         request.tool,
-        deadline.as_millis(),
         target
             .map(|id| format!("; re-read {id} before retrying"))
             .unwrap_or_default()
@@ -258,63 +216,8 @@ fn outcome_unknown(
     }
 }
 
-/// A core-side failure as the CLI reports it. Only a core-rendered envelope keeps its own kind
-/// and code; every transport failure is an environment error, exit 1.
-fn client_error(error: CoreClientError) -> ShardsError {
-    match error {
-        CoreClientError::Refused { envelope, code, .. } => {
-            let kind = envelope
-                .get("kind")
-                .and_then(Json::as_str)
-                .unwrap_or("error")
-                .to_string();
-            let message = envelope
-                .get("message")
-                .and_then(Json::as_str)
-                .unwrap_or("the resident core refused the call")
-                .to_string();
-            ShardsError::Remote {
-                message,
-                code: code.unwrap_or_else(|| exit_code_for_kind(&kind)),
-                envelope,
-            }
-        }
-        CoreClientError::VersionMismatch {
-            core_version,
-            core_protocol,
-            client_version,
-            client_protocol,
-        } => {
-            if core_protocol == client_protocol {
-                ShardsError::CoreVersionMismatch {
-                    core: core_version,
-                    client: client_version,
-                }
-            } else {
-                ShardsError::ProtocolMismatch {
-                    core: core_protocol,
-                    client: client_protocol,
-                }
-            }
-        }
-        CoreClientError::Timeout { deadline } => ShardsError::CoreTimeout(format!(
-            "resident core did not answer within {} ms; stop it with `shards-host --shutdown`, \
-             then retry",
-            deadline.as_millis()
-        )),
-        other => ShardsError::CoreUnavailable(other.to_string()),
-    }
-}
-
-fn spawn_error(error: CoreSpawnError) -> ShardsError {
-    match error {
-        CoreSpawnError::Core(error) => client_error(error),
-        other => ShardsError::CoreSpawn(other.to_string()),
-    }
-}
-
 /// `SHARDS_CORE_TIMEOUT_MS`, when set.
-fn timeout_override() -> Option<String> {
+pub(crate) fn timeout_override() -> Option<String> {
     std::env::var(ENV_TIMEOUT_MS).ok()
 }
 
@@ -324,7 +227,7 @@ fn mutating(tool: &str) -> bool {
 }
 
 /// The deadline one call gets: the override, else 5 s for a read and 30 s for a mutation.
-fn deadline(tool: &str, override_ms: Option<&str>) -> Duration {
+pub(crate) fn deadline(tool: &str, override_ms: Option<&str>) -> Duration {
     if let Some(ms) = parse_override(override_ms) {
         return ms;
     }
@@ -344,403 +247,6 @@ fn parse_override(value: Option<&str>) -> Option<Duration> {
         .and_then(|raw| raw.trim().parse::<u64>().ok())
         .filter(|ms| *ms > 0)
         .map(Duration::from_millis)
-}
-
-/// Parse `http://<loopback>:<port>`, rejecting anything that would leak the token off-box.
-fn parse_url(url: &str) -> Option<(String, u16)> {
-    let rest = url.trim().trim_end_matches('/').strip_prefix("http://")?;
-    let (host, port) = rest.rsplit_once(':')?;
-    let port = port.parse::<u16>().ok()?;
-    if port == 0 {
-        return None;
-    }
-    let host = host.trim_start_matches('[').trim_end_matches(']');
-    match host {
-        "localhost" | "127.0.0.1" | "::1" => Some((host.to_string(), port)),
-        _ => None,
-    }
-}
-
-/// The token file for a pinned endpoint: `$SHARDS_CORE_TOKEN_FILE`, else the legacy
-/// `$SHARDS_HOST_TOKEN_FILE`, else `~/.shards/run/host-<port>.token`.
-fn token_path(port: u16) -> PathBuf {
-    for var in [ENV_CORE_TOKEN_FILE, ENV_TOKEN_FILE] {
-        if let Ok(path) = std::env::var(var) {
-            if !path.trim().is_empty() {
-                return PathBuf::from(path);
-            }
-        }
-    }
-    dirs::home_dir()
-        .unwrap_or_default()
-        .join(".shards")
-        .join("run")
-        .join(format!("host-{port}.token"))
-}
-
-// ---------------------------------------------------------------------------------------
-// encode: the parsed command → the tool and its schema arguments
-// ---------------------------------------------------------------------------------------
-
-/// Schema-named arguments under construction.
-#[derive(Default)]
-struct Out(Map<String, Json>);
-
-impl Out {
-    fn text(&mut self, key: &str, value: &Option<String>) {
-        if let Some(value) = value {
-            self.0.insert(key.into(), Json::String(value.clone()));
-        }
-    }
-    fn flag(&mut self, key: &str, value: bool) {
-        if value {
-            self.0.insert(key.into(), Json::Bool(true));
-        }
-    }
-    fn csv(&mut self, key: &str, value: &Option<String>) {
-        if let Some(value) = value {
-            self.0.insert(key.into(), strings(&parse_csv(value)));
-        }
-    }
-    fn json(self) -> Json {
-        Json::Object(self.0)
-    }
-}
-
-fn strings(items: &[String]) -> Json {
-    Json::Array(items.iter().map(|s| Json::String(s.clone())).collect())
-}
-
-/// `--owner` as the verb's coalesce pass leaves it: a local value wins (blank reads as absent),
-/// else the root flag.
-fn merged_owner(root: &Option<String>, local: &Option<String>) -> Option<String> {
-    let owner = if local.is_some() { local } else { root };
-    owner.clone().filter(|owner| !owner.trim().is_empty())
-}
-
-/// The forwardable request for `command`, or `None` when it runs linked.
-///
-/// A verb forwards only when its effective output is `--json` without `--quiet`, and only with
-/// flags its MCP tool can express. Each linked fallback below names the flag that forces it.
-pub fn plan(ctx: &Ctx, command: &Command) -> Option<Request> {
-    let g = &ctx.g;
-    let machine = |out: &OutFlags| (g.json || out.json) && !(g.quiet || out.quiet);
-    match command {
-        Command::Task(TaskArgs { sub: Some(sub) }) => plan_task(ctx, sub, machine),
-        Command::RecentActivity(args) => {
-            // `--space` narrows to a space set the MCP tool does not take: linked.
-            if !machine(&args.out) || args.space.is_some() {
-                return None;
-            }
-            let mut a = Out::default();
-            a.text("since", &args.since);
-            a.text("owner", &merged_owner(&g.owner, &args.owner));
-            a.flag("mine", g.mine || args.mine);
-            a.0.insert("limit".into(), Json::from(args.limit));
-            Some(request("shards_recent_activity", a, None))
-        }
-        // Every other verb has no forwarded `--json` shape yet, or is in-process by design.
-        _ => None,
-    }
-}
-
-fn request(tool: &'static str, args: Out, target: Option<&str>) -> Request {
-    Request {
-        tool,
-        args: args.json(),
-        target: target.map(str::to_string),
-    }
-}
-
-fn plan_task(ctx: &Ctx, sub: &TaskSub, machine: impl Fn(&OutFlags) -> bool) -> Option<Request> {
-    let g = &ctx.g;
-    let mut a = Out::default();
-    match sub {
-        TaskSub::New {
-            title,
-            priority,
-            tags,
-            owner,
-            body,
-            project,
-            blocks,
-            blocked_by,
-            due,
-            deadline,
-            recur,
-            recur_from,
-            parent,
-            section,
-            order,
-            out,
-        } => {
-            if !machine(out) {
-                return None;
-            }
-            a.0.insert("title".into(), Json::String(title.clone()));
-            a.text("priority", priority);
-            a.csv("tags", tags);
-            a.text("owner", &merged_owner(&g.owner, owner));
-            a.text("body", body);
-            a.text("project", project);
-            a.csv("blocks", blocks);
-            a.csv("blocked_by", blocked_by);
-            a.text("due", due);
-            a.text("deadline", deadline);
-            a.text("recur", recur);
-            a.text("recur_from", recur_from);
-            a.text("parent", parent);
-            a.text("section", section);
-            if let Some(order) = order {
-                // An unparseable order is the linked verb's own validation error.
-                if let Some(value) = parse_order(order).ok()? {
-                    a.0.insert("order".into(), Json::from(value));
-                }
-            }
-            Some(request("shards_task_new", a, None))
-        }
-        TaskSub::Update {
-            task_id,
-            priority,
-            tags,
-            title,
-            project,
-            owner,
-            blocks,
-            blocked_by,
-            status,
-            due,
-            deadline,
-            recur,
-            recur_from,
-            parent,
-            section,
-            order,
-            out,
-        } => {
-            if !machine(out) {
-                return None;
-            }
-            a.0.insert("task_id".into(), Json::String(task_id.clone()));
-            a.text("priority", priority);
-            a.text("tags", tags);
-            a.text("title", title);
-            a.text("project", project);
-            // The reassignment `--owner`, never the root identity.
-            a.text("owner", owner);
-            a.csv("blocks", blocks);
-            a.csv("blocked_by", blocked_by);
-            a.text("status", status);
-            a.text("due", due);
-            a.text("deadline", deadline);
-            a.text("recur", recur);
-            a.text("recur_from", recur_from);
-            a.text("parent", parent);
-            a.text("section", section);
-            if let Some(order) = order {
-                let value = match parse_order(order).ok()? {
-                    Some(value) => Json::from(value),
-                    None => Json::String(String::new()),
-                };
-                a.0.insert("order".into(), value);
-            }
-            Some(request("shards_task_update", a, Some(task_id)))
-        }
-        TaskSub::Append {
-            task_id,
-            text,
-            section,
-            timestamp,
-            out,
-        } => {
-            if !machine(out) {
-                return None;
-            }
-            a.0.insert("task_id".into(), Json::String(task_id.clone()));
-            a.0.insert("text".into(), Json::String(text.clone()));
-            a.text("section", section);
-            a.flag("timestamp", *timestamp);
-            Some(request("shards_task_append", a, Some(task_id)))
-        }
-        // No MCP tool replaces a description against a sha: linked.
-        TaskSub::SetBody { .. } => None,
-        TaskSub::Claim {
-            task_id,
-            strict,
-            no_strict,
-            takeover,
-            out,
-            // `harness`, `session` and `label` describe the claim on this side only; no MCP
-            // argument carries them, so a forwarded claim records none of them (linked keeps them).
-            harness: _,
-            session: _,
-            label: _,
-        } => {
-            if !machine(out) {
-                return None;
-            }
-            // The tool has no `no_strict`; the effective gate is what the linked verb computes.
-            let strict = !*no_strict && (*strict || ctx.cfg().ok()?.tasks.strict);
-            a.0.insert("task_id".into(), Json::String(task_id.clone()));
-            a.text("claimer", &g.owner);
-            a.flag("strict", strict);
-            a.flag("takeover", *takeover);
-            Some(request("shards_task_claim", a, Some(task_id)))
-        }
-        TaskSub::Release {
-            task_id,
-            force,
-            takeover,
-            note,
-            out,
-            // Recorded only on the linked path; no MCP argument carries them.
-            harness: _,
-            session: _,
-        } => {
-            // `--force` has no MCP analogue (the tool carries no force override), and `--note`
-            // is a second write the tool does not make: both stay linked.
-            if !machine(out) || *force || note.is_some() {
-                return None;
-            }
-            a.0.insert("task_id".into(), Json::String(task_id.clone()));
-            a.text("owner", &g.owner);
-            a.flag("takeover", *takeover);
-            Some(request("shards_task_release", a, Some(task_id)))
-        }
-        TaskSub::Finish {
-            task_id,
-            outcome,
-            expected_due,
-            r#final,
-            out,
-        } => {
-            if !machine(out) {
-                return None;
-            }
-            a.0.insert("task_id".into(), Json::String(task_id.clone()));
-            a.text("outcome", outcome);
-            a.text("expected_due", expected_due);
-            a.flag("final", *r#final);
-            Some(request("shards_task_finish", a, Some(task_id)))
-        }
-        TaskSub::Cancel {
-            task_id,
-            reason,
-            out,
-        } => {
-            if !machine(out) {
-                return None;
-            }
-            a.0.insert("task_id".into(), Json::String(task_id.clone()));
-            a.text("reason", reason);
-            Some(request("shards_task_cancel", a, Some(task_id)))
-        }
-        TaskSub::Get {
-            task_id,
-            meta_only,
-            out,
-            ..
-        } => {
-            // `--meta-only` drops the body from the JSON; the tool has no such argument.
-            // `--full` changes only the human preview.
-            if !machine(out) || *meta_only {
-                return None;
-            }
-            a.0.insert("id".into(), Json::String(task_id.clone()));
-            Some(request("shards_task_get", a, None))
-        }
-        TaskSub::List {
-            status,
-            owner,
-            mine,
-            tags,
-            any_tag,
-            project,
-            since,
-            stale,
-            available,
-            ready,
-            blocked,
-            due_before,
-            due_after,
-            overdue,
-            has_due,
-            parent,
-            section,
-            sort,
-            limit,
-            all,
-            out,
-        } => {
-            // `--all` lifts the cap; the tool's `limit` always caps.
-            if !machine(out) || *all {
-                return None;
-            }
-            a.text("status", status);
-            a.text("owner", &merged_owner(&g.owner, owner));
-            a.flag("mine", g.mine || *mine);
-            a.csv("tags", tags);
-            a.flag("any_tag", *any_tag);
-            a.text("project", project);
-            a.text("since", since);
-            a.text("stale", stale);
-            a.flag("available", *available);
-            a.flag("ready", *ready);
-            a.flag("blocked", *blocked);
-            a.text("due_before", due_before);
-            a.text("due_after", due_after);
-            a.flag("overdue", *overdue);
-            a.flag("has_due", *has_due);
-            a.text("parent", parent);
-            a.text("section", section);
-            a.text("sort", sort);
-            a.0.insert("limit".into(), Json::from(*limit));
-            Some(request("shards_task_list", a, None))
-        }
-        // Delete moves the file to a Trash this process's environment names (`XDG_DATA_HOME`,
-        // `SHARDS_TRASH`), and no MCP tool deletes: linked.
-        TaskSub::Delete { .. } => None,
-        TaskSub::Block { task_id, on, out } => {
-            if !machine(out) {
-                return None;
-            }
-            a.0.insert("task_id".into(), Json::String(task_id.clone()));
-            a.0.insert("on".into(), strings(&parse_csv(on)));
-            Some(request("shards_task_block", a, Some(task_id)))
-        }
-        TaskSub::Unblock {
-            task_id,
-            on,
-            all,
-            out,
-        } => {
-            if !machine(out) {
-                return None;
-            }
-            a.0.insert("task_id".into(), Json::String(task_id.clone()));
-            a.csv("on", on);
-            a.flag("all", *all);
-            Some(request("shards_task_unblock", a, Some(task_id)))
-        }
-        TaskSub::Next {
-            claim,
-            strict,
-            mine,
-            project,
-            tags,
-            out,
-        } => {
-            if !machine(out) {
-                return None;
-            }
-            a.flag("claim", *claim);
-            a.flag("strict", *strict);
-            a.flag("mine", g.mine || *mine);
-            a.text("project", project);
-            a.csv("tags", tags);
-            Some(request("shards_task_next", a, None))
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1035,226 +541,6 @@ pub fn decode(tool: &str, args: &Json) -> Result<(GlobalOpts, Command)> {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
-    use crate::cli::Cli;
-    use crate::config::test_support::config_for;
-    use clap::Parser;
-
-    /// Parse `argv` as `main` does, with a config for `dir`.
-    fn parsed(dir: &std::path::Path, argv: &[&str]) -> (Ctx, Command) {
-        let cli =
-            Cli::try_parse_from(std::iter::once("shards").chain(argv.iter().copied())).unwrap();
-        let g = GlobalOpts {
-            json: cli.json,
-            quiet: cli.quiet,
-            owner: cli.owner,
-            mine: cli.mine,
-            config: cli.config,
-            vault: cli.vault,
-        };
-        (
-            Ctx::with_config(g, config_for(dir), false),
-            cli.command.unwrap(),
-        )
-    }
-
-    fn planned(argv: &[&str]) -> Option<Request> {
-        let dir = tempfile::tempdir().unwrap();
-        let (ctx, command) = parsed(dir.path(), argv);
-        plan(&ctx, &command)
-    }
-
-    /// Encode, decode inside the "core", and encode again: the request is a fixpoint, so no
-    /// flag was lost on the way.
-    fn round_trip(argv: &[&str]) -> Request {
-        let dir = tempfile::tempdir().unwrap();
-        let (ctx, command) = parsed(dir.path(), argv);
-        let request = plan(&ctx, &command).unwrap_or_else(|| panic!("{argv:?} forwards"));
-        let (g, decoded) = decode(request.tool, &request.args).unwrap();
-        let again = Ctx::with_config(g, config_for(dir.path()), false);
-        let second = plan(&again, &decoded).unwrap_or_else(|| panic!("{argv:?} re-forwards"));
-        assert_eq!(second, request, "{argv:?}");
-        request
-    }
-
-    #[test]
-    fn every_forwarded_verb_survives_the_core_round_trip() {
-        for argv in [
-            vec!["task", "list", "--json"],
-            vec![
-                "task",
-                "list",
-                "--json",
-                "--status",
-                "open",
-                "--tags",
-                "a, b",
-                "--any-tag",
-                "--project",
-                "p",
-                "--ready",
-                "--sort",
-                "due",
-                "--limit",
-                "7",
-                "--owner",
-                "bob",
-            ],
-            vec!["--mine", "task", "list", "--json", "--overdue", "--has-due"],
-            vec![
-                "task",
-                "new",
-                "T",
-                "--json",
-                "--priority",
-                "high",
-                "--tags",
-                "x,y",
-                "--owner",
-                "bob",
-                "--blocks",
-                "t-1",
-                "--due",
-                "2026-01-02",
-                "--order",
-                "3.5",
-            ],
-            vec!["--owner", "carol", "task", "new", "T", "--json"],
-            vec![
-                "task",
-                "update",
-                "t-1",
-                "--json",
-                "--priority",
-                "low",
-                "--tags",
-                "+a,-b",
-                "--owner",
-                "bob",
-                "--order",
-                "",
-            ],
-            vec!["task", "append", "t-1", "text", "--json", "--timestamp"],
-            vec!["task", "claim", "t-1", "--json", "--strict", "--takeover"],
-            vec!["task", "claim", "t-1", "--json", "--no-strict"],
-            vec!["--owner", "bob", "task", "release", "t-1", "--json"],
-            vec![
-                "task",
-                "finish",
-                "t-1",
-                "--json",
-                "--outcome",
-                "done",
-                "--final",
-            ],
-            vec!["task", "cancel", "t-1", "--json", "--reason", "dup"],
-            vec!["task", "get", "t-1", "--json"],
-            vec!["task", "block", "t-1", "--on", "t-2,t-3", "--json"],
-            vec!["task", "unblock", "t-1", "--all", "--json"],
-            vec![
-                "task",
-                "next",
-                "--json",
-                "--claim",
-                "--strict",
-                "--project",
-                "p",
-            ],
-            vec![
-                "recent-activity",
-                "--json",
-                "--since",
-                "2d",
-                "--mine",
-                "--limit",
-                "3",
-            ],
-            vec!["--json", "task", "list"],
-        ] {
-            round_trip(&argv);
-        }
-    }
-
-    #[test]
-    fn the_request_uses_the_schema_argument_names() {
-        let request = round_trip(&["task", "list", "--json", "--tags", "a,b", "--owner", "bob"]);
-        assert_eq!(request.tool, "shards_task_list");
-        assert_eq!(
-            request.args,
-            serde_json::json!({"owner": "bob", "tags": ["a", "b"], "limit": 20})
-        );
-        let request = round_trip(&["task", "get", "t-9", "--json"]);
-        assert_eq!(request.args, serde_json::json!({"id": "t-9"}));
-        assert_eq!(request.target, None);
-        let request = round_trip(&["task", "append", "t-9", "x", "--json"]);
-        assert_eq!(request.target.as_deref(), Some("t-9"));
-        let request = round_trip(&["recent-activity", "--json", "--since", "7d", "--mine"]);
-        assert_eq!(
-            request.args,
-            serde_json::json!({"since": "7d", "mine": true, "limit": 20})
-        );
-        // Every key the plan writes is a property of the tool's schema.
-        for argv in [
-            vec![
-                "task",
-                "list",
-                "--json",
-                "--stale",
-                "3d",
-                "--due-before",
-                "2026-01-01",
-            ],
-            vec!["task", "next", "--json", "--claim", "--tags", "a"],
-            vec![
-                "task",
-                "update",
-                "t-1",
-                "--json",
-                "--status",
-                "open",
-                "--recur",
-                "every day",
-            ],
-        ] {
-            let request = round_trip(&argv);
-            let def = schema::find(request.tool).unwrap();
-            for key in request.args.as_object().unwrap().keys() {
-                assert!(
-                    def.params.iter().any(|param| param.name == key),
-                    "{key} is a parameter of {}",
-                    request.tool
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn human_quiet_and_flags_without_an_mcp_spelling_stay_linked() {
-        for argv in [
-            vec!["task", "list"],
-            vec!["task", "list", "--json", "--quiet"],
-            vec!["--quiet", "task", "get", "t-1", "--json"],
-            vec!["task", "list", "--json", "--all"],
-            vec!["task", "get", "t-1", "--json", "--meta-only"],
-            vec!["task", "release", "t-1", "--json", "--force"],
-            vec!["task", "release", "t-1", "--json", "--note", "why"],
-            vec!["task", "delete", "t-1", "--json"],
-            vec![
-                "task",
-                "set-body",
-                "t-1",
-                "x",
-                "--json",
-                "--expect-sha256",
-                "abc",
-            ],
-            vec!["recent-activity", "--json", "--space", "notes"],
-            vec!["note", "list", "--json"],
-            vec!["init"],
-        ] {
-            assert_eq!(planned(&argv), None, "{argv:?} must run linked");
-        }
-    }
-
     #[test]
     fn decode_refuses_arguments_it_would_otherwise_drop() {
         let err = decode(
@@ -1402,37 +688,6 @@ mod tests {
     }
 
     #[test]
-    fn no_verb_forwards_without_machine_output() {
-        for argv in [
-            vec!["task", "new", "T"],
-            vec!["task", "update", "t-1", "--priority", "low"],
-            vec!["task", "append", "t-1", "x"],
-            vec!["task", "claim", "t-1"],
-            vec!["task", "release", "t-1"],
-            vec!["task", "finish", "t-1"],
-            vec!["task", "cancel", "t-1"],
-            vec!["task", "get", "t-1"],
-            vec!["task", "block", "t-1", "--on", "t-2"],
-            vec!["task", "unblock", "t-1", "--all"],
-            vec!["task", "next"],
-            vec!["recent-activity"],
-            vec!["task", "new", "T", "--json", "--quiet"],
-            vec!["task", "claim", "t-1", "--json", "--quiet"],
-        ] {
-            assert_eq!(planned(&argv), None, "{argv:?} must run linked");
-        }
-        // An order the linked verb would refuse is left to the linked verb's own error.
-        assert_eq!(
-            planned(&["task", "new", "T", "--json", "--order", "x"]),
-            None
-        );
-        assert_eq!(
-            planned(&["task", "update", "t-1", "--json", "--order", "x"]),
-            None
-        );
-    }
-
-    #[test]
     fn decode_refuses_every_argument_of_the_wrong_type() {
         let cases = [
             (
@@ -1530,16 +785,17 @@ mod tests {
 
     #[test]
     fn an_unknown_outcome_names_the_tool_and_never_claims_the_write_failed() {
-        let request = Request {
+        let request = TaskEffect {
             tool: "shards_task_new",
-            args: serde_json::json!({"title": "T"}),
             target: None,
         };
         let err = outcome_unknown(
             &unreachable_client(),
             &request,
             None,
-            Duration::from_millis(30),
+            &CoreClientError::Timeout {
+                deadline: Duration::from_millis(30),
+            },
         );
         assert_eq!((err.kind(), err.code()), ("outcome_unknown", 1));
         let (envelope, code) = remote(err);
@@ -1557,16 +813,17 @@ mod tests {
 
     #[test]
     fn an_unknown_outcome_whose_re_read_fails_reports_that_failure() {
-        let request = Request {
+        let request = TaskEffect {
             tool: "shards_task_append",
-            args: serde_json::json!({"task_id": "t-1", "text": "x"}),
             target: Some("t-1".into()),
         };
         let err = outcome_unknown(
             &unreachable_client(),
             &request,
             Some("alice"),
-            Duration::from_millis(30),
+            &CoreClientError::Timeout {
+                deadline: Duration::from_millis(30),
+            },
         );
         let (envelope, code) = remote(err);
         assert_eq!(code, 1);

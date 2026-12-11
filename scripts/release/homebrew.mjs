@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { ROOT, invariant, main, output, repository } from './common.mjs';
 import { validateManifest, verifyManifest } from './manifest.mjs';
 
-export function renderTap({ manifest, releaseRepository, tapRepository, outputDir, mode = 'stable', baseUrl }) {
+export function renderTap({ manifest, releaseRepository, tapRepository, outputDir, mode = 'stable', baseUrl, previousWithoutDaemon = false }) {
   validateManifest(manifest); repository(releaseRepository); repository(tapRepository);
   invariant(['stable', 'candidate-local'].includes(mode), 'unknown tap mode');
   invariant(mode !== 'stable' || !manifest.version.includes('-'), 'stable tap rejects prerelease');
@@ -17,7 +17,8 @@ export function renderTap({ manifest, releaseRepository, tapRepository, outputDi
     invariant(!url.username && !url.password && !url.search && !url.hash && !/["\\\n\r]/.test(baseUrl), 'unsafe local URL');
     base = url.href.replace(/\/$/, '');
   }
-  const values = { VERSION: manifest.version, RELEASE_REPOSITORY: releaseRepository, TAP_NAME: tapRepository.replace('/homebrew-', '/') };
+  invariant(!previousWithoutDaemon || mode === 'candidate-local', 'legacy packages are only valid as a local upgrade baseline');
+  const values = { DAEMON_INSTALL: previousWithoutDaemon ? '' : ', "bin/shards-daemon"', VERSION: manifest.version, RELEASE_REPOSITORY: releaseRepository, TAP_NAME: tapRepository.replace('/homebrew-', '/') };
   for (const [variant, prefix] of [['cli', 'CLI'], ['desktop', 'DESKTOP']]) {
     invariant(manifest.variants?.[variant]?.state === 'verified', `${variant} variant is not verified`);
     for (const [target, arch] of [['aarch64-apple-darwin', 'ARM'], ['x86_64-apple-darwin', 'INTEL']]) {

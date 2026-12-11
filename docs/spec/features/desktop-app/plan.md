@@ -3,10 +3,12 @@ type: feature-plan
 feature: desktop-app
 sibling: tech.md
 parent: ../../flows/delivery/README.md
-updated: 2026-11-29
+updated: 2026-12-10
 ---
 
 # Feature: Desktop App — Implementation Plan
+
+The original units and their verification below document the desktop feature. Use the [daemon rollout](../../flows/delivery/plan-resident-core-rollout.md) for daemon packaging, transport and lifecycle acceptance. An embedded-host test alone cannot close those gates.
 
 Delivers the host library and binary, the Tauri shell and the React app in 48 units (42–48 delivered 2026-10-28): core seams,
 the agent signalling contract and a seeded demo vault first, then the host (dispatch, tools, watcher, HTTP), then the shell, then

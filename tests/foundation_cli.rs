@@ -213,7 +213,10 @@ fn root_help_lists_the_commands_in_the_fixed_order() {
             .unwrap_or_else(|| panic!("{name} missing or out of order in:\n{stdout}"));
         cursor += found + needle.len();
     }
-    assert!(!stdout.contains("daemon"), "the daemon shim stays hidden");
+    assert!(
+        stdout.contains("daemon"),
+        "daemon management is discoverable"
+    );
 }
 
 #[test]

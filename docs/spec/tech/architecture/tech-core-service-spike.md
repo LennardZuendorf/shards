@@ -1,12 +1,12 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-12-02
+updated: 2026-12-10
 ---
 
 # tech: Resident core spike — contract and measurements
 
-The spike behind [the decision](tech-core-service-decision.md): one CLI verb and its MCP tool
+Historical measurements and commands for the spike behind [the current decision](tech-core-service-decision.md): one CLI verb and its MCP tool
 answered by `shards-host` over one IPC contract, byte-identical (release build, this box, 2026-12-02).
 
 ## Contract
@@ -54,7 +54,7 @@ C is any MCP client calling `shards_recent_activity`; compare `result.content[0]
 - Exit-code fidelity: every 4xx except 422 collapses to exit 2, so not-found is not 3. No version
   negotiation, so a renamed tool fails at call time; `--space`, `--quiet` and human output stay local.
 
-## Next (open issues, not the README roadmap)
+## Follow-ups recorded at spike time (2026-12-02)
 
 1. #146 — take the `shards watch` interim Todoist loop (#114/#144) and freshness into `shards-host`.
 2. #114 parity on that loop; #112 tailnet MCP via `shards-gateway`; #113/#12 the core behind each agent host once the client path covers writes; #99/#101/#102 unaffected.

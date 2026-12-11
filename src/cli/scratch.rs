@@ -29,7 +29,7 @@ fn no_body_error() -> ShardsError {
 }
 
 /// `--body` > `--file` > `-` (stdin) > `$EDITOR` on a tty > the standard no-body error.
-fn resolve_body(
+pub(super) fn resolve_body(
     ctx: &Ctx,
     body: Option<&str>,
     file: Option<&Path>,
@@ -177,12 +177,7 @@ pub fn run(ctx: &mut Ctx, sub: ScratchSub) -> Result<()> {
                 "updated": updated,
                 "content": view.body,
             });
-            out::object(ctx, &payload, |v| {
-                v.get("content")
-                    .and_then(Json::as_str)
-                    .unwrap_or("")
-                    .to_string()
-            });
+            out::detail(ctx, payload, super::presentation::DetailFormat::Content);
             Ok(())
         }
         ScratchSub::List {

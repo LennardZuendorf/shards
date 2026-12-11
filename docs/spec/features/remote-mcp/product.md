@@ -6,20 +6,19 @@ sibling: tech.md
 parent: ../../concepts/product/README.md
 children:
   - research.md
-updated: 2026-11-02
+updated: 2026-12-10
 ---
 
 # Feature: Remote MCP — Product
 
 Remote MCP lets cloud agents reach a Shards workspace safely. Claude (claude.ai, Desktop, mobile,
 Claude Code), ChatGPT, VS Code and headless agents connect to one public endpoint with OAuth 2.1
-or a personal access token. They get the same `shards_*` tools as the local stdio server, against
-the server-side copy of the workspace that sync maintains. Unlike the local server, identity is a
-security boundary here: the acting member comes from the token, never from tool arguments, and
+or a personal access token. The future `shards-server` forwards allowed agent tools to the selected vault’s `shards-daemon`.
+An unreachable daemon makes that vault unavailable to remote calls. The acting member comes from the token, and
 each connection is limited to the spaces the human approved. The hosted endpoint is part of
 Personal Sync ($5/month) and Team; self-host is free and needs no third-party identity provider.
 
-**Status:** designed, not started. Roadmap #19; starts when [sync](../sync/product.md) is done.
+**Status:** future hosted service. The [daemon rollout](../../flows/delivery/plan-resident-core-rollout.md) gates exposure on the local milestone and a separate review of the remote trust boundary. The fuller accounts, OAuth and subscription design below belongs to roadmap #19.
 **Parent:** [../../product.md](../../concepts/product/README.md)
 **Architecture:** [tech.md](tech.md)
 **Research:** [research.md](research.md)
@@ -52,7 +51,7 @@ scratch in the user's own Markdown, with a separate, revocable identity per conn
 | Time to first tool call | KPI K13 ([product-roadmap.md](../../concepts/roadmap/README.md) § KPIs), from "Add connector" to the first successful call in Claude.ai | Dogfood timing with 5 users |
 | Client coverage at launch | Claude.ai, Claude Desktop, Claude Code, ChatGPT developer mode, VS Code all connect, refresh and recover from a missing scope | Release checklist, one pass per client |
 | Protocol conformance | 100% of the MCP 2026-07-28 authorization checks used in the suite pass, plus the legacy 2025-06-18 / 2025-11-25 handshake | Conformance tests in CI |
-| Parity | All 39 remotely exposed tools return the same result as stdio for the same vault state, except documented remote rules | Parity test suite |
+| Parity | All tools in the hosted allowlist return the same result as stdio for the same vault state, except documented remote rules | Parity test suite |
 | Isolation | 0 cross-workspace or private-memory leaks | Negative tests per tool |
 | Revocation | A revoked grant or token is refused within 60 s | Integration test |
 | Latency | p95 ≤ 300 ms server time per tool call on a 10,000-entity workspace | Server metrics |
@@ -293,12 +292,11 @@ working at once.
 
 The endpoint SHALL expose the same tools as the local stdio server, with the same names,
 annotations, inputs and error envelope, except note adoption. UI-only host tools MUST never be
-exposed. Outputs MUST NOT reveal server file paths or host details: asset reads MUST return a
-short-lived download link, and the health tool MUST be redacted.
+exposed. Generated output MUST conceal absolute vault paths and host details. Asset reads return authorized metadata. The full hosted asset-download capability requires an authorized byte-delivery path. Health diagnostics are redacted.
 
 #### Scenario: Asset get
 
-- **Given** an asset a-3F9K in the workspace
+- **Given** an authorized asset a-3F9K, a reachable daemon, and the separately verified hosted asset-download capability
 - **When** the client calls `shards_asset_get`
 - **Then** the result contains a vault-relative path and a download link valid for 10 minutes,
   and no server path
@@ -311,8 +309,8 @@ short-lived download link, and the health tool MUST be redacted.
 
 ### Requirement: Claims stay exclusive across remote and local agents (R12)
 
-A claim made through remote MCP SHALL use the same server arbitration and agent lease as sync
-claims, so a remote agent and a local agent on a synced device can never both hold one task.
+Local and remote claims on one vault SHALL pass through the same daemon and atomic claim operation.
+For vaults enrolled in [record sync](../sync/product.md), its separate cross-device arbitration and lease rules also apply.
 
 #### Scenario: Remote and local race
 
@@ -351,13 +349,13 @@ client ID metadata documents and audience binding.
 
 #### Scenario: Self-host bootstrap
 
-- **Given** a fresh self-hosted server on a VPS with a domain and TLS
+- **Given** a fresh self-hosted server on a VPS with a domain, TLS and a reachable registered vault daemon
 - **When** the owner creates the first user with the admin command and adds the URL in Claude.ai
 - **Then** Claude connects and calls tools without any third-party account
 
 ### Requirement: E2EE workspaces refuse remote MCP (R16)
 
-A workspace in end-to-end-encrypted mode SHALL not be selectable at consent and MUST refuse any
+When the planned encrypted-workspace mode ships, a workspace in that mode SHALL not be selectable at consent and MUST refuse any
 token for it with a clear message.
 
 #### Scenario: Consent lists workspaces

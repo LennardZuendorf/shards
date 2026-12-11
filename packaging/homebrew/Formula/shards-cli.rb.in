@@ -18,7 +18,7 @@ class ShardsCli < Formula
   conflicts_with "crystal", because: "both install a shards executable"
 
   def install
-    bin.install "bin/shards", "bin/shards-mcp"
+    bin.install "bin/shards", "bin/shards-mcp"{{DAEMON_INSTALL}}
     bash_completion.install "completions/shards.bash" => "shards"
     zsh_completion.install "completions/_shards"
     fish_completion.install "completions/shards.fish"

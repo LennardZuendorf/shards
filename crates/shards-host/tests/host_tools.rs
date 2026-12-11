@@ -105,7 +105,7 @@ fn every_host_result_is_wrapped_like_the_agent_tools() {
     assert_eq!(status["list"], json!(false));
     let members = v.ok("host_members", json!({}));
     assert_eq!(members["list"], json!(true));
-    assert_eq!(HOST_TOOLS.len(), 21);
+    assert_eq!(HOST_TOOLS.len(), 22);
 }
 
 #[test]

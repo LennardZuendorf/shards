@@ -3,7 +3,7 @@ type: feature-product
 feature: release-pipeline
 sibling: tech.md
 parent: ../../concepts/product/README.md
-updated: 2026-11-02
+updated: 2026-12-10
 ---
 
 # Release pipeline — Product
@@ -41,21 +41,19 @@ proposals for approval, rather than additional owner decisions.
 
 ### Requirement: R1 — Three explicit variants
 
-The release system SHALL distinguish MCP + CLI, desktop, and server. Every desktop
-artifact MUST physically contain the CLI and MCP executables of that release.
-The standalone tools MUST work without the desktop application or a server.
+The local tools package SHALL contain `shards`, `shards-mcp` and their compatible `shards-daemon`. The desktop artifact SHALL bundle all three with the UI at the same release version. Both installations serve vault requests locally and can start the daemon on first use. The third variant is the separately released remote `shards-server`. See the [daemon rollout](../../flows/delivery/plan-resident-core-rollout.md).
 
 #### Scenario: Desktop download
 
 - **Given** a verified desktop release
 - **When** a user installs it from a direct download
-- **Then** the application and both executable tools are present in the application bundle.
+- **Then** the bundle includes the application, CLI, MCP executable and matching daemon. Opening a vault starts that daemon on demand.
 
 #### Scenario: Standalone tools
 
-- **Given** the tools-only package
-- **When** an agent initializes MCP and a human runs the CLI
-- **Then** both work without installing the UI or starting a server.
+- **Given** a clean tools-only installation, a disposable vault, no UI, no running daemon and no remote service
+- **When** an agent initializes MCP and a human runs a vault command in the CLI
+- **Then** the first client starts the packaged daemon and both reach the same vault through it.
 
 ### Requirement: R2 — Required source checks
 
@@ -84,7 +82,7 @@ versioned downloads and verified checksums.
 
 ### Requirement: R4 — Two Homebrew installations
 
-The custom tap SHALL offer standalone CLI + MCP and desktop + CLI + MCP.
+The custom tap SHALL offer standalone CLI + MCP and desktop + CLI + MCP. Each includes its compatible local daemon.
 The two packages MUST coexist without competing ownership of command links.
 Installation, upgrade and uninstall MUST preserve user vaults and configuration.
 An unrelated existing executable MUST never be overwritten to force installation.
@@ -121,7 +119,7 @@ The pipeline MUST validate executable integrity even when notarization is unavai
 The pipeline SHALL define a separate server build, test and artifact integration point.
 Until the real server implements that contract, its release status MUST say unavailable.
 Explicitly requesting a server build MUST fail with the missing prerequisites.
-The local desktop host MUST never be published as the server variant.
+The server variant is reserved for the remote `shards-server`. Each local artifact ships its own compatible `shards-daemon`.
 
 #### Scenario: Request the absent server
 
@@ -149,7 +147,9 @@ duplicate releases. Documentation SHALL explain retries, a bad release and a saf
 Verification SHALL execute the extracted and installed CLI and actual MCP shim, inspect
 desktop bundle contents, and exercise fresh Homebrew installs and upgrades on the supported
 Mac architectures. Native GUI launch evidence MUST be distinguished from browser fixture tests.
-Tests MUST use disposable vaults and isolated configuration.
+Tests MUST use disposable vaults and isolated configuration. For each installation type, test a cold first request from every included surface using only binaries delivered with that artifact. Verify the daemon version and vault identity, then use a second client to read the first client’s mutation. CLI and MCP must work while the UI is closed and the remote service is unreachable.
+
+Before promotion, verify installed previous and candidate clients against a running daemon through package replacement and a deliberate restart. Preserve common operations, enforce major/protocol incompatibility and expose newly available features only to authorized callers. The [mixed-version acceptance](../../flows/delivery/plan-daemon-upgrade-acceptance.md) defines the first-release bootstrap and the evidence required once a daemon has shipped.
 
 #### Scenario: Shipped shim regression
 

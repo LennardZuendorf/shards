@@ -27,7 +27,7 @@ Install the desktop app plus the CLI/MCP dependency:
 brew install --cask {{TAP_NAME}}/shards
 ```
 
-The formula owns `shards`, `shards-mcp` and shell completions. The app contains
+The formula owns the local Shards executables and shell completions. The app contains
 private tools matching its version. Removing the app leaves the formula installed.
 Crystal's `crystal` formula also installs `shards` and conflicts with this formula. Select which executable
 you want before installing; do not force-overwrite another package's links.

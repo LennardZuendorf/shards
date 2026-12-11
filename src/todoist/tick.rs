@@ -112,24 +112,12 @@ fn tick_in_observing(
     }
 
     let vault = cfg.vault();
-    // The status is advisory (a corrupt file reads as a default), so a bad file cannot wedge the
-    // loop. A missing one is a never-synced vault: due now.
-    let stored = status::read(vault).unwrap_or_default();
-    let next_due_in = stored
-        .next_due
-        .as_deref()
-        .and_then(|raw| DateTime::parse_from_rfc3339(raw).ok())
-        .map(|at| {
-            (at.with_timezone(&Utc) - now_utc())
-                .to_std()
-                .unwrap_or(Duration::ZERO)
-        });
     let mut schedule = Schedule::resume(
         todoist.interval_secs,
         todoist.background,
         unit,
         failures,
-        next_due_in,
+        scheduled_delay(vault),
     );
     if !schedule.due(Instant::now()) {
         return Ok(TickOutcome::NotDue);
@@ -180,6 +168,17 @@ fn tick_in_observing(
             Ok(TickOutcome::Failed(message))
         }
     }
+}
+
+/// Time remaining until the persisted next tick. A missing or malformed status is due now.
+pub(crate) fn scheduled_delay(vault: &Path) -> Option<Duration> {
+    let stored = status::read(vault).ok()?;
+    let next = DateTime::parse_from_rfc3339(stored.next_due.as_deref()?).ok()?;
+    Some(
+        (next.with_timezone(&Utc) - now_utc())
+            .to_std()
+            .unwrap_or(Duration::ZERO),
+    )
 }
 
 /// When the next sync is due on the wall clock. The schedule keeps monotonic instants; the status

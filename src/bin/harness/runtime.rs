@@ -201,6 +201,7 @@ fn required<'a>(args: &'a Value, key: &str) -> Result<&'a str> {
 }
 
 pub fn run_event(event: &NormalizedEvent, deps: &Dependencies) -> HookResult {
+    deps.reader.begin_event();
     let safe = orientation(event, &deps.package);
     let mut scope = None;
     match policy(event, deps, safe, &mut scope) {
@@ -291,8 +292,8 @@ fn policy(
             vault: vault.clone(),
             project: project.clone(),
             actor: actor.clone(),
-            status: task.item.status,
-            claimed_by: task.item.claimed_by,
+            status: task.status().to_string(),
+            claimed_by: task.claimed_by,
         })
     };
     let claimed = |task_id: &str| {
@@ -336,13 +337,13 @@ fn policy(
                 || args
                     .get("claimer")
                     .is_some_and(|v| v.as_str() != Some(&actor))
-                || !matches!(task.item.status.as_str(), "open" | "claimed")
+                || !matches!(task.status(), "open" | "claimed")
             {
                 return Err(
                     "claim requires strict:true, enrolled actor and an unfinished task".into(),
                 );
             }
-            if event.agent_id.is_some() && task.item.parent.is_none() {
+            if event.agent_id.is_some() && !task.has_parent() {
                 return Err(
                     "delegated execution must claim a linked child task, never the coordinator"
                         .into(),
@@ -379,9 +380,7 @@ fn policy(
             && receipt.as_ref().is_none_or(|r| r.retired)
         {
             let task = deps.reader.task(required(args, "task_id")?)?;
-            if task.item.claimed_by.as_deref() != Some(&actor)
-                && task.item.owner.as_deref() != Some(&actor)
-            {
+            if task.claimed_by.as_deref() != Some(&actor) && task.owner.as_deref() != Some(&actor) {
                 return Err(
                     "unbound repair recording must concern the acting owner or claimer".into(),
                 );
@@ -404,7 +403,7 @@ fn policy(
             && args.get("task_id").and_then(Value::as_str) == Some(&previous.task_id)
         {
             let task = deps.reader.task(&previous.task_id)?;
-            if matches!(task.item.status.as_str(), "done" | "cancelled") {
+            if matches!(task.status(), "done" | "cancelled") {
                 let text = required(args, "text")?;
                 if checkpoint_state(text).as_deref() != Some("handoff") {
                     return Err("terminal observation permits only a complete State: handoff checkpoint; substantive work stays blocked".into());
@@ -580,13 +579,11 @@ fn policy(
                 {
                     return Err("new append occurrence absent from canonical task body".into());
                 }
-                if matches!(task.item.status.as_str(), "done" | "cancelled")
+                if matches!(task.status(), "done" | "cancelled")
                     && checkpoint_state(text).as_deref() == Some("handoff")
                 {
                     terminal.set(true);
-                } else if task.item.status != "claimed"
-                    || task.item.claimed_by.as_deref() != Some(&actor)
-                {
+                } else if task.status() != "claimed" || task.claimed_by.as_deref() != Some(&actor) {
                     return Err(
                         "append cannot authorize a task no longer claimed by this actor".into(),
                     );
@@ -596,8 +593,8 @@ fn policy(
                     vault: vault.clone(),
                     project: project.clone(),
                     actor: actor.clone(),
-                    status: task.item.status,
-                    claimed_by: task.item.claimed_by,
+                    status: task.status().to_string(),
+                    claimed_by: task.claimed_by,
                 })
             };
             let recorded = state::update_receipt(
@@ -670,7 +667,7 @@ fn policy(
         let task = deps.reader.task(task_id)?;
         let outcome = if matches!(verb, "task_finish" | "task_cancel") {
             "completed"
-        } else if task.item.tags.iter().any(|t| t == "needs-input") {
+        } else if task.has_tag("needs-input") {
             "waiting"
         } else {
             "handoff"

@@ -1,8 +1,10 @@
-import { chmodSync, existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { ROOT, invariant, main, output, regular, run } from './common.mjs';
+
+export const LOCAL_BINARIES = ['shards', 'shards-mcp', 'shards-daemon'];
 
 export function executable(path) { regular(path); invariant((lstatSync(path).mode & 0o111) !== 0, `not executable: ${path}`); return path; }
 export function assertCliVersion(text, expected) { invariant(text.trim() === expected, 'CLI version mismatch'); }
@@ -12,7 +14,7 @@ export function assertNativeTarget(target, platform = process.platform, arch = p
 }
 export function validateArchiveEntries(entries) {
   invariant(entries.length > 0 && entries.length < 100, 'unsafe archive size');
-  for (const name of entries) invariant(/^(?:\.\/)?(?:bin\/(?:shards|shards-mcp)|completions\/(?:shards.bash|_shards|shards.fish)|LICENSE|README.md|bin\/?|completions\/?|\.)$/.test(name), `unsafe archive member: ${name}`);
+  for (const name of entries) invariant(/^(?:\.\/)?(?:bin\/(?:shards|shards-mcp|shards-daemon)|completions\/(?:shards.bash|_shards|shards.fish)|LICENSE|README.md|bin\/?|completions\/?|\.)$/.test(name), `unsafe archive member: ${name}`);
 }
 export function extractArchive(archive, destination) {
   regular(archive);
@@ -37,15 +39,17 @@ export function verifyArchitecture(path, target) {
     invariant(minimum && Number(minimum.split('.')[0]) <= 13 && (Number(minimum.split('.')[0]) < 13 || Number(minimum.split('.')[1]) <= 3), `macOS minimum exceeds 13.3: ${minimum}`);
   }
 }
-export function verifyCli({ directory, version, target, smoke = true }) {
+export function verifyCli({ directory, version, target, smoke = true, includesDaemon = true }) {
   const binary = executable(join(directory, 'bin/shards')), shim = executable(join(directory, 'bin/shards-mcp'));
   assertNativeTarget(target);
-  for (const path of [binary, shim]) verifyArchitecture(path, target);
+  const daemon = includesDaemon ? executable(join(directory, 'bin/shards-daemon')) : null;
+  for (const path of [binary, shim, ...(daemon ? [daemon] : [])]) verifyArchitecture(path, target);
   const home = mkdtempSync(join(tmpdir(), 'shards-artifact-'));
+  const env = isolatedEnv(home), config = join(home, 'config.toml'); env.SHARDS_CONFIG_PATH = config;
   try {
-    const env = isolatedEnv(home), config = join(home, 'config.toml'); env.SHARDS_CONFIG_PATH = config;
     const invoke = args => run(binary, args, { env });
     assertCliVersion(invoke(['--version']), version);
+    if (daemon) assertCliVersion(run(daemon, ['--version'], { env }), version);
     invoke(['--help']);
     invoke(['--config', config, 'init', '--path', join(home, 'vault'), '--agent', 'release', '--no-hybrid']);
     invoke(['--config', config, 'note', 'new', 'Release artifact verification', '--body', 'release-smoke-marker']);
@@ -60,9 +64,13 @@ export function verifyCli({ directory, version, target, smoke = true }) {
     invariant(initialize?.serverInfo?.version === version, 'MCP version mismatch');
     invariant(Array.isArray(tools) && tools.length > 0 && tools.every(tool => tool.name.startsWith('shards_') && !tool.name.startsWith('host_')), 'invalid agent tool surface');
     invariant(call && !call.isError && JSON.stringify(call).includes('Release artifact verification'), 'MCP read-only call failed');
+    if (daemon) invariant(run(daemon, ['--config', config, '--print-endpoint'], { env }).trim(), 'no serving daemon for installed clients');
     if (smoke) run('bash', [join(ROOT, 'scripts/smoke.sh')], { env: { ...env, SHARDS_BIN: binary }, timeout: 120_000 });
-    return ['cli-smoke'];
-  } finally { rmSync(home, { recursive: true, force: true }); }
+    return daemon ? ['cli-smoke', 'daemon-package'] : ['cli-smoke'];
+  } finally {
+    if (daemon) spawnSync(daemon, ['--config', config, '--shutdown'], { env, timeout: 10_000 });
+    rmSync(home, { recursive: true, force: true });
+  }
 }
 main(import.meta.url, () => {
   const [directory, version, target] = process.argv.slice(2);

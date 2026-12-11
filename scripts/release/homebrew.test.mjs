@@ -32,7 +32,7 @@ test('renders fixed architecture URLs and hashes with one command owner', async 
   for (const a of m.artifacts) assert.ok((a.variant === 'cli' ? formula : cask).includes(a.sha256));
   assert.match(formula, /on_arm/); assert.match(formula, /on_intel/);
   assert.match(formula, /conflicts_with "crystal"/);
-  assert.match(formula, /bin\.install "bin\/shards", "bin\/shards-mcp"/);
+  assert.match(formula, /bin\.install "bin\/shards", "bin\/shards-mcp", "bin\/shards-daemon"/);
   assert.match(formula, /assert_equal version\.to_s, shell_output/);
   assert.match(formula, /bash_completion/); assert.match(formula, /zsh_completion/); assert.match(formula, /fish_completion/);
   assert.match(cask, /depends_on formula: "LennardZuendorf\/tap\/shards-cli"/);

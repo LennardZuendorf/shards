@@ -23,7 +23,13 @@ fi
 BIN="$(cd "$(dirname "$BIN")" && pwd)/$(basename "$BIN")"
 
 WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
+cleanup() {
+  if [ -x "$(dirname "$BIN")/shards-daemon" ] && [ -f "$CONFIG" ]; then
+    "$(dirname "$BIN")/shards-daemon" --config "$CONFIG" --shutdown >/dev/null 2>&1 || true
+  fi
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
 VAULT="$WORK/vault"
 CONFIG="$WORK/config.toml"
 BLOB="$WORK/attachment.txt"

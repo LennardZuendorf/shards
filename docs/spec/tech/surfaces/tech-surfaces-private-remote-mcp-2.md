@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-11-19
+updated: 2026-12-10
 ---
 
 # Private remote visibility and transport
@@ -26,11 +26,11 @@ authenticated session, `Mcp-Session-Id`, resumable events, SSE or server-initiat
 Reject incoming session/resume headers; GET and DELETE return 405. Reused request IDs
 share no state or authority; cancellation in another POST cannot cancel a call. Notifications
 have no response body. One SDK response writer owns completion after dispatch.
-Full-authority discovery exposes 39 of the 42 canonical tools; scope-limited discovery exposes usable
+Full-authority discovery exposes 39 of the 43 local tools; scope-limited discovery exposes usable
 tools only, and guessed forbidden names fail closed. `shards_note_adopt` is excluded because
-this profile accepts entity IDs, not foreign paths. `shards_memory_supersede` and
-`shards_memory_forget` also remain excluded from this private policy. The local 42-tool and
-future public OAuth 41-tool surfaces retain their separate memory lifecycle contracts. Every `host_*` tool and the core's
+this profile accepts entity IDs, not foreign paths. The private policy also excludes
+`shards_memory_supersede`, `shards_memory_forget` and `shards_guide`. Local MCP and the
+future public OAuth profile retain their separate memory lifecycle contracts. Every `host_*` tool and the core's
 withheld removal/admin/ingest tools remain excluded. No wildcard policy dispatch exists.
 Schemas come from Rust `schema::tools_list()`, not a second TypeScript table.
 

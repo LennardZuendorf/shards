@@ -231,7 +231,7 @@ pub fn clear(cfg: &Config, agent: &str, name: &str) -> Result<(String, Placed)> 
     if !path.is_file() {
         return Err(ShardsError::ScratchNotFound(name.to_string()));
     }
-    let placed = crate::storage::trash::remove(cfg.vault(), &path)?;
+    let placed = cfg.trash_file(&path)?;
     Ok((name_slug, placed))
 }
 

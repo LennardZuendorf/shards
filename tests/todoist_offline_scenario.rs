@@ -27,6 +27,8 @@ const DEADLINE: Duration = Duration::from_secs(20);
 
 fn sync_raw(f: &VaultFixture, args: &[&str]) -> std::process::Output {
     f.cmd()
+        // The first sync demand-starts the daemon that later runs the watch scheduler.
+        .env("SHARDS_WATCH_TODOIST_UNIT_MS", "10")
         .env("TODOIST_API_TOKEN", TOKEN)
         .env("SHARDS_TRASH", "vault")
         .args(["todoist", "sync"])
@@ -194,7 +196,6 @@ fn spawn_watch(f: &VaultFixture) -> Watcher {
     let err = f.dir.path().join("watch.err");
     let mut cmd = f.std_cmd();
     let child = cmd
-        .env("SHARDS_WATCH_TODOIST_UNIT_MS", "10")
         .env("TODOIST_API_TOKEN", TOKEN)
         .args(["--json", "watch", "--no-index", "--debounce", "50"])
         .stdout(Stdio::from(std::fs::File::create(&out).expect("out")))
@@ -766,6 +767,11 @@ fn a_vanished_tasks_folder_closes_nothing_but_empty_folders_close_up_to_the_cap(
     // Both folders gone (an unmounted or not yet synced vault): the guard holds, nothing is sent.
     let (fake, f, _) = seeded_many(12);
     std::fs::remove_dir_all(f.vault.join("tasks")).expect("remove tasks");
+    let refused = sync_raw(&f, &["--json"]);
+    assert!(!refused.status.success());
+    assert!(format!("{}{}", text(&refused.stdout), text(&refused.stderr)).contains("rebind"));
+    assert!(post_log(&fake).is_empty());
+    shards(&f, &["daemon", "stop"]);
     let report = sync_json(&f);
     let sent = post_log(&fake);
     assert!(sent.is_empty(), "{sent:?}");

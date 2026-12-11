@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-12-05
+updated: 2026-12-10
 ---
 
 # tech: Performance Budgets
@@ -10,8 +10,8 @@ updated: 2026-12-05
 
 | Budget | Target | Measured by |
 |---|---|---|
-| CLI cold start | < 10 ms warm FS; CI pin min-of-10 < 50 ms; `shards` links no tokio/axum/tauri | `tests/foundation_cli.rs`; `cargo tree -p shards` check in CI |
-| First core-backed CLI call after a cold core | ≤ 30 ms end to end; spawn 17.9 ms + first call 6.6 ms measured | release-mode spawn test; steady calls stay 4.6–5.0 ms |
+| CLI process cold start (version/help, independent of vault startup) | < 10 ms warm FS; CI pin min-of-10 < 50 ms; `shards` links no tokio/axum/tauri | `tests/foundation_cli.rs`; `cargo tree -p shards` check in CI |
+| First core-backed CLI call after a cold core | ≤ 30 ms end to end; prototype measured 17.9 ms to health and 6.6 ms for the first call; repeat with the shipped daemon and clients | release-mode spawn test; steady calls stay 4.6–5.0 ms |
 | Host call p95 (5k-task fixture: 5,000 tasks, 60% done, 2,000 notes; a scaled demo vault: `scripts/demo-vault.sh` has no `--scale`/`--notes` yet) | `shards_task_list` unbounded incl. `ready` ≤ 50 ms; `shards_task_get` baseline first, then ≤ 2× baseline; single-entity write ≤ 25 ms | release-mode timing test in `crates/shards-host/tests/`, 50 runs |
 | UI list of 5k tasks | first render ≤ 100 ms after data; ≤ 80 rows mounted (virtualised); filter change ≤ 50 ms | vitest bench + timed browser-mode run against `shards-host` (villain-layer browser) → [features/desktop-app/tech.md](../../features/desktop-app/tech.md) § Testing |
 | Live refresh | external write → UI updated ≤ 500 ms p95 | same harness, CLI write + event wait |

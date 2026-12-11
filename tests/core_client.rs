@@ -1,85 +1,17 @@
-//! The CLI as the resident core's default `--json` consumer, proven with the real `shards` and
-//! `shards-host` binaries on a cold state: own `HOME`, own `XDG_RUNTIME_DIR`, `shards-host`
-//! found beside `shards`.
-//!
-//! Every test drives child processes only, so the file needs no process-wide environment and
-//! runs at default parallelism. Each fixture stops the cores it caused when it drops.
+//! Exercise the real CLI and local daemon against a fresh vault per test.
 
 use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use serde_json::Value as Json;
 use shards::core_client::{vault_digest, CoreClient};
 use tempfile::TempDir;
 
-/// `shards-host` beside the `shards` under test, where the CLI's spawn protocol looks first.
-/// `cargo test -p shards` does not build another package's binary, so build it once when absent.
-fn host_bin() -> PathBuf {
-    static BUILT: OnceLock<PathBuf> = OnceLock::new();
-    BUILT
-        .get_or_init(|| {
-            let host = shards_bin().with_file_name("shards-host");
-            if !host.is_file() {
-                let status = host_build_command()
-                    .status()
-                    .expect("run cargo build -p shards-host");
-                assert!(status.success(), "cargo build -p shards-host failed");
-            }
-            assert!(
-                host.is_file(),
-                "no shards-host beside {}",
-                shards_bin().display()
-            );
-            host
-        })
-        .clone()
-}
-
-fn shards_bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_shards"))
-}
-
-/// `cargo build` for `shards-host` into the target dir, profile and triple that hold the
-/// `shards` under test. A wrapper such as `cargo llvm-cov` builds into its own target dir,
-/// which a bare nested `cargo build` would miss.
-fn host_build_command() -> Command {
-    let target_dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .parent()
-        .expect("CARGO_TARGET_TMPDIR is <target-dir>/tmp")
-        .to_path_buf();
-    let profile_dir = shards_bin().parent().unwrap().to_path_buf();
-    let mut cmd = Command::new(env!("CARGO"));
-    cmd.args([
-        "build",
-        "--locked",
-        "-q",
-        "-p",
-        "shards-host",
-        "--bin",
-        "shards-host",
-    ])
-    .arg("--target-dir")
-    .arg(&target_dir)
-    .current_dir(env!("CARGO_MANIFEST_DIR"));
-    match profile_dir.file_name().and_then(|name| name.to_str()) {
-        Some("debug") | None => {}
-        Some("release") => {
-            cmd.arg("--release");
-        }
-        Some(profile) => {
-            cmd.args(["--profile", profile]);
-        }
-    }
-    if let Some(triple_dir) = profile_dir.parent().filter(|dir| *dir != target_dir) {
-        if let Some(triple) = triple_dir.file_name() {
-            cmd.arg("--target").arg(triple);
-        }
-    }
-    cmd
-}
+#[path = "common/daemon.rs"]
+mod daemon;
+use daemon::{host_bin, shards_bin};
 
 struct Fixture {
     root: TempDir,
@@ -108,6 +40,7 @@ impl Fixture {
         for dir in [&vault, &home, &runtime] {
             std::fs::create_dir(dir).unwrap();
         }
+        let vault = std::fs::canonicalize(vault).unwrap();
         let config = root.path().join("config.toml");
         std::fs::write(
             &config,
@@ -159,7 +92,31 @@ impl Fixture {
     }
 
     fn linked(&self, args: &[&str]) -> Output {
-        self.run_with(args, &[("SHARDS_CORE", "off")])
+        use clap::Parser;
+        use shards::cli::{dispatch, globals::GlobalOpts, out, Cli};
+        use shards::ctx::Ctx;
+        use std::os::unix::process::ExitStatusExt;
+        let parsed = Cli::parse_from(std::iter::once("shards").chain(args.iter().copied()));
+        let mut ctx = Ctx::new(GlobalOpts {
+            config: Some(self.config.clone()),
+            json: parsed.json,
+            quiet: parsed.quiet,
+            owner: parsed.owner,
+            mine: parsed.mine,
+            ..GlobalOpts::default()
+        });
+        let (exit, bytes) = out::capture(|| match dispatch(&mut ctx, parsed.command.unwrap()) {
+            Ok(code) => code,
+            Err(error) => {
+                out::render_error(&ctx, &error);
+                error.code()
+            }
+        });
+        Output {
+            status: std::process::ExitStatus::from_raw(exit << 8),
+            stdout: bytes.stdout.into_bytes(),
+            stderr: bytes.stderr.into_bytes(),
+        }
     }
 
     fn digest(&self) -> String {
@@ -167,7 +124,7 @@ impl Fixture {
     }
 
     fn run_dir(&self) -> PathBuf {
-        self.home.join(".shards").join("run")
+        shards::core_client::default_run_dir()
     }
 
     fn socket(&self) -> PathBuf {
@@ -176,21 +133,13 @@ impl Fixture {
     }
 
     fn state_root(&self) -> PathBuf {
-        self.runtime.join("shards")
+        shards::core_spawn::state_dir(&self.vault).unwrap()
     }
 
     /// The one core manifest under this fixture's state root, when there is one.
     fn manifest(&self) -> Option<Json> {
-        let entries = std::fs::read_dir(self.state_root()).ok()?;
-        let mut found = Vec::new();
-        for entry in entries.flatten() {
-            let path = entry.path().join("core.json");
-            if let Ok(text) = std::fs::read_to_string(&path) {
-                found.push(serde_json::from_str::<Json>(&text).unwrap());
-            }
-        }
-        assert!(found.len() <= 1, "more than one core manifest: {found:?}");
-        found.pop()
+        let text = std::fs::read(self.state_root().join("core.json")).ok()?;
+        Some(serde_json::from_slice(&text).unwrap())
     }
 
     fn core_pid(&self) -> u32 {
@@ -266,13 +215,6 @@ fn processes() -> Vec<(u32, Vec<String>)> {
             Some((pid, words.map(str::to_string).collect()))
         })
         .collect()
-}
-
-/// `pid`'s argv, or `None` once it has gone.
-fn cmdline(pid: u32) -> Option<Vec<String>> {
-    let args = ps(&["-ww", "-p", &pid.to_string(), "-o", "args="])?;
-    let argv: Vec<String> = args.split_whitespace().map(str::to_string).collect();
-    (!argv.is_empty()).then_some(argv)
 }
 
 /// `pid` exists and is not a zombie.
@@ -371,10 +313,9 @@ fn the_first_json_read_spawns_one_core_and_the_second_reuses_it() {
     );
 }
 
-/// (2) `SHARDS_CORE=off` touches no core state and prints the bytes the core path prints, for
-/// a read and for a mutating verb.
+/// Compare reads and mutations with the domain dispatcher used by the original CLI.
 #[test]
-fn core_off_creates_no_state_and_matches_the_core_bytes() {
+fn daemon_matches_the_library_dispatch_oracle() {
     let linked = Fixture::new();
     let a = linked.task("Alpha");
     let blocker = linked.task("Blocker");
@@ -422,12 +363,12 @@ fn core_off_creates_no_state_and_matches_the_core_bytes() {
     assert!(core.manifest().is_some(), "the core path did use a core");
     assert!(
         !linked.state_root().exists(),
-        "SHARDS_CORE=off created {}",
+        "library dispatch created {}",
         linked.state_root().display()
     );
     assert!(
         !linked.home.join(".shards").exists(),
-        "SHARDS_CORE=off created {}",
+        "library dispatch created {}",
         linked.home.join(".shards").display()
     );
 }
@@ -475,58 +416,22 @@ fn version_and_help_create_no_socket_or_manifest() {
         assert!(out.status.success(), "{args:?}: {}", stderr(&out));
     }
     assert!(!fx.state_root().exists(), "a state dir appeared");
-    assert!(!fx.run_dir().exists(), "a run dir appeared");
+    assert!(!fx.socket().exists(), "a socket appeared");
     assert!(fx.service_pids().is_empty());
 }
 
-/// (5) A plain loopback `shards-host` is not the vault's core: the CLI still spawns a
-/// `--service` core and leaves the plain host alone.
+/// The browser development entry point and the default local CLI rendezvous share one owner.
 #[test]
-fn a_plain_tcp_host_does_not_stop_the_cli_spawning_its_service_core() {
+fn the_cli_reuses_the_loopback_hosts_vault_daemon() {
     let fx = Fixture::new();
-    let port = {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.local_addr().unwrap().port()
-    };
-    let token = fx.root.path().join("plain.token");
-    let mut plain = Command::new(host_bin())
-        .env_clear()
-        .env("HOME", &fx.home)
-        .env("XDG_RUNTIME_DIR", &fx.runtime)
-        .env("SHARDS_HOST_TOKEN_FILE", &token)
-        .arg("--port")
-        .arg(port.to_string())
-        .arg("--config")
-        .arg(&fx.config)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    wait_for("the plain host's token", Duration::from_secs(10), || {
-        token.is_file() && std::net::TcpStream::connect(("127.0.0.1", port)).is_ok()
-    });
-    let token_before = std::fs::read_to_string(&token).unwrap();
-
-    let out = fx.run(&["task", "list", "--json"]);
-    assert!(out.status.success(), "{}", stderr(&out));
-    let pid = fx.core_pid();
-    assert_ne!(pid, plain.id(), "the CLI spawned its own core");
-    let argv = cmdline(pid).expect("the core is running");
-    assert!(argv.iter().any(|a| a == "--service"), "{argv:?}");
-    assert_eq!(fx.service_pids(), vec![pid]);
-
-    assert!(
-        plain.try_wait().unwrap().is_none(),
-        "the plain host is still running"
-    );
-    let plain_argv = cmdline(plain.id()).expect("the plain host is running");
-    assert!(
-        !plain_argv.iter().any(|a| a == "--service"),
-        "{plain_argv:?}"
-    );
-    assert_eq!(std::fs::read_to_string(&token).unwrap(), token_before);
-    let _ = plain.kill();
-    let _ = plain.wait();
+    let (mut child, _, token) = plain_host(&fx);
+    let initial_token = std::fs::read_to_string(&token).unwrap();
+    let result = fx.run(&["task", "list", "--json"]);
+    assert!(result.status.success(), "{}", stderr(&result));
+    assert_eq!(fx.core_pid(), child.0.id());
+    assert_eq!(std::fs::read_to_string(&token).unwrap(), initial_token);
+    assert!(fx.run(&["daemon", "stop"]).status.success());
+    assert!(child.0.wait().unwrap().success());
 }
 
 /// (6) A mutation cut off by the deadline is `outcome_unknown`, exit 1, and never resent; the
@@ -587,8 +492,7 @@ fn a_mutation_past_its_deadline_is_outcome_unknown_and_not_retried() {
     );
 }
 
-/// The CLI surface is never annotated with the desktop's `source`/`sync_state`, while the
-/// desktop shape on the same core still is.
+/// Desktop-only metadata stays off both public CLI and agent responses.
 #[test]
 fn the_cli_shape_skips_the_desktop_annotation() {
     let fx = Fixture::new();
@@ -604,12 +508,12 @@ fn the_cli_shape_skips_the_desktop_annotation() {
         assert!(!stdout(&via).contains("\"source\""), "{}", stdout(&via));
         assert!(!stdout(&via).contains("\"sync_state\""), "{}", stdout(&via));
     }
-    let desktop = fx
+    let agent = fx
         .mcp_client()
         .call("shards_task_get", &serde_json::json!({ "id": id }))
         .unwrap();
-    assert_eq!(desktop["source"], "local", "{desktop}");
-    assert!(desktop.get("sync_state").is_some(), "{desktop}");
+    assert!(agent.get("source").is_none(), "{agent}");
+    assert!(agent.get("sync_state").is_none(), "{agent}");
 }
 
 /// A forwarded write acts as the client's identity, not the identity the core was spawned
@@ -632,7 +536,7 @@ fn a_forwarded_write_acts_as_the_client_not_the_spawner() {
         &[("SHARDS_AGENT", "bob")],
     );
     assert!(claim.status.success(), "{}", stderr(&claim));
-    // No `$SHARDS_AGENT`: the client's configured `[core].agent`.
+    // No `$SHARDS_AGENT`: the client's configured `[core].me` precedes its legacy agent.
     let note = fx.run(&["task", "append", &id, "from config agent", "--json"]);
     assert!(note.status.success(), "{}", stderr(&note));
     assert_eq!(fx.core_pid(), pid, "one core served every client");
@@ -642,14 +546,24 @@ fn a_forwarded_write_acts_as_the_client_not_the_spawner() {
     assert_eq!(task["owner"], "bob", "{task}");
     assert_eq!(task["created_by"], "bob", "{task}");
     assert_eq!(task["claimed_by"], "bob", "{task}");
-    assert_eq!(task["updated_by"], "test-agent", "{task}");
-    for wrong in ["spawner", "operator"] {
+    assert_eq!(task["updated_by"], "operator", "{task}");
+    for wrong in ["spawner", "test-agent"] {
         assert!(!stdout(&got).contains(wrong), "{wrong} leaked into {task}");
     }
 }
 
+struct DevHost(std::process::Child);
+impl Drop for DevHost {
+    fn drop(&mut self) {
+        if self.0.try_wait().is_ok_and(|status| status.is_none()) {
+            let _ = self.0.kill();
+        }
+        let _ = self.0.wait();
+    }
+}
+
 /// Start a plain loopback `shards-host` for `fx` and return it, its port and its token file.
-fn plain_host(fx: &Fixture) -> (std::process::Child, u16, PathBuf) {
+fn plain_host(fx: &Fixture) -> (DevHost, u16, PathBuf) {
     let port = {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.local_addr().unwrap().port()
@@ -668,6 +582,7 @@ fn plain_host(fx: &Fixture) -> (std::process::Child, u16, PathBuf) {
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
+    let child = DevHost(child);
     wait_for("the plain host", Duration::from_secs(10), || {
         token.is_file() && std::net::TcpStream::connect(("127.0.0.1", port)).is_ok()
     });
@@ -677,13 +592,13 @@ fn plain_host(fx: &Fixture) -> (std::process::Child, u16, PathBuf) {
 /// `SHARDS_HOST_URL` pins the endpoint: the call goes there with the token from
 /// `SHARDS_HOST_TOKEN_FILE` or `SHARDS_CORE_TOKEN`, and no core is discovered or spawned.
 #[test]
-fn a_pinned_host_url_is_used_without_discovery_or_spawn() {
+fn a_pinned_loopback_daemon_requires_the_right_credential() {
     let fx = Fixture::new();
     let id = fx.task("Pinned");
     let (mut plain, port, token) = plain_host(&fx);
     let url = format!("http://127.0.0.1:{port}");
     let token_file = token.to_str().unwrap().to_string();
-    let expected = stdout(&fx.linked(&["task", "get", &id, "--json"]));
+    let expected = fx.linked(&["task", "get", &id, "--json"]);
 
     let via_file = fx.run_with(
         &["task", "get", &id, "--json"],
@@ -693,7 +608,7 @@ fn a_pinned_host_url_is_used_without_discovery_or_spawn() {
         ],
     );
     assert!(via_file.status.success(), "{}", stderr(&via_file));
-    assert_eq!(stdout(&via_file), expected);
+    assert_eq!(via_file.stdout, expected.stdout);
 
     let secret = std::fs::read_to_string(&token).unwrap();
     let via_env = fx.run_with(
@@ -704,7 +619,7 @@ fn a_pinned_host_url_is_used_without_discovery_or_spawn() {
         ],
     );
     assert!(via_env.status.success(), "{}", stderr(&via_env));
-    assert_eq!(stdout(&via_env), expected);
+    assert_eq!(via_env.stdout, expected.stdout);
 
     let wrong = fx.run_with(
         &["task", "get", &id, "--json"],
@@ -720,29 +635,30 @@ fn a_pinned_host_url_is_used_without_discovery_or_spawn() {
     );
     assert_eq!(stdout(&wrong), "");
 
-    assert!(fx.manifest().is_none(), "no core was spawned");
-    assert!(fx.service_pids().is_empty());
-    let _ = plain.kill();
-    let _ = plain.wait();
+    assert_eq!(fx.core_pid(), plain.0.id());
+    assert!(fx.run(&["daemon", "stop"]).status.success());
+    assert!(plain.0.wait().unwrap().success());
 }
 
-/// No `shards-host` can be found: one notice, then the linked verb's own bytes.
 #[test]
-fn a_missing_host_binary_falls_back_to_the_linked_core_with_one_notice() {
+fn disabling_or_removing_the_daemon_refuses_vault_access() {
     let fx = Fixture::new();
-    let missing = fx.root.path().join("no-such-shards-host");
-    let missing = missing.to_str().unwrap();
-    let out = fx.run_with(&["task", "list", "--json"], &[("SHARDS_CORE_BIN", missing)]);
-    assert!(out.status.success(), "{}", stderr(&out));
-    assert_eq!(
-        stdout(&out),
-        stdout(&fx.linked(&["task", "list", "--json"]))
-    );
-    let notice = stderr(&out);
-    assert_eq!(notice.lines().count(), 1, "{notice}");
-    assert!(
-        notice.contains("running this command in-process"),
-        "{notice}"
-    );
-    assert!(fx.service_pids().is_empty());
+    for (key, value, kind) in [
+        ("SHARDS_CORE", "off", "core_unavailable"),
+        (
+            "SHARDS_CORE_BIN",
+            "/nonexistent/shards-daemon",
+            "core_spawn",
+        ),
+    ] {
+        let out = fx.run_with(&["task", "new", "never written", "--json"], &[(key, value)]);
+        assert_eq!(out.status.code(), Some(1));
+        assert!(out.stdout.is_empty());
+        assert_eq!(
+            serde_json::from_slice::<Json>(&out.stderr).unwrap()["kind"],
+            kind
+        );
+        assert!(walk(&fx.vault).is_empty());
+        assert!(fx.service_pids().is_empty());
+    }
 }

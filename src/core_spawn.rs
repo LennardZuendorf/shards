@@ -1,7 +1,7 @@
 //! Spawn the resident core when no core serves the vault yet.
 //!
 //! Phase 2 of the resident-core rollout: [`ensure_core`] connects to the per-vault core and,
-//! when none answers, takes the vault's `core.lock`, starts `shards-host --service` detached
+//! when none answers, takes the vault's `core.lock`, starts `shards-daemon --service` detached
 //! and polls `GET /api/health` until the core is ready. A consumer that loses the lock race
 //! only polls: two consumers never produce two cores.
 //!
@@ -10,11 +10,11 @@
 //! become the vault's core. The core's own `flock` remains the single-instance guarantee.
 //!
 //! `SHARDS_CORE=off` disables the protocol entirely. `SHARDS_CORE_BIN` overrides where
-//! `shards-host` is found; the default is beside the running `shards` binary, then `PATH`.
+//!  `shards-daemon` is found; the default is beside the running `shards` binary, then `PATH`.
 
 use std::fs::{File, OpenOptions};
 use std::io;
-use std::os::unix::fs::{DirBuilderExt, FileTypeExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -23,7 +23,14 @@ use std::time::{Duration, Instant};
 use rustix::fs::{flock, FlockOperation};
 use sha2::{Digest, Sha256};
 
-use crate::core_client::{default_run_dir, vault_digest, CoreClient, CoreClientError, Health};
+use crate::core_client::{default_run_dir, CoreClient, CoreClientError, Health};
+
+mod legacy;
+
+/// Refuse a previous installation's running owner even if the launch environments differ.
+pub fn check_legacy_owner(vault: &Path, canonical: &Path) -> io::Result<()> {
+    legacy::check(&state_key(vault), canonical)
+}
 
 /// How long a spawned core may take to answer health.
 pub const SPAWN_BUDGET: Duration = Duration::from_secs(2);
@@ -37,7 +44,6 @@ const READY_ATTEMPT: Duration = Duration::from_millis(250);
 
 const LOCK_FILE: &str = "core.lock";
 const MANIFEST_FILE: &str = "core.json";
-const HTTP_TOKEN_FILE: &str = "core.http-token";
 const LOG_FILE: &str = "core.log";
 const BIN_ENV: &str = "SHARDS_CORE_BIN";
 
@@ -80,11 +86,11 @@ impl CoreHandle {
 /// Every way [`ensure_core`] can fail to produce a working handle.
 #[derive(Debug, thiserror::Error)]
 pub enum CoreSpawnError {
-    /// `SHARDS_CORE=off`: the caller runs the linked core in-process.
+    /// The operator disabled the daemon. Vault commands report the refusal to the caller.
     #[error("resident core is disabled by SHARDS_CORE=off")]
     Disabled,
-    /// No `shards-host` beside this executable or on `PATH`.
-    #[error("cannot find `shards-host` at {}; install it beside `shards` or on PATH", path.display())]
+    /// No `shards-daemon` beside this executable or on `PATH`.
+    #[error("cannot find `shards-daemon` at {}; install it beside `shards` or on PATH", path.display())]
     HostMissing { path: PathBuf },
     /// The core did not answer health within the budget.
     #[error(
@@ -125,13 +131,100 @@ pub fn ensure_core(vault: &Path, config: Option<&Path>) -> Result<CoreHandle, Co
     if core_disabled() {
         return Err(CoreSpawnError::Disabled);
     }
-    let canonical = std::fs::canonicalize(vault).map_err(|source| {
-        CoreSpawnError::Core(CoreClientError::VaultUnreadable {
-            path: vault.to_path_buf(),
-            source,
-        })
-    })?;
-    ensure_core_for(&canonical, config, true)
+    let canonical = crate::core_client::canonical_vault(vault)?;
+    let handle = ensure_core_for(&canonical, config, true)?;
+    if let Some(config) = config {
+        handle.client().health_for_binding(config, &canonical)?;
+    }
+    Ok(handle)
+}
+
+/// Inspect the daemon without opening the vault or starting a process.
+pub fn running_daemon(vault: &Path, config: &Path) -> Result<Option<CoreHandle>, CoreSpawnError> {
+    let client = CoreClient::new(vault)?;
+    match client.management_health(config) {
+        Ok(health) => Ok(Some(handle(&client, health, false, log_path(vault)))),
+        Err(error) if absent(&error) => {
+            let state =
+                state_dir(&crate::core_client::canonical_vault(vault)?).ok_or_else(|| {
+                    CoreClientError::Protocol("unavailable daemon runtime directory".into())
+                })?;
+            check_legacy_owner(&crate::core_client::canonical_vault(vault)?, &state).map_err(
+                |source| CoreSpawnError::State {
+                    path: state.clone(),
+                    source,
+                },
+            )?;
+            if lock_held(&state)? {
+                return Err(CoreClientError::Binding(format!("daemon lock is held but its endpoint is unavailable; retry status or inspect {}", state.join(LOG_FILE).display())).into());
+            }
+            Ok(None)
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Probe an existing lock without creating a runtime directory or lock file.
+fn lock_held(state: &Path) -> Result<bool, CoreSpawnError> {
+    let path = state.join(LOCK_FILE);
+    let fail = |source| CoreSpawnError::State {
+        path: path.clone(),
+        source,
+    };
+    let lock = match OpenOptions::new()
+        .read(true)
+        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+        .open(&path)
+    {
+        Ok(lock) => lock,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(fail(error)),
+    };
+    match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => Ok(false),
+        Err(rustix::io::Errno::WOULDBLOCK) => Ok(true),
+        Err(error) => Err(fail(error.into())),
+    }
+}
+
+/// Keep an already running daemon available after its clients disconnect.
+pub fn pin_daemon(handle: &CoreHandle) -> Result<(), CoreSpawnError> {
+    Ok(handle.client().set_running(true, handle.pid())?)
+}
+
+/// Stop only the verified endpoint. Never send process signals based on a recorded pid.
+pub fn stop_daemon(handle: &CoreHandle, config: &Path) -> Result<(), CoreSpawnError> {
+    let client = handle.client();
+    client.set_running(false, handle.pid())?;
+    let start = Instant::now();
+    loop {
+        match client.management_health(config) {
+            Err(error) if absent(&error) => {
+                let state = handle.log().parent().ok_or_else(|| {
+                    CoreClientError::Protocol("missing daemon runtime directory".into())
+                })?;
+                if !lock_held(state)? {
+                    return Ok(());
+                }
+                if start.elapsed() >= Duration::from_secs(5) {
+                    return Err(CoreClientError::Protocol(
+                        "daemon acknowledged shutdown but its lifetime lock is still held".into(),
+                    )
+                    .into());
+                }
+                std::thread::sleep(SPAWN_POLL);
+            }
+            Ok(health) if health.pid != handle.pid() => return Ok(()),
+            Err(error) => return Err(error.into()),
+            Ok(_) if start.elapsed() < Duration::from_secs(5) => std::thread::sleep(SPAWN_POLL),
+            Ok(_) => {
+                return Err(CoreClientError::Protocol(
+                    "daemon acknowledged shutdown but is still serving".to_string(),
+                )
+                .into())
+            }
+        }
+    }
 }
 
 /// One pass of the protocol. `retry` licenses a single re-run after a lost race with a core
@@ -150,21 +243,23 @@ fn ensure_core_for(
 
     let state = state_dir(vault).ok_or_else(|| CoreSpawnError::State {
         path: vault.to_path_buf(),
-        source: io::Error::other("no $XDG_RUNTIME_DIR or $HOME for the core state"),
+        source: io::Error::other("no OS account home for daemon state"),
     })?;
-    ensure_private_dir(&state).map_err(|source| CoreSpawnError::State {
+    check_legacy_owner(vault, &state).map_err(|source| CoreSpawnError::State {
         path: state.clone(),
         source,
     })?;
-    let run = default_run_dir();
-    ensure_private_dir(&run).map_err(|source| CoreSpawnError::State { path: run, source })?;
+    verify_state_path(&state, true).map_err(|source| CoreSpawnError::State {
+        path: state.clone(),
+        source,
+    })?;
     let log = state.join(LOG_FILE);
 
     let Some(lock) = SpawnLock::try_acquire(&state)? else {
         // Another process holds the lock: a core is serving or is being started. Wait for the
         // same readiness condition and never spawn a second core.
-        return match wait_ready(&client, SPAWN_BUDGET) {
-            Some(health) => Ok(handle(&client, health, false, log)),
+        return match wait_ready(vault, SPAWN_BUDGET) {
+            Some((client, health)) => Ok(handle(&client, health, false, log)),
             // The holder may have exited between our probe and this wait (idle exit races the
             // connect); the protocol re-runs once before giving up.
             None if retry => ensure_core_for(vault, config, false),
@@ -196,18 +291,28 @@ fn ensure_core_for(
         })?;
     let pid = child.id();
 
-    match wait_ready(&client, SPAWN_BUDGET) {
-        Some(health) => {
+    match wait_ready(vault, SPAWN_BUDGET) {
+        Some((client, health)) => {
             // The child outlives this call; a reaper keeps a long-lived consumer from
             // holding a zombie for the core's whole life.
             std::thread::spawn(move || {
                 let _ = child.wait();
             });
-            Ok(handle(&client, health, true, log))
+            {
+                let started = health.pid == pid;
+                Ok(handle(&client, health, started, log))
+            }
         }
         None => {
-            reap(&mut child);
-            clear_state(&state, vault);
+            // Only kill an unready child while holding the same lifetime lock it
+            // would need to serve. A concurrent client's active daemon is never reaped.
+            if let Some(_lock) = SpawnLock::try_acquire(&state)? {
+                reap(&mut child);
+            } else {
+                std::thread::spawn(move || {
+                    let _ = child.wait();
+                });
+            }
             Err(CoreSpawnError::Timeout {
                 vault: vault.to_path_buf(),
                 budget: SPAWN_BUDGET,
@@ -260,7 +365,7 @@ fn absent(error: &CoreClientError) -> bool {
 }
 
 /// Poll `health` until it answers with a protocol-compatible core, or the budget runs out.
-fn wait_ready(client: &CoreClient, budget: Duration) -> Option<Health> {
+fn wait_ready(vault: &Path, budget: Duration) -> Option<(CoreClient, Health)> {
     let started = Instant::now();
     loop {
         let elapsed = started.elapsed();
@@ -268,8 +373,10 @@ fn wait_ready(client: &CoreClient, budget: Duration) -> Option<Health> {
             return None;
         }
         let attempt = (budget - elapsed).min(READY_ATTEMPT);
-        if let Ok(health) = client.clone().with_deadline(attempt).health() {
-            return Some(health);
+        if let Ok(client) = CoreClient::new(vault) {
+            if let Ok(health) = client.clone().with_deadline(attempt).health() {
+                return Some((client, health));
+            }
         }
         let elapsed = started.elapsed();
         if elapsed >= budget {
@@ -320,7 +427,7 @@ impl SpawnLock {
     }
 }
 
-/// The binary to start: `$SHARDS_CORE_BIN`, then `shards-host` beside this executable, then
+/// The binary to start: `$SHARDS_CORE_BIN`, then  `shards-daemon` beside this executable, then
 /// `PATH`. A distribution ships the two binaries together.
 fn host_binary() -> Result<PathBuf, CoreSpawnError> {
     if let Some(raw) = std::env::var_os(BIN_ENV).filter(|value| !value.is_empty()) {
@@ -337,13 +444,13 @@ fn host_binary() -> Result<PathBuf, CoreSpawnError> {
         .ok()
         .and_then(|exe| exe.parent().map(Path::to_path_buf))
     {
-        let beside = dir.join("shards-host");
+        let beside = dir.join("shards-daemon");
         if is_executable(&beside) {
             return Ok(beside);
         }
     }
-    which::which("shards-host").map_err(|_| CoreSpawnError::HostMissing {
-        path: PathBuf::from("shards-host"),
+    which::which("shards-daemon").map_err(|_| CoreSpawnError::HostMissing {
+        path: PathBuf::from("shards-daemon"),
     })
 }
 
@@ -356,9 +463,9 @@ fn is_executable(path: &Path) -> bool {
 fn spawn_core(binary: &Path, config: Option<&Path>, vault: &Path, log: &Path) -> io::Result<Child> {
     let file = OpenOptions::new()
         .create(true)
-        .write(true)
-        .truncate(true)
+        .append(true)
         .mode(0o600)
+        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
         .open(log)?;
     file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
     let mut command = Command::new(binary);
@@ -381,26 +488,6 @@ fn reap(child: &mut Child) {
     let _ = child.wait();
 }
 
-/// Remove what the failed child owned, and only while holding the lock it held. A core that
-/// won the lock in the meantime is left strictly alone.
-fn clear_state(state: &Path, vault: &Path) {
-    let Ok(Some(_lock)) = SpawnLock::try_acquire(state) else {
-        return;
-    };
-    for name in [MANIFEST_FILE, HTTP_TOKEN_FILE] {
-        let _ = std::fs::remove_file(state.join(name));
-    }
-    let Ok(digest) = vault_digest(vault) else {
-        return;
-    };
-    let run = default_run_dir();
-    let _ = std::fs::remove_file(run.join(format!("shards-{digest}.core.token")));
-    let socket = run.join(format!("shards-{digest}.core.sock"));
-    if std::fs::symlink_metadata(&socket).is_ok_and(|meta| meta.file_type().is_socket()) {
-        let _ = std::fs::remove_file(&socket);
-    }
-}
-
 fn manifest_pid(state: &Path) -> Option<u32> {
     let text = std::fs::read_to_string(state.join(MANIFEST_FILE)).ok()?;
     let value: serde_json::Value = serde_json::from_str(&text).ok()?;
@@ -415,17 +502,10 @@ fn log_path(vault: &Path) -> PathBuf {
     state_dir(vault).unwrap_or_default().join(LOG_FILE)
 }
 
-/// `$XDG_RUNTIME_DIR/shards/<key>/` when set and non-empty, else `$HOME/.shards/run/<key>/`.
-/// The key is the first 16 hex of SHA-256 over the canonical vault path, as the core computes
-/// it, so consumer and core cannot disagree about which lock and manifest they mean.
-fn state_dir(vault: &Path) -> Option<PathBuf> {
-    let key = state_key(vault);
-    if let Some(xdg) = std::env::var_os("XDG_RUNTIME_DIR").filter(|value| !value.is_empty()) {
-        return Some(PathBuf::from(xdg).join("shards").join(key));
-    }
-    std::env::var_os("HOME")
-        .filter(|value| !value.is_empty())
-        .map(|home| PathBuf::from(home).join(".shards").join("run").join(key))
+/// Runtime authority is keyed on the canonical vault within the OS account's home.
+pub fn state_dir(vault: &Path) -> Option<PathBuf> {
+    let run = default_run_dir();
+    run.is_absolute().then(|| run.join(state_key(vault)))
 }
 
 fn state_key(vault: &Path) -> String {
@@ -437,21 +517,50 @@ fn state_key(vault: &Path) -> String {
         .collect()
 }
 
-/// Create the directory 0700 and force the leaf private, never following a symlink.
-fn ensure_private_dir(dir: &Path) -> io::Result<()> {
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)?;
-    let meta = std::fs::symlink_metadata(dir)?;
-    if !meta.is_dir() {
-        return Err(io::Error::other(format!(
-            "{} is not a directory",
-            dir.display()
-        )));
-    }
-    if meta.permissions().mode() & 0o777 != 0o700 {
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+/// Verify the OS-account home before touching any descendant. Create each missing
+/// private directory beneath a verified parent, never via a symlink.
+pub fn verify_state_path(state: &Path, create: bool) -> io::Result<()> {
+    let run = state
+        .parent()
+        .ok_or_else(|| io::Error::other("missing runtime directory"))?;
+    let shards = run
+        .parent()
+        .ok_or_else(|| io::Error::other("missing Shards directory"))?;
+    let home = shards
+        .parent()
+        .ok_or_else(|| io::Error::other("missing OS account home"))?;
+    let uid = rustix::process::geteuid().as_raw();
+    for dir in [home, shards, run, state] {
+        let private = dir == run || dir == state;
+        let meta = match std::fs::symlink_metadata(dir) {
+            Ok(meta) => meta,
+            Err(error) if dir != home && error.kind() == io::ErrorKind::NotFound => {
+                if !create {
+                    return Ok(());
+                }
+                match std::fs::DirBuilder::new().mode(0o700).create(dir) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                    Err(error) => return Err(error),
+                }
+                std::fs::symlink_metadata(dir)?
+            }
+            Err(error) => return Err(error),
+        };
+        let mode = meta.mode();
+        if !meta.is_dir()
+            || meta.uid() != uid
+            || mode & 0o022 != 0
+            || (private && mode & 0o077 != 0)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!(
+                    "unsafe daemon runtime directory {}: require an owned, private directory",
+                    dir.display()
+                ),
+            ));
+        }
     }
     Ok(())
 }

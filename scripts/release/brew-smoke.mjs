@@ -53,8 +53,8 @@ export function removeInstalled({ brew, prefix, packages, log = () => {} }) {
   }
   return removed;
 }
-export function verifyPublicBinaries(prefix, installed) {
-  for (const name of ['shards', 'shards-mcp']) {
+export function verifyPublicBinaries(prefix, installed, includesDaemon = true) {
+  for (const name of includesDaemon ? ['shards', 'shards-mcp', 'shards-daemon'] : ['shards', 'shards-mcp']) {
     const publicPath = join(prefix, 'bin', name);
     invariant(lstatSync(publicPath).isSymbolicLink() && realpathSync(publicPath) === realpathSync(join(installed, 'bin', name)), `public command does not resolve to the installed formula: ${name}`);
   }
@@ -79,7 +79,7 @@ export async function smokeHomebrew({ dist, target, previousDist, env = process.
   const tapPath = join(repository, 'Library/Taps/lennardzuendorf/homebrew-tap');
   const bin = join(prefix, 'bin/shards');
   const present = packagePresent;
-  for (const path of [tapPath, bin, join(prefix, 'bin/shards-mcp'), join(prefix, 'Cellar/shards-cli'), join(prefix, 'Cellar/crystal'), join(prefix, 'Caskroom/shards')]) {
+  for (const path of [tapPath, bin, join(prefix, 'bin/shards-mcp'), join(prefix, 'bin/shards-daemon'), join(prefix, 'Cellar/shards-cli'), join(prefix, 'Cellar/crystal'), join(prefix, 'Caskroom/shards')]) {
     invariant(!present(path), `disposable runner must not contain ${path}`);
   }
   mkdirSync(join(root, 'apps')); mkdirSync(join(root, 'vault'));
@@ -97,18 +97,18 @@ export async function smokeHomebrew({ dist, target, previousDist, env = process.
   };
   const teardown = names => removeInstalled({ brew, prefix, packages: names.map(name => installed[name]), log: console.log });
   const generated = join(root, 'tap');
-  const render = (m, directory) => renderTap({ manifest: m, releaseRepository: 'LennardZuendorf/shards', tapRepository: 'LennardZuendorf/homebrew-tap', outputDir: generated, mode: 'candidate-local', baseUrl: pathToFileURL(resolve(directory)).href });
+  const render = (m, directory, previousWithoutDaemon = false) => renderTap({ previousWithoutDaemon, manifest: m, releaseRepository: 'LennardZuendorf/shards', tapRepository: 'LennardZuendorf/homebrew-tap', outputDir: generated, mode: 'candidate-local', baseUrl: pathToFileURL(resolve(directory)).href });
   const assertData = () => {
     invariant(readFileSync(join(root, 'vault/preserve.md'), 'utf8') === 'preserve user data\n', 'Homebrew changed vault data');
     invariant(readFileSync(cleanEnv.SHARDS_CONFIG_PATH, 'utf8') === configBefore, 'Homebrew changed configuration');
   };
-  const verifyTools = version => {
+  const verifyTools = (version, includesDaemon = true) => {
     const installed = brew('--prefix', formula).trim();
-    verifyPublicBinaries(prefix, installed);
+    verifyPublicBinaries(prefix, installed, includesDaemon);
     assertCliVersion(execute(join(prefix, 'bin/shards'), ['--version']), version);
-    verifyCli({ directory: installed, version, target });
+    verifyCli({ directory: installed, version, target, includesDaemon });
   };
-  const verifyApp = version => verifyDesktop({ appPath: join(root, 'apps/Shards.app'), version, target });
+  const verifyApp = (version, includesDaemon = true) => verifyDesktop({ includesDaemon, appPath: join(root, 'apps/Shards.app'), version, target });
   const refuse = args => {
     let rejected;
     try { brew(...args); } catch (error) { rejected = `${error.stdout ?? ''}\n${error.stderr ?? ''}`; }
@@ -155,9 +155,10 @@ export async function smokeHomebrew({ dist, target, previousDist, env = process.
     if (previousDist) {
       const previous = verifyManifest(resolve(previousDist));
       invariant(previous.version !== manifest.version, 'upgrade fixture must use a different version');
-      render(previous, previousDist); brew('install', '--formula', formula); verifyTools(previous.version);
+      const previousHasDaemon = previous.artifacts.find(a => a.variant === 'cli' && a.target === target)?.evidence.includes('daemon-package') === true;
+      render(previous, previousDist, !previousHasDaemon); brew('install', '--formula', formula); verifyTools(previous.version, previousHasDaemon);
       manageCask('install');
-      verifyApp(previous.version);
+      verifyApp(previous.version, previousHasDaemon);
       render(manifest, dist); brew('upgrade', '--formula', formula); manageCask('upgrade');
       verifyTools(manifest.version); verifyApp(manifest.version); assertData();
     }

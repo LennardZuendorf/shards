@@ -43,8 +43,10 @@ jobs:
       - name: Show the pinned toolchain
         run: rustc --version && cargo --version
 
-      - name: Build the core and its tests
-        run: cargo build --locked -p shards --tests
+      - name: Build the local daemon and core tests
+        run: |
+          cargo build --locked -p shards-host --bin shards-daemon
+          cargo build --locked -p shards --tests
 
       # A virtualenv outside PATH: the same install shape the adapter has to find.
       - name: Install indexed into a virtualenv

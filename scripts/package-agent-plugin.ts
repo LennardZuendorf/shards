@@ -36,8 +36,14 @@ export function packagePlugin(options:Options):string[] {
  if(fs.existsSync(output)||!fs.statSync(path.dirname(output)).isDirectory())throw Error('output must be absent and its parent must exist: '+output);
  const binaryData=regular(binary);if((fs.statSync(binary).mode&0o111)===0)throw Error('native binary must be executable');
  const target=nativeTarget(binaryData);
+ const daemonPath = path.join(path.dirname(binary), 'shards-daemon');
+ const daemonData = regular(daemonPath);
+ if ((fs.statSync(daemonPath).mode & 0o111) === 0) throw Error('shards-daemon must be executable');
+ const daemonTarget = nativeTarget(daemonData);
+ if (daemonTarget.os !== target.os || daemonTarget.arch !== target.arch) throw Error('shards-daemon target must match the harness');
  const inputs=new Map<string,Buffer>();inputs.set('bin/shards-harness',binaryData);
- inputs.set('native-target.json',Buffer.from(JSON.stringify({...target,sha256:createHash('sha256').update(binaryData).digest('hex')},null,2)+'\n'));
+ inputs.set('bin/shards-daemon', daemonData);
+ inputs.set('native-target.json',Buffer.from(JSON.stringify({...target,sha256:createHash('sha256').update(binaryData).digest('hex'),daemon_sha256:createHash('sha256').update(daemonData).digest('hex')},null,2)+'\n'));
  for(const name of ['shards','using-shards']) {const relative=`skills/${name}/SKILL.md`;inputs.set(relative,regular(path.join(source,relative)));}
  const bytes=regular(path.join(source,'.claude-plugin/plugin.json'));const manifest=JSON.parse(bytes.toString('utf8'));
  const managed=JSON.parse(regular(fileURLToPath(new URL('../plugins/shards/plugin.json',import.meta.url))).toString('utf8'));
@@ -49,7 +55,7 @@ export function packagePlugin(options:Options):string[] {
  }
  // Every read/validation precedes exclusive output creation.
  fs.mkdirSync(output,{mode:0o755});
- try {for(const [relative,data] of [...inputs].sort(([a],[b])=>a<b?-1:a>b?1:0)) {const destination=path.join(output,relative);fs.mkdirSync(path.dirname(destination),{recursive:true});const fd=fs.openSync(destination,'wx',relative==='bin/shards-harness'?0o755:0o644);try {fs.writeFileSync(fd,data);fs.fchmodSync(fd,relative==='bin/shards-harness'?0o755:0o644);}finally{fs.closeSync(fd);}}}
+ try {for(const [relative,data] of [...inputs].sort(([a],[b])=>a<b?-1:a>b?1:0)) {const destination=path.join(output,relative);fs.mkdirSync(path.dirname(destination),{recursive:true});const fd=fs.openSync(destination,'wx',relative.startsWith('bin/')?0o755:0o644);try {fs.writeFileSync(fd,data);fs.fchmodSync(fd,relative.startsWith('bin/')?0o755:0o644);}finally{fs.closeSync(fd);}}}
  catch(error){fs.rmSync(output,{recursive:true,force:true});throw error;}
  return [...inputs.keys()].sort();
 }

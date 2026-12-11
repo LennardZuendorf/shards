@@ -136,27 +136,18 @@ fn a_peer_with_another_uid_is_refused_before_dispatch() {
         return;
     }
     let env = env();
-    let mut a = service(&env, "a");
+    // Expose only this disposable test socket to the child uid. Never broaden
+    // permissions on the user's actual home or authority directory.
+    let socket = env.root.join("peer.sock");
+    let mut a = run_with(
+        &env,
+        "a",
+        &["--service"],
+        &[("SHARDS_CORE_SOCKET", socket.as_os_str())],
+    );
     let manifest = wait_manifest(&env, &mut a, DEADLINE);
-    let socket = socket_of(&manifest);
-    let dir = state_dir(&env);
-
-    // Simulate permission drift, so the other uid can reach the socket at all: the peer check
-    // must refuse it even then. The socket lives under `$HOME/.shards/run`, so that chain needs
-    // traverse too: without it the other uid dies at `connect` with EACCES and the server's peer
-    // check is never reached — the test would then pass or fail for the wrong reason.
-    let run = run_dir(&env);
-    for d in [
-        &env.root,
-        &env.xdg,
-        &env.xdg.join("shards"),
-        &env.home,
-        &env.home.join(".shards"),
-        &run,
-        &dir,
-    ] {
-        chmod(d, 0o711);
-    }
+    assert_eq!(socket_of(&manifest), socket);
+    chmod(&env.root, 0o711);
     chmod(&socket, 0o666);
     // The child re-runs this test binary from a copy the other uid can execute.
     let exe = env.root.join("peer-client");
@@ -271,4 +262,95 @@ fn an_overlong_socket_path_falls_back_to_loopback_tcp() {
     assert!(stop.wait().success(), "{}", stop.output());
     assert!(a.wait().success(), "{}", a.output());
     assert!(!token_file.exists(), "the token dies with its listener");
+}
+
+#[test]
+fn discovery_and_dispatch_share_profile_and_input_checks() {
+    let env = env();
+    let mut daemon = service(&env, "capabilities");
+    let ep = endpoint(&wait_manifest(&env, &mut daemon, DEADLINE));
+    let headers = [
+        ("x-shards-protocol", "2"),
+        ("x-shards-version", env!("CARGO_PKG_VERSION")),
+        ("x-shards-mcp-profile", "memory"),
+    ];
+    let (status, body) = http(&ep, "GET", "/api/capabilities", &headers, "");
+    assert_eq!(status, 200, "{body}");
+    let ids = body["capabilities"]
+        .as_array()
+        .expect("authenticated discovery");
+    assert!(ids.iter().any(|id| id == "shards_memory_list"));
+    assert!(ids.iter().any(|id| id == "shards_memory_list.input.limit"));
+    assert!(!ids
+        .iter()
+        .any(|id| id == "shards_task_new" || id == "host_status" || id == "cli.v1"));
+    for (tool, args, expected) in [
+        ("host_status", "{}", 403),
+        ("shards_task_new", r#"{"title":"refused"}"#, 422),
+        ("shards_memory_list", r#"{"unsupported":true}"#, 422),
+    ] {
+        let (status, body) = http(&ep, "POST", &format!("/api/call/{tool}"), &headers, args);
+        assert_eq!(status, expected, "{tool}: {body}");
+    }
+}
+
+#[test]
+fn ranked_search_is_admitted_once_and_polled_by_its_caller() {
+    let env = env();
+    let mut daemon = service(&env, "jobs");
+    let ep = endpoint(&wait_manifest(&env, &mut daemon, DEADLINE));
+    let headers = [
+        ("x-shards-protocol", "2"),
+        ("x-shards-version", env!("CARGO_PKG_VERSION")),
+        ("x-shards-actor", "reader"),
+        ("x-shards-jobs", "1"),
+    ];
+    let (status, admission) = http(
+        &ep,
+        "POST",
+        "/api/call/shards_search",
+        &headers,
+        r#"{"query":"test"}"#,
+    );
+    assert_eq!(status, 202, "{admission}");
+    let handle = admission["job"].as_str().unwrap();
+    let poll = format!("/api/jobs/shards_search/{handle}");
+    let mut wrong = headers;
+    wrong[2] = ("x-shards-actor", "another");
+    assert_eq!(http(&ep, "GET", &poll, &wrong, "").0, 404);
+    let deadline = std::time::Instant::now() + DEADLINE;
+    loop {
+        let (status, result) = http(&ep, "GET", &poll, &headers, "");
+        if status != 202 {
+            assert_eq!(status, 200, "{result}");
+            assert!(result.get("value").is_some());
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn cli_discovery_includes_only_implemented_vault_commands_and_options() {
+    let env = env();
+    let mut daemon = service(&env, "cli-discovery");
+    let ep = endpoint(&wait_manifest(&env, &mut daemon, DEADLINE));
+    let (status, body) = http(
+        &ep,
+        "GET",
+        "/api/capabilities",
+        &[("x-shards-surface", "cli")],
+        "",
+    );
+    assert_eq!(status, 200, "{body}");
+    let ids = body["capabilities"].as_array().unwrap();
+    for id in [
+        "cli.v1.task.new",
+        "cli.v1.task.new.input.due",
+        "cli.v1.text-frame",
+    ] {
+        assert!(ids.iter().any(|entry| entry == id), "missing {id}");
+    }
+    assert!(!ids.iter().any(|entry| entry == "cli.v1.daemon.stop"));
 }

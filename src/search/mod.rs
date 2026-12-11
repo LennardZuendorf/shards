@@ -14,7 +14,6 @@ pub mod tagpull;
 pub mod tokenize;
 
 use std::collections::HashSet;
-use std::io::Write;
 use std::path::PathBuf;
 
 use chrono::{DateTime, Utc};
@@ -446,9 +445,7 @@ fn notice(quiet: bool, text: &str) {
     if quiet {
         return;
     }
-    let stderr = std::io::stderr();
-    let mut handle = stderr.lock();
-    let _ = handle.write_all(format!("{text}\n").as_bytes());
+    crate::cli::out::err_line(text);
 }
 
 #[cfg(test)]
