@@ -12,7 +12,7 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use serde_json::Value as Json;
-use shards::core_client::{vault_digest, CoreClient};
+use shards::core_client::{vault_digest, CoreClient, Shape};
 use tempfile::TempDir;
 
 /// `shards-host` beside the `shards` under test, where the CLI's spawn protocol looks first.
@@ -1042,10 +1042,23 @@ fn the_cli_shape_skips_the_desktop_annotation() {
     }
     let desktop = fx
         .mcp_client()
-        .call("shards_task_get", &serde_json::json!({ "id": id }))
-        .unwrap();
+        .call_shaped(
+            "shards_task_get",
+            &serde_json::json!({ "id": id }),
+            Shape::Desktop,
+            None,
+        )
+        .unwrap()
+        .value;
     assert_eq!(desktop["source"], "local", "{desktop}");
     assert!(desktop.get("sync_state").is_some(), "{desktop}");
+    // The agent shape is the linked MCP reply: never annotated.
+    let agent = fx
+        .mcp_client()
+        .call("shards_task_get", &serde_json::json!({ "id": id }))
+        .unwrap();
+    assert!(agent.get("source").is_none(), "{agent}");
+    assert!(agent.get("sync_state").is_none(), "{agent}");
 }
 
 /// A forwarded write acts as the client's identity, not the identity the core was spawned
