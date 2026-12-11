@@ -92,4 +92,11 @@ impl UiSessions {
             .and_then(|key| self.sessions.lock().ok()?.remove(key))
             .is_some()
     }
+
+    pub fn close_all(&self) {
+        self.sessions
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clear();
+    }
 }

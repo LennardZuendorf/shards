@@ -1182,6 +1182,10 @@ async fn open_ui_session(State(st): State<AppState>, headers: HeaderMap) -> Resp
     if let Some(response) = request_refusal(&headers, &st.core) {
         return response;
     }
+    let lifecycle = st.core.lifecycle.lock().unwrap_or_else(|p| p.into_inner());
+    if lifecycle.closing {
+        return busy_response();
+    }
     match st.ui.issue(&headers) {
         Ok(Some(session)) => Json(json!({ "session": session })).into_response(),
         Ok(None) => ui_refusal(),
@@ -2165,7 +2169,7 @@ async fn serve(
     let (tcp_server, _token_guard) = match tcp {
         Some(t) => (
             Some(
-                axum::serve(t.listener, app(host, tx, core.clone(), t.guard, ui))
+                axum::serve(t.listener, app(host, tx, core.clone(), t.guard, ui.clone()))
                     .with_graceful_shutdown(until_stopped(stopped.clone())),
             ),
             Some((t.token, t.dev_token)),
@@ -2198,6 +2202,7 @@ async fn serve(
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .closing = true;
+    ui.close_all();
     stop.send_replace(true);
     let code = match stopped_early {
         Some(Err(error)) => {
