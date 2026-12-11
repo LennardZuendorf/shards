@@ -58,7 +58,7 @@ fn emit_json(value: &Json) {
 }
 
 /// `{id}\t{type}\t{owner|-}\t{claimed_by|-}\t{title}\t{path}`.
-fn activity_row(entry: &Json) -> String {
+pub(super) fn activity_row(entry: &Json) -> String {
     format!(
         "{}\t{}\t{}\t{}\t{}\t{}",
         text_of(entry, "id"),
@@ -71,7 +71,7 @@ fn activity_row(entry: &Json) -> String {
 }
 
 /// `{id}\t{type}\t{title}\t{path}`.
-fn context_row(entry: &Json) -> String {
+pub(super) fn context_row(entry: &Json) -> String {
     format!(
         "{}\t{}\t{}\t{}",
         text_of(entry, "id"),
@@ -82,7 +82,7 @@ fn context_row(entry: &Json) -> String {
 }
 
 /// `{id}\t{type}\t{reason}\t{owner|-}\t{claimed_by|-}\t{title}\t{path}`.
-fn session_row(entry: &Json) -> String {
+pub(super) fn session_row(entry: &Json) -> String {
     format!(
         "{}\t{}\t{}\t{}\t{}\t{}\t{}",
         text_of(entry, "id"),
@@ -126,7 +126,7 @@ pub fn recent_activity(ctx: &mut Ctx, args: RecentActivityArgs) -> Result<()> {
         args.limit,
         &spaces,
     )?;
-    out::rows(ctx, &entries, activity_row);
+    out::rows(ctx, &entries, super::presentation::RowFormat::Activity);
     Ok(())
 }
 
@@ -136,7 +136,7 @@ pub fn build_context(ctx: &mut Ctx, args: BuildContextArgs) -> Result<()> {
     let cfg = ctx.cfg()?;
     let spaces = spaces_for(cfg, args.space.as_deref(), &context::DEFAULT_SPACES)?;
     let entries = context::build_context_in(cfg, &args.seed_id, args.depth, &spaces)?;
-    out::rows(ctx, &entries, context_row);
+    out::rows(ctx, &entries, super::presentation::RowFormat::Context);
     Ok(())
 }
 
@@ -172,42 +172,39 @@ pub fn project(ctx: &mut Ctx, args: ProjectArgs) -> Result<()> {
         emit_json(&payload);
         return Ok(());
     }
-    let tasks = section(&payload, "tasks");
-    let notes = section(&payload, "notes");
-    let memories = section(&payload, "memories");
-    let project_node = payload.get("project").cloned().unwrap_or(Json::Null);
     if ctx.g.quiet {
-        out::line(&text_of(&project_node, "id"));
+        let tasks = section(&payload, "tasks");
+        let notes = section(&payload, "notes");
+        let memories = section(&payload, "memories");
+        out::line(&text_of(&payload["project"], "id"));
         for entry in tasks.iter().chain(notes).chain(memories) {
             out::line(&text_of(entry, "id"));
         }
         return Ok(());
     }
-    out::line(&format!(
-        "{}\t{}\t{}",
-        text_of(&project_node, "id"),
-        text_of(&project_node, "type"),
-        text_of(&project_node, "title")
-    ));
-    for task in tasks {
-        out::line(&format!(
-            "  {}\t{}\t{}",
-            text_of(task, "id"),
-            text_of(task, "status"),
-            text_of(task, "title")
-        ));
-    }
-    // The envelope's other spaces ride the same indented row shape, showing their own `type`
-    // where a task shows its `status`.
-    for entry in notes.iter().chain(memories) {
-        out::line(&format!(
-            "  {}\t{}\t{}",
-            text_of(entry, "id"),
-            text_of(entry, "type"),
-            text_of(entry, "title")
-        ));
-    }
+    out::detail(ctx, payload, super::presentation::DetailFormat::Project);
     Ok(())
+}
+
+pub(super) fn project_block(payload: &Json) -> String {
+    let project = &payload["project"];
+    let mut lines = vec![format!(
+        "{}\t{}\t{}",
+        text_of(project, "id"),
+        text_of(project, "type"),
+        text_of(project, "title")
+    )];
+    for (group, column) in [("tasks", "status"), ("notes", "type"), ("memories", "type")] {
+        for entry in section(payload, group) {
+            lines.push(format!(
+                "  {}\t{}\t{}",
+                text_of(entry, "id"),
+                text_of(entry, column),
+                text_of(entry, "title")
+            ));
+        }
+    }
+    lines.join("\n")
 }
 
 /// `shards session-start` — the warm-start composite.
@@ -277,7 +274,7 @@ pub fn session_start(ctx: &mut Ctx, args: SessionStartArgs) -> Result<()> {
         args.meta_only,
         budget,
     );
-    out::rows(ctx, &entries, session_row);
+    out::rows(ctx, &entries, super::presentation::RowFormat::Session);
     Ok(())
 }
 

@@ -1,6 +1,6 @@
 ---
 type: flow
-updated: 2026-12-04
+updated: 2026-12-10
 ---
 
 # product-cli: Terminal styling
@@ -14,8 +14,9 @@ Styling is a presentation layer for a human at a terminal. It never changes what
 the environment; every renderer asks it. Piped output is byte-identical to unstyled output.
 
 **Unchanged.** Tab-separated rows, column order, `-` placeholders, `--json`/`--quiet` precedence,
-the stderr JSON error shape, exit codes 0-5 and a cold start under 10 ms. Dates stay ISO in rows
-and JSON; relative words appear only in styled output.
+the stderr JSON error shape and exit codes 0–5. The CLI frontend startup target is under 10 ms.
+A first vault call that starts the daemon has a separate [budget](../../tech/architecture/tech-performance-budgets.md).
+Dates stay ISO in rows and JSON. Relative words appear only in styled output.
 
 **Rows.** Same columns and order, padded instead of tab-separated. Ids and `-` are dim (SGR 2),
 actor names bold, and a dim footer such as `3 tasks · 1 claimed`. `·` is the only footer

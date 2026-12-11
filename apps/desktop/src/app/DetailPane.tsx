@@ -11,7 +11,7 @@ import { usePaneWidth } from "@/hooks/use-pane-width";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useTask } from "@/lib/hooks";
+import { useHostStatus, useTask } from "@/lib/hooks";
 import { statusLabel } from "@/lib/status";
 import { cn } from "@/lib/utils";
 import { useDetail, useDetailRenderer, type DetailKind, type DetailRendererProps } from "./detail";
@@ -135,8 +135,10 @@ function useWide() {
  */
 export function DetailPane() {
   const { target } = useDetail();
+  const { data: status } = useHostStatus();
+  const targetKey = JSON.stringify([status?.vault ?? null, target?.kind, target?.id]);
   return (
-    <DetailDraftProvider key={target ? `${target.kind}:${target.id}` : "closed"} targetKey={target ? `${target.kind}:${target.id}` : "closed"}>
+    <DetailDraftProvider key={targetKey} targetKey={targetKey}>
       <ResponsiveDetailPane />
     </DetailDraftProvider>
   );

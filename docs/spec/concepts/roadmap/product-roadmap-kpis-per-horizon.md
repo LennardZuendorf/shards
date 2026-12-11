@@ -1,6 +1,6 @@
 ---
 type: concept
-updated: 2026-11-02
+updated: 2026-12-10
 ---
 
 # product-roadmap: KPIs per horizon
@@ -32,7 +32,7 @@ economics are commitments and costs, not KPIs.
 | K2 | Now | Design partners active weekly | ≥ 5 of 10 |
 | K3 | Now | Share of agent tasks claimed through `task next` or a claim, not by chat paste (owner's vault) | ≥ 80 % |
 | K4 | Now | Capture and freshness | Quick add file written < 200 ms after Enter; agent write visible p95 < 1 s |
-| K5 | Now | CLI cold start (guardrail) | Stays under the 10 ms target |
+| K5 | Now | CLI process cold start (guardrail) | Stays under the 10 ms target. The first vault request also pays the separate [daemon startup budget](../../tech/architecture/tech-performance-budgets.md). |
 | K6 | Now | North star (panel) | ≥ 5 vaults weekly: the owner's plus ≥ 4 design partners' |
 | K20 | Now | Willingness to pay, measured at the Now exit review: design partners who pre-pay or sign a written intent to buy Personal Sync at $48/yr | ≥ 5 of 10 |
 | K22 | Now | Median time from an agent's stamped `needs-input` question to the operator's answer comment (task body stamps; owner's vault and panel) | ≤ 4 h within working hours |

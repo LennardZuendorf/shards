@@ -2,10 +2,12 @@
 type: feature-research
 feature: sync
 parent: product.md
-updated: 2026-11-02
+updated: 2026-12-10
 ---
 
 # sync — Research
+
+The process constraints below describe the October discovery baseline. The [daemon design](../../tech/architecture/tech-resident-core-design.md) governs local execution for any future implementation of sync.
 
 Discovery artifacts for the sync feature, condensed from the 2026-10-15 sync research. Deleted
 with the feature folder at wrap-up. Durable findings go to root `tech.md` through the merge

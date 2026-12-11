@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-11-02
+updated: 2026-12-10
 ---
 
 # tech-core: Stack
@@ -10,7 +10,7 @@ updated: 2026-11-02
 
 | Layer | Choice |
 |---|---|
-| Runtime | Rust, edition 2021, `rust-version = "1.94"`, toolchain pinned `1.94.1` (`rust-toolchain.toml`; a Homebrew rustc without rustup ignores the pin — research: codebase §1). Single binary, no async runtime |
+| Runtime | Rust, edition 2021, `rust-version = "1.94"`, toolchain pinned `1.94.1` (`rust-toolchain.toml`; a Homebrew rustc without rustup ignores the pin — research: codebase §1). Synchronous Rust domain library. The native daemon owns the async transport edge |
 | CLI | `clap` 4 (derive) + `clap_complete` |
 | Data | Markdown + `yaml-rust2` (read) + a hand-rolled canonical emitter (write); `serde_json` with `preserve_order`; `indexmap` |
 | Config | `toml` (read) + `toml_edit` (format-preserving edits) |
@@ -30,7 +30,7 @@ stays small — wrapper, locks, walk, wikilinks.
 `storage/atomic.rs`, `storage/lock.rs` and `domain/assets.rs`. macOS and Linux build; Windows does
 not compile without `cfg(windows)` shims (research: codebase §2.6).
 
-**Vault requirement.** Shards needs only a directory it can write into. No notes application need
+**Vault requirement.** The daemon needs a directory it can write into. No notes application need
 be installed, running or detected; `shards init` creates the folder when none exists. Obsidian is
 the maintainer's reference pairing, not a dependency: the notes space can *be* an Obsidian vault,
 and nothing checks for one.

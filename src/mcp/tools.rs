@@ -79,6 +79,16 @@ fn rows(values: Vec<Json>) -> Outcome {
     }
 }
 
+/// The bootstrap guide is embedded in the binary and also works before a vault exists.
+pub(super) fn guide_outcome(arguments: &Json, client: Option<&str>) -> Result<Outcome> {
+    let topic = Args::new(arguments).str("topic")?;
+    Ok(object(guide::guide(
+        topic.as_deref(),
+        client.unwrap_or_default(),
+        crate::VERSION,
+    )))
+}
+
 // ---------------------------------------------------------------------------------------
 // argument access
 // ---------------------------------------------------------------------------------------
@@ -255,6 +265,22 @@ impl Server {
         }
     }
 
+    /// One daemon request, with configuration and MCP session defaults isolated from other callers.
+    pub fn for_daemon_request(
+        cfg: Config,
+        profile: ToolProfile,
+        client_name: Option<String>,
+    ) -> Server {
+        Server {
+            config_flag: None,
+            vault_flag: None,
+            profile,
+            instructions: instructions::build(Some(&cfg)),
+            bound_config: Some(cfg),
+            client_name: Mutex::new(client_name),
+        }
+    }
+
     /// Record the MCP client's self-reported name from `initialize`.
     pub fn set_client_name(&self, name: Option<String>) {
         if let Ok(mut slot) = self.client_name.lock() {
@@ -322,11 +348,11 @@ impl Server {
         if name == "shards_guide" {
             return self.dispatch(name, arguments);
         }
-        self.call_with(
-            load_config(self.config_flag.as_deref(), self.vault_flag.as_deref())?,
-            name,
-            arguments,
-        )
+        let cfg = match &self.bound_config {
+            Some(cfg) => cfg.clone(),
+            None => load_config(self.config_flag.as_deref(), self.vault_flag.as_deref())?,
+        };
+        self.call_with(cfg, name, arguments)
     }
 
     /// Execute local callers with explicit configuration through the shared dispatcher.
@@ -1328,18 +1354,8 @@ impl Server {
     }
 
     fn guide(&self, a: &Args) -> Result<Outcome> {
-        let topic = a.str("topic")?;
-        let client = self
-            .client_name
-            .lock()
-            .ok()
-            .and_then(|slot| slot.clone())
-            .unwrap_or_default();
-        Ok(object(guide::guide(
-            topic.as_deref(),
-            &client,
-            env!("CARGO_PKG_VERSION"),
-        )))
+        let client = self.client_name.lock().ok().and_then(|slot| slot.clone());
+        guide_outcome(a.raw, client.as_deref())
     }
 
     fn health(&self) -> Result<Outcome> {

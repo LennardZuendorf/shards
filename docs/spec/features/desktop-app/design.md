@@ -3,7 +3,7 @@ type: feature-design
 feature: desktop-app
 sibling: product.md
 parent: ../../tech/design-system/README.md
-updated: 2026-12-04
+updated: 2026-12-10
 ---
 
 # Feature: Desktop App — Design
@@ -770,7 +770,7 @@ Read-only. Shards is for tasks; notes are context, written in the operator's own
 | Undo refused | "Can't undo — claude changed this task since." |
 | Conflict | "Changed on disk by claude · 10:42" · Reload · Overwrite |
 | Space off | "Memories are turned off in this vault." · Open settings |
-| Host offline (browser) | "Can't reach the Shards host. Is `shards-host` running?" · Retry |
+| Host offline (browser) | "Can’t reach the Shards daemon." · Retry |
 | Unknown project | "No project “Hmoe” — added to <current project or Inbox>." (delivered) |
 | Session states | Queued · Working · Needs input · Error · Done |
 

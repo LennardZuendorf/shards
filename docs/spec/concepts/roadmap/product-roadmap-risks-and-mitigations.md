@@ -1,6 +1,6 @@
 ---
 type: concept
-updated: 2026-11-02
+updated: 2026-12-10
 ---
 
 # product-roadmap: Risks and mitigations
@@ -16,7 +16,7 @@ updated: 2026-11-02
 | **Pricing risk: paying for Sync with no phone.** Personal Sync goes GA on 2027-04-07, but the 19b review PWA lands on 2027-06-09. For about nine weeks a subscriber cannot see or complete Today on a phone. A Todoist Pro user compares $48 against $60 and sees the gap first. | High / high for persona 2 and Todoist switchers | K20 tests willingness to pay before 18 starts. The pricing page and launch copy name the phone gap and the 19b date. If K21 misses at GA + 90 days, revisit the price or move 19b ahead of 19 and record it in § Decision log. |
 | **Sync built before demand is proven.** 18 is a 12-week XL build plus billing. | Medium / high | K20 gates the start of 18 ([plan.md](../../flows/delivery/README.md) row 18). If K20 misses, re-scope to self-host-first or capture-first before any server work. |
 | **Hosted-service liability** (downtime, data loss, GDPR) | Medium / high | Every [product-hosting.md](../hosting/README.md) commitment gates sync GA. EU-only data at launch. |
-| **MCP churn.** The protocol revised from 2025-06 through 2026-07, and its authorization rules change. | High / medium | Thin layers over one core. Serve the current and the previous protocol versions. The CLI stays the canonical, stable surface. |
+| **MCP churn.** The protocol revised from 2025-06 through 2026-07, and its authorization rules change. | High / medium | Thin layers over one core. Serve the current and the previous protocol versions. The daemon owns the shared vault operations. UI, CLI and MCP each retain their caller contracts. |
 | **Crowded agent-kanban field.** 8+ startups, and incumbents are adding agents. | High / medium | Do not position as an agent board. Lead with personal to-do quality, file ownership and memory in the same vault. |
 | **Scope creep.** Matching Todoist, Linear and Mem0 at once. | High / high | Binary gates. The parity matrix is the scope contract. Every row outside it reads "not planned". |
 | **Trust gap before sync.** Local owner and claimer are honour-system strings. | Certain / medium | No "multiplayer" in copy until verified identities ship. Locally, document identity as a convention. |

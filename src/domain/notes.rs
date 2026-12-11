@@ -871,7 +871,7 @@ pub fn delete(cfg: &Config, target: &str) -> Result<(String, Placed)> {
     let root = cfg.root(Space::Notes)?.to_path_buf();
     let _guard = hold(&entity_lock(&root, &note_id)?)?;
     let path = resolve(cfg, &note_id)?;
-    let placed = crate::storage::trash::remove(cfg.vault(), &path)?;
+    let placed = cfg.trash_file(&path)?;
     Ok((note_id, placed))
 }
 

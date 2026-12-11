@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use serde_json::{Map, Value as Json};
 
+use super::presentation::DetailFormat;
 use crate::cli::out;
 use crate::cli::AssetSub;
 use crate::ctx::Ctx;
@@ -13,7 +14,6 @@ use crate::domain::{Filter, SortKey};
 use crate::error::Result;
 use crate::model::asset::ASSET_FIELDS;
 use crate::render;
-use crate::text::preview;
 use crate::timefmt::{iso_z, now_utc, parse_since};
 
 /// The sort keys `asset list` accepts, in the order the rejection message names them.
@@ -184,7 +184,7 @@ fn string_list(entry: &Json, key: &str) -> Vec<String> {
 
 /// The twelve-line human metadata block, rendered from the same JSON the payload uses so the
 /// two surfaces cannot print a value differently.
-fn meta_block(entry: &Json) -> String {
+pub(super) fn meta_block(entry: &Json) -> String {
     [
         format!("id: {}", field(entry, "id")),
         format!("type: {}", field(entry, "type")),
@@ -215,16 +215,10 @@ fn get(ctx: &mut Ctx, id: &str, meta_only: bool, full: bool) -> Result<()> {
     }
     if !meta_only {
         if let Some(map) = entry.as_object_mut() {
-            map.insert("body".to_string(), Json::String(body.clone()));
+            map.insert("body".to_string(), Json::String(body));
         }
     }
-    out::object(ctx, &entry, |value| {
-        if meta_only {
-            meta_block(value)
-        } else {
-            format!("{}\n\n{}", meta_block(value), preview(&body, full))
-        }
-    });
+    out::record(ctx, entry, meta_only, full, DetailFormat::Asset);
     Ok(())
 }
 
@@ -238,8 +232,8 @@ fn path(ctx: &mut Ctx, id: &str) -> Result<()> {
     let text = blob.display().to_string();
     let mut payload = Map::new();
     payload.insert("id".to_string(), Json::String(id.to_string()));
-    payload.insert("path".to_string(), Json::String(text.clone()));
-    out::object(ctx, &Json::Object(payload), |_| text.clone());
+    payload.insert("path".to_string(), Json::String(text));
+    out::detail(ctx, Json::Object(payload), DetailFormat::Path);
     Ok(())
 }
 
@@ -282,16 +276,18 @@ fn list(
         .iter()
         .map(|view| render::entry(&view.item.meta, ASSET_FIELDS.fields(), None, None))
         .collect();
-    out::rows(ctx, &entries, |entry| {
-        format!(
-            "{}\t{}\t{}\t{}",
-            field(entry, "id"),
-            field(entry, "media_type"),
-            field(entry, "bytes"),
-            field(entry, "title"),
-        )
-    });
+    out::rows(ctx, &entries, super::presentation::RowFormat::Asset);
     Ok(())
+}
+
+pub(super) fn list_row(entry: &Json) -> String {
+    format!(
+        "{}\t{}\t{}\t{}",
+        field(entry, "id"),
+        field(entry, "media_type"),
+        field(entry, "bytes"),
+        field(entry, "title"),
+    )
 }
 
 // ---------------------------------------------------------------------------------------
@@ -380,21 +376,23 @@ fn gc(ctx: &mut Ctx, apply: bool) -> Result<()> {
         strings(&report.orphan_sidecars),
     );
     payload.insert("removed".to_string(), Json::from(report.removed));
-    out::object(ctx, &Json::Object(payload), |value| {
-        [
-            format!(
-                "orphan_blobs: {}",
-                string_list(value, "orphan_blobs").join(", ")
-            ),
-            format!(
-                "orphan_sidecars: {}",
-                string_list(value, "orphan_sidecars").join(", ")
-            ),
-            format!("removed: {}", field(value, "removed")),
-        ]
-        .join("\n")
-    });
+    out::detail(ctx, Json::Object(payload), DetailFormat::AssetGc);
     Ok(())
+}
+
+pub(super) fn gc_block(value: &Json) -> String {
+    [
+        format!(
+            "orphan_blobs: {}",
+            string_list(value, "orphan_blobs").join(", ")
+        ),
+        format!(
+            "orphan_sidecars: {}",
+            string_list(value, "orphan_sidecars").join(", ")
+        ),
+        format!("removed: {}", field(value, "removed")),
+    ]
+    .join("\n")
 }
 
 #[cfg(test)]

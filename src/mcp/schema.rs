@@ -178,9 +178,14 @@ pub struct ToolDef {
 impl ToolDef {
     /// The `tools/list` entry: name, description, `inputSchema`, `annotations`.
     pub fn json(&self) -> Json {
+        self.json_with(|_| true)
+    }
+
+    /// Build the same schema with only the inputs available in the attached daemon.
+    pub(super) fn json_with(&self, available: impl Fn(&Param) -> bool) -> Json {
         let mut properties = Map::new();
         let mut required: Vec<Json> = Vec::new();
-        for param in self.params {
+        for param in self.params.iter().filter(|param| available(param)) {
             properties.insert(param.name.to_string(), param.kind.json(param.description));
             if param.kind.is_required() {
                 required.push(Json::String(param.name.to_string()));

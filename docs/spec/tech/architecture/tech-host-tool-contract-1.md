@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-12-06
+updated: 2026-12-10
 ---
 
 # tech: Host Tool Contract (1/2)
@@ -49,10 +49,12 @@ structured fields), or `{kind: "unknown", message}` for a host fault. Tauri: com
 tool is `validation`. Over HTTP every `CallError` is status 422; the guard answers 401
 `unauthorized` and 403 `forbidden` with `{kind, message}`.
 
-**Events.** One watcher (`shards_host::watch`, 150 ms debounce, observer only: no lock, no
+**Events in the current host.** One watcher (`shards_host::watch`, 150 ms debounce, observer only: no lock, no
 reconcile) emits `{spaces: [..], paths: [..]}` with **absolute** paths. It skips non
 create/modify/remove events, directories and any dot component below a root. Tauri: event
 `vault://changed`. HTTP: SSE `event: vault-changed` on `GET /api/events`; a subscriber that lags
 gets one event naming every space.
+
+The target [daemon](tech-resident-core-design.md) owns this watcher and delivers invalidations to all subscribed local UI clients.
 
 Parent: [Section index](README.md).

@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-12-05
+updated: 2026-12-10
 ---
 
 # tech: Resident core — network threat model
@@ -16,11 +16,10 @@ local browser; and a compromised agent that can already run commands as the user
 | | Local (socket, loopback) | Tailnet listener |
 |---|---|---|
 | Trust basis | same user; kernel-checked peer credentials | one bearer token held by machines the operator chose to enrol |
-| Identity (invariant 7) | a spelling convention | still a spelling convention — the token authenticates a **machine**, never an actor, so `owner`/`claimed_by` stay caller-supplied |
+| Identity (invariant 7) | a spelling convention | one operator principal fixed by token configuration; caller identity overrides are refused |
 | `private` memories | courtesy filter; the same user can read them | **not protected**: the filter is not an authorization boundary, and a token holder reads them |
-| Blast radius of a stolen credential | one local process | the vault: every agent tool, every space, including delete |
-**Stated plainly:** exposing the core on the tailnet grants the full agent tool surface over that vault to every holder of one token, minus the refusals
-below. Do not expose a vault whose contents you would not hand to the peer machines.
+| Blast radius of a stolen credential | one local process | agent operations and data allowed by the token's configured scopes |
+**Stated plainly:** exposing the core on the tailnet grants the configured scope over that vault to every holder of that token. Do not expose a vault whose contents you would not hand to the peer machines.
 ## Bind rule — refuse to be exposed anywhere else
 Loopback (`127.0.0.0/8`, `::1`) is always allowed. A non-loopback bind is allowed only on the Tailscale ranges (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`)
 and only when a token file exists with mode 0600 — authentication is a precondition of binding, not a follow-up. Any other address (LAN, public,
@@ -37,8 +36,8 @@ is no flag that overrides this in this slice; adding one is a new decision. The 
 | 6 | Cross-vault access | the listener binds one vault at start and the URL *is* the vault, so no argument can select another; args stay sandboxed and absolute vault paths stripped |
 | 7 | UI actions over the wire | `host_*` tools answer **404** on the network listener — they are UI-only and never dispatched remotely |
 | 8 | Duplicate writes from a retried call | clients never retry a mutating call once the body is sent (transport rule); no idempotency keys yet, so a retried create can duplicate — tracked as a later item |
-| 9 | Resource exhaustion | body ≤ 16 MiB, 8 concurrent calls with a 1 s queue deadline then 503 `core_busy`, a 10 s read / 60 s mutation watchdog, and auth checks bounded before any blocking work |
-| 10 | Destructive verbs as a bypass | no verb is added or elevated; deletes still move to the Trash and still refuse when it is unreachable, and nothing gains a network-only path |
+| 9 | Resource exhaustion | body ≤ 16 MiB, 8 concurrent calls with a 1 s queue deadline then 503 `core_busy`, ordinary 10 s read / 60 s mutation watchdogs, bounded job admission/polling with per-operation budgets ([API bounds](tech-resident-core-api.md#bounds)), and auth checks before blocking work |
+| 10 | Destructive verbs as a bypass | Each listener enforces its agent tool allowlist and write scope. An explicitly admitted `shards_memory_forget` uses the ordinary [domain trash policy](../core/tech-core-invariants-detail-2.md). Generic removal, UI delete and restore tools remain unavailable. The private gateway specifically excludes memory forget. |
 ## What the listener refuses
 `host_*` tools · `/api/events` (SSE stays local-only in this slice) · `/api/shutdown` (local-only; a remote peer must not stop the core) · any `Origin` ·
 a non-allowlisted `Host` · bodies over 16 MiB · non-JSON · an unknown tool name · a `protocol` it does not implement · any unauthenticated off-loopback
@@ -49,7 +48,7 @@ request must carry `x-shards-vault: <key>` matching it. An append-only audit lin
 address, actor, tool, status; no bodies and no arguments. A per-token rate limit (60 requests/s, burst 120) sits beside the backoff in row 2.
 ## Residual risk (accepted, stated)
 - A stolen token grants its configured scope until rotation; Tailscale ACLs are the outer control and rotation is manual
-  (`shards core token rotate --network`). A compromised peer machine, or a token copied to a machine the operator did not intend, is out of scope: the
+  (`shards daemon token rotate --network`). A compromised peer machine, or a token copied to a machine the operator did not intend, is out of scope: the
   core cannot see peer identity, so ACLs must restrict which users and tags reach the port — the core documents that rather than pretending to enforce it.
 - One token means one principal: no per-user attribution, revocation or audit identity. That is `shards-server`'s OAuth job (features 18–19), not this API.
 - A compromised local account can already read the vault and the token; the local boundary is not improved by this design and is not claimed to be.

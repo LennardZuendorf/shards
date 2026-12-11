@@ -12,6 +12,7 @@ pub mod instructions;
 pub mod proto;
 pub mod remote;
 pub mod schema;
+mod session;
 pub mod tools;
 
 use std::io::{BufRead, Write};
@@ -134,6 +135,11 @@ pub fn serve_stdio() -> std::process::ExitCode {
 /// config through `$SHARDS_CONFIG_PATH` and its tool profile through `$SHARDS_MCP_TOOLS`.
 /// `shards mcp` passes the parsed globals and `--tools` instead.
 pub fn serve_stdio_code() -> i32 {
+    serve_with_config(None)
+}
+
+/// An enrolled harness binds stdio to the same validated config path as its hook reader.
+pub fn serve_with_config(config: Option<PathBuf>) -> i32 {
     let profile = match std::env::var(ENV_TOOLS) {
         Err(_) => ToolProfile::All,
         Ok(raw) => match ToolProfile::parse(&raw) {
@@ -150,7 +156,7 @@ pub fn serve_stdio_code() -> i32 {
     serve(
         &mut std::io::stdin().lock(),
         &mut std::io::stdout(),
-        None,
+        config,
         None,
         profile,
     )
@@ -167,7 +173,19 @@ pub fn serve(
     vault: Option<PathBuf>,
     profile: ToolProfile,
 ) -> i32 {
-    let server = tools::Server::with_profile(config, vault, profile);
+    serve_as(input, output, config, vault, None, profile)
+}
+
+/// The CLI may select an actor independently of the daemon launch environment.
+pub fn serve_as(
+    input: &mut impl BufRead,
+    output: &mut impl Write,
+    config: Option<PathBuf>,
+    vault: Option<PathBuf>,
+    owner: Option<String>,
+    profile: ToolProfile,
+) -> i32 {
+    let mut server = session::Session::new(config, vault, owner, profile);
     let mut line = String::new();
     loop {
         line.clear();
@@ -180,7 +198,7 @@ pub fn serve(
         };
         let response = match parsed {
             proto::Parsed::Error(frame) => Some(frame),
-            proto::Parsed::Request(request) => handle(&server, &request),
+            proto::Parsed::Request(request) => handle(&mut server, &request),
         };
         if let Some(frame) = response {
             if output.write_all(proto::frame(&frame).as_bytes()).is_err() {
@@ -192,7 +210,7 @@ pub fn serve(
 }
 
 /// Answer one request, or `None` when the frame is a notification.
-fn handle(server: &tools::Server, request: &proto::Request) -> Option<serde_json::Value> {
+fn handle(server: &mut session::Session, request: &proto::Request) -> Option<serde_json::Value> {
     let id = request.reply_id();
     let result = match request.method.as_str() {
         "initialize" => {
@@ -201,14 +219,17 @@ fn handle(server: &tools::Server, request: &proto::Request) -> Option<serde_json
                 .pointer("/clientInfo/name")
                 .and_then(serde_json::Value::as_str)
                 .map(str::to_string);
-            server.set_client_name(name);
-            Ok(initialize_result(server))
+            server
+                .initialize(name)
+                .map(initialize_result)
+                .map_err(|error| proto::failure(&id, -32603, &errors::envelope_text(&error)))
         }
         "notifications/initialized" => return None,
         "ping" => Ok(serde_json::json!({})),
-        "tools/list" => Ok(serde_json::json!({
-            "tools": schema::tools_list(server.profile())
-        })),
+        "tools/list" => server
+            .tools()
+            .map(|tools| serde_json::json!({"tools": tools}))
+            .map_err(|error| proto::failure(&id, -32603, &errors::envelope_text(&error))),
         "tools/call" => call_result(server, &request.params),
         _ if request.method.starts_with("notifications/") => return None,
         other => Err(proto::failure(
@@ -235,18 +256,18 @@ fn reframe(mut frame: serde_json::Value, id: &serde_json::Value) -> serde_json::
 }
 
 /// The `initialize` result: protocol version, capabilities, identity, instructions.
-fn initialize_result(server: &tools::Server) -> serde_json::Value {
+fn initialize_result(instructions: String) -> serde_json::Value {
     serde_json::json!({
         "protocolVersion": PROTOCOL_VERSION,
         "capabilities": {"tools": {"listChanged": false}},
         "serverInfo": {"name": SERVER_NAME, "version": crate::VERSION},
-        "instructions": server.instructions(),
+        "instructions": instructions,
     })
 }
 
 /// `tools/call`: dispatch by name, then render success or the error envelope.
 fn call_result(
-    server: &tools::Server,
+    server: &mut session::Session,
     params: &serde_json::Value,
 ) -> std::result::Result<serde_json::Value, serde_json::Value> {
     let Some(name) = params.get("name").and_then(|v| v.as_str()) else {

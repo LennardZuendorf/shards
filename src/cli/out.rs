@@ -6,6 +6,7 @@ use std::io::{BufRead, Write};
 use chrono::{DateTime, Utc};
 use serde_json::{Map, Value as Json};
 
+use super::presentation::{Block, DetailFormat, RowFormat};
 use crate::ctx::Ctx;
 use crate::error::{Result, ShardsError};
 use crate::storage::lock::LOCK_RETRY_AFTER_MS;
@@ -31,6 +32,7 @@ thread_local! {
 pub struct Captured {
     pub stdout: String,
     pub stderr: String,
+    pub(super) presentation: Option<Vec<Block>>,
 }
 
 /// Restores the previous capture state even when the verb unwinds, so a pooled worker thread
@@ -51,7 +53,21 @@ impl Drop for CaptureGuard {
 
 /// Run `f` with every byte this module would print collected instead, and return both.
 pub fn capture<T>(f: impl FnOnce() -> T) -> (T, Captured) {
-    let previous = CAPTURE.with(|cell| cell.replace(Some(Captured::default())));
+    capture_with(Captured::default(), f)
+}
+
+pub(super) fn capture_cli<T>(human: bool, f: impl FnOnce() -> T) -> (T, Captured) {
+    capture_with(
+        Captured {
+            presentation: human.then(Vec::new),
+            ..Captured::default()
+        },
+        f,
+    )
+}
+
+fn capture_with<T>(initial: Captured, f: impl FnOnce() -> T) -> (T, Captured) {
+    let previous = CAPTURE.with(|cell| cell.replace(Some(initial)));
     let mut guard = CaptureGuard {
         previous: Some(previous),
     };
@@ -62,8 +78,28 @@ pub fn capture<T>(f: impl FnOnce() -> T) -> (T, Captured) {
     (value, captured)
 }
 
+fn block(make: impl FnOnce() -> Block) -> bool {
+    CAPTURE.with(|cell| {
+        let mut current = cell.borrow_mut();
+        let Some(blocks) = current
+            .as_mut()
+            .and_then(|capture| capture.presentation.as_mut())
+        else {
+            return false;
+        };
+        blocks.push(make());
+        true
+    })
+}
+
 /// Append to the active capture; `false` when nothing is capturing.
 fn captured(text: &str, stderr: bool) -> bool {
+    if block(|| Block::Text {
+        text: text.into(),
+        stderr,
+    }) {
+        return true;
+    }
     CAPTURE.with(|cell| match cell.borrow_mut().as_mut() {
         Some(capture) if stderr => {
             capture.stderr.push_str(text);
@@ -163,7 +199,12 @@ pub fn mutation(ctx: &Ctx, id: &str, verb: &str, fields: &[(&str, Json)], update
         out(&json_line(&Json::Object(payload)));
         return;
     }
-    line(&format!("{verb} {}", ctx.style().dim(id)));
+    if !block(|| Block::Mutation {
+        verb: verb.into(),
+        id: id.into(),
+    }) {
+        line(&format!("{verb} {}", ctx.style().dim(id)));
+    }
 }
 
 /// Class M for the name-addressed spaces: the same precedence with a `name` key.
@@ -181,11 +222,16 @@ pub fn mutation_named(ctx: &Ctx, name: &str, verb: &str, fields: &[(&str, Json)]
         out(&json_line(&Json::Object(payload)));
         return;
     }
-    line(&format!("{verb} {}", ctx.style().dim(name)));
+    if !block(|| Block::Mutation {
+        verb: verb.into(),
+        id: name.into(),
+    }) {
+        line(&format!("{verb} {}", ctx.style().dim(name)));
+    }
 }
 
 /// Class L — a row listing. `--json` beats `--quiet`.
-pub fn rows(ctx: &Ctx, entries: &[Json], render: impl Fn(&Json) -> String) {
+pub(super) fn rows(ctx: &Ctx, entries: &[Json], format: RowFormat) {
     if ctx.g.json {
         out(&json_line(&Json::Array(entries.to_vec())));
         return;
@@ -197,7 +243,15 @@ pub fn rows(ctx: &Ctx, entries: &[Json], render: impl Fn(&Json) -> String) {
         }
         return;
     }
-    let rendered: Vec<String> = entries.iter().map(&render).collect();
+    if block(|| Block::Table {
+        entries: entries.to_vec(),
+        format,
+        key: None,
+        total: entries.len(),
+    }) {
+        return;
+    }
+    let rendered: Vec<String> = entries.iter().map(|entry| format.render(entry)).collect();
     for text in ctx.style().table(&rendered, &[]) {
         line(&text);
     }
@@ -212,18 +266,64 @@ pub fn object(ctx: &Ctx, value: &Json, render: impl Fn(&Json) -> String) {
     line(&render(value));
 }
 
+/// Render on the terminal, transferring just the value when a daemon serves the request.
+pub(super) fn detail(ctx: &Ctx, value: Json, format: DetailFormat) {
+    if ctx.g.json {
+        out(&json_line(&value));
+        return;
+    }
+    let frame = Block::Detail { value, format };
+    let local = CAPTURE.with(|cell| {
+        let mut current = cell.borrow_mut();
+        if let Some(blocks) = current
+            .as_mut()
+            .and_then(|capture| capture.presentation.as_mut())
+        {
+            blocks.push(frame);
+            None
+        } else {
+            Some(frame)
+        }
+    });
+    if let Some(frame) = local {
+        frame.render(ctx);
+    }
+}
+
+/// A human preview only needs its visible body. JSON preserves the complete original.
+pub(super) fn record(
+    ctx: &Ctx,
+    mut entry: Json,
+    meta_only: bool,
+    full: bool,
+    format: DetailFormat,
+) {
+    if !ctx.g.json {
+        if let Some(fields) = entry.as_object_mut() {
+            if meta_only {
+                fields.remove("body");
+            } else if !full {
+                if let Some(Json::String(body)) = fields.get_mut("body") {
+                    *body = crate::text::preview(body, false);
+                }
+            }
+        }
+    }
+    detail(ctx, entry, format);
+}
+
 /// Class L — a row listing that knows it may be capped.
 ///
 /// `--json` always renders `{"<key>": [...], "total": n}`, so a complete and a truncated
 /// result keep one shape and the true match count survives a cap. A truncated human or
 /// quiet listing writes `notice` to stderr first; `--quiet` suppresses it as usual.
-pub fn capped_rows(
+pub(super) fn capped_rows(
     ctx: &Ctx,
     key: &str,
     entries: &[Json],
     total: usize,
     notice: Option<String>,
-    render: impl Fn(&Json) -> String,
+    format: RowFormat,
 ) {
     if let Some(text) = notice {
         self::notice(ctx, &text);
@@ -242,8 +342,16 @@ pub fn capped_rows(
         }
         return;
     }
+    if block(|| Block::Table {
+        entries: entries.to_vec(),
+        format,
+        key: Some(key.to_owned()),
+        total,
+    }) {
+        return;
+    }
     let style = ctx.style();
-    let rendered: Vec<String> = entries.iter().map(&render).collect();
+    let rendered: Vec<String> = entries.iter().map(|entry| format.render(entry)).collect();
     // Task rows carry the actor (`claimed_by`) in the third column.
     let bold: &[usize] = if key == "tasks" { &[2] } else { &[] };
     for text in style.table(&rendered, bold) {
@@ -255,7 +363,7 @@ pub fn capped_rows(
 }
 
 /// The footer facts for a capped listing, from data the rows already carry.
-fn footer_parts(key: &str, entries: &[Json], total: usize) -> Vec<String> {
+pub(super) fn footer_parts(key: &str, entries: &[Json], total: usize) -> Vec<String> {
     let shown = entries.len();
     let count = if total > shown {
         format!("{shown} of {total} {key}")
@@ -282,13 +390,28 @@ pub fn notice(ctx: &Ctx, text: &str) {
     if ctx.g.quiet {
         return;
     }
-    err(&format!("{}\n", ctx.style_err().dim(text)));
+    if !block(|| Block::Notice { text: text.into() }) {
+        err(&format!("{}\n", ctx.style_err().dim(text)));
+    }
 }
 
 /// The delete decision table (surface.md §10).
 pub fn delete_guard(ctx: &Ctx, id: &str, force: bool) -> Result<()> {
     if force {
         return Ok(());
+    }
+    match &ctx.delete_approval {
+        crate::ctx::DeleteApproval::Confirmed(confirmed) if confirmed == id => return Ok(()),
+        crate::ctx::DeleteApproval::AskClient | crate::ctx::DeleteApproval::Confirmed(_)
+            if !ctx.is_machine() =>
+        {
+            return Err(ShardsError::Remote {
+                code: 2,
+                message: "confirmation required".into(),
+                envelope: serde_json::json!({"kind":"confirmation_required","target":id,"message":"confirmation required"}),
+            });
+        }
+        _ => {}
     }
     if ctx.is_machine() || !ctx.tty {
         return Err(ShardsError::Validation(

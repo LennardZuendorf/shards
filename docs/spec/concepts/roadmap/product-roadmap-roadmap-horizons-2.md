@@ -1,6 +1,6 @@
 ---
 type: concept
-updated: 2026-11-02
+updated: 2026-12-10
 ---
 
 # product-roadmap: Roadmap horizons (2/3)
@@ -14,7 +14,7 @@ supports one machine per vault (product.md § Non-goals). The exit review walks
 [plan.md](../../flows/delivery/README.md) § Now exit review, one line per MVP row with its evidence.
 
 **Design-partner distribution (Now).** An ad-hoc-signed DMG with documented Gatekeeper steps,
-plus `scripts/install.sh`, which installs the `shards` and `shards-mcp` binaries.
+plus the CLI/MCP installer. Distribution for the [local milestone](../../flows/delivery/plan-resident-core-rollout.md) must make the matching `shards-daemon` available when any local surface is the first one installed.
 
 ### Next (mid-Jan – Jun 2027): "Reach: every device, every cloud agent, power users"
 

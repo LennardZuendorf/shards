@@ -1,14 +1,17 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-11-19
+updated: 2026-12-10
 ---
 
 # Private remote MCP
 
-Private v1 adds a TypeScript MCP adapter and a local Rust gateway over the authoritative
+Private v1 implements a TypeScript MCP adapter and local Rust gateway over the authoritative
 Markdown vault. No cloud replica, sync, UI or public OAuth is included. The future
 [public OAuth profile](../../features/remote-mcp/tech.md) remains designed, NOT STARTED.
+In the target architecture, hosted MCP is exposed by `shards-server`. Authorized operations on
+this vault go to its reachable `shards-daemon`. The built private adapter/gateway below is the
+migration baseline. Its credential, visibility and admission rules still apply across that hop.
 Local source and protocol tests do not establish deployment: image execution and real
 Tailscale/Vercel acceptance are UNPROVEN, the declared daemon has zero instances, and no
 activation is approved. The [runbook](../../../private-remote-mcp.md),
@@ -23,9 +26,9 @@ tool-policy matrix and visibility; [CallCtx](../../../../src/ctx.rs) carries imm
 `cfg: Arc<Config>` and optional `Principal`. The shared
 [dispatcher](../../../../src/mcp/tools.rs) implements `Server::call_in(&CallCtx, name, args)`;
 `call_with(cfg, name, args)` creates a principal-free context, and `call` loads configuration
-and delegates through it. These reach one implementation. Desktop adoption stays separate;
-core and CLI gain no async runtime, HTTP SDK or network dependency, and calls never mutate
-process identity environment variables.
+and delegates through it. These paths reach one domain implementation. The daemon must enforce
+the same principal-bound operation when moving execution out of the gateway. A trusted local
+UI/CLI call cannot stand in for the remote operation. Actor state is private to the request.
 
 **Local authority.** A protected, operator-owned, regular non-symlink grant file (0600)
 contains schema/vault identity, declared human/agent members and human sponsorship,

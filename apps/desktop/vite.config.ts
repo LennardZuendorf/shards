@@ -1,3 +1,4 @@
+import { desktopProxy } from "./dev/ui-proxy.ts";
 import { readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -14,17 +15,11 @@ const hostUrl = process.env.SHARDS_HOST_URL ?? "http://127.0.0.1:7878";
 const tokenFile =
   process.env.SHARDS_HOST_TOKEN_FILE ||
   path.join(os.homedir(), ".shards", "run", `host-${new URL(hostUrl).port || "80"}.token`);
-function hostToken(): string | null {
-  try {
-    return readFileSync(tokenFile, "utf8").trim() || null;
-  } catch {
-    return null;
-  }
-}
+const version = (JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")) as { version: string }).version;
 
 // https://v2.tauri.app/start/frontend/vite/ — with build.target raised for Tailwind v4.
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [desktopProxy(hostUrl, tokenFile, version), react(), tailwindcss()],
   resolve: { alias: { "@": path.resolve(import.meta.dirname, "./src") } },
   clearScreen: false,
   server: {
@@ -37,15 +32,12 @@ export default defineConfig({
     proxy: {
       "/api": {
         target: hostUrl,
+        changeOrigin: true,
         // SSE: send the upstream status + headers right away (the proxy otherwise holds them
         // until the first event), so EventSource reports "open" immediately.
         // When the host exits, end the downstream stream too: otherwise the browser keeps a dead
         // EventSource "open" forever and live updates stop silently.
         configure: (proxy) => {
-          proxy.on("proxyReq", (proxyReq) => {
-            const token = hostToken();
-            if (token) proxyReq.setHeader("x-shards-token", token);
-          });
           proxy.on("proxyRes", (proxyRes, _req, res) => {
             if (!String(proxyRes.headers["content-type"] ?? "").startsWith("text/event-stream")) return;
             res.writeHead(proxyRes.statusCode ?? 200, proxyRes.headers);

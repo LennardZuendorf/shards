@@ -1910,7 +1910,7 @@ pub fn delete(cfg: &Config, id: &str) -> Result<(String, Placed)> {
     let _guard = lock_entity(cfg, id)?;
     // No read: a corrupt task is still deletable — that is the repair path.
     let path = resolve(cfg, id)?;
-    let placed = crate::storage::trash::remove(cfg.vault(), &path)?;
+    let placed = cfg.trash_file(&path)?;
     Ok((id.to_string(), placed))
 }
 

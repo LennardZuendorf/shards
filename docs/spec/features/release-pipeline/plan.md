@@ -3,10 +3,12 @@ type: feature-plan
 feature: release-pipeline
 sibling: tech.md
 parent: ../../flows/delivery/README.md
-updated: 2026-11-19
+updated: 2026-12-10
 ---
 
 # Release pipeline implementation plan
+
+The [daemon rollout](../../flows/delivery/plan-resident-core-rollout.md) owns the local bundle and clean-install checks that exercise first-use startup. The server units here apply to the remote service artifact.
 
 > **For agentic workers:** Use `superpowers:executing-plans` for coordinated inline implementation;
 > delegate independent research and reviews as required by AGENTS.md. Read this plan and its
@@ -230,6 +232,7 @@ Only explicit execution of this validated plan may mutate GitHub. Tests inject f
   `cargo fmt --all --check`, core/host/desktop Clippy and tests, frontend build/lint/tests,
   existing accessibility suite, core coverage and native release/install smoke.
   Run Linux checks on Linux; do not claim local macOS tests prove Linux portability.
+- [ ] Run the [packaged daemon upgrade matrix](../../flows/delivery/plan-daemon-upgrade-acceptance.md) and attach the previous and candidate artifact identities, mixed-version results, refusal controls and restart evidence to the release candidate. Label bootstrap builds explicitly.
 - [ ] Obtain independent final-diff review, repair findings and rerun affected checks.
   Record per-unit evidence and unresolved external requirements.
 - [ ] Present the candidate manifest, hashes, test results, tap diff and activation checklist.

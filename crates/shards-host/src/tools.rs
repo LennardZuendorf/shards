@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 
 use serde_json::{json, Map, Value as Json};
-use shards::config::{load_config, resolve_config_path, Config};
+use shards::config::Config;
 use shards::domain::{memories, notes, scratch, tasks, Filter, FromMeta};
 use shards::error::{Result, ShardsError};
 use shards::fm::Meta;
@@ -22,11 +22,12 @@ use shards::storage::safe_resolve;
 use shards::storage::trash::Placed;
 use shards::text::slugify;
 
-use crate::members::{guess_kind, read_host_config, HostConfig, Member};
+use crate::members::{guess_kind, HostConfig, Member};
 
 /// Every host tool name, for discovery and tests.
-pub const HOST_TOOLS: [&str; 21] = [
+pub const HOST_TOOLS: [&str; 22] = [
     "host_status",
+    "host_config_set",
     "host_notes_browse",
     "host_note_read",
     "host_members",
@@ -51,27 +52,55 @@ pub const HOST_TOOLS: [&str; 21] = [
 
 /// Where the host finds its vault and config.
 pub(crate) struct Sources<'a> {
-    pub config: Option<&'a Path>,
-    pub vault: Option<&'a Path>,
+    pub config: &'a Config,
+    pub path: PathBuf,
+    pub members: &'a HostConfig,
 }
 
 impl Sources<'_> {
     fn cfg(&self) -> Result<Config> {
-        load_config(self.config, self.vault)
+        Ok(self.config.clone())
     }
 
     fn config_path(&self) -> PathBuf {
-        resolve_config_path(self.config)
+        self.path.clone()
     }
 
     fn host_config(&self) -> HostConfig {
-        read_host_config(&self.config_path())
+        self.members.clone()
     }
 }
 
 /// Dispatch one host tool. Returns `(value, list)` like the core's `Outcome`.
 pub(crate) fn call(src: &Sources, tool: &str, args: &Json) -> Result<(Json, bool)> {
     match tool {
+        "host_config_set" => {
+            let key = req_str(args, "key")?;
+            if !matches!(key.as_str(), "core.me" | "core.vault_path") {
+                return Err(ShardsError::validation(
+                    "UI config changes support core.me and core.vault_path",
+                ));
+            }
+            let value = req_str(args, "value")?;
+            let expected = args
+                .get("expected_revision")
+                .map(|v| {
+                    v.as_str().ok_or_else(|| {
+                        ShardsError::validation("expected_revision must be a string")
+                    })
+                })
+                .transpose()?;
+            let (_, rebind) = shards::cli::admin::write_config_setting(
+                &src.path,
+                &key,
+                &value,
+                expected,
+                Some(src.config.vault()),
+            )?;
+            Ok(obj(
+                json!({"key":key, "value":value, "rebind_required":rebind}),
+            ))
+        }
         "host_status" => status(src).map(obj),
         "host_members" => members(src).map(list),
         "host_projects" => projects(src).map(list),

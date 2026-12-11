@@ -433,10 +433,33 @@ fn an_events_subscriber_holds_the_core_and_ends_with_the_shutdown() {
     let manifest = wait_manifest(&env, &mut core, DEADLINE);
     let ep = endpoint(&manifest);
     let socket = PathBuf::from(manifest["socket"].as_str().unwrap());
+    use shards_host::ui_session::{BOOTSTRAP_FILE, BOOTSTRAP_HEADER, SESSION_HEADER};
+    let bootstrap = std::fs::read_to_string(state_dir(&env).join(BOOTSTRAP_FILE)).unwrap();
+    let (status, reply) = http(
+        &ep,
+        "POST",
+        "/api/ui/session",
+        &[
+            (BOOTSTRAP_HEADER, &bootstrap),
+            (
+                "x-shards-protocol",
+                &shards::core_client::PROTOCOL.to_string(),
+            ),
+            ("x-shards-version", env!("CARGO_PKG_VERSION")),
+        ],
+        "{}",
+    );
+    assert_eq!(status, 200, "{reply}");
+    let session = reply["session"].as_str().unwrap();
     let mut events = UnixStream::connect(&socket).unwrap();
-    events
-        .write_all(b"GET /api/events HTTP/1.1\r\nHost: localhost\r\n\r\n")
-        .unwrap();
+    write!(
+        events,
+        "GET /api/events HTTP/1.1\r\nHost: localhost\r\nx-shards-protocol: {}\r\n\
+         x-shards-version: {}\r\n{SESSION_HEADER}: {session}\r\n\r\n",
+        shards::core_client::PROTOCOL,
+        env!("CARGO_PKG_VERSION"),
+    )
+    .unwrap();
     events.set_read_timeout(Some(DEADLINE)).unwrap();
     let mut head = [0u8; 12];
     events.read_exact(&mut head).unwrap();

@@ -1,11 +1,14 @@
 ---
 type: concept
-updated: 2026-11-02
+updated: 2026-12-10
 ---
 
 # product-hosting: Service commitments
 
 ## Service commitments
+
+These are paid-launch service commitments. Endpoint uptime measures the hosted service; executing
+a live call against an operator’s vault also requires connectivity to its daemon.
 
 | Area | Commitment | Checked by |
 |---|---|---|

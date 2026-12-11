@@ -1,11 +1,11 @@
 ---
 type: hub
-updated: 2026-12-05
+updated: 2026-12-10
 ---
 
 # Shards — Plan
 
-Current plan contracts, decisions and navigation.
+The [daemon rollout](flows/delivery/plan-resident-core-rollout.md) leads with a local milestone across UI, CLI and MCP. It tracks implementation evidence and gates the later hosted connection.
 
 - [delivery](flows/delivery/README.md).
 - [now](flows/now/README.md).
@@ -20,6 +20,7 @@ Current plan contracts, decisions and navigation.
 
 | Feature | Contract | Plan |
 |---|---|---|
+| Shared local daemon | [Process and surface boundaries](tech/architecture/tech-resident-core-design.md) | [Local milestone and rollout](flows/delivery/plan-resident-core-rollout.md) |
 | shards-rebrand | [Product](features/shards-rebrand/product.md) | [Plan](features/shards-rebrand/plan.md) |
 | task-model-v2 | [Product](features/task-model-v2/product.md) | [Plan](features/task-model-v2/plan.md) |
 | desktop-app | [Product](features/desktop-app/product.md) | [Plan](features/desktop-app/plan.md) |

@@ -24,7 +24,6 @@ struct Fixture {
     root: TempDir,
     vault: PathBuf,
     config: PathBuf,
-    home: PathBuf,
     state: PathBuf,
     /// Released last: the next test may not see this test's environment mid-teardown.
     _env: MutexGuard<'static, ()>,
@@ -67,12 +66,11 @@ impl Fixture {
         std::env::remove_var("SHARDS_VAULT");
 
         let key = state_key(&vault);
-        let state = runtime.join("shards").join(key);
+        let state = shards::core_client::default_run_dir().join(key);
         Self {
             root,
             vault,
             config,
-            home,
             state,
             _env: env,
         }
@@ -80,10 +78,7 @@ impl Fixture {
 
     fn socket(&self) -> PathBuf {
         let digest = digest12(&self.vault);
-        self.home
-            .join(".shards")
-            .join("run")
-            .join(format!("shards-{digest}.core.sock"))
+        shards::core_client::default_run_dir().join(format!("shards-{digest}.core.sock"))
     }
 
     fn log(&self) -> PathBuf {
@@ -238,7 +233,7 @@ fn a_cold_vault_spawns_one_service_core_and_returns_a_live_handle() {
 
     assert!(handle.spawned(), "a cold vault is spawned by this process");
     let health = handle.health().expect("the handle answers health");
-    assert_eq!(health.protocol, 1);
+    assert_eq!(health.protocol, shards::core_client::PROTOCOL);
     assert_eq!(health.pid, handle.pid());
     assert_eq!(health.vault, digest12(&fx.vault));
 

@@ -1,4 +1,4 @@
-//! `init`, `status`, `reindex`, `config`, `completions` and the hidden `daemon` shim.
+//! `init`, `status`, `reindex`, `config`, `completions` and local daemon management.
 
 use std::path::{Path, PathBuf};
 
@@ -13,14 +13,12 @@ use crate::spaces::{expand_user, Space};
 
 /// The notice `status` prints when the config still carries a `[daemon]` table.
 pub const DAEMON_TABLE_NOTICE: &str =
-    "config: [daemon] is ignored — the daemon was removed; see 'shards watch'";
+    "config: legacy [daemon] settings are ignored; see 'shards daemon --help'";
 /// The notice `reindex` prints when `indexed` is missing or fails.
 pub const REINDEX_NOTICE: &str = "search index unavailable (indexed binary missing or failed)";
 /// The notice `reindex --space` prints: the flag still parses but no longer narrows anything.
 pub const REINDEX_SPACE_NOTICE: &str =
     "reindex: the indexed collection is vault-wide; --space no longer narrows it";
-/// The notice the `daemon start` shim prints before answering.
-pub const DAEMON_SHIM_NOTICE: &str = "daemon: removed — use 'shards watch'";
 
 /// `~/.shards/vault` — what `init` writes when `--path` is absent.
 fn default_vault_path() -> PathBuf {
@@ -326,7 +324,7 @@ pub fn status(ctx: &mut Ctx, _args: StatusArgs) -> Result<()> {
     if config_has_daemon_table(&cfg_path) {
         out::notice(ctx, DAEMON_TABLE_NOTICE);
     }
-    out::object(ctx, &report, status_block);
+    out::detail(ctx, report, super::presentation::DetailFormat::Status);
     Ok(())
 }
 
@@ -452,6 +450,14 @@ pub fn effective_config(cfg: &Config, cfg_path: &Path) -> Json {
         "agent".to_string(),
         cfg.agent()
             .map_or(Json::Null, |a| Json::String(a.to_string())),
+    );
+    core.insert(
+        "me".to_string(),
+        cfg.core.me.clone().map_or(Json::Null, Json::String),
+    );
+    core.insert(
+        "idle_timeout_s".to_string(),
+        Json::from(cfg.core.idle_timeout_s),
     );
     root.insert("core".to_string(), Json::Object(core));
 
@@ -666,11 +672,43 @@ pub fn config(ctx: &mut Ctx, sub: ConfigSub) -> Result<()> {
 
 /// `config set KEY VALUE` — an in-place `toml_edit` write; comments and ordering survive.
 fn set_key(ctx: &mut Ctx, cfg_path: &Path, key: &str, value: &str) -> Result<()> {
+    let parsed = validated_setting(key, value)?;
+    let _guard = lock_config(cfg_path)?;
+    // Setting one key does not require `init` first: seed the default config `init` starts
+    // from (same agent and default spaces), then apply the key over it. `init` stays the
+    // vault-attaching verb (it creates the vault directory); a seed writes the file only.
+    let seed = if cfg_path.exists() {
+        ctx.cfg()?;
+        None
+    } else {
+        Some(config::render_config_toml(&InitOptions {
+            vault_path: ctx.g.vault.clone().unwrap_or_else(default_vault_path),
+            agent: config::env_var(config::ENV_AGENT).unwrap_or_else(|| "agent".to_string()),
+            ..InitOptions::default()
+        }))
+    };
+    let (rendered, rebind) = apply_config_value(
+        cfg_path,
+        key,
+        parsed,
+        ctx.config_revision.as_deref(),
+        ctx.g.vault.as_deref(),
+        seed.as_deref(),
+    )?;
+    let mut fields = vec![("value", Json::String(rendered))];
+    if rebind && ctx.config_revision.is_some() {
+        fields.push(("rebind_required", Json::Bool(true)));
+    }
+    out::mutation_named(ctx, key, "set", &fields);
+    Ok(())
+}
+
+fn validated_setting(key: &str, value: &str) -> Result<toml_edit::Value> {
     // Everything that can be rejected is rejected before the seed: a failing `config set` must
     // not leave a config file behind, or the documented `init --path … --obsidian` recipe
     // refuses to run afterwards with "config already exists".
     let segments: Vec<&str> = key.split('.').filter(|s| !s.is_empty()).collect();
-    let (Some(table), Some(leaf), 2) = (segments.first(), segments.get(1), segments.len()) else {
+    let (Some(_), Some(_), 2) = (segments.first(), segments.get(1), segments.len()) else {
         return Err(ShardsError::Validation(format!(
             "config set expects a dotted key like core.agent, got '{key}'"
         )));
@@ -682,22 +720,58 @@ fn set_key(ctx: &mut Ctx, cfg_path: &Path, key: &str, value: &str) -> Result<()>
             "unknown config key: '{key}'"
         )));
     };
-    let parsed = parse_set_value(key, kind, value)?;
+    parse_set_value(key, kind, value)
+}
 
-    // Setting one key does not require `init` first: seed the default config `init` starts
-    // from (same agent and default spaces), then apply the key over it. `init` stays the
-    // vault-attaching verb (it creates the vault directory); a seed writes the file only.
-    if !cfg_path.is_file() {
-        let opts = InitOptions {
-            vault_path: ctx.g.vault.clone().unwrap_or_else(default_vault_path),
-            agent: config::env_var(config::ENV_AGENT).unwrap_or_else(|| "agent".to_string()),
-            ..InitOptions::default()
-        };
-        crate::storage::atomic_write(cfg_path, &config::render_config_toml(&opts))?;
+/// Apply an existing setting through the same format-preserving writer used by the CLI.
+pub fn write_config_setting(
+    cfg_path: &Path,
+    key: &str,
+    value: &str,
+    expected: Option<&str>,
+    vault: Option<&Path>,
+) -> Result<(String, bool)> {
+    let _guard = lock_config(cfg_path)?;
+    apply_config_value(
+        cfg_path,
+        key,
+        validated_setting(key, value)?,
+        expected,
+        vault,
+        None,
+    )
+}
+
+fn lock_config(path: &Path) -> Result<crate::storage::lock::LockGuard> {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(".shards.lock");
+    crate::storage::lock::hold(Path::new(&name))
+}
+
+fn apply_config_value(
+    cfg_path: &Path,
+    key: &str,
+    parsed: toml_edit::Value,
+    expected: Option<&str>,
+    vault: Option<&Path>,
+    seed: Option<&str>,
+) -> Result<(String, bool)> {
+    let (table, leaf) = key
+        .split_once('.')
+        .ok_or_else(|| ShardsError::validation("expected dotted key"))?;
+    let text = match seed {
+        Some(seed) => seed.to_owned(),
+        None => std::fs::read_to_string(cfg_path)?,
+    };
+    let conflict = || {
+        ShardsError::kinded(
+            "conflict",
+            "configuration changed during edit; reload and retry",
+        )
+    };
+    if expected.is_some_and(|revision| revision != crate::ids::sha256_hex(text.as_bytes())) {
+        return Err(conflict());
     }
-    // A config must exist and load before it can be edited in place.
-    ctx.cfg()?;
-    let text = std::fs::read_to_string(cfg_path)?;
     let mut doc = text.parse::<toml_edit::DocumentMut>().map_err(|e| {
         ShardsError::Validation(format!("invalid config at {}: {e}", cfg_path.display()))
     })?;
@@ -712,9 +786,36 @@ fn set_key(ctx: &mut Ctx, cfg_path: &Path, key: &str, value: &str) -> Result<()>
         )));
     };
     target.insert(leaf, toml_edit::Item::Value(parsed));
-    crate::storage::atomic_write(cfg_path, &doc.to_string())?;
-    out::mutation_named(ctx, key, "set", &[("value", Json::String(rendered))]);
-    Ok(())
+    let replacement = doc.to_string();
+    let candidate = replacement
+        .parse::<toml::Table>()
+        .map_err(|e| ShardsError::validation(e.to_string()))?;
+    config::from_table(
+        &candidate,
+        if key == "core.vault_path" {
+            None
+        } else {
+            vault
+        },
+    )?;
+    let conflict_on_disk = match std::fs::read(cfg_path) {
+        Ok(actual) => seed.is_some() || actual != text.as_bytes(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => seed.is_none(),
+        Err(error) => return Err(error.into()),
+    };
+    if conflict_on_disk {
+        return Err(conflict());
+    }
+    let changed = seed.is_some() || replacement != text;
+    if changed {
+        crate::storage::atomic_write(cfg_path, &replacement)?;
+    }
+    Ok((
+        rendered,
+        changed
+            && (key.starts_with("spaces.")
+                || matches!(key, "core.vault_path" | "tasks.collections")),
+    ))
 }
 
 // --------------------------------------------------------------------------------------------
@@ -731,65 +832,70 @@ pub fn completions(_ctx: &mut Ctx, args: CompletionsArgs) -> Result<()> {
 }
 
 // --------------------------------------------------------------------------------------------
-// the daemon shim (final.md §5.10, overrides.md O9)
+// local daemon management
 // --------------------------------------------------------------------------------------------
 
-/// `shards daemon start|stop|status` — hidden, never spawns, answers from the watch lock.
+/// Manage only this vault's authenticated daemon, independently of any watch process.
 pub fn daemon(ctx: &mut Ctx, sub: DaemonSub) -> Result<()> {
-    let cfg = ctx.cfg()?;
-    let socket = crate::cli::watch::watch_lock_path(cfg)
-        .display()
-        .to_string();
-    let pid = crate::cli::watch::watcher_pid(cfg);
-    let pid_json = pid.map_or(Json::Null, Json::from);
+    use crate::core_spawn::{ensure_core, pin_daemon, running_daemon, stop_daemon, CoreSpawnError};
+
+    let config = config::resolve_config_path(ctx.g.config.as_deref());
+    let vault = if !matches!(sub, DaemonSub::Start) {
+        match ctx.g.vault.as_deref() {
+            Some(vault) => crate::storage::realpath(vault),
+            None => ctx.cfg()?.vault().to_path_buf(),
+        }
+    } else {
+        ctx.cfg()?.vault().to_path_buf()
+    };
+    let fail = |error: CoreSpawnError| ShardsError::CoreUnavailable(error.to_string());
     let (payload, human) = match sub {
         DaemonSub::Start => {
-            out::notice(ctx, DAEMON_SHIM_NOTICE);
-            let human = pid.map_or_else(
-                || "daemon not running".to_string(),
-                |p| format!("daemon already running (pid {p})"),
-            );
-            let body =
-                serde_json::json!({"running": pid.is_some(), "started": false, "pid": pid_json});
-            (body, human)
-        }
-        DaemonSub::Stop => {
-            let stopped = pid.is_some_and(terminate);
-            let mut body = Map::new();
-            body.insert("running".to_string(), Json::Bool(false));
-            body.insert("stopped".to_string(), Json::Bool(stopped));
-            if let Some(p) = pid {
-                body.insert("pid".to_string(), Json::from(p));
-            }
-            let human = match pid {
-                Some(p) if stopped => format!("daemon stopped (pid {p})"),
-                _ => "daemon not running".to_string(),
+            let daemon = ensure_core(&vault, Some(&config)).map_err(fail)?;
+            pin_daemon(&daemon).map_err(fail)?;
+            let pid = daemon.pid();
+            let state = if daemon.spawned() {
+                "started"
+            } else {
+                "already running"
             };
-            (Json::Object(body), human)
+            (
+                serde_json::json!({"running":true,"started":daemon.spawned(),"pid":pid}),
+                format!("daemon {state} (pid {pid})"),
+            )
         }
+        DaemonSub::Stop => match running_daemon(&vault, &config).map_err(fail)? {
+            Some(daemon) => {
+                stop_daemon(&daemon, &config).map_err(fail)?;
+                let pid = daemon.pid();
+                (
+                    serde_json::json!({"running":false,"stopped":true,"pid":pid}),
+                    format!("daemon stopped (pid {pid})"),
+                )
+            }
+            None => (
+                serde_json::json!({"running":false,"stopped":false}),
+                "daemon not running".to_string(),
+            ),
+        },
         DaemonSub::Status => {
-            let human = pid.map_or_else(
-                || format!("stopped — socket {socket}"),
-                |p| format!("running (pid {p}) — socket {socket}"),
+            let daemon = running_daemon(&vault, &config).map_err(fail)?;
+            let pid = daemon.as_ref().map(|d| d.pid());
+            let client = crate::core_client::CoreClient::new(&vault)
+                .map_err(|e| ShardsError::CoreUnavailable(e.to_string()))?;
+            let socket = client.endpoint().display().to_string();
+            let state = pid.map_or_else(
+                || "stopped".to_string(),
+                |pid| format!("running (pid {pid})"),
             );
-            let body =
-                serde_json::json!({"running": pid.is_some(), "pid": pid_json, "socket": socket});
-            (body, human)
+            (
+                serde_json::json!({"running":pid.is_some(),"pid":pid,"socket":socket}),
+                format!("{state} — socket {socket}"),
+            )
         }
     };
     out::object(ctx, &payload, |_| human.clone());
     Ok(())
-}
-
-/// SIGTERM a watcher. A process that vanished first is not an error.
-fn terminate(pid: u32) -> bool {
-    let Ok(raw) = i32::try_from(pid) else {
-        return false;
-    };
-    let Some(target) = rustix::process::Pid::from_raw(raw) else {
-        return false;
-    };
-    rustix::process::kill_process(target, rustix::process::Signal::TERM).is_ok()
 }
 
 #[cfg(test)]
@@ -1162,12 +1268,11 @@ mod tests {
     fn the_notice_strings_are_the_documented_ones() {
         assert_eq!(
             DAEMON_TABLE_NOTICE,
-            "config: [daemon] is ignored — the daemon was removed; see 'shards watch'"
+            "config: legacy [daemon] settings are ignored; see 'shards daemon --help'"
         );
         assert_eq!(
             REINDEX_NOTICE,
             "search index unavailable (indexed binary missing or failed)"
         );
-        assert_eq!(DAEMON_SHIM_NOTICE, "daemon: removed — use 'shards watch'");
     }
 }

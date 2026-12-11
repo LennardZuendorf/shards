@@ -1,6 +1,6 @@
 ---
 type: flow
-updated: 2026-11-23
+updated: 2026-12-10
 ---
 
 # plan: Real-host desktop workflows (M1 evidence harness)
@@ -53,6 +53,6 @@ CI fails a step if either control *passes*, and also unless the log names the re
 ## Not covered
 
 The Tauri shell (this runs the browser build; native IPC stays with `cargo test -p shards-desktop`
-and the host's `api_contract`). The axe-core job is unchanged and runs separately.
+and the host's `api_contract`). The [daemon milestone](plan-resident-core-rollout.md#local-delivery-gates) adds native UI, CLI and stdio MCP sharing one verified process. Matching IDs in this browser test alone cannot establish that property. The axe-core job runs separately.
 
 Parent: [Delivery plan](README.md).

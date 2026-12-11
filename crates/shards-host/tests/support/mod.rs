@@ -83,8 +83,8 @@ pub fn env() -> Env {
 }
 
 /// The child's `$HOME/.shards/run`: where the client contract puts the socket and its token.
-pub fn run_dir(env: &Env) -> PathBuf {
-    env.home.join(".shards").join("run")
+pub fn run_dir(_env: &Env) -> PathBuf {
+    shards::core_client::default_run_dir()
 }
 
 /// The per-vault digest the client and the core share.
@@ -189,29 +189,20 @@ pub fn service(env: &Env, label: &str) -> Proc {
     run(env, label, &["--service"])
 }
 
-/// `$XDG_RUNTIME_DIR/shards/<key>/` for this env's vault, created 0700 before any core runs, so
-/// a test can plant what a spawner or an earlier core left there.
+/// The authoritative state directory, precreated so a test can plant earlier service state.
 pub fn planted_state_dir(env: &Env) -> PathBuf {
-    let dir =
-        shards_host::core_service::state_dir_for(&env.vault, Some(env.xdg.clone().into()), None)
-            .unwrap();
+    let dir = state_dir(env);
     shards_host::core_service::ensure_private_dir(&dir).unwrap();
     dir
 }
 
-/// `$XDG_RUNTIME_DIR/shards/<key>/`: the one key directory a service created.
+/// The one key directory a service creates for the canonical vault.
 pub fn state_dir(env: &Env) -> PathBuf {
-    let base = env.xdg.join("shards");
-    let dirs: Vec<PathBuf> = std::fs::read_dir(&base)
-        .map(|it| it.flatten().map(|e| e.path()).collect())
-        .unwrap_or_default();
-    assert_eq!(dirs.len(), 1, "one state dir per vault: {dirs:?}");
-    dirs.into_iter().next().unwrap()
+    shards_host::core_service::state_dir(&env.vault).unwrap()
 }
 
 pub fn read_manifest(env: &Env) -> Option<Value> {
-    let base = env.xdg.join("shards");
-    let dir = std::fs::read_dir(&base).ok()?.flatten().next()?.path();
+    let dir = state_dir(env);
     let text = std::fs::read_to_string(dir.join("core.json")).ok()?;
     serde_json::from_str(&text).ok()
 }
@@ -309,6 +300,26 @@ pub fn exchange<S: Read + Write>(
          Content-Type: application/json\r\nContent-Length: {}\r\n",
         body.len()
     );
+    if path.starts_with("/api/call") || path == "/api/capabilities" {
+        if !headers
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("x-shards-protocol"))
+        {
+            req.push_str(&format!(
+                "x-shards-protocol: {}\r\n",
+                shards::core_client::PROTOCOL
+            ));
+        }
+        if !headers
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("x-shards-version"))
+        {
+            req.push_str(&format!(
+                "x-shards-version: {}\r\n",
+                env!("CARGO_PKG_VERSION")
+            ));
+        }
+    }
     for (k, v) in headers {
         req.push_str(&format!("{k}: {v}\r\n"));
     }

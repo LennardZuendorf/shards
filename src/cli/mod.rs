@@ -6,6 +6,8 @@
 
 pub mod admin;
 pub mod asset;
+pub mod daemon_capabilities;
+pub mod daemon_request;
 pub mod dashboard;
 pub mod forward;
 pub mod globals;
@@ -13,6 +15,7 @@ pub mod lens;
 pub mod memory;
 pub mod note;
 pub mod out;
+mod presentation;
 pub mod scratch;
 pub mod search;
 pub mod style;
@@ -71,7 +74,8 @@ fn finite_score(raw: &str) -> std::result::Result<f64, String> {
 }
 
 /// `--json` / `--quiet`, redeclared on every non-admin subcommand.
-#[derive(Args, Debug, Clone, Default)]
+#[derive(Args, Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub struct OutFlags {
     /// Machine-readable JSON output.
     #[arg(long, help = "Machine-readable JSON output.")]
@@ -124,7 +128,8 @@ pub struct Cli {
 }
 
 /// The root command list, in fixed `--help` order.
-#[derive(Subcommand, Debug)]
+#[derive(Subcommand, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub enum Command {
     #[command(display_order = 1, about = "Capture knowledge as Markdown.")]
     Note(NoteArgs),
@@ -154,6 +159,7 @@ pub enum Command {
         display_order = 7,
         about = "Write ~/.shards/config.toml (or $SHARDS_CONFIG_PATH); --force to overwrite."
     )]
+    #[serde(skip)]
     Init(InitArgs),
     #[command(
         display_order = 8,
@@ -211,10 +217,13 @@ pub enum Command {
     #[command(display_order = 18, about = "Inspect and edit the shards config.")]
     Config(ConfigArgs),
     #[command(display_order = 19, about = "Print a shell completion script.")]
+    #[serde(skip)]
     Completions(CompletionsArgs),
     #[command(display_order = 20, about = "Run the stdio MCP server.")]
+    #[serde(skip)]
     Mcp(McpArgs),
-    #[command(hide = true, about = "Removed — use 'shards watch'.")]
+    #[command(display_order = 21, about = "Manage the local vault daemon.")]
+    #[serde(skip)]
     Daemon(DaemonArgs),
 }
 
@@ -223,14 +232,16 @@ pub enum Command {
 // ---------------------------------------------------------------------------------------
 
 /// `shards note`.
-#[derive(Args, Debug)]
+#[derive(Args, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub struct NoteArgs {
     #[command(subcommand)]
     pub sub: Option<NoteSub>,
 }
 
 /// `shards note …` in registration order.
-#[derive(Subcommand, Debug)]
+#[derive(Subcommand, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub enum NoteSub {
     #[command(display_order = 1, about = "Create a note.")]
     New {
@@ -410,14 +421,16 @@ const ORDER_HELP: &str = "Manual rank within the parent/section (a number).";
 const ORDER_UPDATE_HELP: &str = "Set the manual rank, a number (\"\" clears).";
 
 /// `shards task`.
-#[derive(Args, Debug)]
+#[derive(Args, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub struct TaskArgs {
     #[command(subcommand)]
     pub sub: Option<TaskSub>,
 }
 
 /// `shards task …` in registration order.
-#[derive(Subcommand, Debug)]
+#[derive(Subcommand, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub enum TaskSub {
     #[command(display_order = 1, about = "Create a task.")]
     New {
@@ -842,14 +855,16 @@ pub enum TaskSub {
 // ---------------------------------------------------------------------------------------
 
 /// `shards memory`.
-#[derive(Args, Debug)]
+#[derive(Args, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub struct MemoryArgs {
     #[command(subcommand)]
     pub sub: Option<MemorySub>,
 }
 
 /// `shards memory …` in registration order.
-#[derive(Subcommand, Debug)]
+#[derive(Subcommand, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub enum MemorySub {
     #[command(display_order = 1, about = "Record a memory.")]
     New {
@@ -1097,14 +1112,16 @@ pub enum MemorySub {
 // ---------------------------------------------------------------------------------------
 
 /// `shards scratch`.
-#[derive(Args, Debug)]
+#[derive(Args, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub struct ScratchArgs {
     #[command(subcommand)]
     pub sub: Option<ScratchSub>,
 }
 
 /// `shards scratch …` in registration order.
-#[derive(Subcommand, Debug)]
+#[derive(Subcommand, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub enum ScratchSub {
     #[command(
         display_order = 1,
@@ -1181,14 +1198,16 @@ pub enum ScratchSub {
 // ---------------------------------------------------------------------------------------
 
 /// `shards asset`.
-#[derive(Args, Debug)]
+#[derive(Args, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub struct AssetArgs {
     #[command(subcommand)]
     pub sub: Option<AssetSub>,
 }
 
 /// `shards asset …` in registration order.
-#[derive(Subcommand, Debug)]
+#[derive(Subcommand, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub enum AssetSub {
     #[command(
         display_order = 1,
@@ -1312,7 +1331,8 @@ pub enum AssetSub {
 // ---------------------------------------------------------------------------------------
 
 /// `shards search`.
-#[derive(Args, Debug)]
+#[derive(Args, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub struct SearchArgs {
     #[arg(help = "Query text (omit with --tags for a tag pull).")]
     pub query: Option<String>,
@@ -1375,7 +1395,8 @@ pub struct SearchArgs {
 }
 
 /// `shards recent-activity`.
-#[derive(Args, Debug)]
+#[derive(Args, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub struct RecentActivityArgs {
     #[arg(long, value_name = "TEXT", help = "Recency window: 7d, 12h, or ISO.")]
     pub since: Option<String>,
@@ -1398,7 +1419,8 @@ pub struct RecentActivityArgs {
 }
 
 /// `shards build-context`.
-#[derive(Args, Debug)]
+#[derive(Args, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub struct BuildContextArgs {
     #[arg(help = "Seed id to expand from (n-…, t-…, m-…, or a note title slug).")]
     pub seed_id: String,
@@ -1416,7 +1438,8 @@ pub struct BuildContextArgs {
 }
 
 /// `shards graph`.
-#[derive(Args, Debug)]
+#[derive(Args, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub struct GraphArgs {
     #[arg(help = "Seed id to expand from (n-…, t-…, m-…, or a note title slug).")]
     pub seed_id: String,
@@ -1441,7 +1464,8 @@ pub struct GraphArgs {
 }
 
 /// `shards project`.
-#[derive(Args, Debug)]
+#[derive(Args, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub struct ProjectArgs {
     #[arg(help = "Project note id (n-…) to scope to.")]
     pub project_id: String,
@@ -1452,7 +1476,8 @@ pub struct ProjectArgs {
 }
 
 /// `shards session-start`.
-#[derive(Args, Debug)]
+#[derive(Args, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub struct SessionStartArgs {
     #[arg(
         long,
@@ -1557,11 +1582,13 @@ pub struct InitArgs {
 }
 
 /// `shards status`.
-#[derive(Args, Debug)]
+#[derive(Args, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub struct StatusArgs {}
 
 /// `shards reindex`.
-#[derive(Args, Debug)]
+#[derive(Args, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub struct ReindexArgs {
     #[arg(
         long,
@@ -1572,7 +1599,8 @@ pub struct ReindexArgs {
 }
 
 /// `shards dashboard` — the human-only live screen (admin family: no local output flags).
-#[derive(Args, Debug)]
+#[derive(Args, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DashboardArgs {
     #[arg(
         long,
@@ -1585,7 +1613,8 @@ pub struct DashboardArgs {
 }
 
 /// `shards watch`.
-#[derive(Args, Debug)]
+#[derive(Args, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub struct WatchArgs {
     #[arg(
         long,
@@ -1618,14 +1647,16 @@ pub struct WatchArgs {
 }
 
 /// `shards todoist`.
-#[derive(Args, Debug)]
+#[derive(Args, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub struct TodoistArgs {
     #[command(subcommand)]
     pub sub: Option<TodoistSub>,
 }
 
 /// `shards todoist …`.
-#[derive(Subcommand, Debug)]
+#[derive(Subcommand, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub enum TodoistSub {
     #[command(
         display_order = 1,
@@ -1676,6 +1707,7 @@ pub enum TodoistSub {
         display_order = 5,
         about = "Set, clear or inspect the Todoist token (keychain, then ~/.shards/secrets/todoist)."
     )]
+    #[serde(skip)]
     Token {
         #[command(subcommand)]
         sub: TodoistTokenSub,
@@ -1726,26 +1758,31 @@ pub enum TodoistTokenSub {
 }
 
 /// `shards config`.
-#[derive(Args, Debug)]
+#[derive(Args, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ConfigArgs {
     #[command(subcommand)]
     pub sub: Option<ConfigSub>,
 }
 
 /// `shards config …`.
-#[derive(Subcommand, Debug)]
+#[derive(Subcommand, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub enum ConfigSub {
     #[command(display_order = 1, about = "Print the resolved config path.")]
+    #[serde(skip)]
     Path,
     #[command(
         display_order = 2,
         about = "Print the effective config, spaces and sandbox roots."
     )]
+    #[serde(skip)]
     Show {
         #[arg(long, help = "Machine-readable JSON output.")]
         json: bool,
     },
     #[command(display_order = 3, about = "Print one config value.")]
+    #[serde(skip)]
     Get {
         #[arg(help = "Dotted key, e.g. core.agent.")]
         key: String,
@@ -1798,7 +1835,7 @@ impl ToolsArg {
     }
 }
 
-/// `shards daemon` — the hidden, non-spawning shim.
+/// `shards daemon` — local daemon management.
 #[derive(Args, Debug)]
 pub struct DaemonArgs {
     #[command(subcommand)]
@@ -1808,11 +1845,11 @@ pub struct DaemonArgs {
 /// `shards daemon …`.
 #[derive(Subcommand, Debug)]
 pub enum DaemonSub {
-    #[command(about = "Removed — never spawns; reports the watcher instead.")]
+    #[command(about = "Start or keep the local vault daemon running.")]
     Start,
-    #[command(about = "Stop a running watcher, if there is one.")]
+    #[command(about = "Stop the local vault daemon.")]
     Stop,
-    #[command(about = "Report watcher liveness and the watch lock path.")]
+    #[command(about = "Report local daemon liveness without starting it.")]
     Status,
 }
 
@@ -2018,11 +2055,12 @@ pub fn dispatch(ctx: &mut Ctx, command: Command) -> Result<i32> {
             Some(sub) => admin::config(ctx, sub).map(|()| 0),
         },
         Command::Completions(args) => admin::completions(ctx, args).map(|()| 0),
-        Command::Mcp(args) => Ok(crate::mcp::serve(
+        Command::Mcp(args) => Ok(crate::mcp::serve_as(
             &mut std::io::stdin().lock(),
             &mut std::io::stdout(),
             ctx.g.config.clone(),
             ctx.g.vault.clone(),
+            ctx.g.owner.clone(),
             args.tools.profile(),
         )),
         Command::Daemon(args) => match args.sub {
@@ -2085,16 +2123,17 @@ mod tests {
                 "todoist",
                 "config",
                 "completions",
-                "mcp"
+                "mcp",
+                "daemon"
             ]
         );
     }
 
     #[test]
-    fn daemon_is_registered_but_hidden() {
+    fn daemon_is_visible_in_help() {
         let command = Cli::command();
         let daemon = command.find_subcommand("daemon").unwrap();
-        assert!(daemon.is_hide_set());
+        assert!(!daemon.is_hide_set());
     }
 
     fn sub_names(command: &clap::Command, name: &str) -> Vec<String> {

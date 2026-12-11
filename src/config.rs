@@ -46,9 +46,8 @@ pub const DEFAULT_SEARCH_SPACES: [&str; 4] = ["notes", "tasks", "memories", "ass
 pub struct CoreConfig {
     pub vault_path: PathBuf,
     pub agent: Option<String>,
-    /// `[core].idle_timeout_s`: seconds a `shards-host --service` core waits with no call and
-    /// no subscriber before it exits; `0` means never. `None` leaves the core's default.
-    pub idle_timeout_s: Option<u64>,
+    pub me: Option<String>,
+    pub idle_timeout_s: u64,
 }
 
 /// `[search]`.
@@ -131,6 +130,9 @@ pub struct Config {
     /// Present only when the config has a `[todoist]` table.
     pub todoist: Option<TodoistConfig>,
     pub spaces: Spaces,
+    /// Set only on snapshots admitted by a serving daemon.
+    pub daemon_pid: Option<u32>,
+    pub(crate) trash_policy: Option<crate::storage::trash::Policy>,
 }
 
 impl Config {
@@ -142,6 +144,36 @@ impl Config {
     /// The vault root.
     pub fn vault(&self) -> &Path {
         &self.core.vault_path
+    }
+
+    /// Identify the selected source and effective vault authority across launch environments.
+    pub fn binding_id(&self, source: &Path) -> String {
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        let mut field = |bytes: &[u8]| {
+            hash.update(bytes.len().to_be_bytes());
+            hash.update(bytes);
+        };
+        field(source.as_os_str().as_encoded_bytes());
+        field(self.vault().as_os_str().as_encoded_bytes());
+        for space in Space::ALL {
+            field(
+                self.root(space)
+                    .map_or(&[], |root| root.as_os_str().as_encoded_bytes()),
+            );
+        }
+        for actor in &self.tasks.collections {
+            field(actor.as_bytes());
+        }
+        format!("{:x}", hash.finalize())
+    }
+
+    /// Move a file using the trash settings of this invocation.
+    pub(crate) fn trash_file(&self, path: &Path) -> Result<crate::storage::trash::Placed> {
+        match &self.trash_policy {
+            Some(policy) => policy.remove(self.vault(), path),
+            None => crate::storage::trash::remove(self.vault(), path),
+        }
     }
 
     /// A copy of this config acting as another identity (`session-start --owner`).
@@ -201,12 +233,14 @@ pub fn value_kind(key: &str) -> Option<ValueKind> {
         return Space::from_name(name).map(|_| ValueKind::SpacePath);
     }
     Some(match key {
-        "core.vault_path" | "core.agent" | "search.collection" | "search.engine" => ValueKind::Str,
+        "core.vault_path" | "core.me" | "core.agent" | "search.collection" | "search.engine" => {
+            ValueKind::Str
+        }
         "search.hybrid" | "tasks.strict" => ValueKind::Bool,
         "search.threshold" => ValueKind::Float,
         "search.spaces" | "tasks.collections" | "todoist.projects" => ValueKind::Strings,
         "todoist.token_env" | "todoist.base_url" => ValueKind::Str,
-        "todoist.interval_secs" => ValueKind::UInt,
+        "core.idle_timeout_s" | "todoist.interval_secs" => ValueKind::UInt,
         "todoist.background" => ValueKind::Bool,
         _ => return None,
     })
@@ -241,24 +275,6 @@ fn todoist_interval(raw: &toml::Table) -> Result<Option<u64>> {
         .ok_or_else(|| {
             ShardsError::Validation(
                 "[todoist].interval_secs must be a non-negative integer (0 = off)".to_string(),
-            )
-        })
-}
-
-/// `[core].idle_timeout_s`: a non-negative integer, or an error, so a typo never silently turns
-/// into the default lifetime of the resident core.
-fn core_idle_timeout(core: &toml::Table) -> Result<Option<u64>> {
-    let Some(value) = core.get("idle_timeout_s") else {
-        return Ok(None);
-    };
-    value
-        .as_integer()
-        .and_then(|n| u64::try_from(n).ok())
-        .map(Some)
-        .ok_or_else(|| {
-            ShardsError::Validation(
-                "[core].idle_timeout_s must be a non-negative integer of seconds (0 = never)"
-                    .to_string(),
             )
         })
 }
@@ -331,10 +347,21 @@ pub fn from_table(table: &toml::Table, vault_flag: Option<&Path>) -> Result<Conf
         )));
     }
 
-    let agent = env_var(ENV_AGENT).or_else(|| table_str(core, "agent"));
-    let idle_timeout_s = core_idle_timeout(core)?;
+    let me = table_str(core, "me").filter(|value| !value.trim().is_empty());
+    let agent = env_var(ENV_AGENT)
+        .or_else(|| me.clone())
+        .or_else(|| table_str(core, "agent"));
 
     let defaults = SearchConfig::default();
+    let idle_timeout_s = match core.get("idle_timeout_s") {
+        Some(raw) => raw
+            .as_integer()
+            .and_then(|v| u64::try_from(v).ok())
+            .ok_or_else(|| {
+                ShardsError::validation("[core].idle_timeout_s must be a non-negative integer")
+            })?,
+        None => 300,
+    };
     let search = SearchConfig {
         collection: table_str(search_raw, "collection"),
         hybrid: search_raw
@@ -400,11 +427,14 @@ pub fn from_table(table: &toml::Table, vault_flag: Option<&Path>) -> Result<Conf
         core: CoreConfig {
             vault_path,
             agent,
+            me,
             idle_timeout_s,
         },
         search,
         tasks,
         todoist,
+        daemon_pid: None,
+        trash_policy: None,
         spaces,
     })
 }
@@ -500,11 +530,14 @@ pub mod test_support {
             core: CoreConfig {
                 vault_path: crate::storage::realpath(vault),
                 agent: Some("test-agent".to_string()),
-                idle_timeout_s: None,
+                me: None,
+                idle_timeout_s: 300,
             },
             search: SearchConfig::default(),
             tasks: TasksConfig::default(),
             todoist: None,
+            daemon_pid: None,
+            trash_policy: None,
             spaces,
         }
     }
@@ -561,7 +594,7 @@ mod tests {
         let v = dir.path().display();
         let cfg = parse(&format!("[core]\nvault_path = \"{v}\"\n")).unwrap();
         assert_eq!(
-            cfg.core.idle_timeout_s, None,
+            cfg.core.idle_timeout_s, 300,
             "absent leaves the core's default"
         );
         for (raw, want) in [("0", 0), ("1", 1), ("300", 300)] {
@@ -569,7 +602,7 @@ mod tests {
                 "[core]\nvault_path = \"{v}\"\nidle_timeout_s = {raw}\n"
             ))
             .unwrap();
-            assert_eq!(cfg.core.idle_timeout_s, Some(want), "{raw}");
+            assert_eq!(cfg.core.idle_timeout_s, want, "{raw}");
         }
         for raw in ["-1", "1.5", "\"120\"", "true"] {
             let err = parse(&format!(

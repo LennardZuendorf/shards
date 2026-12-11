@@ -1,12 +1,11 @@
-//! `shards watch` — two forms.
+//! `shards watch` — the foreground watcher: singleton lock, debounce, reconcile, index update.
 //!
-//! `--once` is the one-shot maintenance pass: singleton lock, reconcile sweep, index update.
-//! Without `--once` the command is the vault's resident core: it replaces itself with
-//! `shards-host --service --no-idle`, the one long-running watcher per vault, which serves the
-//! CLI and heals mis-foldered files as they change (tech-resident-core-consumers.md). The
-//! core's host then runs the background Todoist tick through its own scheduler.
+//! The foreground CLI consumes a daemon stream. The shared filesystem observer feeds one
+//! maintenance session per vault, including reconciliation, indexing and the Todoist tick.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value as Json};
 
@@ -19,12 +18,24 @@ use crate::error::{Result, ShardsError};
 use crate::model::common::meta_str;
 use crate::model::note::NOTE_TYPES;
 use crate::spaces::Space;
+use crate::todoist::schedule::Schedule;
+use crate::todoist::status::{self as todoist_status, Source as TodoistSource};
+use crate::todoist::tick::{self, TickOutcome};
+
+/// Capability for the foreground stream, independent of one-shot CLI dispatch.
+pub const STREAM_CAPABILITY: &str = "cli.v1.watch.stream";
 
 /// The notice printed once when `indexed` cannot be reached.
 pub const INDEXED_NOTICE: &str = "watch: indexed unavailable — watching for reconcile only";
-/// The clap default for `--debounce`; any other value asks for the retired in-process loop's
-/// pacing, which only `--once` still has a use for (and ignores).
-const DEFAULT_DEBOUNCE_MS: u64 = 250;
+/// The notice printed once while no Todoist token exists.
+pub const TODOIST_NO_TOKEN_NOTICE: &str =
+    "watch: todoist token not set — skipping background sync (run `shards todoist token set`)";
+/// Test seam: how many milliseconds one scheduler "second" lasts (default 1000), so a test can
+/// run a real loop with an interval of 10 ms. It scales every delay alike; production never
+/// sets it.
+const TODOIST_UNIT_ENV: &str = "SHARDS_WATCH_TODOIST_UNIT_MS";
+/// How often the watcher touches its own lock so the TTL sweeper cannot reclaim it.
+const LOCK_REFRESH: Duration = Duration::from_secs(60);
 
 /// The roots `shards watch` walks: `--space` when given, every enabled space otherwise.
 fn watched_roots(cfg: &Config, csv: Option<&str>) -> Result<Vec<PathBuf>> {
@@ -82,6 +93,62 @@ fn path_json(path: &Path) -> Json {
     Json::String(path.display().to_string())
 }
 
+/// Whether a raw watcher event is one this loop should act on.
+///
+/// Two filters, both load-bearing. `notify`'s inotify mask includes `IN_OPEN`, so **reading a
+/// file's frontmatter emits an event for that same file** — acting on `Access` would spin the
+/// loop forever on one healed note. And the `.locks/` directory this watcher writes into is
+/// skipped for the same reason, along with every other dot path the vault walk skips.
+pub fn interesting(kind: &notify::EventKind, path: &Path, roots: &[PathBuf]) -> bool {
+    use notify::EventKind;
+    if !matches!(
+        kind,
+        EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_)
+    ) {
+        return false;
+    }
+    if path.is_dir() {
+        return false;
+    }
+    let relative = roots
+        .iter()
+        .filter_map(|root| path.strip_prefix(root).ok())
+        .min_by_key(|rest| rest.components().count())
+        .unwrap_or_else(|| Path::new(path.file_name().unwrap_or(path.as_os_str())));
+    !relative
+        .components()
+        .any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
+}
+
+/// Reconcile then index one changed path. Every error is swallowed.
+fn handle_path(ctx: &Ctx, cfg: &Config, path: &Path, args: &WatchArgs, indexed: bool) {
+    let landed = if args.no_reconcile {
+        path.to_path_buf()
+    } else {
+        let moved = reconcile_changed_path(cfg, path);
+        if moved != path {
+            event(
+                ctx,
+                "reconcile",
+                &[("path", path_json(path)), ("to", path_json(&moved))],
+            );
+        }
+        moved
+    };
+    event(ctx, "change", &[("path", path_json(&landed))]);
+    // `.is_ok()` on the infallible wrapper made this event unconditional, so the watcher
+    // claimed it had indexed a file it had not. Report only a rebuild that actually ran.
+    if indexed
+        && matches!(
+            crate::search::index_update_status(cfg),
+            crate::search::IndexOutcome::Ran
+        )
+    {
+        event(ctx, "index", &[("path", path_json(&landed))]);
+    }
+}
+
+/// A full reconcile sweep over every watched root. Returns how many files moved.
 fn sweep(ctx: &Ctx, cfg: &Config, roots: &[PathBuf]) -> usize {
     let mut moved = 0;
     for root in roots {
@@ -155,43 +222,61 @@ fn unreadable_task(cfg: &Config, path: &Path) -> Option<&'static str> {
     (claims_task && meta_str(&doc.meta, "id").is_none()).then_some("task file has no readable id")
 }
 
-/// Run the watcher.
-pub fn run(ctx: &mut Ctx, args: WatchArgs) -> Result<()> {
+/// Run one sweep in the daemon, or attach a foreground terminal to its watch stream.
+pub fn run(ctx: &mut Ctx, mut args: WatchArgs) -> Result<()> {
     ctx.coalesce(args.json, false, None);
-    let cfg = ctx.cfg()?.clone();
-    // The long-running form is the resident core; only `--once` runs the in-process pass.
     if !args.once {
-        return exec_core(ctx, &cfg, &args);
-    }
-    let roots = watched_roots(&cfg, args.space.as_deref())?;
-
-    // Singleton: a second one-shot pass on the same vault exits 4.
-    let lock_path = watch_lock_path(&cfg);
-    let guard = crate::storage::acquire(&lock_path).map_err(|e| match e {
-        ShardsError::Lock(_) => {
-            let pid = read_pid(&lock_path).unwrap_or(0);
-            ShardsError::Lock(format!("watch: already running (pid {pid})"))
+        args.json = ctx.g.json;
+        let config = crate::config::resolve_config_path(ctx.g.config.as_deref());
+        let client = crate::core_connection::connect(ctx.cfg()?.vault(), &config)?;
+        if !client
+            .capabilities_for_cli()
+            .map_err(crate::core_connection::client_error)?
+            .contains(STREAM_CAPABILITY)
+        {
+            return Err(ShardsError::CoreUnavailable(
+                "the running daemon does not support a foreground watch; upgrade or restart it"
+                    .into(),
+            ));
         }
-        other => other,
-    })?;
-
-    let indexed = !args.no_index && crate::search::indexed_available(&cfg);
-    if !args.no_index && !indexed {
-        out::notice(ctx, INDEXED_NOTICE);
+        let (mut events, _connection) = client
+            .watch_events(&args, ctx.g.quiet)
+            .map_err(crate::core_connection::client_error)?;
+        loop {
+            let frame = events.next_change().map_err(|e| {
+                ShardsError::CoreUnavailable(format!("watch subscription closed: {e}"))
+            })?;
+            if let Some(error) = frame.get("error") {
+                return Err(crate::core_connection::client_error(
+                    crate::core_client::CoreClientError::Refused {
+                        status: 422,
+                        envelope: error.clone(),
+                        code: frame["code"].as_i64().and_then(|v| i32::try_from(v).ok()),
+                    },
+                ));
+            }
+            let stdout = frame["stdout"]
+                .as_str()
+                .ok_or_else(|| ShardsError::CoreUnavailable("missing watch event output".into()))?;
+            let stderr = frame["stderr"].as_str().ok_or_else(|| {
+                ShardsError::CoreUnavailable("missing watch diagnostic output".into())
+            })?;
+            out::emit_rendered(stdout, stderr);
+        }
     }
 
+    let cfg = ctx.cfg()?;
+    let roots = watched_roots(cfg, args.space.as_deref())?;
+    let _guard = claim(&watch_lock_path(cfg))?;
+    let _ = indexed_available(ctx, cfg, &args);
     let moved = if args.no_reconcile {
         0
     } else {
-        sweep(ctx, &cfg, &roots)
+        sweep(ctx, cfg, &roots)
     };
-    // `search::reindex` is infallible, so `.is_ok()` made this field a constant
-    // `!--no-index` — it reported `"indexed": true` on the same run whose stderr said
-    // the binary was unavailable. `reindex_status` is the one that knows whether a
-    // collection is configured and whether the binary answered.
     let rebuilt = !args.no_index
         && matches!(
-            crate::search::reindex_status(&cfg),
+            crate::search::reindex_status(cfg),
             crate::search::IndexOutcome::Ran
         );
     event(
@@ -202,45 +287,319 @@ pub fn run(ctx: &mut Ctx, args: WatchArgs) -> Result<()> {
             ("indexed", Json::Bool(rebuilt)),
         ],
     );
-    drop(guard);
     Ok(())
 }
 
-/// The long-running form: replace this process with the vault's resident core,
-/// `shards-host --service --no-idle`, on the same config and the canonical vault. `exec` means
-/// no parent and no orphan, and the core's own signal handling applies.
-///
-/// Flags only the retired in-process loop honoured fail closed rather than being silently
-/// ignored: they belong to the one-shot pass.
-fn exec_core(ctx: &Ctx, cfg: &Config, args: &WatchArgs) -> Result<()> {
-    for (used, flag) in [
-        (args.space.is_some(), "--space"),
-        (args.debounce != DEFAULT_DEBOUNCE_MS, "--debounce"),
-        (args.no_index, "--no-index"),
-        (args.no_reconcile, "--no-reconcile"),
-        (args.no_todoist, "--no-todoist"),
-    ] {
-        if used {
-            return Err(ShardsError::Validation(format!(
-                "watch: {flag} applies only to the one-shot pass; use `shards watch --once`"
-            )));
-        }
+fn claim(path: &Path) -> Result<crate::storage::LockGuard> {
+    crate::storage::acquire(path).map_err(|e| match e {
+        ShardsError::Lock(_) => ShardsError::Lock(format!(
+            "watch: already running (pid {})",
+            read_pid(path).unwrap_or(0)
+        )),
+        other => other,
+    })
+}
+
+fn indexed_available(ctx: &Ctx, cfg: &Config, args: &WatchArgs) -> bool {
+    let indexed = !args.no_index && crate::search::indexed_available(cfg);
+    if !args.no_index && !indexed {
+        out::notice(ctx, INDEXED_NOTICE);
     }
-    let binary = crate::core_spawn::host_binary()
-        .map_err(|e| ShardsError::CoreUnavailable(e.to_string()))?;
-    let config = crate::config::resolve_config_path(ctx.g.config.as_deref());
-    let mut command = std::process::Command::new(binary);
-    command
-        .arg("--service")
-        .arg("--no-idle")
-        .arg("--config")
-        .arg(&config)
-        .arg("--vault")
-        .arg(cfg.vault());
-    // `exec` returns only on failure; on success this process *is* the core.
-    Err(ShardsError::Io(std::os::unix::process::CommandExt::exec(
-        &mut command,
-    )))
+    indexed
+}
+
+/// A single foreground subscription. The daemon owns the observer and delivers batches here.
+pub struct Maintenance {
+    guard: crate::storage::LockGuard,
+    ctx: Ctx,
+    args: WatchArgs,
+    roots: Vec<PathBuf>,
+    indexed: bool,
+    todoist: Option<TodoistLoop>,
+    refresh: Instant,
+    pending: BTreeSet<PathBuf>,
+    flush_at: Option<Instant>,
+    rescan: bool,
+}
+
+impl Maintenance {
+    pub fn start(ctx: Ctx, args: WatchArgs) -> Result<Self> {
+        let lock_path = watch_lock_path(ctx.cfg()?);
+        Self::start_with_lock(ctx, args, &lock_path)
+    }
+
+    fn start_with_lock(ctx: Ctx, args: WatchArgs, lock_path: &Path) -> Result<Self> {
+        let cfg = ctx.cfg()?;
+        let roots = watched_roots(cfg, args.space.as_deref())?;
+        let guard = claim(lock_path)?;
+        let indexed = indexed_available(&ctx, cfg, &args);
+        let todoist = TodoistLoop::new(
+            cfg,
+            &args,
+            crate::config::resolve_config_path(ctx.g.config.as_deref()),
+        );
+        event(
+            &ctx,
+            "start",
+            &[
+                ("vault", path_json(cfg.vault())),
+                (
+                    "roots",
+                    Json::Array(roots.iter().map(|r| path_json(r)).collect()),
+                ),
+                ("pid", Json::from(std::process::id())),
+                ("debounce", Json::from(args.debounce)),
+            ],
+        );
+        if let Some(background) = &todoist {
+            background.announce_off(&ctx, cfg);
+        }
+        Ok(Self {
+            guard,
+            ctx,
+            args,
+            roots,
+            indexed,
+            todoist,
+            refresh: Instant::now(),
+            pending: BTreeSet::new(),
+            flush_at: None,
+            rescan: false,
+        })
+    }
+
+    pub fn wake_after(&self) -> Duration {
+        let now = Instant::now();
+        // Filesystem changes and client disconnects wake the stream directly. A quiet
+        // session only needs a timer for its next lock refresh or scheduled operation.
+        let refresh_in = LOCK_REFRESH.saturating_sub(now.duration_since(self.refresh));
+        let wait = self
+            .todoist
+            .as_ref()
+            .map_or(refresh_in, |t| t.schedule.wait(now, refresh_in));
+        self.flush_at.map_or(wait, |deadline| {
+            wait.min(deadline.saturating_duration_since(now))
+        })
+    }
+
+    /// A lagged broadcast receiver supplies `None` to recover with a full maintenance pass.
+    pub fn advance(&mut self, cfg: Config, changed: Option<Vec<String>>) -> Result<()> {
+        let schedule = |cfg: &Config| {
+            cfg.todoist
+                .as_ref()
+                .map(|t| (t.interval_secs, t.background))
+        };
+        if schedule(self.ctx.cfg()?) != schedule(&cfg) {
+            self.todoist = TodoistLoop::new(
+                &cfg,
+                &self.args,
+                crate::config::resolve_config_path(self.ctx.g.config.as_deref()),
+            );
+        }
+        self.ctx = Ctx::with_config(self.ctx.g.clone(), cfg, false);
+        let now = Instant::now();
+        match changed {
+            None => self.rescan = true,
+            Some(paths) => {
+                self.pending.extend(
+                    paths
+                        .into_iter()
+                        .map(PathBuf::from)
+                        .filter(|p| self.roots.iter().any(|r| p.starts_with(r))),
+                );
+                if self.pending.len() > 4096 {
+                    self.rescan = true;
+                }
+                if !self.pending.is_empty() && self.flush_at.is_none() {
+                    self.flush_at = Some(
+                        now.checked_add(Duration::from_millis(self.args.debounce))
+                            .unwrap_or(now),
+                    );
+                }
+            }
+        }
+        let cfg = self.ctx.cfg()?;
+        if self.rescan {
+            if !self.args.no_reconcile {
+                sweep(&self.ctx, cfg, &self.roots);
+            }
+            if self.indexed {
+                crate::search::index_update_status(cfg);
+            }
+            self.pending.clear();
+            self.flush_at = None;
+            self.rescan = false;
+        } else if self.flush_at.is_some_and(|when| when <= now) {
+            for path in std::mem::take(&mut self.pending) {
+                handle_path(&self.ctx, cfg, &path, &self.args, self.indexed);
+            }
+            self.flush_at = None;
+        }
+        if self
+            .todoist
+            .as_mut()
+            .is_some_and(|t| t.tick(&self.ctx, cfg))
+            || self.refresh.elapsed() >= LOCK_REFRESH
+        {
+            crate::storage::touch(self.guard.path());
+            self.refresh = Instant::now();
+        }
+        Ok(())
+    }
+}
+
+/// The background Todoist sync, driven by the loop above. [`Schedule`] only decides when the
+/// loop may wake; the tick itself (due-ness, the sync, the status file) is
+/// [`crate::todoist::tick`], shared with the desktop host.
+struct TodoistLoop {
+    schedule: Schedule,
+    config_path: PathBuf,
+    /// What one schedule second lasts: a real second, or the test seam's unit.
+    unit: Duration,
+    /// The no-token notice was printed and no sync has run since.
+    told_no_token: bool,
+    /// The current failure streak was printed.
+    told_error: bool,
+}
+
+impl TodoistLoop {
+    /// `None` when there is nothing to schedule: `--no-todoist`, or no `[todoist]` table.
+    fn new(cfg: &Config, args: &WatchArgs, config_path: PathBuf) -> Option<TodoistLoop> {
+        if args.no_todoist {
+            return None;
+        }
+        let todoist = cfg.todoist.as_ref()?;
+        let unit = std::env::var(TODOIST_UNIT_ENV)
+            .ok()
+            .and_then(|raw| raw.trim().parse::<u64>().ok())
+            .filter(|ms| *ms > 0)
+            .map_or(Duration::from_secs(1), Duration::from_millis);
+        Some(TodoistLoop {
+            schedule: Schedule::scaled(
+                todoist.interval_secs,
+                todoist.background,
+                Instant::now(),
+                unit,
+            ),
+            config_path,
+            unit,
+            told_no_token: false,
+            told_error: false,
+        })
+    }
+
+    /// Record `off` once at start when background sync is switched off.
+    fn announce_off(&self, ctx: &Ctx, cfg: &Config) {
+        if self.schedule.enabled() {
+            return;
+        }
+        let _ = todoist_status::record_off(cfg.vault(), TodoistSource::Watch);
+        event(ctx, "todoist", &[("outcome", Json::from("off"))]);
+    }
+
+    /// Run the shared tick when the loop's schedule says it may. Returns whether a sync was due
+    /// (or tried): a tick the shared status says is early counts as "not yet".
+    fn tick(&mut self, ctx: &Ctx, cfg: &Config) -> bool {
+        if !self.schedule.due(Instant::now()) {
+            return false;
+        }
+        let result = tick::tick_in(
+            cfg,
+            &self.config_path,
+            self.unit,
+            TodoistSource::Watch,
+            self.schedule.failures(),
+        );
+        // The tick may have taken a while: schedule from when it ended, exactly as before.
+        let ended = Instant::now();
+        match result {
+            Ok(TickOutcome::NotDue) => {
+                // A background tick or another watcher may have advanced the persisted
+                // deadline. Wake when it is due instead of polling an expired local timer.
+                if let Some(settings) = &cfg.todoist {
+                    self.schedule = Schedule::resume(
+                        settings.interval_secs,
+                        settings.background,
+                        self.unit,
+                        self.schedule.failures(),
+                        tick::scheduled_delay(cfg.vault()),
+                    );
+                }
+                return false;
+            }
+            Ok(TickOutcome::NoToken) => {
+                // Not a failure and not worth a backoff: look again at the next interval, so a
+                // token set from the CLI or the app is picked up without restarting the watcher.
+                if !self.told_no_token {
+                    out::notice(ctx, TODOIST_NO_TOKEN_NOTICE);
+                    self.told_no_token = true;
+                }
+                event(ctx, "todoist", &[("outcome", Json::from("no_token"))]);
+                self.schedule.record_ok(ended);
+            }
+            Ok(TickOutcome::Synced(counts)) => {
+                self.told_error = false;
+                self.told_no_token = false;
+                event(
+                    ctx,
+                    "todoist",
+                    &[
+                        ("outcome", Json::from("ok")),
+                        ("pulled", Json::from(counts.pulled)),
+                        ("pushed", Json::from(counts.pushed)),
+                        ("conflicts", Json::from(counts.conflicts)),
+                        ("failed", Json::from(counts.failed)),
+                    ],
+                );
+                self.schedule.record_ok(ended);
+            }
+            // Another process (the CLI or the app) is syncing: not a failure, try later.
+            Ok(TickOutcome::Busy) => {
+                self.told_no_token = false;
+                event(ctx, "todoist", &[("outcome", Json::from("busy"))]);
+                self.schedule.record_busy(ended);
+            }
+            Ok(TickOutcome::Failed(message)) => {
+                self.told_no_token = false;
+                self.schedule.record_err(ended);
+                if !self.told_error {
+                    out::notice(
+                        ctx,
+                        &format!("watch: todoist sync failed, will retry: {message}"),
+                    );
+                    self.told_error = true;
+                }
+                event(
+                    ctx,
+                    "todoist",
+                    &[
+                        ("outcome", Json::from("error")),
+                        ("error", Json::from(message)),
+                    ],
+                );
+            }
+            Err(error) => {
+                self.schedule.record_err(ended);
+                let message = error.to_string();
+                if !self.told_error {
+                    out::notice(
+                        ctx,
+                        &format!("watch: todoist sync failed, will retry: {message}"),
+                    );
+                    self.told_error = true;
+                }
+                event(
+                    ctx,
+                    "todoist",
+                    &[
+                        ("outcome", Json::from("error")),
+                        ("error", Json::from(message)),
+                    ],
+                );
+            }
+        }
+        true
+    }
 }
 
 /// `$XDG_RUNTIME_DIR/shards-<hash12>.watch.lock`, else `~/.shards/run/`.
@@ -273,11 +632,14 @@ fn read_pid(lock_path: &Path) -> Option<u32> {
 /// A stale lock — a dead pid, or one aged past `storage::lock::LOCK_TTL` — reads as "not
 /// running", which is exactly what `acquire` would do with it.
 pub fn watcher_pid(cfg: &Config) -> Option<u32> {
-    let path = watch_lock_path(cfg);
-    if !path.is_file() || crate::storage::is_stale(&path) {
+    watcher_pid_at(&watch_lock_path(cfg))
+}
+
+fn watcher_pid_at(path: &Path) -> Option<u32> {
+    if !path.is_file() || crate::storage::is_stale(path) {
         return None;
     }
-    read_pid(&path)
+    read_pid(path)
 }
 
 // --------------------------------------------------------------------------------------------
@@ -327,6 +689,15 @@ fn space_of(cfg: &Config, path: &Path) -> Option<Space> {
 /// back **the caller's own path**, never a realpath — returning the canonical path there moves
 /// every edited row into a second path space.
 pub fn reconcile_path(cfg: &Config, path: &Path) -> PathBuf {
+    reconcile(cfg, path, false)
+}
+
+/// Reconcile a watcher event while preserving notes stored under a user-chosen filename.
+pub fn reconcile_changed_path(cfg: &Config, path: &Path) -> PathBuf {
+    reconcile(cfg, path, true)
+}
+
+fn reconcile(cfg: &Config, path: &Path, keep_custom_note_paths: bool) -> PathBuf {
     let own = path.to_path_buf();
     // 1. Not Markdown: a sidecar carrying shards-shaped frontmatter stays where its owner put it.
     if path.extension().and_then(|e| e.to_str()) != Some("md") {
@@ -355,6 +726,10 @@ pub fn reconcile_path(cfg: &Config, path: &Path) -> PathBuf {
         return own;
     };
     if !crate::text::is_id_form(id) {
+        return own;
+    }
+    // Adoption gives a note an id while keeping its original filename and folder.
+    if keep_custom_note_paths && space == Space::Notes && path.file_stem() != Some(id.as_ref()) {
         return own;
     }
     let id = id.to_string();
@@ -531,9 +906,33 @@ mod tests {
         let root = crate::storage::realpath(dir.path());
         let cfg = config_for(&root);
         let src = write(&root, "notes/n-BBBB.md", NOTE_DECISION);
-        let dest = reconcile_path(&cfg, &src);
+        let dest = reconcile_changed_path(&cfg, &src);
         assert_eq!(dest, root.join("notes/decisions/n-BBBB.md"));
         assert_eq!(std::fs::read_to_string(&dest).unwrap(), NOTE_DECISION);
+    }
+
+    #[test]
+    fn automatic_reconciliation_keeps_adopted_notes_at_their_original_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = crate::storage::realpath(dir.path());
+        let cfg = config_for(&root);
+        let loose = write(&root, "notes/Raw/loose.md", "# Loose\n");
+        let decision = write(
+            &root,
+            "notes/Raw/decision.md",
+            "---\ntype: decision\ntitle: Adopted decision\n---\n\nBody\n",
+        );
+        let paths = [loose, decision];
+        let adopted = crate::domain::notes::adopt(&cfg, &paths, None).unwrap();
+
+        for (path, expected) in paths.iter().zip(adopted) {
+            let bytes = std::fs::read(path).unwrap();
+            assert_eq!(reconcile_changed_path(&cfg, path), *path);
+            let repeated =
+                crate::domain::notes::adopt(&cfg, std::slice::from_ref(path), None).unwrap();
+            assert_eq!(repeated[0].id, expected.id);
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+        }
     }
 
     #[test]
@@ -718,17 +1117,50 @@ mod tests {
     #[test]
     fn watcher_pid_reads_the_lock_and_ignores_a_dead_one() {
         let dir = tempfile::tempdir().unwrap();
-        let cfg = config_for(dir.path());
-        let lock = watch_lock_path(&cfg);
-        assert_eq!(watcher_pid(&cfg), None, "no lock, no watcher");
-        std::fs::create_dir_all(lock.parent().unwrap()).unwrap();
+        let lock = dir.path().join("watch.lock");
+        assert_eq!(watcher_pid_at(&lock), None, "no lock, no watcher");
         std::fs::write(&lock, format!("{}\n", std::process::id())).unwrap();
-        assert_eq!(watcher_pid(&cfg), Some(std::process::id()));
+        assert_eq!(watcher_pid_at(&lock), Some(std::process::id()));
         std::fs::write(&lock, "4194303\n").unwrap();
-        assert_eq!(watcher_pid(&cfg), None, "a dead pid is not a watcher");
+        assert_eq!(watcher_pid_at(&lock), None, "a dead pid is not a watcher");
         std::fs::write(&lock, "not-a-pid\n").unwrap();
-        assert_eq!(watcher_pid(&cfg), None);
-        let _ = std::fs::remove_file(&lock);
+        assert_eq!(watcher_pid_at(&lock), None);
+    }
+
+    #[test]
+    fn a_quiet_stream_waits_for_its_lock_refresh() {
+        use clap::Parser;
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = config_for(dir.path());
+        let ctx = Ctx::with_config(Default::default(), cfg, false);
+        let cli = crate::cli::Cli::parse_from(["shards", "watch", "--no-index", "--no-todoist"]);
+        let Some(crate::cli::Command::Watch(args)) = cli.command else {
+            panic!("expected watch args");
+        };
+        let session =
+            Maintenance::start_with_lock(ctx, args, &dir.path().join("watch.lock")).unwrap();
+        assert!(session.wake_after() > LOCK_REFRESH / 2);
+        assert!(session.wake_after() <= LOCK_REFRESH);
+    }
+
+    #[test]
+    fn a_foreground_watch_sleeps_until_an_existing_todoist_deadline() {
+        use clap::Parser;
+        let dir = tempfile::tempdir().unwrap();
+        let mut cfg = config_for(dir.path());
+        cfg.todoist = Some(Default::default());
+        let next = crate::timefmt::now_utc() + chrono::Duration::seconds(30);
+        todoist_status::record_next_due(cfg.vault(), Some(next)).unwrap();
+        let ctx = Ctx::with_config(Default::default(), cfg.clone(), false);
+        let cli = crate::cli::Cli::parse_from(["shards", "watch", "--no-index"]);
+        let Some(crate::cli::Command::Watch(args)) = cli.command else {
+            panic!("expected watch args");
+        };
+        let mut session =
+            Maintenance::start_with_lock(ctx, args, &dir.path().join("watch.lock")).unwrap();
+        session.advance(cfg, Some(Vec::new())).unwrap();
+        assert!(session.wake_after() > Duration::from_secs(20));
+        assert!(session.wake_after() <= Duration::from_secs(30));
     }
 
     #[test]
@@ -788,6 +1220,60 @@ mod tests {
             correct_folder(&cfg, &empty),
             Some(cfg.root(Space::Notes).unwrap().to_path_buf())
         );
+    }
+
+    #[test]
+    fn only_write_shaped_events_on_real_files_are_acted_on() {
+        use notify::event::{AccessKind, AccessMode, CreateKind, ModifyKind, RemoveKind};
+        use notify::EventKind;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("notes");
+        std::fs::create_dir_all(root.join(".locks")).unwrap();
+        let roots = vec![root.clone()];
+        let file = write(dir.path(), "notes/n-AAAA.md", "x");
+
+        assert!(interesting(
+            &EventKind::Create(CreateKind::File),
+            &file,
+            &roots
+        ));
+        assert!(interesting(
+            &EventKind::Modify(ModifyKind::Any),
+            &file,
+            &roots
+        ));
+        assert!(interesting(
+            &EventKind::Remove(RemoveKind::File),
+            &file,
+            &roots
+        ));
+        // Reading a file emits IN_OPEN; acting on it would spin this loop forever.
+        assert!(!interesting(
+            &EventKind::Access(AccessKind::Open(AccessMode::Read)),
+            &file,
+            &roots
+        ));
+        assert!(!interesting(&EventKind::Other, &file, &roots));
+        // Directories and dot paths are never events worth handling.
+        assert!(!interesting(
+            &EventKind::Create(CreateKind::Folder),
+            &root,
+            &roots
+        ));
+        assert!(!interesting(
+            &EventKind::Create(CreateKind::File),
+            &root.join(".locks/n-AAAA.lock"),
+            &roots
+        ));
+        // A vault that itself lives under a dot directory is still watchable.
+        let hidden_root = dir.path().join(".hidden/notes");
+        let hidden_file = write(dir.path(), ".hidden/notes/n-BBBB.md", "x");
+        assert!(interesting(
+            &EventKind::Create(CreateKind::File),
+            &hidden_file,
+            &[hidden_root]
+        ));
     }
 
     #[test]

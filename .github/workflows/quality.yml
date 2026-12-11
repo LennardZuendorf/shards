@@ -49,8 +49,20 @@ jobs:
       - name: Lint (clippy, warnings are errors)
         run: cargo clippy --workspace --exclude shards-desktop --all-targets --locked -- -D warnings
 
+      - name: Build the vault daemon for CLI integration tests
+        run: cargo build --locked -p shards-host --bins
+
       - name: Test
-        run: cargo test --workspace --exclude shards-desktop --locked
+        run: |
+          # The subprocess-race tests already launch many clients inside a single case.
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            export RUST_TEST_THREADS=3
+          fi
+          cargo test --workspace --exclude shards-desktop --locked
+
+      - name: Verify daemon jobs beyond the synchronous watchdogs
+        if: runner.os == 'Linux'
+        run: cargo test --locked -p shards --test search_cli daemon_clock -- --ignored
 
       - name: Set up Node for TypeScript package tests
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
@@ -141,8 +153,14 @@ jobs:
       - name: Install (frozen lockfile)
         run: pnpm -C apps/desktop install --frozen-lockfile
 
-      - name: Type-check agent plugin packaging
-        run: pnpm -C apps/desktop exec tsc --ignoreConfig --noEmit --strict --target esnext --module preserve --moduleResolution bundler --allowImportingTsExtensions --types node --typeRoots ./node_modules/@types ../../scripts/package-agent-plugin.ts ../../scripts/package-agent-plugin.test.ts
+      - name: Type-check agent plugin packaging and daemon release checks
+        run: >-
+          pnpm -C apps/desktop exec tsc --ignoreConfig --noEmit --strict --target esnext
+          --module preserve --moduleResolution bundler --allowImportingTsExtensions --types node
+          --typeRoots ./node_modules/@types ../../scripts/package-agent-plugin.ts
+          ../../scripts/package-agent-plugin.test.ts ../../scripts/release/daemon-soak.ts
+          ../../scripts/release/daemon-upgrade.ts ../../scripts/release/daemon-upgrade-promotion.test.ts
+          ../../scripts/release/daemon-upgrade-desktop.test.ts
 
       - name: Lint (oxlint)
         run: pnpm -C apps/desktop lint
@@ -322,7 +340,13 @@ jobs:
       # Scope: the core (default-members). Widening to the host would move the floor; do
       # that in its own change, with the measured number.
       - name: Coverage floor
-        run: cargo llvm-cov --locked --fail-under-lines 80
+        run: |
+          # shellcheck source=/dev/null
+          source <(cargo llvm-cov show-env --sh)
+          cargo llvm-cov clean --workspace
+          cargo build --locked -p shards-host --bins
+          cargo test --locked -p shards
+          cargo llvm-cov report --package shards --fail-under-lines 80
 
   package:
     name: package
@@ -345,6 +369,7 @@ jobs:
         run: |
           ./target/release/shards --version
           ./target/release/shards --help
+          test "$(./target/release/shards-daemon --version)" = "$(./target/release/shards --version)"
 
       # EXISTENCE ONLY — shards-mcp boots the stdio server and blocks on stdin.
       - name: The `shards-mcp` binary exists and is executable
@@ -371,16 +396,24 @@ jobs:
         run: |
           ./target/release/shards-host --help
           ./scripts/demo-vault.sh "$RUNNER_TEMP/shards-demo"
+          ./target/release/shards --config "$RUNNER_TEMP/shards-demo/config.toml" daemon stop
           ./target/release/shards-host --config "$RUNNER_TEMP/shards-demo/config.toml" --port 7979 &
           host_pid=$!
           trap 'kill "$host_pid"' EXIT
           for _ in $(seq 50); do
-            curl -fsS http://127.0.0.1:7979/api/health && break
+            curl -fsS http://127.0.0.1:7979/api/health >/dev/null && break
             sleep 0.2
           done
+          curl -fsS -H 'x-shards-client: 1' -H "x-shards-token: $(cat "$SHARDS_HOST_TOKEN_FILE")" \
+            http://127.0.0.1:7979/api/daemon/status -o "$RUNNER_TEMP/health.json"
+          protocol="$(jq -er .protocol "$RUNNER_TEMP/health.json")"
+          vault="$(jq -er .vault "$RUNNER_TEMP/health.json")"
+          version="$(./target/release/shards --version)"
           call() {
             curl -sS -o "$RUNNER_TEMP/body.json" -w '%{http_code}' -X POST \
-              -H 'content-type: application/json' -H 'x-shards-client: 1' "$@" \
+              -H 'content-type: application/json' -H 'x-shards-client: 1' \
+              -H "x-shards-protocol: $protocol" -H "x-shards-vault: $vault" \
+              -H "x-shards-version: $version" "$@" \
               -d '{}' http://127.0.0.1:7979/api/call/shards_task_list
           }
           code="$(call || true)"
@@ -407,7 +440,7 @@ jobs:
           GOBIN="$RUNNER_TEMP/release-tools" go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
           printf '%s\n' "$RUNNER_TEMP/release-tools" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/release-tools/actionlint" -version
-      - run: node --test scripts/release/*.test.mjs
+      - run: node --test scripts/release/*.test.mjs scripts/release/*.test.ts
       - run: node scripts/release/version.mjs check
       - name: Install pinned native spec validator
         run: |

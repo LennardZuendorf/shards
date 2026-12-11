@@ -1,11 +1,11 @@
 ---
 type: hub
-updated: 2026-12-04
+updated: 2026-12-10
 ---
 
 # Shards — Design
 
-Current design contracts, decisions and navigation.
+The desktop UI shares the vault with CLI and MCP clients. See the [consumer contract](tech/architecture/tech-resident-core-consumers.md) for what people experience when the window opens, the vault changes or a connection is lost.
 
 - [design-system](tech/design-system/README.md): Shards Design (brand v3), one palette with a carnelian accent, Geist, hairline surfaces.
 

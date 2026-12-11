@@ -186,7 +186,7 @@ fn report_token(ctx: &Ctx, present: bool, source: Source) {
 
 /// The token from stdin when piped, or a no-echo prompt on a terminal. `verb` names the command
 /// in every message; the value itself is never echoed.
-fn read_token_input(verb: &str) -> Result<String> {
+pub(super) fn read_token_input(verb: &str) -> Result<String> {
     use std::io::{IsTerminal, Read};
     let stdin = std::io::stdin();
     let raw = if stdin.is_terminal() {

@@ -45,7 +45,7 @@ pub struct DashOpts {
 }
 
 /// One agent's row in the agents pane: an identity plus the census the status report built.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct AgentRow {
     /// The owner or claimer identity, as the census reports it.
     pub identity: String,
@@ -62,7 +62,7 @@ pub struct AgentRow {
 }
 
 /// One task row in the tasks pane: the columns the pane prints.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct TaskRow {
     pub id: String,
     pub title: String,
@@ -71,7 +71,7 @@ pub struct TaskRow {
 }
 
 /// The three slices of the tasks pane, in the order the pane renders them.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct TasksByState {
     /// Takeable work: open, unclaimed and unblocked.
     pub ready: Vec<TaskRow>,
@@ -82,7 +82,7 @@ pub struct TasksByState {
 }
 
 /// One row of the recent-activity pane, from the seven-key activity row.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
 pub struct ActivityRow {
     pub id: String,
     /// The row's entity type (`note`, `task`, `memory`, …).
@@ -96,7 +96,7 @@ pub struct ActivityRow {
 }
 
 /// The vault-health pane: the counts, the findings, and the watcher/index liveness.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct HealthSummary {
     /// Shards-native notes (id-bearing files, adopted ones included).
     pub notes_native: u64,
@@ -117,7 +117,7 @@ pub struct HealthSummary {
 }
 
 /// One frame: everything a single read pass produces.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct DashFrame {
     pub agents: Vec<AgentRow>,
     pub tasks: TasksByState,
@@ -378,6 +378,7 @@ struct DashState {
 
 /// The config the panes read: the global `--owner` swaps the effective identity, exactly as
 /// the lenses do, so `--mine` resolves `me` from the flag rather than `[core].agent`.
+#[cfg(test)]
 fn effective_config(ctx: &Ctx) -> Result<Config> {
     Ok(ctx.cfg()?.with_agent(ctx.g.owner.as_deref()))
 }
@@ -390,15 +391,15 @@ pub fn run(ctx: &mut Ctx, args: DashboardArgs) -> Result<()> {
     let opts = DashOpts {
         interval: Duration::from_secs(args.interval),
     };
-    let cfg = effective_config(ctx)?;
+    let mut source = DaemonSource { ctx };
 
     let session = CrosstermSession::enter()?;
     // From here on every exit path is the guard's: a quit, an error, or the unwind `main`
     // catches.
     let mut guard = SessionGuard::new(session);
-    let mut source = VaultSource { cfg: &cfg };
+
     let mut state = DashState {
-        mine: ctx.g.mine,
+        mine: source.ctx.g.mine,
         ..DashState::default()
     };
     // The first frame is read before the first draw, so the screen opens populated.
@@ -467,24 +468,41 @@ fn apply_action(state: &mut DashState, action: Action) -> Effect {
     }
 }
 
-/// One refresh attempt: the frame read from the folder, or why the read failed.
-///
-/// `snapshot` is total — every pane degrades on its own — so the production source below
-/// cannot fail today. The seam is a `Result` anyway, because R2's fail-soft rule (keep the
-/// last good frame, dim a status line, never crash the loop) is behaviour a headless test must
-/// be able to watch, and because a read surface may become fallible without the loop changing.
+/// A failed refresh leaves the previous frame visible.
 trait FrameSource {
     fn read(&mut self, mine: bool) -> std::result::Result<DashFrame, String>;
 }
 
-/// The production refresh: one direct read pass over the folder, every tick.
-struct VaultSource<'a> {
-    cfg: &'a Config,
+struct DaemonSource<'a> {
+    ctx: &'a mut Ctx,
 }
 
-impl FrameSource for VaultSource<'_> {
+impl FrameSource for DaemonSource<'_> {
     fn read(&mut self, mine: bool) -> std::result::Result<DashFrame, String> {
-        Ok(snapshot(self.cfg, mine))
+        self.ctx.g.mine = mine;
+        let result = (|| {
+            let request = super::daemon_request::Invocation::prepare(
+                self.ctx,
+                super::Command::Dashboard(DashboardArgs { interval: 1 }),
+            )?;
+            let config = crate::config::resolve_config_path(self.ctx.g.config.as_deref());
+            let client = crate::core_connection::connect(self.ctx.cfg()?.vault(), &config)?;
+            let mut args = serde_json::to_value(request)
+                .map_err(|e| ShardsError::validation(e.to_string()))?;
+            super::forward::require_cli(&client, &mut args)?;
+            let reply = client
+                .call_shaped(
+                    super::daemon_request::CAPABILITY,
+                    &args,
+                    crate::core_client::Shape::Cli,
+                    self.ctx.actor(),
+                )
+                .map_err(crate::core_connection::client_error)?;
+            serde_json::from_value(reply.value).map_err(|e| {
+                ShardsError::CoreUnavailable(format!("invalid dashboard snapshot: {e}"))
+            })
+        })();
+        result.map_err(|e| e.to_string())
     }
 }
 

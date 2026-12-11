@@ -4,7 +4,7 @@ feature: todoist-sync
 status: slice-2
 sibling: product.md
 parent: ../../tech/architecture/README.md
-updated: 2026-11-30
+updated: 2026-12-10
 ---
 
 # Feature: Todoist Sync — Architecture (pull, merge, write-back)
@@ -12,8 +12,7 @@ updated: 2026-11-30
 The sync engine in the core pulls every Todoist project into the tasks space and, for tasks of
 allow-listed projects, pushes local changes back. A stored base snapshot per linked task lets a
 three-way merge tell which side changed which field. Todoist wins a same-field conflict; the
-local version is kept. Removals go to the Trash. The core is a library: a command, MCP, `watch` or
-`shards-host` calls it once per run; it spawns no thread and no daemon.
+local version is kept. Removals go to the Trash. The synchronous library performs one run per call. Under the [daemon design](../../tech/architecture/tech-resident-core-design.md), clients delegate the run to the vault’s daemon and any enabled schedule runs there once per vault.
 
 **Parent:** [../../tech/architecture/README.md](../../tech/architecture/README.md)
 **Code:** `src/todoist/` (`client.rs`, `model.rs`, `store.rs`, `base.rs`, `merge.rs`, `sync.rs`,
@@ -211,7 +210,7 @@ the counter. A `running` status with no live lock, or started more than the TTL 
 
 ## Background sync in `shards watch`
 
-`shards watch` is the interim background loop (the core server, #146, replaces it). With a
+The current foreground watcher supplies the scheduling behavior below. The [daemon rollout](../../flows/delivery/plan-resident-core-rollout.md) moves that responsibility into the daemon. With a
 `[todoist]` table it syncs at start and then every `interval_secs`, inline on the 200 ms event
 loop, with `SyncOptions { source: watch }`. The timing is the pure `todoist::schedule::Schedule`
 (time injected, no clock read, no thread): after a success the next sync is one interval away; after

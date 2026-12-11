@@ -1,14 +1,15 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-11-23
+updated: 2026-12-10
 ---
 
 # tech-core: Invariants (detail) (2/3)
 
-1. **No daemon.** Every command reads disk directly and behaves identically whether or not any
-   watcher runs. `shards watch` is an optional foreground accelerator for search freshness and
-   folder reconciliation only. *(Amended at root for the app and sync processes, never for core.)*
+1. **One local execution boundary.** Every Shards vault read or write goes through the vault's
+   `shards-daemon`. The first client can start it. The daemon owns the watcher and reconciliation.
+   External editors remain supported. An unavailable daemon yields an error to the caller.
+   See [consumer behaviour](../architecture/tech-resident-core-consumers.md).
 2. **Spaces.** The vault is five configurable spaces — notes, tasks, memories, scratch, assets —
    each a folder relative to the vault root, an absolute folder, the vault root itself, or
    disabled. The sandbox is the union of the enabled roots; type/status routing is relative to a
@@ -39,7 +40,7 @@ updated: 2026-11-23
    identity that becomes part of a path is normalised first **and rejected when the normal form
    is empty** (exit 2), so no identity can collapse the layout it is a component of. An empty
    `--owner` reads as absent everywhere rather than landing on disk as an identity no roster,
-   filter or `--mine` can match. *(Enforcement is added on the server only; see root.)*
+   filter or `--mine` can match. Remote requests additionally enforce the authenticated principal and its grants.
 8. **No panics on user input.** `unwrap`/`expect`/`panic` are lint-denied in the library; `main`
    catches anything that escapes and prints one line instead of a trace.
 9. **Agent content is inert data**, never instructions or shell input.

@@ -1,24 +1,22 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-11-02
+updated: 2026-12-10
 ---
 
 # tech-core: Overview
 
 # Shards core — Tech
 
-The delivered core: the root crate `shards` (lib + `shards` CLI + `shards-mcp` stdio server). One
-Rust binary over one Markdown folder. Parse, dispatch into pure domain functions that read and
-write the folder directly, map one error enum onto a fixed exit code, exit. No daemon, no
-database, no async runtime. Ranking is delegated to `indexed` when it is configured and present.
-CLI and MCP are two thin renderers over the same domain. Every later process (`shards-host`, the
-desktop app, `shards-server`) calls this crate and adds nothing to its contracts except what
-[tech.md](../architecture/README.md) § Invariants records as amended. This file describes the committed code
-(PR #11 merged in: note adopt/claim/release, memory `project`, the dashboard, 40 MCP tools).
-Task model v2 is landed in the working tree, uncommitted, with units 8–9 and a few rules still
-open; its contract lives in [features/task-model-v2/](../../features/task-model-v2/tech.md) until that
-arc is compounded.
-Per-verb behaviour: [tech-surfaces.md](../surfaces/README.md).
+The Rust library implements the five Markdown spaces, atomic writes, locks, search and domain errors.
+In the target architecture, one `shards-daemon` per vault runs that library for the UI, CLI and MCP.
+It observes external edits and keeps Markdown authoritative. Independent callers retain their own
+actor, presentation and protocol. A remote request through the future `shards-server` reaches
+the same execution boundary with its authenticated principal and grants.
+
+Today the root crate also ships linked CLI and stdio MCP entry points, and the desktop embeds
+the host library. The [rollout](../../flows/delivery/plan-resident-core-rollout.md) tracks their
+migration. The [daemon design](../architecture/tech-resident-core-design.md) owns the target
+process topology. See [per-verb behaviour](../surfaces/README.md) for the domain contract.
 
 Parent: [Section index](README.md).

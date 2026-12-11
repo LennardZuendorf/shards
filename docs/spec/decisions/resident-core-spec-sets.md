@@ -1,9 +1,11 @@
 ---
 type: decision
-updated: 2026-12-05
+updated: 2026-12-10
 ---
 
 # Resident core spec sets — one canonical set
+
+The 2026-12-10 goal names the local process `shards-daemon` and the future hosted service `shards-server`. The current [daemon design](../tech/architecture/tech-resident-core-design.md) and its linked contracts govern the migration. The branch decisions below describe the earlier host prototype.
 
 Two workers wrote a full spec set for the resident core from the same card (`t_f6a157fd`), each on
 its own branch. One of them is the answer.
@@ -35,7 +37,7 @@ that wording. #172 stays closed — re-open nothing.
 **Why it happened.** Two workers, one card, no shared contract: each wrote a complete set on its own
 branch and neither saw the other. `tech-resident-core-lifecycle` did not name the bind trigger, so a
 plain start and an opt-in start could both be defended and the disagreement reached code before
-prose (card `t_b7032f16`). The resolution is opt-in, recorded in the
+prose (card `t_b7032f16`). The resolution at the time was opt-in for the legacy host, as recorded in the
 [binding contract](../tech/architecture/tech-resident-core-lifecycle/binding-contract.md), which
 also fixes the state-dir layout.
 

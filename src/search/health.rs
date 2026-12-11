@@ -17,8 +17,7 @@ pub const REASON_BINARY: &str = "indexed binary not found on PATH; set SHARDS_IN
 
 /// The first closed gate, in priority order, or `None` when every gate is open.
 ///
-/// Python's third gate, `daemon down`, went with the daemon: `daemon_up` is still reported —
-/// truthfully, as watcher liveness — but it no longer gates recall.
+/// Daemon liveness is reported independently of search backend selection.
 pub fn reason(hybrid: bool, collection: Option<&str>, binary: bool) -> Option<&'static str> {
     if !hybrid {
         return Some(REASON_HYBRID);
@@ -41,7 +40,7 @@ pub fn watcher_up(cfg: &Config) -> bool {
 pub fn payload(cfg: &Config) -> Json {
     let hybrid = cfg.search.hybrid;
     let collection = cfg.search.collection.clone();
-    let daemon_up = watcher_up(cfg);
+    let daemon_up = cfg.daemon_pid.is_some();
     let binary = indexed::available();
     let reason = reason(hybrid, collection.as_deref(), binary);
 

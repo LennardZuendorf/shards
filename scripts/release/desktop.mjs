@@ -4,7 +4,7 @@ import { dirname, join, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
 import { ROOT, invariant, main, output, run } from './common.mjs';
 import { checkVersions } from './version.mjs';
-import { executable, isolatedEnv, verifyArchitecture, verifyCli } from './verify.mjs';
+import { LOCAL_BINARIES, executable, isolatedEnv, verifyArchitecture, verifyCli } from './verify.mjs';
 import { recordArtifact } from './manifest.mjs';
 
 const tauriDir = join(ROOT, 'apps/desktop/src-tauri');
@@ -32,16 +32,16 @@ export function createDesktopDmg({ appPath, filename }, execute = run) {
 export function stageSidecars({ target, binaryDir, tauriDir: destination = tauriDir }) {
   invariant(['aarch64-apple-darwin', 'x86_64-apple-darwin', 'x86_64-unknown-linux-gnu'].includes(target), 'unsupported target');
   output(join(destination, 'binaries'));
-  return ['shards', 'shards-mcp'].map(name => {
+  return LOCAL_BINARIES.map(name => {
     const source = executable(join(binaryDir, name)), dest = join(destination, 'binaries', `${name}-${target}`);
     copyFileSync(source, dest); chmodSync(dest, 0o755); return dest;
   });
 }
 export function prepareSidecars(target = process.env.SHARDS_RELEASE_TARGET ?? process.env.TAURI_ENV_TARGET_TRIPLE ?? process.env.CARGO_BUILD_TARGET ?? run('rustc', ['--print', 'host-tuple']).trim()) {
-  run('cargo', ['build', '--release', '--locked', '-p', 'shards', '--bins', '--target', target], { env: { ...process.env, MACOSX_DEPLOYMENT_TARGET: '13.3' }, stdio: 'inherit' });
+  run('cargo', ['build', '--release', '--locked', '-p', 'shards', '-p', 'shards-host', '--bin', 'shards', '--bin', 'shards-mcp', '--bin', 'shards-daemon', '--target', target], { env: { ...process.env, MACOSX_DEPLOYMENT_TARGET: '13.3' }, stdio: 'inherit' });
   return stageSidecars({ target, binaryDir: join(ROOT, 'target', target, 'release') });
 }
-export function verifyDesktop({ appPath, version, target }) {
+export function verifyDesktop({ appPath, version, target, includesDaemon = true }) {
   const macos = join(appPath, 'Contents/MacOS');
   const actualVersion = run('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleShortVersionString', join(appPath, 'Contents/Info.plist')]).trim();
   invariant(actualVersion === version, 'desktop version mismatch');
@@ -50,8 +50,11 @@ export function verifyDesktop({ appPath, version, target }) {
   run('codesign', ['--verify', '--deep', '--strict', appPath]);
   const temporary = mkdtempSync(join(tmpdir(), 'shards-app-tools-'));
   output(join(temporary, 'bin'));
-  for (const name of ['shards', 'shards-mcp']) copyFileSync(executable(join(macos, name)), join(temporary, 'bin', name));
-  return ['desktop-bundle', ...verifyCli({ directory: temporary, version, target })];
+  try {
+    for (const name of includesDaemon ? LOCAL_BINARIES : ['shards', 'shards-mcp'])
+      copyFileSync(executable(join(macos, name)), join(temporary, 'bin', name));
+    return ['desktop-bundle', ...verifyCli({ directory: temporary, version, target, includesDaemon })];
+  } finally { rmSync(temporary, { recursive: true, force: true }); }
 }
 export async function launchDesktop(appPath) {
   const home = mkdtempSync(join(tmpdir(), 'shards-native-launch-')), env = isolatedEnv(home);

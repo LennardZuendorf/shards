@@ -1,6 +1,6 @@
 ---
 type: concept
-updated: 2026-11-19
+updated: 2026-12-10
 ---
 
 # product: Resolved decisions
@@ -16,7 +16,7 @@ The full dated log is in [product-roadmap.md](../roadmap/README.md) § Decision 
 - **Remote identity (2026-10-15, D4 refinement).** Actor arguments (`claimer`, release `owner`,
   author `owner`, write `agent`) must equal the token actor. The assignee `owner` on task create
   and update may name any active workspace member. A refusal is tool error `identity_mismatch`.
-- **Rust core (2026-09); toolset (2026-07).** One binary, five spaces, no daemon; GBrain, Beads rejected.
+- **Local runtime (2026-12-10).** One `shards-daemon` per vault serves UI, CLI and MCP through the Rust core. This supersedes the September single-binary execution model and preserves its five spaces. The future remote service is `shards-server`. See the [local daemon design](../../tech/architecture/tech-resident-core-design.md).
 
 - **Private remote direction (2026-10-28).** Specify a Vercel-hosted TypeScript MCP process with
   built-in private Tailscale access, local Rust execution, and separate actor/space grants.

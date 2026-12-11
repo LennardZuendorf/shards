@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-11-29
+updated: 2026-12-10
 ---
 
 # tech-core: Layout
@@ -29,9 +29,9 @@ plugins/shards/                  # Claude Code plugin: .mcp.json -> shards-mcp, 
 &Json)` (the dispatcher), `cli::out::error_envelope`. Five edges still run from non-CLI code into
 `crate::cli` (`ctx.rs` → `GlobalOpts`; `mcp/tools.rs` → `GlobalOpts`, `TASK_SORT_KEYS`,
 `NO_READY_TASK`; `mcp/errors.rs` → `error_envelope`; `search/health.rs` and `domain/lenses.rs` →
-`watcher_pid`). They stay: `shards-host` links the whole lib, CLI module included, and builds
-its envelope with `mcp::tool_error` (the CLI envelope as a string). No feature schedules cutting
-them.
+`watcher_pid`). The existing `shards-host` crate links the library, including the CLI module, and builds
+its envelope with `mcp::tool_error`. This source layout is the starting point for the
+[daemon rollout](../../flows/delivery/plan-resident-core-rollout.md).
 
 **Seams added for the desktop app** (delivered, additive; used only by `shards-host`):
 `tasks::{delete_raw, set_body}`, `notes::{delete_raw, set_body, set_meta}`,

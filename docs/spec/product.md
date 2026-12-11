@@ -1,17 +1,16 @@
 ---
 type: hub
-updated: 2026-11-02
+updated: 2026-12-10
 ---
 
 # Shards — Product
 
-Current product contracts, decisions and navigation.
+Humans and agents share one Markdown vault through three first-class surfaces. The [product overview](concepts/product/product-overview.md) describes the goal and the [daemon design](tech/architecture/tech-resident-core-design.md) defines how the surfaces share it.
 
-- [product](concepts/product/README.md).
-- [cli](flows/cli/README.md).
-- [hosting](concepts/hosting/README.md).
-- [market](concepts/market/README.md).
-- [roadmap](concepts/roadmap/README.md).
+- [CLI workflows](flows/cli/README.md).
+- [Hosting and service commitments](concepts/hosting/README.md).
+- [Market](concepts/market/README.md).
+- [Roadmap](concepts/roadmap/README.md).
 
 - [Product](concepts/product/README.md).
 - [Technical architecture](tech/architecture/README.md).

@@ -78,13 +78,14 @@ test('failed DMG creation cleans staging and preserves the previous output', asy
   }
 });
 
-test('sidecars use explicit target and contain both tools without development host', async t => {
+test('sidecars use explicit target and contain the clients and daemon without development host', async t => {
   const { stageSidecars } = await feature('desktop');
   const root = workspace(t), binaries = join(root, 'bin');
-  for (const name of ['shards', 'shards-mcp']) chmodSync(put(binaries, name, 'binary'), 0o755);
+  for (const name of ['shards', 'shards-mcp', 'shards-daemon']) chmodSync(put(binaries, name, 'binary'), 0o755);
   const paths = stageSidecars({ target: 'x86_64-apple-darwin', binaryDir: binaries, tauriDir: root });
-  assert.equal(paths.length, 2);
+  assert.equal(paths.length, 3);
   assert.ok(existsSync(join(root, 'binaries/shards-mcp-x86_64-apple-darwin')));
+  assert.ok(existsSync(join(root, 'binaries/shards-daemon-x86_64-apple-darwin')));
   assert.ok(!existsSync(join(root, 'binaries/shards-host-x86_64-apple-darwin')));
   assert.throws(() => stageSidecars({ target: '../escape', binaryDir: binaries, tauriDir: root }), /target/);
 });

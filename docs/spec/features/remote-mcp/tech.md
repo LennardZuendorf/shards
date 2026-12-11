@@ -4,24 +4,26 @@ feature: remote-mcp
 status: planned
 sibling: product.md
 parent: ../../tech/architecture/README.md
-updated: 2026-11-02
+updated: 2026-12-10
 ---
 
 # Feature: Remote MCP — Architecture
 
+Future `shards-server` authenticates and scopes the call, then routes it to the selected vault’s reachable `shards-daemon`. The daemon enforces authorization before executing the shared Rust verb. A disconnected vault returns an availability error. Sync and export are separate features. See the [daemon design](../../tech/architecture/tech-resident-core-design.md).
+
+Roadmap #19 describes the fuller OAuth service. Its accounts and grants are prerequisites for this hosted profile. The private gateway retains its [separate tool and visibility contract](../../tech/surfaces/tech-surfaces-private-remote-mcp-2.md).
+
 `crates/shards-server` mounts an `rmcp` 3.x `StreamableHttpService` at `/mcp` behind an axum
 auth layer. The layer turns a JWT or PAT into a `Principal`, answers 401/403 challenges before
 rmcp runs, and enforces per-space scopes. A hand-written `ServerHandler` maps `tools/list` to the
-existing schema table and `tools/call` to `mcp::tools::Server::call`, run with `spawn_blocking`
-inside the workspace actor against the server replica that sync maintains, with sync's `InProcessArbiter` for claims. The same binary embeds
+daemon’s published, authorized schema. `tools/call` requests carry the verified grant to the selected daemon. The daemon executes the tool using its own vault configuration and atomic claim path. In a separately enrolled sync workspace, its sync policy also governs cross-device claims. The same binary embeds
 an OAuth 2.1 authorization server (PRM, RFC 8414 metadata with RFC 9207 `iss`, CIMD, PKCE S256,
 RFC 8707 audience, refresh rotation, PATs); an external IdP mode validates foreign JWTs instead.
 
 **Parent:** [../../tech.md](../../tech/architecture/README.md)
 **Requirements:** [product.md](product.md)
 **Research:** [research.md](research.md)
-**Depends on:** [../sync/tech.md](../sync/tech.md) § Server replica, § Claims, server accounts
-and first-party tokens.
+**Full accounts and record-sync proposal:** [sync architecture](../sync/tech.md). The daemon-backed route has its own authorization and reachability gates.
 
 ---
 
@@ -31,7 +33,7 @@ and first-party tokens.
 src/mcp/tools.rs                     # fills CallCtx.principal (seam owned by desktop-app S1:
                                      #   CallCtx { cfg, principal } + Server::call_in); identity rules
 src/mcp/remote.rs                    # Principal, identity-argument rules, output path redaction ~300 LOC
-crates/shards-server/src/mcp/handler.rs   # rmcp ServerHandler over schema + Server::call_in   ~250 LOC
+crates/shards-server/src/mcp/handler.rs   # rmcp ServerHandler routes scoped daemon calls   ~250 LOC
 crates/shards-server/src/mcp/layer.rs     # Origin check, bearer auth, scope gate, challenges ~350 LOC
 crates/shards-server/src/mcp/scopes.rs    # TOOL_SCOPES table (40 rows), filtered-read set     ~120 LOC
 crates/shards-server/src/oauth/metadata.rs  # PRM (RFC 9728) + AS metadata (RFC 8414)         ~120 LOC
@@ -52,7 +54,7 @@ Arc<Config>, pub principal: Option<Principal> }` and `Server::call_in(&self, ctx
 args)`; every tool method builds its `Ctx` through `ctx_from(&CallCtx, owner)` (`Ctx::with_config`),
 and `Server::call` loads the config and delegates. desktop-app lands it with `principal` always
 `None`. This feature does not redefine the seam: it adds the `Principal` type, sets `principal` to
-`Some` on the server, and gates identity rules and output redaction on it. Stdio behaviour stays
+`Some` at the trusted daemon admission boundary, and gates identity rules and output serialization on it. Stdio behaviour stays
 byte-identical when `principal` is `None` (pinned by `tests/mcp_cli.rs`).
 
 ---
@@ -146,10 +148,12 @@ pub struct Principal {
     pub client_host: String,       // claude.ai | chatgpt.com | "pat" | …
 }
 // CallCtx { cfg: Arc<Config>, principal: Option<Principal> } is desktop-app S1's struct;
-// the server builds cfg with the vault root = replica(ws).
+// the authenticated workspace selects its registered daemon. The daemon owns the vault config.
 ```
 
-### Auth storage (same DB as sync; `sqlx`, Postgres or SQLite)
+<a id="auth-storage-same-db-as-sync-sqlx-postgres-or-sqlite"></a>
+
+### Auth storage for the full hosted identity service (`sqlx`, Postgres or SQLite)
 
 ```sql
 oauth_clients(client_id PRIMARY KEY, kind /*cimd|dcr|pre*/, metadata JSONB, fetched_at, expires_at)
@@ -162,7 +166,7 @@ pats(id PRIMARY KEY, hash UNIQUE, workspace_id, member_id, sponsor_member_id, sc
 audit_log(id, at, workspace_id, member_id, sponsor_member_id, client_host, grant_id, tool, entity, outcome)
 ```
 
-`members` (with `kind`, `sponsor_member_id`) is owned by sync. Creating a new agent member at
+The hosted identity service requires the workspace membership and sponsorship records described in the [accounts design](../sync/tech.md). Enrollment in record replication is independent of permission to call a reachable daemon. Creating a new agent member at
 consent inserts a `members` row with `kind = agent`, `sponsor_member_id = human`.
 
 ---
@@ -186,8 +190,7 @@ consent inserts a `members` row with `kind = agent`, `sponsor_member_id = human`
    Filtered-read tools need any one read scope.
 5. **Rate limit** — `governor`: 600 calls/min and 20 concurrent per grant; over → 429 with
    `Retry-After`.
-6. **rmcp** — handler builds `CallCtx { cfg: replica_config(ws), principal: Some(..) }`, then
-   sends the call to the workspace actor, which runs `Server::call_in` in `spawn_blocking`. Tool errors
+6. **Daemon dispatch** — the authenticated edge forwards the scoped invocation to the daemon bound to that workspace. Local admission ties actor and tool to the grant and vault. An unavailable daemon fails the call. Tool errors
    for ChatGPT that relate to auth also carry `_meta["mcp/www_authenticate"]`; tools declare
    `securitySchemes` (`oauth2` + scopes) in `_meta` for ChatGPT.
 
@@ -228,37 +231,31 @@ so CLI and stdio behaviour is unchanged when `principal` is `None`.
 | `shards_session_start` | any read; filtered | `owner` rule above |
 | `shards_note_new`, `shards_note_append`, `shards_note_update` | `notes:write` | author rule on `note_new`; `timestamp` names the actor |
 | `shards_note_adopt` | — | **not exposed**; absent from `tools/list`; call → `not_available_remote` |
-| `shards_note_claim`, `shards_note_release` | `notes:write` | claim CAS + lease via `InProcessArbiter` (sync tech § Claims) |
+| `shards_note_claim`, `shards_note_release` | `notes:write` | atomic claim through the vault daemon; sync arbitration applies for enrolled vaults |
 | `shards_task_new`, `shards_task_append`, `shards_task_update` | `tasks:write` | assignee rule on `task_new`/`task_update` |
-| `shards_task_claim`, `shards_task_release`, `shards_task_next` | `tasks:write` | `task_next` claims, so it is a write; claim CAS + lease via `InProcessArbiter` |
+| `shards_task_claim`, `shards_task_release`, `shards_task_next` | `tasks:write` | `task_next` claims through the same daemon and requires write scope |
 | `shards_task_finish`, `shards_task_cancel` | `tasks:write` | `task_cancel` keeps `destructiveHint` |
 | `shards_task_block`, `shards_task_unblock` | `tasks:write` | |
 | `shards_memory_new`, `shards_memory_append`, `shards_memory_update` | `memories:write` | author rule on `memory_new`; reassignment rule on `memory_update`; private rule |
 | `shards_memory_supersede`, `shards_memory_forget` | `memories:write` | the agent-side lifecycle. `supersede {target, by}` is idempotent and stamps `superseded_by`; `forget {target}` keeps `destructiveHint: true`, so a client gating destructive tools prompts first, and a second forget is `not_found`. Both are the *only* removal path exposed remotely and neither widens the withheld-substring ban |
 | `shards_memory_get`, `shards_memory_list`, `shards_memory_recall` | `memories:read` | private rule |
-| `shards_scratch_set`, `shards_scratch_append` | `scratch:write` | own namespace only; scratch lives in the replica, synced only to devices that opted in |
+| `shards_scratch_set`, `shards_scratch_append` | `scratch:write` | own namespace only; the daemon resolves scratch in its configured vault, regardless of record-sync enrollment |
 | `shards_scratch_get`, `shards_scratch_list` | `scratch:read` | own or sponsored namespaces |
-| `shards_asset_get`, `shards_asset_list` | `assets:read` | `asset_get` returns vault-relative path + signed URL (10 min), never a host path |
+| `shards_asset_get`, `shards_asset_list` | `assets:read` | authorized metadata and relative path; a 10-minute download link requires a separately verified authorized asset delivery path |
 | `shards_asset_attach` | `assets:write` + write scope of the target's space | target space from id prefix |
 
 41 tools are listed remotely. `offline_access` only enables refresh tokens. `host_*` tools exist
-only in `shards-host` and are never registered here.
+only on the daemon’s privileged UI profile and are excluded from remote discovery and dispatch.
 
 ### Output path redaction (`src/mcp/remote.rs`, active only when `principal` is `Some`)
 
-`render::entry` puts an absolute `path` in every get/list/write payload, and error messages embed
-paths (for example `lock is held: /…`). When `principal` is `Some`, after the tool returns and
-before the envelope is serialised:
+Before returning any result to the hosted edge, the daemon serializes generated fields and errors for the admitted principal. For example, a lock error must not reveal a local path.
 
-- every payload's `path` is replaced by `rel_path` (vault-relative; a space outside the vault uses
-  the `@<space>/…` form from desktop-app tech);
-- the envelope `message` and every structured string field are rewritten through the same
-  vault-prefix strip: any occurrence of the replica root (canonical and as configured) becomes the
-  vault-relative form;
-- `shards_health` and `shards_asset_get` keep their stricter rules in the table above.
+- Render generated paths relative to their authorized space, including configured roots outside the vault. Sanitize generated diagnostics before returning them.
+- Preserve authored Markdown and unknown frontmatter as data. Apply visibility to the returned snapshot, including body and metadata, before serializing it.
+- Apply the stricter rules for `shards_health` and `shards_asset_get` in the table above.
 
-The strip is one function applied to the whole JSON value, so new fields are covered without a
-per-tool list. With `principal` `None` (CLI, stdio, host) output is unchanged.
+The remote serializer owns path and diagnostic rendering in both success and failure envelopes. Existing local formats remain compatible.
 
 ### Consent and login
 
@@ -307,7 +304,7 @@ the external issuer) and `/mcp`; consent and act-as are the IdP's job. PATs keep
 - Tokens only in the `Authorization` header; query-string tokens are rejected.
 - No token passthrough: the server never forwards a client token anywhere.
 - Every auth decision and every write goes to `audit_log`; content is never logged.
-- E2EE workspaces (`workspaces.mode = e2ee`) are excluded at consent and any token for one is
+- For the separately planned encrypted-workspace mode, E2EE workspaces (`workspaces.mode = e2ee`) are excluded at consent and any token for one is
   refused with 403 `workspace_encrypted`.
 
 ## Performance Budget
@@ -315,7 +312,7 @@ the external issuer) and `/mcp`; consent and act-as are the IdP's job. PATs keep
 | Path | Budget |
 |---|---|
 | Auth layer (JWT verify + cache lookups) | p95 ≤ 2 ms |
-| Tool call server time, 10,000-entity replica | p95 ≤ 300 ms |
+| Hosted call time through a reachable daemon on a 10,000-entity vault (measure edge arrival to reply, including the daemon round trip, on the benchmark network) | p95 ≤ 300 ms |
 | `/token` | p95 ≤ 200 ms (Claude limit 10 s, refresh 30 s) |
 | CIMD fetch cold | ≤ 3 s timeout |
 
@@ -332,9 +329,8 @@ the external issuer) and `/mcp`; consent and act-as are the IdP's job. PATs keep
   consent POST without or with a foreign CSRF token → 403, and responses carry
   `frame-ancestors 'none'` and `X-Frame-Options: DENY`; a second `/token` exchange of the same
   code → `invalid_grant`, and the access and refresh tokens from the first exchange are refused.
-- Parity: each of the 39 exposed tools, stdio vs remote on the same replica, identical JSON except
-  documented redactions. Every remote response, success and error (including `lock is held`),
-  is scanned: no string contains the replica root path; `path` fields equal `rel_path`.
+- Compare each tool in the hosted allowlist through local stdio and the hosted endpoint against the same daemon, restoring the fixture between mutating cases. Compare results with the documented identity, visibility and rendering differences. Verify remote-generated fields and errors omit absolute vault and external space roots while authorized authored text round-trips.
+- With record sync off, race a local and remote claim against the same task and verify one holder. Disconnect the daemon and verify unavailability, including reads and writes, with no queued replay or replica fallback.
 - Isolation: per tool, a second workspace and a second agent's private memory never leak.
 - Manual client pass per release: Claude.ai, Claude Desktop, Claude Code, ChatGPT developer mode,
   VS Code.

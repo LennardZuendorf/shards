@@ -1,6 +1,6 @@
 ---
 type: concept
-updated: 2026-11-02
+updated: 2026-12-10
 ---
 
 # product-market: Positioning and differentiation
@@ -27,7 +27,7 @@ identities exist ([product-roadmap.md](../roadmap/README.md) § Principles and �
 | 2 | Tasks, memories, scratchpads and notes in one vault, so agents recall context next to the work | High. No competitor combines all four (research: market §2c, §4). |
 | 3 | Accountable delegation: assignee plus delegate, session states, an actor on every write, and one "Waiting on me" queue of every agent question, error and task blocked on the operator, oldest first, answered inline (desktop-app R39). Tracked by KPI K22. | Medium. These are proven patterns, delivered local-first; no task app gives one cross-agent queue of what waits on the human. |
 | 4 | Agents are free; seats are for humans only | Medium. It is a pricing stance that Kanbrio shares. |
-| 5 | One fast core behind every surface: CLI, stdio MCP, app, hosted MCP | Medium. The atomic claim and derived readiness are already delivered. |
+| 5 | Three first-class surfaces over a shared vault daemon: desktop UI, CLI and MCP (local or hosted) | Medium. The atomic claim and derived readiness are already delivered. |
 | 6 | Importers for Todoist and Obsidian Tasks | Medium. They lower the cost of switching. |
 
 **What Shards does not compete on:**

@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-11-30
+updated: 2026-12-10
 ---
 
 # tech-core: Contracts (1/2)
@@ -15,7 +15,7 @@ updated: 2026-11-30
 | IDs | `n-` / `t-` / `m-` / `a-` + Crockford base32 over `SHA-256(created_iso \0 title)`, 4+ chars, extended on collision. Asset ids digest the content instead, making the id the content address. Never sequential; existing ids are never recomputed. |
 | Folders | Routing is relative to the **space root**. Notes: `note→<notes>/`, `log/decision/reference/project→<notes>/{logs,decisions,references,projects}/`, recursive. Tasks: `open\|claimed→<tasks>/open/`, `done\|cancelled→<tasks>/done/`, non-recursive. Memories: flat, never moved. Scratch: `<scratch>/<agent>/<name>.md`, both components rejected when they normalise to empty. Assets: blob plus sidecar sharing one stem; a blob is Shards' only when its name is one Shards would mint for that id (§ Invariants 11). |
 | Atomic write | Temp file plus rename, mode-preserving, `fsync`ed; the destination is untouched on any failure before the rename. |
-| Locks | `O_EXCL` per entity under the space's `.locks/`; stale when the PID is dead or older than 300 s; reclaim and release are `(dev, ino)` compare-and-swaps under an exclusive `flock`. `shards status` reports stale locks. The `shards watch` singleton lock is `$XDG_RUNTIME_DIR/shards-<hash12>.watch.lock`, else `~/.shards/run/`. |
+| Locks | `O_EXCL` per entity under the space's `.locks/`; stale when the PID is dead or older than 300 s; reclaim and release are `(dev, ino)` compare-and-swaps under an exclusive `flock`. `shards status` reports stale locks. The existing foreground `shards watch` singleton lock is `$XDG_RUNTIME_DIR/shards-<hash12>.watch.lock`, else `~/.shards/run/`. |
 | Sandbox | Every resolved path must equal or sit beneath one enabled space root. |
 | Exit codes | 0 ok · 1 io/infrastructure or declined confirmation · 2 validation · 3 not found (incl. corrupt frontmatter on read/amend, foreign seed, empty `task next`) · 4 claim conflict or contended lock · 5 blocked. Codes live on `ShardsError`; `main` maps them once. |
 | Error envelope | Under `--json`, one JSON object on stderr: `kind`, `message`, `next_action`, the structured fields (`task_id`, `existing_owner`, `id_or_slug`, `slug`/`ids`, `seed_id`, …), plus `candidates` on not-found and `retry_after_ms` on a lock conflict. MCP renders the identical object. A verb spanning several transactions names **what already committed** and the repair command; that wrapper changes the message only — `kind`, `code` and `candidates` read through. Consumers key on `kind`, never on `message` (messages name CLI verbs such as `shards init`). Every kind is listed in § Error kind registry. |
@@ -23,7 +23,7 @@ updated: 2026-11-30
 ### Error kind registry
 
 The one list of envelope kinds. A feature that adds a kind adds its row here first. Exit is the
-CLI and stdio MCP code; HTTP is the status `shards-host` and `shards-server` return. A remote
+CLI and stdio MCP code. HTTP describes the planned daemon and server transport mapping. A remote
 `tools/call` failure is an `isError` result inside HTTP 200; the HTTP column then applies only
 to transport-level refusals. **Delivered `shards-host` deviates:** every domain error is HTTP
 422 with body `{kind: "domain", message: <envelope JSON string>}`; the guard answers 401

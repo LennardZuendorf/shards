@@ -1,6 +1,6 @@
 ---
 type: concept
-updated: 2026-11-02
+updated: 2026-12-10
 ---
 
 # product: Requirements (2/3)
@@ -40,15 +40,17 @@ updated: 2026-11-02
    user's folder. The index, the sync state and the server copy are derived or replicated, and
    can be rebuilt from the files. Unknown keys round-trip, and hand edits appear without an
    import. *Test:* deleting every derived store loses no data.
-5. **R5 Local-first.** Everything except sync, hosted MCP and multiplayer SHALL work offline, with
-   no account. Local commands MUST NOT depend on the app, on sync or on the network. *Test:* the
-   CLI and app suites pass with networking off.
+5. **R5 Local-first.** Local vault operations SHALL work offline with no account. The optional record-sync
+   feature defines claim arbitration for enrolled vaults. The UI, CLI and local MCP SHALL reach the same per-vault daemon without requiring a
+   window, remote server or internet connection. *Test:* with external networking off, claim via
+   local MCP, observe the claim in the UI and ordinary CLI, close the UI and continue the MCP session.
 6. **R6 Sync** *(Next)*. A subscriber SHALL sync one vault across devices without losing a write.
    Edits merge field by field, an edit beats a concurrent delete, an unmergeable change is kept as
    a recoverable conflict copy, and the server decides claims. *Test:* KPI K12
    ([product-roadmap.md](../roadmap/README.md) § KPIs) passes with zero lost writes.
-7. **R7 Remote MCP with OAuth** *(Next)*. Cloud agents SHALL reach a synced vault through a hosted
-   MCP endpoint after OAuth consent. Headless agents use personal access tokens. The actor comes
+7. **R7 Remote MCP with OAuth** *(Next)*. Cloud agents SHALL use hosted MCP on `shards-server` after OAuth consent.
+   Live access to the local Markdown vault requires its daemon to be reachable. R6 covers replication separately.
+   Headless agents use personal access tokens. The actor comes
    from the grant, never from arguments. Scopes are read or write per space. *Test:* a call that
    names another identity as claimer, releaser or author is refused with kind `identity_mismatch`.
 

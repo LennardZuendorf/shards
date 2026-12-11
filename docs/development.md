@@ -12,12 +12,13 @@ long-running process by choice: no CLI, MCP or vault command needs it. Back to t
 pick a mode. Each mode is a long-running process: stop it with Ctrl-C when you are done.
 
 ```bash
-cargo build                                    # the demo script drives target/debug/shards
+cargo build -p shards -p shards-host --bins    # build the demo CLI and its local daemon
 bash scripts/demo-vault.sh --force             # /tmp/shards-demo/{config.toml,vault}; --empty for first run
 pnpm -C apps/desktop install
 
 # 1. Browser mode: shards-host (HTTP + SSE on 127.0.0.1) and Vite (http://localhost:5173)
-cargo run -p shards-host -- --config /tmp/shards-demo/config.toml            # port 7878
+./target/debug/shards --config /tmp/shards-demo/config.toml daemon stop      # stop the socket-only demo owner
+cargo run -p shards-host --bin shards-host -- --config /tmp/shards-demo/config.toml  # port 7878
 pnpm -C apps/desktop dev                                                    # second terminal
 #    other ports: shards-host --port 7901, then (no `--` before --port, or Vite stays on 5173)
 #    SHARDS_HOST_URL=http://127.0.0.1:7901 pnpm -C apps/desktop dev --port 5201 --strictPort
@@ -40,7 +41,7 @@ from the config (the demo sets `me = "lennard"`). Point either mode at your own 
 ## CLI and MCP without installing
 
 ```bash
-cargo build --release   # ./target/release/{shards,shards-mcp,shards-harness}
+cargo build --release -p shards -p shards-host   # CLI, MCP, harness, daemon and dev host
 ./scripts/smoke.sh      # verb smoke test against a throwaway vault
 ```
 

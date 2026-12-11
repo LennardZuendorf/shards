@@ -49,7 +49,7 @@ test('installed public tools must resolve to the formula executables', async t =
   const { verifyPublicBinaries } = await feature('brew-smoke');
   const root = workspace(t), prefix = join(root, 'brew'), installed = join(prefix, 'Cellar/shards-cli/1.0.0');
   mkdirSync(join(prefix, 'bin'), { recursive: true });
-  for (const name of ['shards', 'shards-mcp']) {
+  for (const name of ['shards', 'shards-mcp', 'shards-daemon']) {
     put(installed, `bin/${name}`, 'binary');
     symlinkSync(join(installed, 'bin', name), join(prefix, 'bin', name));
   }

@@ -71,13 +71,16 @@ fn race(f: &VaultFixture, argvs: &[Vec<String>]) -> Vec<i32> {
         .collect();
     children
         .into_iter()
-        .map(|child| {
-            child
-                .wait_with_output()
-                .expect("wait")
-                .status
-                .code()
-                .unwrap_or(-1)
+        .zip(argvs)
+        .map(|(child, argv)| {
+            let output = child.wait_with_output().expect("wait");
+            if !output.status.success() {
+                eprintln!(
+                    "shards {argv:?}: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+            }
+            output.status.code().unwrap_or(-1)
         })
         .collect()
 }
@@ -702,6 +705,8 @@ fn concurrent_next_claim_hands_distinct_tasks_to_distinct_agents() {
 #[test]
 fn concurrent_gc_never_sweeps_a_blob_whose_sidecar_is_mid_write() {
     let f = VaultFixture::new();
+    // Race the asset operations after the daemon is serving, rather than racing startup too.
+    ok(&f, &["status"]);
     let src_dir = f.dir.path().join("src");
     std::fs::create_dir_all(&src_dir).expect("src dir");
     let mut argvs: Vec<Vec<String>> = Vec::new();

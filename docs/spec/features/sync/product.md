@@ -6,7 +6,7 @@ sibling: tech.md
 parent: ../../concepts/product/README.md
 children:
   - research.md
-updated: 2026-11-23
+updated: 2026-12-10
 ---
 
 # Feature: Sync — Product
@@ -23,8 +23,7 @@ identity: on the server, every change carries a verified actor.
 **Parent:** [../../product.md](../../concepts/product/README.md)
 **Architecture:** [tech.md](tech.md)
 **Research:** [research.md](research.md)
-**Related feature:** [../remote-mcp/product.md](../remote-mcp/product.md) serves the server-side
-replica that this feature maintains.
+**Related feature:** [Hosted MCP](../remote-mcp/product.md) routes calls to the selected vault’s reachable daemon. Replication, export and recovery belong to separate opt-in sync and hosting contracts. See the [daemon design](../../tech/architecture/tech-resident-core-design.md).
 
 ---
 
@@ -77,7 +76,7 @@ of merge pain. Logseq Sync overwrote whole pages (research §6).
 | | |
 |---|---|
 | **Owns** | The sync protocol and its merge rules; the client sync engine and the `shards sync` command group; the sync state and conflict store inside the vault's hidden Shards folder; server-arbitrated claims and agent claim leases; deletes, tombstones, revision history and restore; id collision handling; selective spaces; the server's sync API, its storage, and the server-side workspace replica; server accounts, devices and first-party sign-in for the desktop app and CLI (device-code login and desktop sign-in). |
-| **Does not own** | Remote MCP, its OAuth authorization server, CIMD/DCR, the act-as consent screen, per-space scopes, agent personal access tokens and grant revocation ([remote-mcp](../remote-mcp/product.md)). Workspace creation for teams, invites, roles, comments, mentions, notifications and presence (multiplayer, #20). The desktop UI chrome (desktop-app, #16; it hosts the sync loop and shows sync status). Live co-editing of bodies (later). End-to-end encryption (e2ee, #23). Git sync or git backup. Billing. |
+| **Does not own** | Remote MCP, its OAuth authorization server, CIMD/DCR, the act-as consent screen, per-space scopes, agent personal access tokens and grant revocation ([remote-mcp](../remote-mcp/product.md)). Workspace creation for teams, invites, roles, comments, mentions, notifications and presence (multiplayer, #20). The desktop UI chrome (desktop-app, #16; it shows sync status and controls the daemon’s sync loop). Live co-editing of bodies (later). End-to-end encryption (e2ee, #23). Git sync or git backup. Billing. |
 | **Recorded, owned by multiplayer (#20)** | R20–R23 (member-filtered pull, verified attribution, view-only rejection, activity feed). They live here as protocol prerequisites; plan row 20 references them and #20 delivers and verifies them. |
 | **Lifecycle** | Design-only on the current branch. This folder stays until #18 starts and is exempt from delete-before-merge on this branch; plan.md § Current Focus records the exception. |
 | **Deferred** | Sync of foreign Markdown files that have no Shards id; download-on-demand for large assets; Loro live co-editing; per-project sharing (sync groups); E2EE workspaces. |
@@ -144,16 +143,13 @@ runs. A sync failure MUST NOT make a local verb fail.
 
 ### Requirement: Three ways to run sync, one at a time (R2)
 
-The system SHALL run sync in three hosts: inside the desktop app while it is open,
-`shards sync --watch` in the foreground, and `shards sync --once` for one pass (cron, launchd,
-systemd, CI). At most one sync process MUST run per vault. A second one MUST exit with a message
-naming the running one.
+The vault daemon SHALL execute sync on behalf of the desktop control, `shards sync --watch` for a foreground session and `shards sync --once` for one pass (cron, launchd, systemd, CI). At most one sync run may own a vault at once. A duplicate start reports the active run. Closing a window leaves an enabled background schedule running.
 
 #### Scenario: App and watcher on one vault
 
 - **Given** the desktop app is open and syncing a vault
 - **When** the user runs `shards sync --watch` on the same vault
-- **Then** the command exits non-zero with "sync already running (pid 4121, Shards.app)"
+- **Then** the command reports the active run in the daemon and a second run never starts
 
 #### Scenario: Cron pass on a headless box
 

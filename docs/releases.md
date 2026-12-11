@@ -44,10 +44,12 @@ them true as more work merges:
 
 ## Variants
 
+Candidates built from this checkout include the vault daemon. Earlier published CLI and desktop artifacts shipped the CLI and MCP binaries.
+
 | Variant | Artifacts and installation |
 |---|---|
-| CLI + MCP | `shards-cli-VERSION-TARGET.tar.gz`; both executables, three shell completions, license and README |
-| Desktop + CLI + MCP | `Shards-VERSION-TARGET.dmg`; app plus matching private copies of both executables |
+| CLI + MCP | `shards-cli-VERSION-TARGET.tar.gz`; CLI, MCP and daemon executables, three shell completions, license and README |
+| Desktop + CLI + MCP | `Shards-VERSION-TARGET.dmg`; app plus matching private copies of all three executables |
 | Server | Disabled until the separately implemented server meets its release contract |
 
 Mac targets are Apple Silicon and Intel, macOS 13.3+. The standalone Linux tools target
@@ -131,6 +133,74 @@ The GitHub matrix assembles `release-manifest.json` and `SHA256SUMS` only after 
 targets pass. The manifest names the source commit, variant status, target, payload hash,
 size, signing state and evidence. `server_not_implemented` is explicit, not a successful build.
 
+## Verify daemon upgrades
+
+The native tools build stages the candidate archive over a running instance and uploads a
+`daemon-rehearsal-TARGET` receipt. The **Daemon upgrade acceptance** workflow takes a published predecessor tag or retained Release run ID, plus the candidate
+Release run ID. It exercises both packages on the selected native target.
+Select `compatible`, `major-mismatch` or `protocol-mismatch` for the supplied pair. The receipt
+records the two archive and executable hashes, running daemon identities and observed outcome.
+
+For a compatible pair the workflow calls the older CLI against the candidate daemon and the
+candidate CLI and stdio MCP against the older daemon. It holds a write across replacement,
+interrupts a committed reply and checks the Markdown outcome after reconnect. The negative
+controls verify refusal, authenticated busy stop and recovery using the upgraded installation.
+For local runs with verified release archives:
+
+```bash
+export SHARDS_UPGRADE_OLD_SHA256 SHARDS_UPGRADE_NEW_SHA256  # set from the two verified manifests
+node scripts/release/daemon-upgrade.ts "$old_archive" "$new_archive" compatible
+```
+
+On the first release of a major/protocol family use independently versioned bootstrap packages
+and label the receipt `bootstrap`. Use retained published bytes for an available compatible
+predecessor. For a fresh feature, pass its actual repository-reviewed fixture as JSON in the
+workflow or as the argument following the mode. A fixture may exercise one or more cases:
+
+- `{"cliTextFrame":true}` exercises the additive bounded CLI text transfer with a 3 MiB Markdown
+  body whose JSON encoding exceeds the ordinary request limit.
+- `{"cliTrashPolicy":true}` checks the optional CLI deletion policy against a daemon predating
+  that input, then verifies the chosen Trash destination and preserved bytes after upgrade.
+- `{"cliPresentation":true}` checks the optional structured presentation result and replays
+  a read captured from the previous CLI to verify its original terminal output.
+- `operation` gives the new MCP tool `name` and its valid `arguments`.
+- `input` gives a shared note mutation's `tool`, new input `name` and `value`, common `arguments`
+  and a matching full `cliWithInput` argument array. Use the literal `$note` for the disposable
+  note ID. Set `defaultBody` and `requestedBody` to distinct expected Markdown fragments.
+- `result` gives an additional field and expected value in the shared note read result, as
+  `{"field":"FIELD_NAME","value":"EXPECTED_VALUE"}`.
+
+Record a separate pair when a candidate has no additive change. Complete native desktop
+and published-package checks against the [upgrade acceptance matrix](spec/flows/delivery/plan-daemon-upgrade-acceptance.md)
+before promotion. On macOS, supply a candidate run with the DMG to exercise the packaged native
+app. The runner needs an interactive session with Accessibility and Automation available.
+
+The publisher checks successful **Daemon upgrade acceptance** receipts produced on the default
+branch. Each shipping tools archive needs its exact digest in a compatible pair and both
+isolated incompatibility controls. Each DMG needs its exact digest in a native common read,
+write and reconnect against the two daemon PIDs. A matching published predecessor requires
+its real archive digest in a compatible or refusal receipt. Use `predecessor-mismatch` if both
+major and protocol changed at once. The first daemon-bearing release needs bootstrap evidence.
+
+A tag build can stage its artifacts before receipts exist. Use its run ID as soon as the
+target build job succeeds, even when the publication guard is pending or has failed. Run the
+acceptance scenarios on the default branch and rerun **only failed jobs** on the original tag
+run to keep its immutable payloads. Historical feature pairs are accepted for categories with
+no added capability on the candidate. A newly advertised category needs a proof from the current
+compatible pair. Expired GitHub Actions receipts can be regenerated against the retained bytes.
+
+Run the 24-hour daemon soak from an extracted candidate tools package with Node 24.
+Supply the directory containing the three executables and a fresh receipt path. The
+runner creates an isolated config and vault. Each cycle checks a CLI write through MCP,
+event delivery after 305 quiet seconds, and exit after the final watcher releases its lease.
+
+```bash
+node scripts/release/daemon-soak.ts "$installed_bin_dir" "$new_receipt_path"
+```
+
+Keep the process running until the receipt records `passed`. Each cycle records the
+observed timings, and the first line identifies the exact installed binaries by SHA-256.
+
 ## Tag a release
 
 After the reviewed version is on `main`, create a matching tag and push only that tag:
@@ -167,7 +237,7 @@ Desktop plus tools:
 brew install --cask LennardZuendorf/tap/shards
 ```
 
-The formula owns public `shards` and `shards-mcp` commands. The app contains private matching
+The daemon-bearing formula installs public `shards`, `shards-mcp` and `shards-daemon` commands. The app contains private matching
 tools under `Shards.app/Contents/MacOS/`; the cask does not create duplicate command links.
 Agents may use the formula's `shards-mcp` on PATH, or the absolute bundled executable path
 for an app-only DMG installation. Public tools can be newer after an independent brew upgrade.

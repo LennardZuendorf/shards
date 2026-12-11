@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value as Json};
 
+use super::presentation::DetailFormat;
 use crate::cli::out;
 use crate::cli::task::identity;
 use crate::cli::NoteSub;
@@ -14,7 +15,6 @@ use crate::domain::{Filter, SortKey};
 use crate::error::{Result, ShardsError};
 use crate::model::note::{ForeignView, Note, NOTE_FIELDS};
 use crate::render;
-use crate::text::preview;
 use crate::timefmt::{now_utc, parse_since};
 
 /// The sort keys `note list` accepts, in the order the rejection message names them.
@@ -125,7 +125,11 @@ pub fn run(ctx: &mut Ctx, sub: NoteSub) -> Result<()> {
 // ---------------------------------------------------------------------------------------
 
 /// `--body` beats `--file` beats `$EDITOR` on a tty; a headless path with none is exit 2.
-fn resolve_body(ctx: &Ctx, body: Option<String>, file: Option<PathBuf>) -> Result<String> {
+pub(super) fn resolve_body(
+    ctx: &Ctx,
+    body: Option<String>,
+    file: Option<PathBuf>,
+) -> Result<String> {
     if let Some(text) = body {
         return Ok(text);
     }
@@ -228,14 +232,16 @@ fn adopt(ctx: &mut Ctx, paths: Vec<PathBuf>, owner: Option<String>) -> Result<()
             Json::Object(row)
         })
         .collect();
-    out::rows(ctx, &entries, |row| {
-        format!(
-            "adopted {} → {}",
-            row.get("id").and_then(Json::as_str).unwrap_or_default(),
-            row.get("path").and_then(Json::as_str).unwrap_or_default()
-        )
-    });
+    out::rows(ctx, &entries, super::presentation::RowFormat::AdoptedNote);
     Ok(())
+}
+
+pub(super) fn adopted_row(row: &Json) -> String {
+    format!(
+        "adopted {} → {}",
+        row.get("id").and_then(Json::as_str).unwrap_or_default(),
+        row.get("path").and_then(Json::as_str).unwrap_or_default()
+    )
 }
 
 /// A path rendered vault-relative when possible, absolute otherwise.
@@ -410,7 +416,7 @@ fn string_list(entry: &Json, key: &str) -> Vec<String> {
 
 /// The eight-line human metadata block, rendered from the same JSON the payload uses so the
 /// two surfaces cannot print a timestamp differently.
-fn meta_block(entry: &Json) -> String {
+pub(super) fn meta_block(entry: &Json) -> String {
     [
         format!("id: {}", field(entry, "id")),
         format!("type: {}", field(entry, "type")),
@@ -457,25 +463,19 @@ fn get(
             "related".to_string(),
             Json::Array(ids.iter().map(|i| Json::String(i.clone())).collect()),
         );
-        out::object(ctx, &Json::Object(payload), |_| ids.join("\n"));
+        out::detail(ctx, Json::Object(payload), DetailFormat::Related);
         return Ok(());
     }
     if !meta_only {
         if let Some(map) = entry.as_object_mut() {
             let path = map.remove("path");
-            map.insert("body".to_string(), Json::String(body.clone()));
+            map.insert("body".to_string(), Json::String(body));
             if let Some(path) = path {
                 map.insert("path".to_string(), path);
             }
         }
     }
-    out::object(ctx, &entry, |value| {
-        if meta_only {
-            meta_block(value)
-        } else {
-            format!("{}\n\n{}", meta_block(value), preview(&body, full))
-        }
-    });
+    out::record(ctx, entry, meta_only, full, DetailFormat::Note);
     Ok(())
 }
 
@@ -528,15 +528,17 @@ fn list(
             entries.truncate(usize::try_from(limit).unwrap_or(0));
         }
     }
-    out::rows(ctx, &entries, |entry| {
-        format!(
-            "{}  {}  {}",
-            entry.get("id").and_then(Json::as_str).unwrap_or("-"),
-            entry.get("type").and_then(Json::as_str).unwrap_or("-"),
-            entry.get("title").and_then(Json::as_str).unwrap_or(""),
-        )
-    });
+    out::rows(ctx, &entries, super::presentation::RowFormat::Note);
     Ok(())
+}
+
+pub(super) fn list_row(entry: &Json) -> String {
+    format!(
+        "{}  {}  {}",
+        entry.get("id").and_then(Json::as_str).unwrap_or("-"),
+        entry.get("type").and_then(Json::as_str).unwrap_or("-"),
+        entry.get("title").and_then(Json::as_str).unwrap_or(""),
+    )
 }
 
 // ---------------------------------------------------------------------------------------

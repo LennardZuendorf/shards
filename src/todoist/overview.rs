@@ -133,7 +133,9 @@ pub fn connect(cfg: &Config, config_path: &Path, token: &str) -> Result<ConnectO
     let info = set_token(cfg, config_path, token)?;
     ensure_defaults(config_path)?;
     // The sync reads the section that was just written, not the copy loaded before it.
-    let reloaded = crate::config::load_config(Some(config_path), Some(cfg.vault()))?;
+    let mut reloaded = crate::config::load_config(Some(config_path), Some(cfg.vault()))?;
+    reloaded.trash_policy.clone_from(&cfg.trash_policy);
+    reloaded.core.agent.clone_from(&cfg.core.agent);
     let (busy, report, error) = match run_sync(
         &reloaded,
         config_path,

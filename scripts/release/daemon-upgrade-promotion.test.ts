@@ -1,0 +1,59 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { verifyUpgradeCoverage } from './daemon-upgrade-promotion.ts';
+
+const target = 'aarch64-apple-darwin';
+const digest = (k: string) => k.repeat(64);
+const old = { target, version: '0.5.0', archiveSha256: digest('a') };
+const next = { target, version: '0.6.0', archiveSha256: digest('b') };
+const artifact = { variant: 'cli', target, sha256: next.archiveSha256 };
+const desktop = { variant: 'desktop', target, sha256: digest('d') };
+const manifest = { version: next.version, artifacts: [artifact, desktop] };
+const ui = { target, sha256: desktop.sha256, version: next.version, oldPid: 41, newPid: 42, appPid: 43, commonRead: true, commonWrite: true, reconnect: true };
+const common = { schema: 1, kind: 'staged-tools-upgrade', provenance: 'local', old, next,
+  protocols: [2, 2], daemonPids: [41, 42], calls: 2, dropped: 1, desktop: ui,
+  added: ['operation', 'input', 'result'], proofs: { operation: ['alpha'], input: ['beta'], result: ['gamma'] } };
+const major = { ...common, kind: 'major-mismatch', old: { ...old, version: '1.0.0' } };
+const protocol = { ...common, kind: 'protocol-mismatch', protocols: [1, 2] };
+const predecessor = new Map([[target, old.archiveSha256]]);
+
+test('promotion requires a complete native package pair, feature skew and both incompatibilities', () => {
+  verifyUpgradeCoverage(manifest, [common, major, protocol], predecessor);
+  for (const bad of [
+    { ...common, kind: 'single-build-rehearsal' }, { ...common, dropped: 0 },
+    { ...common, next: { ...next, archiveSha256: digest('c') } },
+    { ...common, target: 'linux', next: { ...next, target: 'x86_64-unknown-linux-gnu' } },
+    { ...common, desktop: undefined }, { ...common, desktop: { ...ui, sha256: digest('e') } },
+    { ...common, proofs: { ...common.proofs, input: [] } },
+  ]) assert.throws(() => verifyUpgradeCoverage(manifest, [bad, major, protocol], predecessor));
+  assert.throws(() => verifyUpgradeCoverage(manifest, [common, major], predecessor));
+  assert.throws(() => verifyUpgradeCoverage(manifest, [common, major, protocol], new Map([[target, digest('e')]])));
+});
+
+test('first-family bootstrap and separately proven historical features have distinct conditions', () => {
+  const clean = { ...common, provenance: 'bootstrap', proofs: {}, added: [] };
+  const history = { ...common, next: { ...next, version: '0.5.1', archiveSha256: digest('e') } };
+  verifyUpgradeCoverage(manifest, [clean, major, protocol, history], new Map());
+  assert.throws(() => verifyUpgradeCoverage(manifest, [{ ...clean, added: ['input'] }, major, protocol, history], new Map()));
+  assert.throws(() => verifyUpgradeCoverage(manifest, [common, major, protocol], new Map()));
+});
+
+test('trusted promotion receipts bind source revision and archive bytes', () => {
+  const sha = 'a'.repeat(40);
+  const oldSha = 'b'.repeat(40);
+  const signedManifest = { ...manifest, source_sha: sha };
+  const receipts = [common, major, protocol].map(r => ({
+    ...r, old: { ...r.old, sourceSha: oldSha }, next: { ...r.next, sourceSha: sha }
+  }));
+  verifyUpgradeCoverage(signedManifest, receipts, predecessor);
+  assert.throws(() => verifyUpgradeCoverage({ ...signedManifest, source_sha: oldSha }, receipts, predecessor));
+  assert.throws(() => verifyUpgradeCoverage(signedManifest, [common, major, protocol], predecessor));
+});
+
+test('both changed version axes require a real predecessor refusal and separate isolated controls', () => {
+  const crossed = { ...common, kind: 'predecessor-mismatch', protocols: [1, 2],
+    old: { ...old, version: '1.0.0', archiveSha256: digest('f') } };
+  const required = new Map([[target, digest('f')]]);
+  verifyUpgradeCoverage(manifest, [common, major, protocol, crossed], required);
+  assert.throws(() => verifyUpgradeCoverage(manifest, [common, major, crossed], required));
+});

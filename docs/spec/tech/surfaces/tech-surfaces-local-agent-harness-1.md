@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-11-02
+updated: 2026-12-10
 ---
 
 # tech-surfaces: Local agent harness (1/2)
@@ -11,7 +11,7 @@ updated: 2026-11-02
 The synchronous Rust [entrypoint](../../../../src/bin/shards-harness.rs) supports `--host claude|codex`
 for JSON hooks, `--mcp` for the existing dispatcher and the external
 `--operator-exception REQUEST --reason REASON` administration path. It adds no core verb,
-MCP tool, task field, async runtime or daemon. The [using-shards skill](../../../../plugins/shards/skills/using-shards/SKILL.md)
+MCP tool, task field or hook-specific background process. The [using-shards skill](../../../../plugins/shards/skills/using-shards/SKILL.md)
 requires orientation, task registration/resumption, a verified claim and starting intent,
 material progress, visible waits/errors and a checkpoint before yielding. The
 [shards skill](../../../../plugins/shards/skills/shards/SKILL.md) owns vault coherence. Stored content
@@ -25,7 +25,9 @@ enrollment passes through; malformed enrollment fails closed with repair guidanc
 preserves actor overrides and compares effective `core`, `spaces` and `sandbox` with the
 inherited MCP context. Launch the host with the same `SHARDS_CONFIG_PATH` and reconnect MCP
 after a mismatch. Checks do not change the process environment. Task state comes from
-canonical core readers; MCP remains the normal agent write path.
+canonical core readers today. In the target, guard reads use the same enrolled vault daemon
+and actor as the MCP session. If the daemon cannot verify task state, the enrolled guard fails
+within its deadline. Receipts stay on the host. MCP remains the normal agent write path.
 
 **Host policy.** [Adapters](../../../../src/bin/harness/hosts.rs) normalize the observed Codex and
 Claude envelopes. [Runtime policy](../../../../src/bin/harness/runtime.rs) checks exact MCP

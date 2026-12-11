@@ -92,7 +92,7 @@ impl Host {
         Host::launch(dir, vault, config, true, true)
     }
 
-    /// Start a plain host (no `--service`): the standalone TCP host, which is not a core.
+    /// Start the legacy browser-development entrypoint.
     fn start_plain() -> Host {
         let dir = tempfile::tempdir().unwrap();
         let vault = std::fs::canonicalize(dir.path()).unwrap().join("vault");
@@ -267,7 +267,7 @@ impl Host {
             "GET /api/health HTTP/1.1\r\n\
              host: localhost\r\n\
              x-shards-protocol: {protocol}\r\n\
-             x-shards-client: {VERSION}\r\n\
+             x-shards-version: {VERSION}\r\n\
              x-shards-vault: {}\r\n\
              x-shards-token: {token}\r\n\
              connection: close\r\n\
@@ -323,6 +323,7 @@ impl Host {
                         "GET /api/health HTTP/1.1\r\n\
                          host: {addr}\r\n\
                          x-shards-protocol: {PROTOCOL}\r\n\
+                         x-shards-version: {VERSION}\r\n\
                          connection: close\r\n\
                          \r\n"
                     );
@@ -643,7 +644,7 @@ fn a_client_with_another_protocol_integer_gets_the_typed_version_mismatch() {
         serde_json::from_slice(&body).expect("the refusal is the JSON error envelope");
     assert_eq!(
         value.get("kind").and_then(|kind| kind.as_str()),
-        Some("version_mismatch"),
+        Some("protocol_mismatch"),
         "machines key on `kind`, got {rendered}"
     );
     assert_eq!(
@@ -683,44 +684,16 @@ fn a_client_with_another_protocol_integer_gets_the_typed_version_mismatch() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// 0. Opt-in: a plain start is the standalone TCP host, not a core
+// 0. A legacy development launch shares the vault daemon's lock and dispatch.
 // ---------------------------------------------------------------------------------------------
 
 #[test]
-fn a_plain_start_creates_no_core_socket() {
-    // binding-contract.md: "A plain `shards-host` — no core mode requested — ... creates no
-    // socket, takes no core lock and writes no core state." That is what makes opt-in different
-    // from default-bind, so it is asserted, not assumed.
+fn a_plain_start_serves_development_tcp_and_the_same_vault_socket() {
     let mut plain = Host::start_plain();
     plain.wait_for_plain_ready();
-    // A beat longer than the 150 ms watcher tick, so a late bind would have happened.
-    std::thread::sleep(Duration::from_millis(500));
-
-    assert!(
-        std::fs::symlink_metadata(&plain.socket).is_err(),
-        "a plain `shards-host` must not bind the per-vault socket at {}; only --service is a \
-         core\n{}",
-        plain.socket.display(),
-        plain.diagnostics()
-    );
-    assert!(
-        sockets_for(&plain.run, &plain.digest).is_empty(),
-        "a plain start must leave no socket behind for its vault, got {:?}",
-        sockets_for(&plain.run, &plain.digest)
-    );
-    assert!(
-        !plain.token.exists(),
-        "a plain start must not mint the per-vault core token at {}",
-        plain.token.display()
-    );
-
-    // The other half of the contract, and the half the old assertion was missing: "no socket"
-    // must mean *the standalone TCP host*, not a host that quietly came up serving nothing.
-    // Ask the listener it advertised, over the transport a browser or the desktop app uses, and
-    // require the same health body the socket serves. If a plain start ever starts binding the
-    // core socket — or stops answering TCP after a transport change — one of these two halves
-    // fails, which is exactly how the two-worker divergence should have been caught.
+    let socket_health = plain.wait_for_health();
     let (status, health) = plain.tcp_health();
+    assert_eq!(socket_health.pid, plain.pid());
     assert_eq!(
         status, 200,
         "a plain shards-host must answer GET /api/health over its loopback listener, got \
@@ -964,7 +937,7 @@ fn a_connection_from_another_uid_is_refused_by_the_server() {
         .arg(&host.socket)
         .arg("http://localhost/api/health")
         .args(["--header", &format!("x-shards-protocol: {PROTOCOL}")])
-        .args(["--header", &format!("x-shards-client: {VERSION}")])
+        .args(["--header", &format!("x-shards-version: {VERSION}")])
         .args(["--header", &format!("x-shards-vault: {}", host.digest)])
         .args(["--header", &format!("x-shards-token: {token}")])
         .uid(NOBODY)

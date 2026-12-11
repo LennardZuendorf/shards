@@ -4,7 +4,7 @@ feature: todoist-sync
 status: slice-2
 sibling: tech.md
 parent: ../../concepts/product/README.md
-updated: 2026-11-30
+updated: 2026-12-10
 ---
 
 # Feature: Todoist Sync — Product (pull, projects, sync)
@@ -17,8 +17,7 @@ is pushed.
 
 **Status:** pull, `projects` and `sync` (R7-R12) are built; owner sign-off for the `projects` and
 `sync` verbs recorded 2026-11-29. Decisions D1-D9 of the design are accepted: everything from
-Todoist is in Shards; not everything from Shards goes to Todoist. Loop hosting in `watch` and
-`shards-host` is not built.
+Todoist is in Shards; not everything from Shards goes to Todoist. The [daemon design](../../tech/architecture/tech-resident-core-design.md) places manual runs and enabled background scheduling in the vault’s daemon. The desktop can close while the schedule runs.
 **Architecture:** [tech.md](tech.md)
 **API coverage:** [research.md](research.md)
 **Dogfood log:** [dogfood log](../../../research/todoist-dogfood.md)

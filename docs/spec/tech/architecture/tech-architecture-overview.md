@@ -1,39 +1,19 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-11-02
+updated: 2026-12-10
 ---
 
-# tech: Architecture Overview
+# Architecture overview
 
-## Architecture Overview
+| Component | Runs where | Owns |
+|---|---|---|
+| Shards UI | Desktop shell, or browser dev client | Human interaction, drafts, rendering and local OS affordances. Its vault calls and change subscription connect to the daemon. |
+| `shards` CLI | Terminal | Arguments, prompts, presentation and exit codes. Delegates vault operations to the daemon. |
+| Shards MCP | Local stdio adapter or hosted MCP endpoint | Tool discovery, profiles and protocol envelopes. Both routes converge on the selected daemon for local vault operations. |
+| `shards-daemon` | Vault machine, one instance per vault | Runs the synchronous Rust core, maintains entity-level atomicity, observes external edits and serves requests independently of client lifetime. |
+| `shards-server` | Future remote deployment | Authenticates hosted MCP callers and reaches the daemon subject to caller grants and vault availability. Separate sync work owns replicas and offline semantics. |
 
-```
-               humans                         agents (Claude Code, Cowork, scripts)
-                 │                                  │                     │
-     ┌───────────▼───────────┐                      │ stdio JSON-RPC      │ argv / --json
-     │ apps/desktop (Tauri)  │               ┌──────▼──────┐       ┌──────▼──────┐
-     │ React UI ─ invoke ────┼─┐             │ shards-mcp  │       │ shards CLI  │
-     └───────────────────────┘ │             └──────┬──────┘       └──────┬──────┘
-     browser dev: fetch/SSE    │                    │                     │
-            │                  ▼                    │                     │
-     ┌──────▼──────────────────────────┐            │                     │
-     │ crates/shards-host              │            │                     │
-     │ Host::call(tool,args)           │            │                     │
-     │  shards_* ──────────────────────┼──┐         │                     │
-     │  host_*  (UI-only)              │  │         │                     │
-     │ watcher → {spaces,paths} events │  ▼         ▼                     ▼
-     │ bin: axum 127.0.0.1 /api, SSE   │ ┌───────────────────────────────────────────┐
-     └─────────────────────────────────┘ │ shards (root crate, sync): config, spaces,│
-                                         │ domain, model, fm, storage, search, mcp   │
-     ┌─────────────────────────────────┐ └──────────────────────┬────────────────────┘
-     │ crates/shards-server (RESERVED) │  same core per          │ atomic write, O_EXCL locks
-     │ sync API · remote MCP (rmcp) ·  │  workspace replica      ▼
-     │ OAuth 2.1 AS · Postgres/SQLite  │◄──── record sync ── vault/  notes/ tasks/ memories/
-     └─────────────────────────────────┘   (designed, later)        scratch/ assets/ .shards/
-```
-
-Workspace members: `.`, `crates/shards-host`, `apps/desktop/src-tauri`; the root package does not
-move (research: codebase §5, tauri §3). `crates/shards-server` joins when feature 18 starts.
+[Process diagram and implementation status](tech-resident-core-design.md) · [Local and remote trust](tech-security-model.md).
 
 Parent: [Section index](README.md).

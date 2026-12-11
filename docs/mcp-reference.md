@@ -77,8 +77,7 @@ and [package-loading evidence](research/local-agent-harness/2026-10-30-package-l
 
 Installed hooks run the packaged Rust `shards-harness` executable. They require
 an initialized Shards configuration with a valid acting identity, but require
-neither Python nor Node. The executable calls the existing core readers and MCP
-dispatcher directly. Each native package targets a specific operating system and
+neither Python nor Node. The local MCP adapter connects to the vault’s daemon. The plugin ships a matching daemon beside the harness. Each native package targets a specific operating system and
 CPU architecture; use a package built for the destination machine.
 
 Package development uses the existing Rust toolchain and Node `24.15.0` for the
@@ -88,7 +87,7 @@ Build separate host artifacts from the repository root. Each output directory mu
 be absent, with an existing parent. The output directory itself is the plugin:
 
 ```bash
-cargo build --release --bin shards-harness
+cargo build --release --locked -p shards -p shards-host --bin shards-harness --bin shards-daemon
 node scripts/package-agent-plugin.ts --host claude --binary target/release/shards-harness --output /absolute/absent-claude-directory
 node scripts/package-agent-plugin.ts --host codex --binary target/release/shards-harness --output /absolute/absent-codex-directory
 ```

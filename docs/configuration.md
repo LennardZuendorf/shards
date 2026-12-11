@@ -132,6 +132,10 @@ An omitted `[spaces]` table, or any omitted key, resolves to the layout the Pyth
 | `EDITOR` / `VISUAL` | interactive body for `note new` / `memory new` / `scratch set` | `VISUAL`, then `EDITOR` |
 | `XDG_RUNTIME_DIR` | `shards watch` lock directory, else `~/.shards/run/` | — |
 
+The daemon uses the OS account's private runtime directory for vault ownership. Set
+`[core].idle_timeout_s` to change the default 300-second idle timeout. Zero keeps the
+daemon running. Active work and live watch, desktop or MCP connections hold it open.
+
 `[core].path` and `[core].tolaria_path` are permanent input aliases for `vault_path`
 (precedence `vault_path` > `path` > `tolaria_path`, no warning). Unknown tables and keys are
 ignored, never rejected, so a fleet mid-upgrade keeps working; a leftover `[daemon]` table is

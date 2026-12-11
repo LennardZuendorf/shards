@@ -64,6 +64,15 @@ fn piped_task_rows_stay_tab_separated() {
 
 /// Run `shards` under a pty through `script(1)`; None when it is unavailable.
 fn on_pty(fixture: &VaultFixture, args: &[&str], env: &[(&str, &str)]) -> Option<String> {
+    pty_input(fixture, args, env, None)
+}
+
+fn pty_input(
+    fixture: &VaultFixture,
+    args: &[&str],
+    env: &[(&str, &str)],
+    input: Option<&[u8]>,
+) -> Option<String> {
     let std = fixture.std_cmd();
     let mut parts = vec![std.get_program().to_string_lossy().to_string()];
     parts.extend(std.get_args().map(|a| a.to_string_lossy().to_string()));
@@ -85,7 +94,21 @@ fn on_pty(fixture: &VaultFixture, args: &[&str], env: &[(&str, &str)]) -> Option
     for (k, v) in env {
         cmd.env(k, v);
     }
-    let out = cmd.stdin(std::process::Stdio::null()).output().ok()?;
+    use std::{io::Write, process::Stdio};
+    let mut child = cmd
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .ok()?;
+    if let Some(text) = input {
+        child.stdin.take()?.write_all(text).ok()?;
+    }
+    let out = child.wait_with_output().ok()?;
     Some(String::from_utf8_lossy(&out.stdout).to_string())
 }
 
@@ -171,5 +194,36 @@ fn a_pty_root_help_has_the_header_and_groups() {
         "notes", "tasks", "memories", "scratch", "assets", "recall", "vault",
     ] {
         assert!(plain.contains(&format!("\n{group}\n")), "{group}: {plain}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn interactive_delete_asks_the_client_for_the_resolved_task() {
+    let f = VaultFixture::new();
+    let output = f
+        .cmd()
+        .args(["task", "new", "prompt here", "--quiet"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let id = String::from_utf8(output.stdout).unwrap();
+    let id = id.trim();
+    let delete = ["task", "delete", id];
+    for (answer, exists) in [(b"n\n", true), (b"y\n", false)] {
+        let Some(text) = pty_input(&f, &delete, &[("SHARDS_TRASH", "vault")], Some(answer)) else {
+            return;
+        };
+        assert!(text.contains(&format!("Delete {id}?")), "{text}");
+        let got = f
+            .cmd()
+            .args(["task", "get", id, "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(got.status.success(), exists);
     }
 }

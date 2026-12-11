@@ -65,10 +65,10 @@ launch. Release flow: [docs/releases.md](docs/releases.md).
 From source (Rust 1.94+, pinned in [rust-toolchain.toml](rust-toolchain.toml)):
 
 ```bash
-cargo install --path .        # shards, shards-mcp and shards-harness into ~/.cargo/bin
+./scripts/install.sh          # CLI, local MCP, harness and shards-daemon into ~/.cargo/bin
 ```
 
-`scripts/install.sh` wraps that. **Name clash:** Crystal's package manager also installs a `shards`
+**Name clash:** Crystal's package manager also installs a `shards`
 binary. If `shards --version` does not print Shards, put `~/.cargo/bin` before the Crystal
 directory in `PATH`.
 
@@ -115,7 +115,7 @@ IDs are content-derived hashes, so yours differ. `search` always prints one JSON
 stdout; the engine notice goes to stderr. With `[search].collection` set but no `indexed` found,
 the notice also says `set SHARDS_INDEXED_BIN=/path/to/indexed (e.g. a virtualenv's bin/indexed)`.
 
-**Wire an agent.** Any MCP client takes the stdio server, with no daemon involved:
+**Wire an agent.** Configure your MCP client to launch the stdio adapter. In the source build it connects to the same vault daemon as the desktop and CLI.
 
 ```json
 { "mcpServers": { "shards": { "command": "shards-mcp" } } }
@@ -140,8 +140,10 @@ One Rust core, three surfaces, one folder:
 | Surface | For | State in 0.5.1 |
 |---|---|---|
 | **Desktop app** — Tauri 2 + React (`apps/desktop`) | People. Monochrome UI; colour only for priority, due dates, agent state and errors. List, Table and Board layouts with grouping, sorting, a filter query bar and saved views; ⌘K, quick add, a detail pane, and live refresh when an agent edits a file. Agents appear as teammates with their memories and scratchpads, and a **Waiting on me** queue collects everything blocked on you. | macOS preview, ad-hoc signed |
-| **`shards` CLI** | Scripts, terminals and agents: granular verbs over the five spaces, `--json` everywhere, cold start under 10 ms, no daemon required (it can opt into the resident `shards-host` as a client). | 0.5.1 |
+| **`shards` CLI** | Scripts, terminals and agents: granular verbs over the five spaces, `--json` everywhere, optional resident host in the published 0.5.1 release. | 0.5.1 |
 | **`shards-mcp`** | Agents in Claude Code, Cowork and any MCP client: 43 `shards_*` tools over the same verbs, mountable as a memory-only profile. | 0.5.1 |
+
+In the source build, the first vault operation starts `shards-daemon`. The desktop, CLI and local MCP share one process per vault. Use `shards daemon status` to see which process owns it, `shards daemon start` to keep it running, and `shards daemon stop` for a deliberate restart after upgrading the tools. A demand-started daemon exits after five idle minutes. The hosted `shards-server` is a later milestone.
 
 The five **spaces** are configuration, not layout: each is a folder relative to the vault, an
 absolute folder, the vault root itself, or `false`. Type and status routing is relative to a space

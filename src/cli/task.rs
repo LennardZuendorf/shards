@@ -14,7 +14,6 @@ use crate::error::{Result, ShardsError};
 use crate::fm::Meta;
 use crate::model::task::{Task, TASK_FIELDS};
 use crate::render::entry;
-use crate::text::preview;
 use crate::timefmt::{parse_since, ts_wire};
 
 /// The sort keys `task list` accepts.
@@ -456,8 +455,8 @@ fn get(ctx: &Ctx, id: &str, full: bool, meta_only: bool) -> Result<()> {
     let view = tasks::get(cfg, id)?;
     let ready = deps::readiness(&tasks::rows(cfg), id).ready;
     if ctx.g.json {
-        let body = (!meta_only).then(|| view.body.clone());
-        let mut payload = entry(&view.item.meta, TASK_FIELDS.fields(), body.as_deref(), None);
+        let body = (!meta_only).then_some(view.body.as_str());
+        let mut payload = entry(&view.item.meta, TASK_FIELDS.fields(), body, None);
         if let Some(object) = payload.as_object_mut() {
             // Both derived keys come after the record and the body, in the order a reader needs
             // them: readiness, then the token `task set-body --expect-sha256` takes back — the
@@ -465,7 +464,7 @@ fn get(ctx: &Ctx, id: &str, full: bool, meta_only: bool) -> Result<()> {
             // reproduce it. JSON only: the plain-text reply is the preview, and a hash line would
             // push the body out of a `task get` a human reads.
             object.insert("ready".into(), Json::Bool(ready));
-            if let Some(body) = &body {
+            if let Some(body) = body {
                 object.insert("body_sha256".into(), Json::String(tasks::body_sha256(body)));
             }
         }
@@ -476,14 +475,17 @@ fn get(ctx: &Ctx, id: &str, full: bool, meta_only: bool) -> Result<()> {
         out::line(&view.item.id);
         return Ok(());
     }
-    for line in meta_lines(&view.item.meta) {
-        out::line(&line);
-    }
-    out::line(&format!("ready: {ready}"));
+    let mut payload = serde_json::json!({"fields": detail_fields(&view.item.meta), "ready": ready});
     if !meta_only {
-        out::line("");
-        out::line(&preview(&view.body, full));
+        payload["body"] = Json::String(view.body);
     }
+    out::record(
+        ctx,
+        payload,
+        meta_only,
+        full,
+        super::presentation::DetailFormat::Task,
+    );
     Ok(())
 }
 
@@ -602,7 +604,14 @@ fn list(ctx: &Ctx, args: ListArgs) -> Result<()> {
     // name the flag that lifts the cap; `--quiet` keeps its usual suppression.
     let notice = (views.len() < total)
         .then(|| format!("showing {} of {} tasks — use --all", views.len(), total));
-    out::capped_rows(ctx, "tasks", &entries, total, notice, row);
+    out::capped_rows(
+        ctx,
+        "tasks",
+        &entries,
+        total,
+        notice,
+        super::presentation::RowFormat::Task,
+    );
     Ok(())
 }
 
@@ -639,6 +648,44 @@ pub(crate) fn row(value: &Json) -> String {
 
 /// The 14-line meta block, in the pinned order.
 pub fn meta_lines(meta: &Meta) -> Vec<String> {
+    field_lines(&detail_fields(meta))
+}
+
+fn field_lines(fields: &serde_json::Map<String, Json>) -> Vec<String> {
+    fields
+        .iter()
+        .map(|(key, value)| {
+            let shown = match value {
+                Json::String(s) => s.clone(),
+                Json::Null => String::new(),
+                Json::Array(values)
+                    if matches!(key.as_str(), "tags" | "blocks" | "blocked_by" | "related") =>
+                {
+                    values
+                        .iter()
+                        .filter_map(Json::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                }
+                other => other.to_string(),
+            };
+            format!("{key}: {shown}")
+        })
+        .collect()
+}
+
+pub(super) fn detail_block(value: &Json) -> String {
+    let mut lines = value
+        .get("fields")
+        .and_then(Json::as_object)
+        .map(field_lines)
+        .unwrap_or_default();
+    lines.push(format!("ready: {}", value["ready"]));
+    lines.join("\n")
+}
+
+// Preserve the original YAML scalar interpretation for historical task files.
+fn detail_fields(meta: &Meta) -> serde_json::Map<String, Json> {
     let text = |key: &str| -> String {
         meta.get(key)
             .and_then(|v| match v {
@@ -648,23 +695,31 @@ pub fn meta_lines(meta: &Meta) -> Vec<String> {
             })
             .unwrap_or_default()
     };
-    let joined = |key: &str| crate::model::common::meta_strings(meta, key).join(", ");
-    let mut lines = vec![
-        format!("id: {}", text("id")),
-        format!("type: {}", text("type")),
-        format!("title: {}", text("title")),
-        format!("status: {}", text("status")),
-        format!("priority: {}", text("priority")),
-        format!("owner: {}", text("owner")),
-        format!("claimed_by: {}", text("claimed_by")),
-        format!("project: {}", text("project")),
-        format!("tags: {}", joined("tags")),
-        format!("blocks: {}", joined("blocks")),
-        format!("blocked_by: {}", joined("blocked_by")),
-        format!("created: {}", text("created")),
-        format!("updated: {}", text("updated")),
-        format!("related: {}", joined("related")),
-    ];
+    let mut fields = serde_json::Map::new();
+    for key in [
+        "id",
+        "type",
+        "title",
+        "status",
+        "priority",
+        "owner",
+        "claimed_by",
+        "project",
+        "tags",
+        "blocks",
+        "blocked_by",
+        "created",
+        "updated",
+        "related",
+    ] {
+        let value = match key {
+            "tags" | "blocks" | "blocked_by" | "related" => {
+                Json::from(crate::model::common::meta_strings(meta, key))
+            }
+            _ => Json::String(text(key)),
+        };
+        fields.insert(key.to_owned(), value);
+    }
     // task-model-v2 lines appear only when the key is present, so a v1 task prints the same
     // fourteen lines it always did.
     for key in crate::model::task::TASK_FIELDS
@@ -673,15 +728,10 @@ pub fn meta_lines(meta: &Meta) -> Vec<String> {
         .skip(crate::model::task::TASK_V1_FIELD_COUNT)
     {
         if let Some(value) = meta.get(*key) {
-            let shown = match crate::render::field_to_json(key, value) {
-                Json::String(text) => text,
-                Json::Null => String::new(),
-                other => other.to_string(),
-            };
-            lines.push(format!("{key}: {shown}"));
+            fields.insert((*key).to_owned(), crate::render::field_to_json(key, value));
         }
     }
-    lines
+    fields
 }
 
 // ---------------------------------------------------------------------------------------

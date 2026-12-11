@@ -24,7 +24,6 @@ use crate::config::{Config, TodoistConfig};
 use crate::domain::tasks::{self, Terminal};
 use crate::error::{Result, ShardsError};
 use crate::model::task::is_terminal;
-use crate::storage::trash;
 use crate::timefmt::iso_seconds_z;
 
 /// The most local-delete closes one run sends to Todoist. The rest wait for the next run, so a
@@ -761,7 +760,7 @@ fn removals(run: &Run, local_deleted: &[String], report: &mut SyncReport) -> Res
 fn trash_task(cfg: &Config, id: &str) -> Result<String> {
     let _guard = tasks::lock_entity(cfg, id)?;
     let path = tasks::resolve(cfg, id)?;
-    let placed = trash::remove(cfg.vault(), &path)?;
+    let placed = cfg.trash_file(&path)?;
     Ok(placed.location().display().to_string())
 }
 

@@ -1,16 +1,17 @@
 ---
 type: flow
-updated: 2026-11-30
+updated: 2026-12-10
 ---
 
 # plan: Current Focus
 
 ## Current Focus
 
-Every claim below is checked against `origin/main`; a branch name appears only while
-`git ls-remote --heads origin` lists it.
+The first architecture milestone is the [shared local daemon](plan-resident-core-rollout.md#local-delivery-gates). Complete its UI, CLI and local MCP acceptance before hosted forwarding. Local work can proceed with the remote service offline.
 
-- **Shipped — on `main` now:** the rename to `shards` (`Cargo.toml` package `shards`, **now 0.2.0**; the
+The following delivery snapshot is dated 2026-11-30.
+
+- **On `main` at that snapshot:** the rename to `shards` (`Cargo.toml` package `shards`, **now 0.2.0**; the
   rename itself landed at 0.1.0, #14);
   task model v2 fields, recurrence and the v2 filters in CLI, MCP and schema (`src/model/task.rs`,
   `src/domain/recur.rs`, `tests/task_v2_cli.rs`); the app, `crates/shards-host` and the Flint slice
@@ -18,7 +19,7 @@ Every claim below is checked against `origin/main`; a branch name appears only w
   #45/#57/#73/#80/#81/#86); the private MCP local source (`crates/shards-gateway`,
   `services/shards-remote`, #64) with one loopback run recorded (#69).
 
-### Next, in order
+### Product horizon gates recorded in the snapshot
 
 K1 gates the Now exit: 30 consecutive owner dogfood days, **0 of 30 elapsed** — the window opens
 2026-12-13 ([horizons](../../concepts/roadmap/product-roadmap-roadmap-horizons-1.md#dated-milestones))

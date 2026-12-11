@@ -1,0 +1,57 @@
+cli.v1.note.new body file json mine note_type owner quiet tags title
+cli.v1.note.adopt json mine owner paths quiet
+cli.v1.note.append json mine quiet section target text timestamp
+cli.v1.note.update json mine new_type owner quiet tags target title
+cli.v1.note.get foreign full json meta_only mine quiet related target
+cli.v1.note.list any_tag foreign json limit mine note_type owner quiet since sort tags
+cli.v1.note.claim json mine quiet target
+cli.v1.note.release force json mine quiet target
+cli.v1.note.delete force json mine quiet target
+cli.v1.task.new blocked_by blocks body deadline due json mine order owner parent priority project quiet recur recur_from section tags title
+cli.v1.task.update blocked_by blocks deadline due json mine order owner parent priority project quiet recur recur_from section status tags task_id title
+cli.v1.task.append json mine quiet section task_id text timestamp
+cli.v1.task.set-body expect_sha256 json mine quiet task_id text
+cli.v1.task.claim harness json label mine no_strict quiet session strict takeover task_id
+cli.v1.task.release force harness json mine note quiet session takeover task_id
+cli.v1.task.finish expected_due final json mine outcome quiet task_id
+cli.v1.task.cancel json mine quiet reason task_id
+cli.v1.task.get full json meta_only mine quiet task_id
+cli.v1.task.list all any_tag available blocked due_after due_before has_due json limit mine overdue owner parent project quiet ready section since sort stale status tags
+cli.v1.task.delete force json mine quiet task_id
+cli.v1.task.block json mine on quiet task_id
+cli.v1.task.unblock all json mine on quiet task_id
+cli.v1.task.next claim json mine project quiet strict tags
+cli.v1.search engine full health json kind limit meta_only mine owner project query quiet space status tags threshold type_filter
+cli.v1.memory.new body expires file importance json kind mine owner project quiet scope source supersedes tags title
+cli.v1.memory.append json mine quiet section target text timestamp
+cli.v1.memory.update expires importance json kind mine owner project quiet scope source tags target title
+cli.v1.memory.get full json meta_only mine quiet related target
+cli.v1.memory.list any_tag include_expired include_superseded json kind limit min_importance mine owner quiet scope since sort tags
+cli.v1.memory.recall full include_expired json kind limit meta_only min_importance mine no_decay owner project query quiet tags threshold
+cli.v1.memory.forget expired force json mine quiet target
+cli.v1.scratch.set agent body file json mine name quiet source
+cli.v1.scratch.append agent json mine name quiet section text timestamp
+cli.v1.scratch.get agent json mine name quiet
+cli.v1.scratch.list agent all_agents json mine quiet since
+cli.v1.scratch.clear agent force json mine name quiet
+cli.v1.asset.add attach caption json mine owner path quiet tags title
+cli.v1.asset.get asset_id full json meta_only mine quiet
+cli.v1.asset.path asset_id json mine quiet
+cli.v1.asset.list any_tag json limit media_type mine owner quiet since sort tags
+cli.v1.asset.attach asset_id json mine quiet section target
+cli.v1.asset.detach asset_id json mine quiet target
+cli.v1.asset.remove asset_id force json mine quiet
+cli.v1.asset.gc apply json mine quiet
+cli.v1.status json mine quiet
+cli.v1.reindex json mine quiet space
+cli.v1.recent-activity json limit mine owner quiet since space
+cli.v1.build-context depth json mine quiet seed_id space
+cli.v1.graph depth direction json mine quiet seed_id space
+cli.v1.project json mine project_id quiet space
+cli.v1.session-start budget json meta_only mine no_memories owner quiet space team
+cli.v1.watch debounce json mine no_index no_reconcile no_todoist once quiet space
+cli.v1.todoist.pull dry_run json mine quiet
+cli.v1.todoist.projects json mine quiet
+cli.v1.todoist.sync dry_run json mine quiet
+cli.v1.todoist.connect json mine quiet token
+cli.v1.todoist.status json mine quiet

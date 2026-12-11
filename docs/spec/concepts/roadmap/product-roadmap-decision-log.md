@@ -1,6 +1,6 @@
 ---
 type: concept
-updated: 2026-11-23
+updated: 2026-12-10
 ---
 
 # product-roadmap: Decision log
@@ -11,7 +11,7 @@ updated: 2026-11-23
 |---|---|---|
 | 2026-07 | Keep and extend mesh. Reject GBrain and Beads as replacements. | Both make a database the truth, against Markdown-as-truth |
 | 2026-08 | No notes-app coupling; `[core].vault_path` is canonical | It was never a code dependency |
-| 2026-09 | Rust rewrite: one binary, five spaces, daemon removed | Agent hot loops pay startup on every call |
+| 2026-09 | Rust rewrite shipped as one binary with five spaces. The December 2026 runtime decision supersedes its daemon-free model. | Agent hot loops paid startup on every call |
 | 2026-09 | Rename shards → mesh, with no aliases | **Superseded 2026-10-15** |
 | 2026-10-15 | **D1** Name: Shards everywhere (`shards`, `shards-mcp`, `shards_*`, `SHARDS_*`, `~/.shards`), with a one-release `MESH_*` / `~/.mesh` fallback and no tool aliases | The owner's explicit choice. The research advice to keep `mesh` as the CLI name is recorded as a risk. |
 | 2026-10-15 | **D2** Positioning: the multiplayer task manager for humans and agents, backed by Markdown you own | MCP access alone is table stakes (research: market §0) |
@@ -48,5 +48,6 @@ updated: 2026-11-23
 | 2026-10-16 | KPI ids K20–K22 added. Feature docs cite K ids instead of restating targets (spec rule KPI-1). The sync "5 % of weekly-active desktop users" metric becomes K21 (trials per download), because WAU cannot be measured without telemetry. | One source of targets; the old rows contradicted K1, K12 and K14 |
 | 2026-10-30 | **D7 `indexed` handoff — owner ruling: Shards keeps owning the CLI↔`indexed` contract.** One subprocess, `indexed index search <q> --collection <C> --limit <N>`, the child in `INDEXED_SIMPLE_OUTPUT=1`, one envelope decoded in `src/search/indexed.rs`. Shards does **not** become an MCP client of `indexed`. The guardrail lives on the Shards side — the engine report in `shards doctor` (DR10) — and works over either transport. | Two failures, both **contract-version** failures rather than transport failures: 2026-10-23 was a **capability mismatch** (Shards passed `--json` to a build that did not implement it; fixed in #11 `ebb9cab6`) and 2026-10-24 an **argument mismatch** (a negative `--limit` produced a valid empty envelope at exit 0; fixed in #31 `56a4777`). Both are caught by a versioned CLI contract plus an engine probe; neither is caught by switching transport. MCP would add a process/session lifecycle and a second protocol surface to a local tool that already answers in one call, and it would put the guardrail in the wrong place: the silent-degradation risk is in *how Shards calls the engine*, so it belongs on the Shards side. Closes [#13](https://github.com/LennardZuendorf/shards/issues/13). |
 | 2026-11-20 | **Owner ruling: the 2026-10-16 `have` rule is superseded.** A parity row reads **have** when a named test in the tree (or a CLI command) exercises the row's behaviour and passes on `main`. The row's step in the desktop-app/22 acceptance run stays the **app-mode confirmation** and does not by itself gate the word. | The /22-only rule made R1 unmeasurable: no P1–P31 acceptance run exists, so under it every row reads **building** forever and the scope contract cannot be checked at all. A named green test is a check, not a judgement, and the /22 step survives as the confirmation, so nothing is claimed that isn't also pinned by a test. |
+| 2026-12-10 | UI, CLI and local MCP share one `shards-daemon` per vault. `shards-server` is the future hosted MCP edge. | [local milestone](../../flows/delivery/plan-resident-core-rollout.md) verifies a claim across all three surfaces with independent lifetimes. |
 
 Parent: [Section index](README.md).
