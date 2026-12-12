@@ -138,9 +138,9 @@ duplicate releases. Documentation SHALL explain retries, a bad release and a saf
 
 #### Scenario: Partial publication
 
-- **Given** verified release assets but a failed tap update
-- **When** the operator retries the tap update
-- **Then** it uses the same release checksums and does not rebuild or replace release assets.
+- **Given** verified release assets but a failed tap notification
+- **When** the operator reruns the job
+- **Then** it re-notifies the tap without rebuilding or replacing release assets.
 
 ### Requirement: R8 — Evidence from installed artifacts
 

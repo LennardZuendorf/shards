@@ -2,7 +2,7 @@
 
 Feature branches merge into `main` continuously. Pull requests and `main` pushes run CI.
 A pushed version tag builds and tests release artifacts, publishes a GitHub release with
-checksums and provenance attestations, then updates the stable Homebrew tap. Ordinary
+checksums and provenance attestations, then notifies the stable Homebrew tap. Ordinary
 merges do not publish. A prerelease tag publishes downloads without changing stable Homebrew.
 
 [v0.1.0 is published](https://github.com/LennardZuendorf/shards/releases/tag/v0.1.0).
@@ -62,18 +62,18 @@ runtime compatibility on macOS 13.3. Linux desktop and Windows are not release t
    the reusable `quality` workflow prefix; compare the actual check names and update branch
    protection before requiring them. The pipeline does not change repository protection.
 2. Create or reuse the public `LennardZuendorf/homebrew-tap` repository with default branch
-   `main`. The tap is shared by several LennardZuendorf projects. Its `packages.json` registry,
-   `README.md` and `.github/workflows/verify.yml` belong to the tap. Shards renders and owns only
-   `Formula/shards-cli.rb` and `Casks/shards.rb`, from `packaging/homebrew/` in this repository,
-   and only after `packages.json` lists both for `LennardZuendorf/shards`.
-3. Add `HOMEBREW_TAP_TOKEN` to the Shards repository or its `release` environment. Scope it
-   to the tap repository with **Contents: read and write**. The publisher never writes tap
-   workflows, so Workflows permission is not needed. A GitHub App installation token can use
-   the same repository-scoped permission. Do not use a broadly scoped personal token when a
-   repository-scoped token suffices.
+   `main`. The tap is shared by several LennardZuendorf projects and is protected: only its own
+   reconciler (`.github/workflows/publish.yml` in the tap) writes it, through an auto-merged PR.
+   Shards never pushes to the tap and opens no PR there. The tap renders `Formula/shards-cli.rb`
+   and `Casks/shards.rb` itself by running `packaging/homebrew/render` from the Shards release
+   tag. See "How releases arrive" in the tap README.
+3. Add `HOMEBREW_TAP_TOKEN` to the Shards repository or its `release` environment. It is a
+   fine-grained personal access token on `LennardZuendorf/homebrew-tap` only, with
+   **Contents: read and write** and **Pull requests: read and write**. The same secret is
+   shared with the tap's reconciler. Shards uses it only to send a `repository_dispatch`.
 4. Permit the publisher's declared GitHub Actions permissions: release contents writes,
    Actions artifact reads, OIDC and artifact attestations. The built-in token publishes
-   Shards releases; it cannot independently push to another repository's tap.
+   Shards releases; it cannot notify another repository's tap.
 5. The `release` environment may hold the tap token. The default routine has no additional
    manual approval after a tag push; environment protection may add one if desired.
 6. Run a manual candidate first. Inspect every matrix target, native app result and generated
@@ -218,10 +218,10 @@ reachable from `main`. Failed, cancelled or unexpectedly skipped prerequisites b
 It publishes the verified candidate bytes, without rebuilding in the publisher. A same-name
 existing asset must have identical bytes; conflicting tags or assets are refused.
 Publication is serialized across tags. An older stable tag can publish its own downloads but
-cannot move GitHub's latest release or Homebrew back from a newer stable version.
+cannot move GitHub's latest release back from a newer stable version.
 
 For a prerelease, prepare and tag a version such as `0.3.0-rc.1`. Its downloads appear as a
-GitHub prerelease. The stable tap remains on the prior stable version.
+GitHub prerelease. It does not notify the tap, which remains on the prior stable version.
 
 ## Homebrew installation after activation
 
@@ -281,7 +281,7 @@ The test changes Homebrew and therefore requires an explicit disposable-machine 
 SHARDS_BREW_SMOKE_DISPOSABLE=1 node scripts/release/brew-smoke.mjs dist/release aarch64-apple-darwin --previous /path/to/previous-dist
 ```
 
-Do not run it against a personal Homebrew installation. Once the tap update is public,
+Do not run it against a personal Homebrew installation. Once the tap has merged the update,
 its own CI repeats installation against the real versioned release URLs. Candidate-local
 tests and public installation evidence are separate results.
 
@@ -301,8 +301,11 @@ tests and public installation evidence are separate results.
 - Inspect that decision without mutating anything: `node scripts/release/publish.mjs plan v0.2.0`
   (optionally with a candidate `DIST` so the asset set is compared) reports the action the publisher
   would take — create draft, complete draft, adopt, verify — or the exact refusal.
-- If the release succeeds but the tap update fails, repair the tap credential or repository
-  state and rerun the publisher. It checks the same published hashes and never rebuilds.
+- If the release is public but the notify step fails (`HOMEBREW_TAP_TOKEN is not set` or
+  `tap dispatch failed`), add or repair the secret and rerun the job. It re-sends the same
+  dispatch and never rebuilds; the tap's reconciler is idempotent. To notify by hand, run
+  `gh api repos/LennardZuendorf/homebrew-tap/dispatches -f event_type=release -f client_payload[project]=LennardZuendorf/shards`
+  with the tap token, or run the tap's publish workflow. A stuck tap PR is handled in the tap.
 - Prefer a new corrected release for a bad version. A deliberate tap rollback must point at
   retained, verified artifacts and receive review. Do not replace release bytes in place.
 - Application data downgrade compatibility belongs to the owning feature. Packaging does not

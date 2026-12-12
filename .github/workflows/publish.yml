@@ -89,9 +89,9 @@ jobs:
           CANDIDATE_MANIFEST_HASH: ${{ inputs.manifest-hash }}
           CANDIDATE_CHECKS: ${{ inputs.checks }}
         run: node scripts/release/publish.mjs release dist/release
-      - name: Update stable Homebrew tap
+      - name: Notify the Homebrew tap
         if: ${{ !contains(github.ref_name, '-') }}
         env:
           GH_TOKEN: ${{ github.token }}
           HOMEBREW_TAP_TOKEN: ${{ secrets.tap-token }}
-        run: node scripts/release/publish.mjs tap dist/release
+        run: node scripts/release/publish.mjs notify
