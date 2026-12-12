@@ -67,15 +67,18 @@ runtime compatibility on macOS 13.3. Linux desktop and Windows are not release t
    Shards never pushes to the tap and opens no PR there. The tap renders `Formula/shards-cli.rb`
    and `Casks/shards.rb` itself by running `packaging/homebrew/render` from the Shards release
    tag. See "How releases arrive" in the tap README.
-3. Add `HOMEBREW_TAP_TOKEN` to the Shards repository or its `release` environment. It is a
+3. Add `HOMEBREW_TAP_TOKEN` to the Shards repository as a repository secret. It is a
    fine-grained personal access token on `LennardZuendorf/homebrew-tap` only, with
    **Contents: read and write** and **Pull requests: read and write**. The same secret is
    shared with the tap's reconciler. Shards uses it only to send a `repository_dispatch`.
 4. Permit the publisher's declared GitHub Actions permissions: release contents writes,
    Actions artifact reads, OIDC and artifact attestations. The built-in token publishes
    Shards releases; it cannot notify another repository's tap.
-5. The `release` environment may hold the tap token. The default routine has no additional
-   manual approval after a tag push; environment protection may add one if desired.
+5. Keep the tap token a repository secret, not a `release` environment secret. `release.yml`
+   passes `tap-token: ${{ secrets.HOMEBREW_TAP_TOKEN }}` to the reusable `publish.yml` from a
+   caller job with no environment, so an environment secret is not visible to it. The default
+   routine has no additional manual approval after a tag push; environment protection may add
+   one if desired.
 6. Run a manual candidate first. Inspect every matrix target, native app result and generated
    tap lifecycle test. Publish the first version only after its evidence is approved.
 
