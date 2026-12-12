@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { verifyUpgradeCoverage } from './daemon-upgrade-promotion.ts';
+import { upgradeCoverageGaps, verifyUpgradeCoverage } from './daemon-upgrade-promotion.ts';
 
 const target = 'aarch64-apple-darwin';
 const digest = (k: string) => k.repeat(64);
@@ -56,4 +56,19 @@ test('both changed version axes require a real predecessor refusal and separate 
   const required = new Map([[target, digest('f')]]);
   verifyUpgradeCoverage(manifest, [common, major, protocol, crossed], required);
   assert.throws(() => verifyUpgradeCoverage(manifest, [common, major, crossed], required));
+});
+
+test('the publication guard names every missing receipt, not only the first one', () => {
+  const linux = 'x86_64-unknown-linux-gnu';
+  const wide = { version: next.version, artifacts: [artifact, { variant: 'cli', target: linux, sha256: digest('7') }] };
+  assert.deepEqual(upgradeCoverageGaps(manifest, [common, major, protocol], predecessor), []);
+  const gaps = upgradeCoverageGaps(wide, [common, major, protocol], new Map());
+  assert.ok(gaps.some(gap => gap.startsWith(target + ': missing a compatible installed candidate')), gaps.join('\n'));
+  assert.ok(gaps.some(gap => gap.startsWith(linux + ': missing a compatible installed candidate')), gaps.join('\n'));
+  assert.ok(gaps.some(gap => gap === linux + ': missing the installed recovery receipt for protocol-mismatch'), gaps.join('\n'));
+  assert.ok(gaps.some(gap => gap === linux + ': missing the installed recovery receipt for major-mismatch'), gaps.join('\n'));
+  assert.ok(gaps.filter(gap => gap.startsWith(linux + ': missing a real ')).length === 3, gaps.join('\n'));
+  assert.throws(() => verifyUpgradeCoverage(wide, [common, major, protocol], new Map()),
+    (error: unknown) => error instanceof Error && error.message.startsWith('upgrade evidence is incomplete:\n - ')
+      && error.message.includes(linux + ': missing the installed recovery receipt for major-mismatch'));
 });
