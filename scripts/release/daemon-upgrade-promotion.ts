@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -37,11 +37,17 @@ function refusal(r: Receipt) {
     || (r.kind === 'predecessor-mismatch' && (majorChange(r) || protocolChange(r)));
 }
 
-export function verifyUpgradeCoverage(manifest: Manifest, receipts: Receipt[], predecessors: Map<string, string>) {
+/**
+ * Every unmet promotion requirement, in target order, instead of the first one. A release gate
+ * that needs several manual acceptance runs must say which receipts are missing: the operator
+ * otherwise reads a single terse line and reverse-engineers the rest of the matrix from here.
+ */
+export function upgradeCoverageGaps(manifest: Manifest, receipts: Receipt[], predecessors: Map<string, string>): string[] {
   const valid = receipts.filter(r => useful(r) && (!manifest.source_sha ||
     (/^[a-f0-9]{40}$/.test(r.old.sourceSha ?? '') && /^[a-f0-9]{40}$/.test(r.next.sourceSha ?? ''))));
   const archives = manifest.artifacts.filter(a => a.variant === 'cli');
-  assert(archives.length > 0, 'manifest has no CLI targets');
+  if (!archives.length) return ['manifest has no CLI targets'];
+  const gaps: string[] = [];
   for (const archive of archives) {
     const target = archive.target;
     const history = valid.filter(r => r.next.target === target);
@@ -49,34 +55,49 @@ export function verifyUpgradeCoverage(manifest: Manifest, receipts: Receipt[], p
     const compatible = candidate.filter(common);
     const predecessor = predecessors.get(target);
     if (predecessor) {
-      assert(candidate.some(r => r.old.archiveSha256 === predecessor && (common(r) || refusal(r))),
-        target + ': missing check against the published predecessor');
+      if (!candidate.some(r => r.old.archiveSha256 === predecessor && (common(r) || refusal(r)))) {
+        gaps.push(target + ': missing a compatible or refusal receipt against the published predecessor ' + predecessor.slice(0, 12) + '…');
+      }
     }
     const compatiblePredecessor = predecessor && compatible.some(r => r.old.archiveSha256 === predecessor);
     const applicable = compatible.filter(r => compatiblePredecessor ? r.old.archiveSha256 === predecessor :
       // Crossing a major/protocol boundary may require a separately sourced compatible peer.
       predecessor || r.provenance === 'bootstrap');
-    assert(applicable.length, target + ': missing compatible installed candidate or first-family bootstrap');
+    if (!applicable.length) {
+      gaps.push(target + ': missing a compatible installed candidate receipt (or a first-family bootstrap one) for ' + archive.sha256.slice(0, 12) + '…');
+    }
     for (const scenario of ['major-mismatch', 'protocol-mismatch']) {
-      assert(candidate.some(r => r.kind === scenario && refusal(r)), target + ': missing installed recovery for ' + scenario);
+      if (!candidate.some(r => r.kind === scenario && refusal(r))) {
+        gaps.push(target + ': missing the installed recovery receipt for ' + scenario);
+      }
     }
     for (const category of categories) {
       const current = applicable.some(r => r.added!.includes(category));
       const pairs = current ? applicable : history.filter(r => common(r) && applicable.some(c =>
         r.protocols[1] === c.protocols[1] && r.next.version.split('.')[0] === c.next.version.split('.')[0]));
-      assert(pairs.some(r => r.proofs?.[category]?.some(id => typeof id === 'string' && id.length)),
-        target + ': missing real ' + category + ' skew' + (current ? ' against this candidate' : ''));
+      if (!pairs.some(r => r.proofs?.[category]?.some(id => typeof id === 'string' && id.length))) {
+        gaps.push(target + ': missing a real ' + category + ' skew receipt' + (current ? ' against this candidate' : ' on a compatible pair'));
+      }
     }
     const desktop = manifest.artifacts.find(a => a.variant === 'desktop' && a.target === target);
     if (desktop) {
-      assert(applicable.some(r => {
+      const proved = applicable.some(r => {
         const d = r.desktop;
         return d?.sha256 === desktop.sha256 && d.version === manifest.version && d.target === target
           && d.oldPid === r.daemonPids[0] && d.newPid === r.daemonPids[1] && Number.isInteger(d.appPid) && d.appPid > 0
           && d.commonRead === true && d.commonWrite === true && d.reconnect === true;
-      }), target + ': missing native desktop read/write/reconnect for the candidate DMG');
+      });
+      if (!proved) {
+        gaps.push(target + ': missing the native desktop read/write/reconnect receipt for the candidate DMG ' + desktop.sha256.slice(0, 12) + '…');
+      }
     }
   }
+  return gaps;
+}
+
+export function verifyUpgradeCoverage(manifest: Manifest, receipts: Receipt[], predecessors: Map<string, string>) {
+  const gaps = upgradeCoverageGaps(manifest, receipts, predecessors);
+  if (gaps.length) throw new Error('upgrade evidence is incomplete:\n' + gaps.map(gap => ' - ' + gap).join('\n'));
 }
 
 function gh(args: string[]) {
@@ -167,7 +188,23 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const branch = api('repos/' + repo).default_branch;
     const targets = manifest.artifacts.filter(a => a.variant === 'cli').map(a => a.target);
     const receipts = receiptsFromActions(repo, branch, targets, directory);
-    verifyUpgradeCoverage(manifest, receipts, previousArchives(repo, manifest, directory));
-    console.log('Verified native upgrade receipts for ' + manifest.version);
+    try {
+      verifyUpgradeCoverage(manifest, receipts, previousArchives(repo, manifest, directory));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const hint = 'Dispatch Daemon upgrade acceptance (daemon-upgrade.yml) on ' + branch + ' once per missing line'
+        + (process.env.GITHUB_RUN_ID ? ', with new_run=' + process.env.GITHUB_RUN_ID : '')
+        + ', then re-run only the failed upgrade-proof job. See docs/releases.md, "Verify daemon upgrades".';
+      console.error('Cannot promote ' + manifest.version + ': ' + message + '\n' + hint);
+      if (process.env.GITHUB_STEP_SUMMARY) {
+        appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+          '## Upgrade evidence is incomplete for ' + manifest.version + '\n\n'
+          + 'Nothing was published. The guard is missing these receipts:\n\n'
+          + message.split('\n').filter(line => line.startsWith(' - ')).map(line => '- ' + line.slice(3)).join('\n')
+          + '\n\n' + hint + '\n');
+      }
+      process.exitCode = 1;
+    }
+    if (!process.exitCode) console.log('Verified native upgrade receipts for ' + manifest.version);
   } finally { rmSync(directory, { recursive: true, force: true }); }
 }
