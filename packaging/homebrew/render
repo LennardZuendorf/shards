@@ -2,11 +2,12 @@
 # Render the shards Homebrew files for the tap: render <release-dir> <out-dir>
 # Writes only Formula/ and Casks/ under <out-dir>. No network, no token.
 set -eu
+unset CDPATH
 
 [ $# -eq 2 ] || { echo 'usage: render <release-dir> <out-dir>' >&2; exit 2; }
-root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
-rel=$(CDPATH= cd -- "$1" && pwd)
+root=$(cd -- "$(dirname -- "$0")/../.." && pwd)
+rel=$(cd -- "$1" && pwd)
 mkdir -p "$2"
-out=$(CDPATH= cd -- "$2" && pwd)
+out=$(cd -- "$2" && pwd)
 
 node "$root/scripts/release/homebrew.mjs" "$rel" "$out" stable >/dev/null
