@@ -89,19 +89,18 @@ The release evidence includes artifact identities and results of the [mixed-vers
 5. Promotion uploads those bytes to a GitHub draft, checks the complete set, then publishes.
    Existing identical releases are idempotent; same-name/different-hash assets are refused.
    Prereleases remain prereleases and never modify the stable tap.
-6. For stable versions, render and verify the tap payload from the release manifest.
-   Updating the tap is independently retryable. Never update the tap to draft/unreachable assets.
-   When the tap's default branch accepts only pull requests, the publisher pushes
-   `release/shards-<version>` and opens or reuses that pull request, then fails once naming its URL:
-   the tap is not current until a human squashes it, and a rerun after the merge reports
-   `tap already at <version>`. A rejected push that is not a repository rule (a race, a credential)
-   is still retried or reported as before, never silently turned into a hand-off.
+6. For stable versions, once the release is public the publisher notifies the tap: `publish.mjs notify`
+   sends a `repository_dispatch` (`event_type=release`, `client_payload.project`) with
+   `HOMEBREW_TAP_TOKEN`. Shards never writes the tap. The tap's reconciler renders the formula and
+   cask with `packaging/homebrew/render` from the release tag, then opens and auto-merges the PR.
+   A missing token or failed dispatch fails the step with an `::error::`; rerunning the job
+   re-notifies, and the tap is idempotent. Prereleases never notify.
    Publication is serialized across tags. Numeric stable-version guards prevent an older run
-   or retry from moving GitHub latest or the tap backwards.
+   or retry from moving GitHub latest backwards.
 
 PR and candidate jobs use read-only repository access. Only promotion gets `contents: write`;
-future image publication gets `packages: write`. Cross-repository tap writes use a token or
-GitHub App scoped to the tap; the main repository token is insufficient. Pin third-party
+future image publication gets `packages: write`. The tap notification uses a fine-grained token scoped to the tap alone; the main repository token is
+insufficient. Pin third-party
 actions to verified commit SHAs, set timeouts, separate release concurrency from cancellable
 PR checks, and pass workflow inputs through validated environment variables rather than shell
 source interpolation. Do not use `pull_request_target` to run untrusted code with secrets.

@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { join, relative } from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { feature, workspace, put } from './test-support.mjs';
 import { recordArtifact, writeManifest, verifyManifest } from './manifest.mjs';
 
@@ -16,20 +17,17 @@ function candidate(t, version = '1.2.3') {
     artifacts.push(recordArtifact(dir, { variant, target, filename, signing: 'none', evidence: variant === 'cli' ? ['cli-smoke'] : ['desktop-bundle', 'cli-smoke'] }));
   }
   writeManifest({ version, tag: `v${version}`, source_sha: 'a'.repeat(40), variants: { cli: { state: 'verified' }, desktop: { state: 'verified' }, server: { state: 'unavailable', reason: 'server_not_implemented' } }, artifacts }, dir);
-  return verifyManifest(dir);
+  const manifest = verifyManifest(dir);
+  Object.defineProperty(manifest, 'dir', { value: dir, enumerable: false });
+  return manifest;
 }
 const options = (t, manifest) => ({ manifest, releaseRepository: 'LennardZuendorf/shards', tapRepository: 'LennardZuendorf/homebrew-tap', outputDir: workspace(t) });
 function read(result, file) { return readFileSync(join(result.directory, file), 'utf8'); }
 
 test('renders fixed architecture URLs and hashes with one command owner', async t => {
   const { renderTap } = await feature('homebrew');
-  const { tapVersion } = await feature('publish');
   const m = candidate(t), opts = options(t, m), result = renderTap(opts);
   const formula = read(result, 'Formula/shards-cli.rb'), cask = read(result, 'Casks/shards.rb');
-  assert.equal(tapVersion(formula, cask), m.version);
-  assert.throws(() => tapVersion(formula.replace('shards-cli-1.2.3-aarch64', 'shards-cli-1.2.4-aarch64'), cask), /disagree/);
-  assert.throws(() => tapVersion(formula.replace('aarch64-apple-darwin', 'x86_64-apple-darwin'), cask), /unreadable/);
-  assert.throws(() => tapVersion(undefined, cask), /unreadable/);
   for (const a of m.artifacts) assert.ok((a.variant === 'cli' ? formula : cask).includes(a.sha256));
   assert.match(formula, /on_arm/); assert.match(formula, /on_intel/);
   // Linux: the formula must not declare depends_on :macos and must carry a linux stanza, otherwise
@@ -108,4 +106,17 @@ test('the renderer writes only shards-owned package files, never tap-level READM
   const result = renderTap(options(t, candidate(t)));
   assert.deepEqual(result.files.slice().sort(), ['Casks/shards.rb', 'Formula/shards-cli.rb']);
   for (const path of ['README.md', '.github', 'packages.json']) assert.equal(existsSync(join(result.directory, path)), false, path);
+});
+test('render entry point writes the tap files from another cwd with relative arguments', t => {
+  const rel = candidate(t).dir;
+  const cwd = workspace(t), out = join(cwd, 'out');
+  const render = fileURLToPath(new URL('../../packaging/homebrew/render', import.meta.url));
+  execFileSync('sh', [render, relative(cwd, rel), 'out'], { cwd, encoding: 'utf8' });
+  const files = [];
+  for (const dir of ['Formula', 'Casks']) for (const f of readdirSync(join(out, dir))) files.push(`${dir}/${f}`);
+  assert.deepEqual(files.sort(), ['Casks/shards.rb', 'Formula/shards-cli.rb']);
+  assert.deepEqual(readdirSync(out).sort(), ['Casks', 'Formula']);
+  const formula = readFileSync(join(out, 'Formula/shards-cli.rb'), 'utf8');
+  assert.match(formula, /bin\.install "bin\/shards", "bin\/shards-mcp", "bin\/shards-daemon"/);
+  assert.throws(() => execFileSync('sh', [render, relative(cwd, join(cwd, 'missing')), 'out2'], { cwd, stdio: 'pipe' }));
 });
