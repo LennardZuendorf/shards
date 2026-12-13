@@ -65,16 +65,14 @@ test('same-name different-hash release assets refuse replacement', async () => {
   assert.throws(() => validateExistingAsset(artifact, { name: artifact.filename, digest: `sha256:${'b'.repeat(64)}`, size: 42 }), /existing asset/);
 });
 
-test('older stable tag or retry cannot move the latest release or tap backwards', async () => {
-  const { stableMayAdvance, tapVersion } = await feature('publish');
+test('an older stable tag or retry cannot move the latest release backwards', async () => {
+  const { stableMayAdvance } = await feature('publish');
   assert.equal(typeof stableMayAdvance, 'function');
   assert.equal(stableMayAdvance('1.2.0', '1.10.0'), false);
   assert.equal(stableMayAdvance('1.10.0', '1.2.0'), true);
   assert.equal(stableMayAdvance('1.10.0', '1.10.0'), true);
   assert.equal(stableMayAdvance('1.11.0-rc.1', '1.10.0'), false);
   assert.equal(stableMayAdvance('1.0.0'), true);
-  assert.equal(tapVersion('  version "1.10.0"\n', '  version "1.10.0"\n'), '1.10.0');
-  assert.throws(() => tapVersion('  version "1.10.0"\n', '  version "1.2.0"\n'), /disagree/);
 });
 
 const publicationPayloads = [{ filename: 'shards-cli-0.2.0-aarch64-apple-darwin.tar.gz' }, { filename: 'SHA256SUMS' }];
@@ -136,106 +134,28 @@ test('plan reports adoption or the exact refusal without mutating', async () => 
   assert.match(refused.reason, /stable/);
 });
 
-test('tap publication writes only packages the registry lists for this project', async () => {
-  const { registeredFor } = await feature('publish');
-  const registry = { schema_version: 1, tap: 'LennardZuendorf/tap', packages: [
-    { token: 'shards-cli', type: 'formula', project: 'LennardZuendorf/shards', platforms: ['macos'] },
-    { token: 'shards', type: 'cask', project: 'LennardZuendorf/shards', platforms: ['macos'], app: 'Shards.app' },
-    { token: 'vibe-kit', type: 'formula', project: 'LennardZuendorf/vibe', platforms: ['macos'] },
-  ] };
-  assert.equal(registeredFor(registry, 'LennardZuendorf/shards', ['shards-cli', 'shards']), true);
-  assert.throws(() => registeredFor(registry, 'LennardZuendorf/shards', ['vibe-kit']), /belongs to LennardZuendorf\/vibe/);
-  assert.throws(() => registeredFor({ ...registry, packages: registry.packages.slice(1) }, 'LennardZuendorf/shards', ['shards-cli']), /does not list shards-cli/);
-  assert.throws(() => registeredFor(undefined, 'LennardZuendorf/shards', ['shards-cli']), /unreadable/);
+test('notify without a tap token fails the release step and names the secret', async () => {
+  const { notifyTap } = await feature('publish');
+  const errors = [], calls = [];
+  assert.throws(() => notifyTap({ token: '', runner: (...c) => calls.push(c), log: line => errors.push(line) }), /HOMEBREW_TAP_TOKEN is not set/);
+  assert.equal(calls.length, 0);
+  assert.deepEqual(errors, ['::error::HOMEBREW_TAP_TOKEN is not set; the release is public but the tap was not notified. Add the secret and re-run this job.']);
 });
 
-test('only a rule-protected default branch is handed off; a race is still retried', async () => {
-  const { protectedDefaultBranch, tapReleaseBranch } = await feature('publish');
-  const rejection = stderr => Object.assign(new Error('Command failed: git push origin HEAD:main'), { stderr });
-  assert.equal(protectedDefaultBranch(rejection('remote: error: GH013: Repository rule violations found for refs/heads/main.\nremote: - Changes must be made through a pull request.')), true);
-  assert.equal(protectedDefaultBranch(rejection('remote: error: GH006: Protected branch update failed for refs/heads/main.')), true);
-  assert.equal(protectedDefaultBranch(rejection(' ! [rejected] HEAD -> main (non-fast-forward)')), false);
-  assert.equal(protectedDefaultBranch(rejection('remote: Permission to LennardZuendorf/homebrew-tap.git denied')), false);
-  assert.equal(protectedDefaultBranch(new Error('spawn git EAGAIN')), false);
-  assert.equal(tapReleaseBranch('0.5.2'), 'release/shards-0.5.2');
+test('notify reports a failed dispatch as a failed step', async () => {
+  const { notifyTap } = await feature('publish');
+  const errors = [];
+  const runner = () => { throw Object.assign(new Error('Command failed: gh api'), { stderr: 'HTTP 403' }); };
+  assert.throws(() => notifyTap({ token: 't0k', runner, log: line => errors.push(line) }), /tap dispatch failed/);
+  assert.deepEqual(errors, ['::error::tap dispatch failed; the release is public but the tap was not notified. Re-run this job.']);
 });
 
-test('a pull-request-only tap publishes one branch and one pull request, never a silent green', async () => {
-  const { handOffTapPullRequest } = await feature('publish');
-  const pushed = [], calls = [];
-  const git = args => { pushed.push(args); return ''; };
-  const runner = (command, args) => {
-    calls.push([command, ...args]);
-    if (args[1] === 'list') return '[]';
-    assert.equal(args[1], 'create');
-    return 'https://github.com/o/tap/pull/9\n';
-  };
-  assert.throws(
-    () => handOffTapPullRequest({ tap: 'o/tap', version: '0.5.2', branch: 'release/shards-0.5.2', git, runner }),
-    error => /tap is not current/.test(error.message) && /merge https:\/\/github\.com\/o\/tap\/pull\/9/.test(error.message),
-  );
-  assert.deepEqual(pushed, [['push', '--force', 'origin', 'HEAD:refs/heads/release/shards-0.5.2']]);
-  assert.equal(calls.length, 2);
-  assert.deepEqual(calls[1].slice(0, 7), ['gh', 'pr', 'create', '--repo', 'o/tap', '--base', 'main']);
-  assert.ok(calls[1].includes('--head') && calls[1].includes('release/shards-0.5.2'));
-});
-
-test('a rerun reuses the tap pull request that is already open', async () => {
-  const { handOffTapPullRequest } = await feature('publish');
+test('notify dispatches a release event for this project with the tap token', async () => {
+  const { notifyTap } = await feature('publish');
   const calls = [];
-  const runner = (command, args) => {
-    calls.push([command, ...args]);
-    if (args[1] === 'list') return JSON.stringify([{ url: 'https://github.com/o/tap/pull/9' }]);
-    assert.fail('an open pull request must not be created twice');
-  };
-  assert.throws(
-    () => handOffTapPullRequest({ tap: 'o/tap', version: '0.5.2', branch: 'release/shards-0.5.2', git: () => '', runner }),
-    /pull\/9/,
-  );
+  notifyTap({ token: 't0k', runner: (command, args, options) => { calls.push({ command, args, options }); return ''; }, log: () => assert.fail('no error expected') });
   assert.equal(calls.length, 1);
-});
-
-test('a token that cannot open the pull request names the compare URL instead of hiding it', async () => {
-  const { handOffTapPullRequest } = await feature('publish');
-  const runner = (_command, args) => {
-    if (args[1] === 'list') return '[]';
-    throw Object.assign(new Error('Command failed: gh pr create'), { stderr: 'gh: Resource not accessible by personal access token (HTTP 403)' });
-  };
-  assert.throws(
-    () => handOffTapPullRequest({ tap: 'o/tap', version: '0.5.2', branch: 'release/shards-0.5.2', git: () => '', runner }),
-    error => /HTTP 403/.test(error.message) && /compare\/main\.\.\.release\/shards-0\.5\.2/.test(error.message),
-  );
-});
-
-test('the rule rejection is read from the real push subprocess, not from a synthetic error', async t => {
-  const { pushTapCommit } = await feature('publish');
-  const { run } = await import('./common.mjs');
-  const { chmodSync } = await import('node:fs');
-  const { join } = await import('node:path');
-  const root = workspace(t), tapGit = join(root, 'tap.git'), seed = join(root, 'seed'), work = join(root, 'work');
-  run('git', ['init', '--bare', '-q', tapGit]);
-  run('git', ['clone', '-q', tapGit, seed]);
-  run('git', ['-c', 'user.name=a', '-c', 'user.email=a@b', 'commit', '-q', '--allow-empty', '-m', 'chore: base'], { cwd: seed });
-  // Seed main before the ruleset hook exists. A tap that rejects direct pushes cannot take its
-  // first commit either, so installing the hook first would break the fixture, not the code.
-  run('git', ['push', '-q', 'origin', 'HEAD:main'], { cwd: seed });
-  run('git', ['--git-dir', tapGit, 'symbolic-ref', 'HEAD', 'refs/heads/main']);
-  put(tapGit, 'hooks/pre-receive', '#!/bin/sh\nwhile read old new ref; do\n  if [ "$ref" = "refs/heads/main" ]; then\n    echo "remote: error: GH013: Repository rule violations found for refs/heads/main." >&2\n    echo "remote: - Changes must be made through a pull request." >&2\n    exit 1\n  fi\ndone\n');
-  chmodSync(join(tapGit, 'hooks/pre-receive'), 0o755);
-  // A global core.hooksPath shadows the receiving repo's own hook, so pin the bare repo's hooks
-  // directory: without it this test passes on an account that sets one and proves nothing.
-  run('git', ['--git-dir', tapGit, 'config', 'core.hooksPath', join(tapGit, 'hooks')]);
-  run('git', ['clone', '-q', tapGit, work]);
-  put(work, 'Casks/shards.rb', 'cask "shards" do\n  version "0.5.2"\nend\n');
-  run('git', ['-c', 'user.name=a', '-c', 'user.email=a@b', 'add', 'Casks/shards.rb'], { cwd: work });
-  run('git', ['-c', 'user.name=a', '-c', 'user.email=a@b', 'commit', '-q', '-m', 'chore: release shards 0.5.2'], { cwd: work });
-  // The production push inherits stderr; this must still classify, so pushTapCommit captures it.
-  const git = (args, options = {}) => run('git', args, { cwd: work, ...options });
-  // Prove the fixture blocks the direct push before testing that the code notices it.
-  assert.throws(() => run('git', ['push', '-q', 'origin', 'HEAD:main'], { cwd: work }), /git push/);
-  const runner = (_command, args) => (args[1] === 'list' ? '[]' : 'https://github.com/o/tap/pull/7\n');
-  assert.throws(() => pushTapCommit({ git, tap: 'o/tap', version: '0.5.2', runner }), /squash-merge https:\/\/github\.com\/o\/tap\/pull\/7/);
-  assert.deepEqual(run('git', ['--git-dir', tapGit, 'for-each-ref', '--format=%(refname)', 'refs/heads']).trim().split('\n'), ['refs/heads/main', 'refs/heads/release/shards-0.5.2']);
-  assert.equal(run('git', ['--git-dir', tapGit, 'log', '--format=%s', 'main']).trim(), 'chore: base');
-  assert.match(run('git', ['--git-dir', tapGit, 'show', '--format=%s', '--name-only', 'refs/heads/release/shards-0.5.2']), /Casks\/shards\.rb/);
+  assert.equal(calls[0].command, 'gh');
+  assert.deepEqual(calls[0].args, ['api', 'repos/LennardZuendorf/homebrew-tap/dispatches', '-f', 'event_type=release', '-f', 'client_payload[project]=LennardZuendorf/shards']);
+  assert.equal(calls[0].options.env.GH_TOKEN, 't0k');
 });

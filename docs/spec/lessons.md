@@ -1218,3 +1218,10 @@ after credential repair. Never print the secret while diagnosing repository perm
 **Rule:** decide styling once from stdout being a terminal plus `NO_COLOR`, `TERM=dumb`, `--json` and `--quiet`; every renderer asks that seam. Pin piped goldens byte-for-byte so a leaked escape or a changed column fails a test.
 **Tags:** cli, styling, tty, goldens, brand
 **Date:** 2026-12-04
+
+---
+### Notify a protected shared tap; never write it
+**Pattern:** the shared Homebrew tap accepts changes only through its own reconciler, but the shards publisher pushed a branch and opened a PR there, leaving the tap stale until a human merged it.
+**Rule:** a product notifies the tap with a `repository_dispatch` once its release is public and never writes the tap; the tap renders and merges. A missing token or failed dispatch fails the release step, so a public release with a stale tap is never reported green.
+**Tags:** release, homebrew, tap, ci
+**Date:** 2026-12-12
