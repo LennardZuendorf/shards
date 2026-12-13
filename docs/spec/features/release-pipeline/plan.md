@@ -3,7 +3,7 @@ type: feature-plan
 feature: release-pipeline
 sibling: tech.md
 parent: ../../flows/delivery/README.md
-updated: 2026-12-10
+updated: 2026-12-13
 ---
 
 # Release pipeline implementation plan

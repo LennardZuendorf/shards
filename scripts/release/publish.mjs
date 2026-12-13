@@ -134,8 +134,11 @@ export function notifyTap({ token = process.env.HOMEBREW_TAP_TOKEN, runner = run
     log('::error::HOMEBREW_TAP_TOKEN is not set; the release is public but the tap was not notified. Add the secret and re-run this job.');
     throw new Error('HOMEBREW_TAP_TOKEN is not set');
   }
+  // Both repositories come from release/config.json: naming them here as well meant a rename would
+  // have to be found in two places, and the dispatch would quietly target the wrong tap.
+  const config = loadConfig();
   try {
-    runner('gh', ['api', 'repos/LennardZuendorf/homebrew-tap/dispatches', '-f', 'event_type=release', '-f', 'client_payload[project]=LennardZuendorf/shards'], { env: { ...process.env, GH_TOKEN: token } });
+    runner('gh', ['api', `repos/${config.tap_repository}/dispatches`, '-f', 'event_type=release', '-f', `client_payload[project]=${config.release_repository}`], { env: { ...process.env, GH_TOKEN: token } });
   } catch {
     log('::error::tap dispatch failed; the release is public but the tap was not notified. Re-run this job.');
     throw new Error('tap dispatch failed');

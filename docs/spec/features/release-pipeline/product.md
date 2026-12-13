@@ -3,7 +3,7 @@ type: feature-product
 feature: release-pipeline
 sibling: tech.md
 parent: ../../concepts/product/README.md
-updated: 2026-12-10
+updated: 2026-12-13
 ---
 
 # Release pipeline — Product
