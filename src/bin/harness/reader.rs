@@ -4,8 +4,9 @@ use serde_json::{json, Value};
 use shards::{
     config::{self, Config},
     core_client::{input_capability, CoreClient, DEFAULT_DEADLINE},
-    core_connection::connect,
+    core_connection::{client_error, connect},
     mcp::ToolProfile,
+    ShardsError,
 };
 use std::{
     cell::{Cell, OnceCell},
@@ -57,6 +58,7 @@ pub struct Reader {
     path: PathBuf,
     binding: OnceCell<(CoreClient, BTreeSet<String>)>,
     started: Cell<Instant>,
+    core_down: Cell<bool>,
 }
 impl Reader {
     pub fn load(path: &Path) -> Self {
@@ -84,10 +86,12 @@ impl Reader {
             path: path.into(),
             binding: OnceCell::new(),
             started: Cell::new(Instant::now()),
+            core_down: Cell::new(false),
         }
     }
     pub fn begin_event(&self) {
         self.started.set(Instant::now());
+        self.core_down.set(false);
     }
     fn remaining(&self) -> Result<Duration> {
         DEFAULT_DEADLINE.checked_sub(self.started.get().elapsed())
@@ -96,12 +100,13 @@ impl Reader {
     }
     fn binding(&self) -> Result<&(CoreClient, BTreeSet<String>)> {
         if self.binding.get().is_none() {
-            let client = connect(self.config()?.vault(), &self.path).map_err(|e| e.to_string())?;
+            let vault = self.config()?.vault();
+            let client = connect(vault, &self.path).map_err(|e| self.core_error(vault, e))?;
             let ops = client
                 .clone()
                 .with_deadline(self.remaining()?)
                 .mcp_capabilities(ToolProfile::All)
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| self.core_error(vault, client_error(e)))?;
             let _ = self.binding.set((client, ops));
         }
         self.binding
@@ -134,6 +139,53 @@ impl Reader {
                     client.endpoint().display()
                 )
             })
+    }
+    /// Whether the last failure was that no daemon answers for the enrolled vault.
+    pub fn core_unavailable(&self) -> bool {
+        self.core_down.get()
+    }
+    /// A daemon that cannot be reached becomes a `core_unavailable` envelope naming the socket
+    /// the harness dialled, the daemon the manifest records and the fix. Any other daemon
+    /// failure keeps its own message.
+    fn core_error(&self, vault: &Path, error: ShardsError) -> String {
+        if !matches!(
+            error,
+            ShardsError::CoreUnavailable(_)
+                | ShardsError::CoreSpawn(_)
+                | ShardsError::CoreTimeout(_)
+        ) {
+            return error.to_string();
+        }
+        self.core_down.set(true);
+        let socket = CoreClient::new(vault)
+            .ok()
+            .map(|client| client.endpoint().display().to_string());
+        let pid = shards::core_spawn::state_dir(&shards::storage::realpath(vault))
+            .and_then(|dir| std::fs::read_to_string(dir.join("core.json")).ok())
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .and_then(|manifest| manifest.get("pid").and_then(Value::as_u64));
+        let alive = |pid: u64| {
+            i32::try_from(pid)
+                .ok()
+                .and_then(rustix::process::Pid::from_raw)
+                .is_some_and(|pid| rustix::process::test_kill_process(pid).is_ok())
+        };
+        let daemon = match pid {
+            Some(pid) if alive(pid) => format!("daemon pid {pid} does not answer"),
+            Some(pid) => format!("no daemon is running (stale manifest names pid {pid})"),
+            None => "no daemon is running".to_string(),
+        };
+        let mut envelope =
+            shards::cli::out::error_envelope(&ShardsError::CoreUnavailable(format!(
+                "no daemon answers for enrolled vault {}: {daemon}; socket {}; {error}",
+                vault.display(),
+                socket.as_deref().unwrap_or("unknown"),
+            )));
+        envelope["next_action"] = json!("run `shards daemon start`, then retry");
+        envelope["socket"] = json!(socket);
+        envelope["pid"] = json!(pid);
+        envelope["fix"] = json!("shards daemon start");
+        envelope.to_string()
     }
     pub fn config(&self) -> Result<&Config> {
         self.selected.as_ref().map_err(Clone::clone)
