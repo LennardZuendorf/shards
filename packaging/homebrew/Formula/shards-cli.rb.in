@@ -25,7 +25,7 @@ class ShardsCli < Formula
 
   test do
     assert_equal version.to_s, shell_output("#{bin}/shards --version").strip
-    assert_path_exists bin/"shards-mcp"
+    assert_path_exists bin/"shards-mcp"{{DAEMON_TEST}}
     (testpath/"config.toml").write <<~TOML
       [core]
       vault_path = "#{testpath}/vault"

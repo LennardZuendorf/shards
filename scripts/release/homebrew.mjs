@@ -11,6 +11,20 @@ export const TAP_PACKAGES = [
   { file: 'Casks/shards.rb', token: 'shards', template: 'Casks/shards.rb.in' },
 ];
 
+// The formula's `test do` must prove the resident core is installed *and* runnable: `shards`
+// finds `shards-daemon` beside itself, so a formula that installs two binaries turns every
+// one-daemon surface back into the in-process fallback, which no assertion would otherwise
+// notice. The legacy upgrade baseline renders the previous release, which predates the daemon,
+// so this stanza travels with `bin.install` and is omitted together with it.
+export const DAEMON_TEST = [
+  '',
+  '    # The resident core is a public command, not an implementation detail: `shards` finds',
+  '    # `shards-daemon` beside itself, so a two-binary formula leaves every one-daemon surface',
+  '    # on the in-process fallback notice. `--version` also proves the shipped binary runs.',
+  '    assert_path_exists bin/"shards-daemon"',
+  '    assert_equal version.to_s, shell_output("#{bin}/shards-daemon --version").strip',
+].join('\n');
+
 export function renderTap({ manifest, releaseRepository, tapRepository, outputDir, mode = 'stable', baseUrl, requireLinux = false, previousWithoutDaemon = false }) {
   validateManifest(manifest); repository(releaseRepository); repository(tapRepository);
   invariant(['stable', 'candidate-local'].includes(mode), 'unknown tap mode');
@@ -26,7 +40,7 @@ export function renderTap({ manifest, releaseRepository, tapRepository, outputDi
     base = url.href.replace(/\/$/, '');
   }
   invariant(!previousWithoutDaemon || mode === 'candidate-local', 'legacy packages are only valid as a local upgrade baseline');
-  const values = { DAEMON_INSTALL: previousWithoutDaemon ? '' : ', "bin/shards-daemon"', VERSION: manifest.version, RELEASE_REPOSITORY: releaseRepository, TAP_NAME: tapRepository.replace('/homebrew-', '/') };
+  const values = { DAEMON_INSTALL: previousWithoutDaemon ? '' : ', "bin/shards-daemon"', DAEMON_TEST: previousWithoutDaemon ? '' : DAEMON_TEST, VERSION: manifest.version, RELEASE_REPOSITORY: releaseRepository, TAP_NAME: tapRepository.replace('/homebrew-', '/') };
   for (const [variant, prefix] of [['cli', 'CLI'], ['desktop', 'DESKTOP']]) {
     invariant(manifest.variants?.[variant]?.state === 'verified', `${variant} variant is not verified`);
     for (const [target, arch] of [['aarch64-apple-darwin', 'ARM'], ['x86_64-apple-darwin', 'INTEL']]) {
