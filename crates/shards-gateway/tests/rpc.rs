@@ -13,7 +13,11 @@ use shards_gateway::{
 use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
 use tower::ServiceExt;
 
+mod support;
+
 struct Fixture {
+    /// The resident core every call hops to; declared first so it stops before the dir goes.
+    _core: Option<support::Core>,
     _dir: tempfile::TempDir,
     core: PathBuf,
     config: LoadedGatewayConfig,
@@ -37,6 +41,7 @@ impl Fixture {
             ),
         )
         .unwrap();
+        let _core = Some(support::Core::start(&root, &core, &vault));
         let registry = root.join("grants.json");
         fs::write(
             &registry,
@@ -69,6 +74,7 @@ impl Fixture {
         let connector = issue_connector(&config, "c", "2099-01-01T00:00:00Z").unwrap();
         let app = http::router(config.clone()).unwrap();
         Self {
+            _core,
             _dir: dir,
             core,
             config,
@@ -305,6 +311,13 @@ async fn disabled_space_keeps_its_canonical_domain_error_without_creating_a_dire
         ),
     )
     .unwrap();
+    // A changed space layout is a new authority: the core is restarted on it, as an operator would.
+    f._core = None;
+    f._core = Some(support::Core::start(
+        f.core.parent().unwrap(),
+        &f.core,
+        &f.config.settings.vault_path,
+    ));
     f.config = LoadedGatewayConfig::load(&f.core.with_file_name("gateway.toml")).unwrap();
     f.app = http::router(f.config.clone()).unwrap();
     let (status, result) = f

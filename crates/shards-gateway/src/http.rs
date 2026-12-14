@@ -17,18 +17,16 @@ use axum::{
 use chrono::Utc;
 use serde_json::{json, Value};
 use shards::{
-    ctx::CallCtx,
+    core_client::{vault_digest, CoreClient, CoreClientError},
     mcp::{
         errors,
         remote::{Principal, RemoteMember},
-        tools::Server,
     },
 };
 use std::{path::Path, sync::Arc, time::Duration};
 
 struct Api {
     config: LoadedGatewayConfig,
-    server: Server,
     executor: Executor,
     incoming: Arc<tokio::sync::Semaphore>,
 }
@@ -36,13 +34,8 @@ struct Api {
 pub fn router(config: LoadedGatewayConfig) -> Result<Router> {
     config.validate_pins()?;
     grants::validate(&config)?;
-    let server = Server::new(
-        Some(config.settings.core_config.clone()),
-        Some(config.settings.vault_path.clone()),
-    );
     let state = Arc::new(Api {
         config,
-        server,
         executor: Executor::default(),
         incoming: Arc::new(tokio::sync::Semaphore::new(64)),
     });
@@ -212,9 +205,7 @@ async fn handle(api: Arc<Api>, request: HttpRequest, operation: Operation) -> Re
         let mut value=base;
         if let Some(call)=request.call {
             inside.config.prepare_creation(&call.tool).map_err(|_|control("unavailable","space root drift requires restart",503))?;
-            let ctx=CallCtx{cfg:Arc::new(inside.config.core.clone()),principal:Some(principal)};
-            let result=match inside.server.call_in(&ctx,&call.tool,&Value::Object(call.arguments)) {Ok(outcome)=>errors::success(&outcome.value,outcome.list),Err(error)=>errors::failure(&error)};
-            value["mcp_result"]=result;
+            value["mcp_result"]=execute(&inside,&principal,&call.tool,&Value::Object(call.arguments),deadline)?;
         }else{
             value["tools"]=Value::Array(principal.tools());
             value["instructions"]=json!(principal.instructions());
@@ -224,6 +215,111 @@ async fn handle(api: Arc<Api>, request: HttpRequest, operation: Operation) -> Re
     match result {
         Err(error) => response_error(error, Some(&id)),
         Ok(bytes) => ([("content-type", "application/json")], Body::from(bytes)).into_response(),
+    }
+}
+
+const CORE_UNAVAILABLE: &str =
+    "resident core unavailable; run `shards daemon start` with a loopback listener";
+
+/// Run one admitted call. Every grant and allowlist decision was taken before this point; this
+/// is only the execution hop. It reaches the vault's resident core over the loopback listener
+/// its manifest names, under the persistent network token, and carries the resolved principal
+/// so the core enforces the same visibility and write rules itself. The gateway never spawns
+/// a core, never mints a token and never falls back to running the call in this process.
+fn execute(
+    api: &Api,
+    principal: &Principal,
+    tool: &str,
+    arguments: &Value,
+    deadline_ms: i64,
+) -> std::result::Result<Value, ControlError> {
+    let settings = &api.config.settings;
+    let client = core_client(&settings.vault_path)
+        .ok_or_else(|| control("unavailable", CORE_UNAVAILABLE, 503))?;
+    client
+        .clone()
+        .with_deadline(remaining(deadline_ms)?)
+        .health_for_config(&settings.core_config)
+        .map_err(|_| control("unavailable", CORE_UNAVAILABLE, 503))?;
+    match client
+        .with_deadline(remaining(deadline_ms)?)
+        .call_as_principal(tool, arguments, principal.actor(), &principal.to_wire())
+    {
+        Ok(reply) => Ok(errors::success(&reply.value, reply.list)),
+        Err(error) => hop_error(error),
+    }
+}
+
+fn remaining(deadline_ms: i64) -> std::result::Result<Duration, ControlError> {
+    let left = deadline_ms.saturating_sub(Utc::now().timestamp_millis());
+    u64::try_from(left)
+        .ok()
+        .filter(|ms| *ms > 0)
+        .map(Duration::from_millis)
+        .ok_or_else(|| {
+            control(
+                "deadline_exceeded",
+                "request deadline elapsed before execution",
+                504,
+            )
+        })
+}
+
+/// The client for the vault's core listener, from `core.json` and `core.token` in its state
+/// directory. `None` when no core runs, or the running one serves no loopback listener.
+fn core_client(vault: &Path) -> Option<CoreClient> {
+    let vault = std::fs::canonicalize(vault).ok()?;
+    let state = shards::core_spawn::state_dir(&vault)?;
+    let manifest: Value =
+        serde_json::from_slice(&std::fs::read(state.join("core.json")).ok()?).ok()?;
+    if manifest.get("vault").and_then(Value::as_str).map(Path::new) != Some(vault.as_path()) {
+        return None;
+    }
+    let listener = url::Url::parse(manifest.get("listener")?.as_str()?).ok()?;
+    if listener.scheme() != "http" || listener.host_str() != Some("127.0.0.1") {
+        return None;
+    }
+    Some(CoreClient::loopback(
+        "127.0.0.1",
+        listener.port()?,
+        None,
+        state.join("core.token"),
+        vault_digest(&vault).ok()?,
+    ))
+}
+
+/// A failed hop in the gateway's own kinds. A domain failure is the core's envelope, rendered
+/// as a local failure; a transport failure states whether the operation may have started,
+/// and an operation that may have started is never sent again.
+fn hop_error(error: CoreClientError) -> std::result::Result<Value, ControlError> {
+    let unknown = || {
+        ControlError::new(
+            "outcome_unknown",
+            "the resident core reply was lost; a started operation may have completed",
+            504,
+            Execution::Unknown,
+        )
+    };
+    match error {
+        CoreClientError::Refused {
+            status: 422,
+            envelope,
+            ..
+        } => Ok(errors::failure_envelope(&envelope)),
+        CoreClientError::Refused { envelope, .. } => {
+            Err(match envelope.get("kind").and_then(Value::as_str) {
+                Some("payload_too_large") => control(
+                    "payload_too_large",
+                    "request body could not be accepted within the size limit",
+                    413,
+                ),
+                Some("core_busy") => control("busy", "receiver work limit reached", 429),
+                Some("outcome_unknown") => unknown(),
+                _ => control("forbidden", "resident core refused the call", 403),
+            })
+        }
+        error if error.uncertain_reply() => Err(unknown()),
+        _ => Err(control("unavailable", CORE_UNAVAILABLE, 503)),
     }
 }
 

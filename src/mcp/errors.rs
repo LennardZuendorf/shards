@@ -17,8 +17,19 @@ pub fn envelope_text(e: &ShardsError) -> String {
 
 /// A failed `tools/call` result: the envelope as text, `isError: true`, no structured content.
 pub fn failure(e: &ShardsError) -> Json {
+    failure_text(envelope_text(e))
+}
+
+/// A failed `tools/call` result for an envelope another process rendered (the resident core).
+pub fn failure_envelope(envelope: &Json) -> Json {
+    failure_text(
+        serde_json::to_string(envelope).unwrap_or_else(|_| "{\"kind\":\"error\"}".to_string()),
+    )
+}
+
+fn failure_text(text: String) -> Json {
     serde_json::json!({
-        "content": [{"type": "text", "text": envelope_text(e)}],
+        "content": [{"type": "text", "text": text}],
         "isError": true,
     })
 }
@@ -79,6 +90,13 @@ mod tests {
             Json::from("check the id and retry, or list to find the right one")
         );
         assert_eq!(parsed["id_or_slug"], Json::from("japan"));
+    }
+
+    #[test]
+    fn a_relayed_envelope_renders_like_a_local_failure() {
+        let error = ShardsError::NoteNotFound("japan".into());
+        let envelope = out::error_envelope(&error);
+        assert_eq!(failure_envelope(&envelope), failure(&error));
     }
 
     #[test]
