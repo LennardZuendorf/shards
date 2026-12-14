@@ -354,3 +354,73 @@ fn cli_discovery_includes_only_implemented_vault_commands_and_options() {
     }
     assert!(!ids.iter().any(|entry| entry == "cli.v1.daemon.stop"));
 }
+
+/// `shape` is a verb argument, not a malformed request: an unknown value is 422 `validation`
+/// with exit code 2, while any other query key stays 400 `bad_request`.
+#[test]
+fn an_unknown_shape_is_a_validation_failure_not_a_malformed_request() {
+    let env = env();
+    let mut daemon = service(&env, "shape");
+    let ep = endpoint(&wait_manifest(&env, &mut daemon, DEADLINE));
+    let call = |query: &str| {
+        http(
+            &ep,
+            "POST",
+            &format!("/api/call/shards_task_list{query}"),
+            &[],
+            "{}",
+        )
+    };
+    // `shape=cli` is admitted only on the CLI surface, exactly as the CLI client sends it.
+    let cli = |query: &str| {
+        http(
+            &ep,
+            "POST",
+            &format!("/api/call/shards_task_list{query}"),
+            &[("x-shards-surface", "cli")],
+            "{}",
+        )
+    };
+
+    let (status, refusal) = call("?shape=xml");
+    assert_eq!(status, 422, "{refusal}");
+    assert_eq!(refusal["kind"], "validation", "{refusal}");
+    assert_eq!(refusal["code"], 2, "{refusal}");
+    assert_eq!(
+        refusal["message"], "unknown shape 'xml': use shape=mcp or shape=cli",
+        "{refusal}"
+    );
+
+    let (status, refusal) = call("?shape=");
+    assert_eq!(status, 422, "{refusal}");
+    assert_eq!(refusal["kind"], "validation", "{refusal}");
+
+    let (status, refusal) = call("?shape=cli&shape=mcp");
+    assert_eq!(status, 422, "{refusal}");
+    assert_eq!(refusal["kind"], "validation", "{refusal}");
+
+    // Absent is the agent-MCP rendering, and two spellings that agree are one value.
+    for query in ["", "?shape=mcp", "?shape=mcp&shape=mcp"] {
+        let (status, body) = call(query);
+        assert_eq!(status, 200, "{query}: {body}");
+    }
+    for query in ["?shape=cli", "?shape=cli&shape=cli"] {
+        let (status, body) = cli(query);
+        assert_eq!(status, 200, "{query}: {body}");
+    }
+
+    // A different key is still the client's malformed request.
+    let (status, refusal) = call("?annotate=0");
+    assert_eq!(status, 400, "{refusal}");
+    assert_eq!(refusal["kind"], "bad_request", "{refusal}");
+    assert_eq!(
+        refusal["message"], "unknown /api/call query 'annotate=0'; only shape=mcp|cli is defined",
+        "{refusal}"
+    );
+
+    assert!(
+        task_files(&env).is_empty(),
+        "no refused query reached the dispatcher: {:?}",
+        task_files(&env)
+    );
+}

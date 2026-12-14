@@ -373,6 +373,116 @@ fn daemon_matches_the_library_dispatch_oracle() {
     );
 }
 
+/// The read-only CLI verbs a core must reproduce answer byte-identically through the linked
+/// dispatcher and through the core. One fixture: every case reads, so nothing is copied and the
+/// absolute `path` values in `recent-activity` stay comparable.
+#[test]
+fn read_only_verbs_match_the_library_dispatch_through_the_core() {
+    let fx = Fixture::new();
+    let note = fx.linked(&[
+        "note",
+        "new",
+        "Parity note",
+        "--body",
+        "parity body",
+        "--json",
+    ]);
+    assert!(note.status.success(), "{}", stderr(&note));
+    let note_id = json(&note)["id"].as_str().unwrap().to_string();
+    let task_id = fx.task("Parity task");
+
+    // Warm the core first: a spawn-side write would otherwise make the linked pass read a
+    // different vault than the core pass.
+    let warm = fx.run(&["task", "list", "--json"]);
+    assert!(warm.status.success(), "{}", stderr(&warm));
+
+    for args in [
+        &["recent-activity", "--json"][..],
+        &["task", "list", "--json"][..],
+        &["note", "list", "--json"][..],
+    ] {
+        let linked = fx.linked(args);
+        let via = fx.run(args);
+        assert_eq!(linked.status.code(), via.status.code(), "{args:?}");
+        assert_eq!(stdout(&linked), stdout(&via), "stdout of {args:?}");
+        assert_eq!(stderr(&linked), stderr(&via), "stderr of {args:?}");
+    }
+
+    let activity = stdout(&fx.run(&["recent-activity", "--json"]));
+    assert!(activity.contains(&note_id), "{activity}");
+    assert!(activity.contains(&task_id), "{activity}");
+    assert!(fx.manifest().is_some(), "the core path did use a core");
+}
+
+/// `MAX_FILE_BYTES` is one contract on both dispatch paths: a note just under it reads back
+/// byte-identically, and a body just over it is a validation failure with exit 2 either way,
+/// writing nothing.
+#[test]
+fn the_document_size_bound_is_the_same_through_the_core() {
+    let bound = shards::storage::walk::MAX_FILE_BYTES;
+    let fx = Fixture::new();
+    let created = fx.linked(&[
+        "note",
+        "new",
+        "Boundary note",
+        "--body",
+        "BODY-MARKER",
+        "--json",
+    ]);
+    assert!(created.status.success(), "{}", stderr(&created));
+    let id = json(&created)["id"].as_str().unwrap().to_string();
+    let path = walk(&fx.vault)
+        .into_iter()
+        .find(|p| p.file_stem().and_then(|s| s.to_str()) == Some(id.as_str()))
+        .expect("the note file");
+
+    // Just under the limit, in plain ASCII so neither JSON nor the text frame expands it.
+    let under = "a".repeat(bound as usize - 8 * 1024);
+    let text = std::fs::read_to_string(&path).unwrap();
+    let rewritten = text.replacen("BODY-MARKER", &under, 1);
+    assert!(rewritten.len() as u64 <= bound, "{} bytes", rewritten.len());
+    std::fs::write(&path, &rewritten).unwrap();
+
+    let read = ["note", "get", id.as_str(), "--full", "--json"];
+    let linked = fx.linked(&read);
+    let via = fx.run(&read);
+    assert_eq!(linked.status.code(), via.status.code(), "{}", stderr(&via));
+    assert_eq!(
+        stdout(&linked),
+        stdout(&via),
+        "the near-limit body reads the same"
+    );
+    assert_eq!(stderr(&linked), stderr(&via));
+    assert!(fx.manifest().is_some(), "the core path did use a core");
+
+    // Just over the limit: the write is refused before it lands.
+    let big = fx.root.path().join("over.md");
+    std::fs::write(&big, "a".repeat(bound as usize + 1024)).unwrap();
+    let notes = |fx: &Fixture| {
+        walk(&fx.vault)
+            .into_iter()
+            .filter(|p| p.extension().is_some_and(|e| e == "md"))
+            .count()
+    };
+    let before = notes(&fx);
+    let over = [
+        "note",
+        "new",
+        "Over the bound",
+        "--file",
+        big.to_str().unwrap(),
+        "--json",
+    ];
+    for out in [fx.linked(&over), fx.run(&over)] {
+        assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
+        let envelope: Json = serde_json::from_str(stderr(&out).trim()).expect("a JSON envelope");
+        // The local rendering carries `kind` and no `code`; the core adds the code. The exit
+        // status is the contract both paths share.
+        assert_eq!(envelope["kind"], "validation", "{}", stderr(&out));
+    }
+    assert_eq!(notes(&fx), before, "a refused write creates no note");
+}
+
 fn walk(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for entry in std::fs::read_dir(dir).unwrap().flatten() {
