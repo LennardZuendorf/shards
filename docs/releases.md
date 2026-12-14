@@ -242,6 +242,10 @@ brew install --cask LennardZuendorf/tap/shards
 
 The daemon-bearing formula installs public `shards`, `shards-mcp` and `shards-daemon` commands. The app contains private matching
 tools under `Shards.app/Contents/MacOS/`; the cask does not create duplicate command links.
+`bin/shards` resolves the resident core beside itself before it consults `PATH`, so the formula's
+own `brew test` asserts that all three commands exist and that `shards-daemon --version` reports
+the formula's version: a tap that silently loses the daemon then fails at install instead of in
+the user's first `--json` call.
 Agents may use the formula's `shards-mcp` on PATH, or the absolute bundled executable path
 for an app-only DMG installation. Public tools can be newer after an independent brew upgrade.
 Homebrew's `crystal` formula also owns a `shards` executable. Installation refuses that

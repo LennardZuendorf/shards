@@ -41,6 +41,11 @@ test('renders fixed architecture URLs and hashes with one command owner', async 
   assert.match(formula, /aarch64-unknown-linux-gnu\.tar\.gz/);
   assert.match(formula, /conflicts_with "crystal"/);
   assert.match(formula, /bin\.install "bin\/shards", "bin\/shards-mcp", "bin\/shards-daemon"/);
+  // `shards` resolves `shards-daemon` beside itself. A formula that installs two binaries makes
+  // every one-daemon surface fall back in-process, and no existing assertion would notice — so
+  // the test block must name the third binary and prove it runs.
+  assert.match(formula, /assert_path_exists bin\/"shards-daemon"/);
+  assert.match(formula, /assert_equal version\.to_s, shell_output\("#\{bin\}\/shards-daemon --version"\)\.strip/);
   assert.match(formula, /assert_equal version\.to_s, shell_output/);
   assert.match(formula, /bash_completion/); assert.match(formula, /zsh_completion/); assert.match(formula, /fish_completion/);
   assert.match(cask, /depends_on formula: "LennardZuendorf\/tap\/shards-cli"/);
@@ -77,6 +82,19 @@ test('a tap we publish requires both Linux arches; a historical one does not', a
   // The upgrade fixture renders the PREVIOUS release, so it must still work on an older manifest.
   const lenient = renderTap({ ...options(t, m), requireLinux: false });
   assert.doesNotMatch(read(lenient, 'Formula/shards-cli.rb'), /on_linux do/);
+});
+
+test('the legacy upgrade baseline drops the daemon from bin.install and from the test block', async t => {
+  const { renderTap } = await feature('homebrew');
+  // The previous release (0.5.1) has no `shards-daemon` member. Rendering it as the upgrade
+  // baseline must therefore drop the install stanza AND its assertion together: a baseline
+  // formula whose `brew test` demands a binary that archive never carried cannot install.
+  const result = renderTap({ ...options(t, candidate(t)), mode: 'candidate-local', baseUrl: 'http://127.0.0.1:8123', previousWithoutDaemon: true });
+  const formula = read(result, 'Formula/shards-cli.rb');
+  assert.doesNotMatch(formula, /shards-daemon/);
+  assert.match(formula, /bin\.install "bin\/shards", "bin\/shards-mcp"\n/);
+  assert.match(formula, /assert_path_exists bin\/"shards-mcp"\n/);
+  assert.equal(execFileSync('ruby', ['-c', join(result.directory, 'Formula/shards-cli.rb')], { encoding: 'utf8' }).trim(), 'Syntax OK');
 });
 
 test('native brew smoke refuses a non-disposable machine before any command', async () => {

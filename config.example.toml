@@ -37,7 +37,7 @@ vault_path = "~/shards-vault"
 # me = "operator"
 agent = "my-agent"
 
-# How long, in seconds, the resident core (`shards-host --service`, spawned on
+# How long, in seconds, the resident core (`shards-daemon --service`, spawned on
 # demand by the CLI) keeps serving with no call in flight, no `/api/events`
 # subscriber and no new call before it exits on its own. `0` means never.
 # `$SHARDS_CORE_IDLE_TIMEOUT` overrides this key and `--no-idle` (what
