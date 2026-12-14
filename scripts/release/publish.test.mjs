@@ -137,7 +137,7 @@ test('plan reports adoption or the exact refusal without mutating', async () => 
 test('notify without a tap token fails the release step and names the secret', async () => {
   const { notifyTap } = await feature('publish');
   const errors = [], calls = [];
-  assert.throws(() => notifyTap({ token: '', runner: (...c) => calls.push(c), log: line => errors.push(line) }), /HOMEBREW_TAP_TOKEN is not set/);
+  await assert.rejects(() => notifyTap({ token: '', runner: (...c) => calls.push(c), log: line => errors.push(line) }), /HOMEBREW_TAP_TOKEN is not set/);
   assert.equal(calls.length, 0);
   assert.deepEqual(errors, ['::error::HOMEBREW_TAP_TOKEN is not set; the release is public but the tap was not notified. Add the secret and re-run this job.']);
 });
@@ -146,16 +146,43 @@ test('notify reports a failed dispatch as a failed step', async () => {
   const { notifyTap } = await feature('publish');
   const errors = [];
   const runner = () => { throw Object.assign(new Error('Command failed: gh api'), { stderr: 'HTTP 403' }); };
-  assert.throws(() => notifyTap({ token: 't0k', runner, log: line => errors.push(line) }), /tap dispatch failed/);
+  await assert.rejects(() => notifyTap({ token: 't0k', runner, log: line => errors.push(line) }), /tap dispatch failed/);
   assert.deepEqual(errors, ['::error::tap dispatch failed; the release is public but the tap was not notified. Re-run this job.']);
 });
 
-test('notify dispatches a release event for this project with the tap token', async () => {
+test('notify dispatches a release event and then waits for the tap to serve the version', async () => {
   const { notifyTap } = await feature('publish');
-  const calls = [];
-  notifyTap({ token: 't0k', runner: (command, args, options) => { calls.push({ command, args, options }); return ''; }, log: () => assert.fail('no error expected') });
+  const calls = [], probes = [];
+  process.env.GITHUB_REF_NAME = 'v9.9.9';
+  const result = await notifyTap({
+    token: 't0k',
+    runner: (command, args, options) => { calls.push({ command, args, options }); return ''; },
+    serves: (repo, version) => { probes.push([repo, version]); return probes.length === 3; },
+    sleep: async () => {},
+    log: () => assert.fail('no error expected'),
+  });
+  delete process.env.GITHUB_REF_NAME;
+  assert.equal(result, 'tap serves 9.9.9');
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].command, 'gh');
   assert.deepEqual(calls[0].args, ['api', 'repos/LennardZuendorf/homebrew-tap/dispatches', '-f', 'event_type=release', '-f', 'client_payload[project]=LennardZuendorf/shards']);
   assert.equal(calls[0].options.env.GH_TOKEN, 't0k');
+  assert.deepEqual(probes, [['LennardZuendorf/homebrew-tap', '9.9.9'], ['LennardZuendorf/homebrew-tap', '9.9.9'], ['LennardZuendorf/homebrew-tap', '9.9.9']]);
+});
+
+test('a tap that never serves the version fails the step instead of claiming success', async () => {
+  const { waitForTap } = await feature('publish');
+  await assert.rejects(
+    () => waitForTap({ repo: 'o/tap', version: '9.9.9', attempts: 3, delayMs: 1, serves: () => false, sleep: async () => {} }),
+    /the tap does not serve 9\.9\.9 yet/);
+  const served = await waitForTap({ repo: 'o/tap', version: '9.9.9', attempts: 3, delayMs: 1, serves: () => true, sleep: async () => {} });
+  assert.equal(served, 'tap serves 9.9.9');
+});
+
+test('the tap probe reads the cask version through the API, not the working tree', async () => {
+  const { tapServes } = await feature('publish');
+  const calls = [];
+  const runner = (command, args, options) => { calls.push({ command, args, options }); return 'cask "shards" do\n  version "9.9.9"\nend\n'; };
+  assert.equal(tapServes('o/tap', '9.9.9', { runner, token: 't0k' }), true);
+  assert.equal(tapServes('o/tap', '9.9.8', { runner, token: 't0k' }), false);
+  assert.deepEqual(calls[0].args, ['api', 'repos/o/tap/contents/Casks/shards.rb', '-H', 'Accept: application/vnd.github.raw']);
 });

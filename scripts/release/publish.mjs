@@ -129,7 +129,7 @@ export function publishRelease(options) {
 // The shared tap is protected: only its own reconciler writes it. Once the release is public, tell
 // the tap which project released; it renders and merges the formula itself. A failed notification
 // fails the step, because the release would otherwise be public with a stale tap.
-export function notifyTap({ token = process.env.HOMEBREW_TAP_TOKEN, runner = run, log = line => console.log(line) } = {}) {
+export async function notifyTap({ token = process.env.HOMEBREW_TAP_TOKEN, runner = run, log = line => console.log(line), serves = tapServes, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)) } = {}) {
   if (!token) {
     log('::error::HOMEBREW_TAP_TOKEN is not set; the release is public but the tap was not notified. Add the secret and re-run this job.');
     throw new Error('HOMEBREW_TAP_TOKEN is not set');
@@ -143,9 +143,29 @@ export function notifyTap({ token = process.env.HOMEBREW_TAP_TOKEN, runner = run
     log('::error::tap dispatch failed; the release is public but the tap was not notified. Re-run this job.');
     throw new Error('tap dispatch failed');
   }
-  return 'tap notified';
+  // A dispatch being accepted is not the tap serving the version: the reconciler still has to
+  // render, open its auto-merging PR and merge it. Without this wait the step goes green while
+  // `brew install` keeps handing out the previous release — the same "current" claim this pipeline
+  // spent three releases learning not to make.
+  const version = process.env.GITHUB_REF_NAME?.replace(/^v/, '');
+  invariant(version, 'notify needs GITHUB_REF_NAME to know which version to expect');
+  await waitForTap({ repo: config.tap_repository, version, serves, sleep, log });
+  return `tap serves ${version}`;
 }
-main(import.meta.url, () => {
+// The tap's reconciler opens an auto-merging PR; give it time to land, then fail loudly rather
+// than claim a tap update nobody confirmed.
+export async function waitForTap({ repo, version, attempts = 20, delayMs = 30000, serves: probe, sleep }) {
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    if (probe(repo, version)) return `tap serves ${version}`;
+    if (attempt < attempts) await sleep(delayMs);
+  }
+  throw new Error(`the tap does not serve ${version} yet; the release is public and the reconciler run in ${repo} needs looking at`);
+}
+export function tapServes(repo, version, { runner = run, token = process.env.HOMEBREW_TAP_TOKEN } = {}) {
+  const raw = runner('gh', ['api', `repos/${repo}/contents/Casks/shards.rb`, '-H', 'Accept: application/vnd.github.raw'], { env: { ...process.env, GH_TOKEN: token }, stdio: ['ignore', 'pipe', 'inherit'] });
+  return new RegExp(`^\\s*version "${version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"\\s*$`, 'm').test(raw);
+}
+main(import.meta.url, async () => {
   const [command, directory, dist] = process.argv.slice(2);
   if (command === 'plan') {
     invariant(/^v\d+\.\d+\.\d+(-(?:[0-9A-Za-z-]+\.)*[0-9A-Za-z-]+)?$/.test(directory ?? ''), 'use publish.mjs plan TAG [DIST]');
@@ -153,7 +173,7 @@ main(import.meta.url, () => {
     console.log(JSON.stringify(planRelease({ repo: repository(loadConfig().release_repository), tag: directory, prerelease: directory.includes('-'), payloads })));
     return;
   }
-  if (command === 'notify') { console.log(notifyTap()); return; }
+  if (command === 'notify') { console.log(await notifyTap()); return; }
   invariant(['verify', 'release'].includes(command) && directory, 'use publish.mjs verify|release DIST, or notify');
   const options = { directory, runId: process.env.CANDIDATE_RUN_ID, expectedSha: process.env.CANDIDATE_SHA, manifestHash: process.env.CANDIDATE_MANIFEST_HASH, checks: JSON.parse(process.env.CANDIDATE_CHECKS ?? '{}') };
   if (command === 'verify') {
