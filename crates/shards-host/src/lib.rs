@@ -14,6 +14,7 @@ mod binding;
 pub mod core_service;
 pub mod desktop_bridge;
 pub mod members;
+pub mod network;
 mod schedule;
 mod tools;
 pub mod uds;
