@@ -301,13 +301,18 @@ tests and public installation evidence are separate results.
   A published release with **no assets** is adopted: the publisher uploads the verified payloads
   and then requires the complete set. A published release that already carries assets is refused
   unless it holds exactly the verified payload set; a partial or changed published release is
-  never overwritten.
+  never overwritten. A published release with no assets is only adoptable when the tag's own tree
+  carries that version. If `Cargo.toml` at the tag says another version, the release workflow
+  refuses the tag in preflight, so no run and no assets can ever exist for it: the release stays
+  empty and the number has to be reclaimed (delete the empty release and its tag, prepare that
+  version, tag the new commit) or the next version prepared. Do not move an existing public tag.
 - A published release whose channel flag disagrees with the tag (for example a stable tag marked
   prerelease) is refused and the error names both channels. Clear the flag on the release first,
   then rerun the publisher; do not move the tag.
 - Inspect that decision without mutating anything: `node scripts/release/publish.mjs plan v0.2.0`
   (optionally with a candidate `DIST` so the asset set is compared) reports the action the publisher
-  would take — create draft, complete draft, adopt, verify — or the exact refusal.
+  would take — create draft, complete draft, adopt, verify — or the exact refusal, naming its
+  reason including the version found at the tag.
 - If the release is public but the notify step fails (`HOMEBREW_TAP_TOKEN is not set` or
   `tap dispatch failed`), add or repair the secret and rerun the job. It re-sends the same
   dispatch and never rebuilds; the tap's reconciler is idempotent. To notify by hand, run

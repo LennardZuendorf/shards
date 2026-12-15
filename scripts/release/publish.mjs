@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import { ROOT, invariant, main, repository, run, sha256, version } from './common.mjs';
 import { loadConfig } from './config.mjs';
 import { verifyManifest } from './manifest.mjs';
+import { packageVersion } from './version.mjs';
 
 export function requireChecks(results, required) {
   for (const name of required) invariant((results[name]?.result ?? results[name]) === 'success', `required check ${name}: ${results[name]?.result ?? results[name] ?? 'missing'}`);
@@ -40,9 +41,27 @@ export function assertCompleteAssets(release, payloads) {
   const missing = payloads.filter(payload => !release.assets.some(asset => asset.name === payload.filename)).map(payload => payload.filename);
   invariant(!missing.length && release.assets.length === payloads.length, `release asset set incomplete: ${missing.length ? `missing ${missing.join(', ')}` : 'unexpected extra assets'}`);
 }
-export function planRelease({ repo, tag, prerelease, payloads = [], lookup = releaseFor }) {
-  const release = lookup(repo, tag), assets = release?.assets.map(asset => asset.name) ?? [];
+export function versionAtTag(repo, tag, { runner = run } = {}) {
+  let raw;
   try {
+    raw = runner('gh', ['api', `repos/${repo}/contents/Cargo.toml?ref=${tag}`, '-H', 'Accept: application/vnd.github.raw'], { stdio: ['ignore', 'pipe', 'pipe'] });
+  } catch (error) {
+    // The root Cargo.toml exists at every commit in this repo, so a 404 on this path can only mean the ref is absent.
+    if (/\bHTTP 404\b/.test(String(error.stderr))) return null;
+    throw error;
+  }
+  const version = packageVersion(raw);
+  invariant(version !== undefined, `Cargo.toml at ${tag} carries no [package] version`);
+  return version;
+}
+export function planRelease({ repo, tag, prerelease, payloads = [], lookup = releaseFor, tagVersion = versionAtTag }) {
+  let assets = [];
+  try {
+    const versionAt = tagVersion(repo, tag);
+    if (versionAt !== null && `v${versionAt}` !== tag)
+      throw new Error(`tag ${tag} carries v${versionAt} (Cargo.toml [package].version at that tag); the release workflow refuses this tag in preflight, so no candidate run can exist and nothing can be published for it`);
+    const release = lookup(repo, tag);
+    assets = release?.assets.map(asset => asset.name) ?? [];
     const state = publicationState(release, { plan: { tag, prerelease }, payloads });
     const action = { create: 'would create draft', 'complete-draft': 'would complete draft', adopt: 'would adopt published empty release', verify: 'already complete' }[state];
     return { tag, channel: channel(prerelease), action, assets };
