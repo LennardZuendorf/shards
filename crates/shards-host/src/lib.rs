@@ -26,6 +26,7 @@ use std::time::Duration;
 use serde::Serialize;
 use serde_json::{json, Value};
 use shards::config::{load_config, resolve_config_path};
+use shards::mcp::remote::Principal;
 use shards::mcp::tools::Server;
 use shards::spaces::Space;
 
@@ -275,6 +276,46 @@ impl Host {
             server.call(tool, args)
         };
         run()
+            .map(|o| json!({"value":o.value, "list":o.list}))
+            .map_err(|e| CallError::Domain {
+                message: shards::mcp::tool_error(&e),
+            })
+    }
+
+    /// Admit a principal another local process resolved (the private gateway). The core keeps
+    /// its own authority: every member the declaration names must be declared in this vault's
+    /// `[tasks].collections` or `[[members]]`, and must pass its identity rules. Returns the
+    /// configuration the admitted call then runs against.
+    pub fn admit_principal(&self, principal: &Principal) -> shards::Result<shards::config::Config> {
+        let binding::Snapshot { config, members } = self.snapshot()?;
+        let declared = |id: &str| {
+            config.tasks.collections.iter().any(|c| c == id)
+                || members.members.iter().any(|m| m.id == id)
+        };
+        if principal.members().iter().any(|m| !declared(&m.id)) {
+            return Err(shards::ShardsError::validation("remote access denied"));
+        }
+        principal.validate_config(&config)?;
+        Ok(config)
+    }
+
+    /// Agent dispatch restricted to an admitted principal: the same dispatcher and the same
+    /// visibility and write rules a linked private call applies.
+    pub fn call_principal(
+        &self,
+        config: shards::config::Config,
+        tool: &str,
+        args: &Value,
+        principal: Principal,
+    ) -> Result<Value, CallError> {
+        let server =
+            Server::for_daemon_request(config.clone(), shards::mcp::ToolProfile::All, None);
+        let ctx = shards::ctx::CallCtx {
+            cfg: Arc::new(config),
+            principal: Some(principal),
+        };
+        server
+            .call_in(&ctx, tool, args)
             .map(|o| json!({"value":o.value, "list":o.list}))
             .map_err(|e| CallError::Domain {
                 message: shards::mcp::tool_error(&e),

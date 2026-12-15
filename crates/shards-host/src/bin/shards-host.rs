@@ -55,8 +55,10 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use shards::core_client::{
-    decode_actor, input_capability, vault_digest, ACTOR_HEADER, MCP_NAME_HEADER, MCP_PROFILE_HEADER,
+    decode_actor, input_capability, vault_digest, ACTOR_HEADER, MCP_NAME_HEADER,
+    MCP_PROFILE_HEADER, PRINCIPAL_HEADER,
 };
+use shards::mcp::remote::Principal;
 use shards::mcp::{schema, ToolProfile};
 use shards::spaces::Space;
 use shards::ShardsError;
@@ -382,6 +384,11 @@ impl Drop for InFlight {
     }
 }
 
+/// Set by the loopback guard on a request it admitted with the persistent network token, the
+/// only credential under which the core accepts a caller-resolved principal.
+#[derive(Clone, Copy)]
+struct NetworkBearer;
+
 /// What the guard checks a request against.
 struct Guard {
     token: String,
@@ -518,8 +525,9 @@ fn refuse(status: StatusCode, message: String) -> Response {
 }
 
 /// The checks every route shares; `/api/call` and `/api/shutdown` additionally need the client
-/// header, and those two plus `/api/events` need the launch token.
-fn check(headers: &HeaderMap, path: &str, guard: &Guard) -> Result<(), Refusal> {
+/// header, and those two plus `/api/events` need the launch token. `Ok(true)` means the token
+/// was the persistent network bearer rather than this launch's token.
+fn check(headers: &HeaderMap, path: &str, guard: &Guard) -> Result<bool, Refusal> {
     let forbidden = |m: String| Err((StatusCode::FORBIDDEN, m));
     let host = headers
         .get("host")
@@ -554,6 +562,7 @@ fn check(headers: &HeaderMap, path: &str, guard: &Guard) -> Result<(), Refusal> 
             return forbidden(format!("missing {CLIENT_HEADER}: 1"));
         }
     }
+    let mut network_bearer = false;
     if needs_client || path.starts_with("/api/events") {
         let ok = headers.get(TOKEN_HEADER).is_some_and(|v| {
             let launch = token_matches(v.as_bytes(), guard.token.as_bytes());
@@ -564,6 +573,7 @@ fn check(headers: &HeaderMap, path: &str, guard: &Guard) -> Result<(), Refusal> 
                     .network
                     .as_ref()
                     .is_some_and(|token| token_matches(v.as_bytes(), token.as_bytes()));
+            network_bearer = network && !launch;
             launch | network
         });
         if !ok {
@@ -576,12 +586,17 @@ fn check(headers: &HeaderMap, path: &str, guard: &Guard) -> Result<(), Refusal> 
             ));
         }
     }
-    Ok(())
+    Ok(network_bearer)
 }
 
-async fn guard(State(g): State<Arc<Guard>>, req: Request, next: Next) -> Response {
+async fn guard(State(g): State<Arc<Guard>>, mut req: Request, next: Next) -> Response {
     match check(req.headers(), req.uri().path(), &g) {
-        Ok(()) => next.run(req).await,
+        Ok(network) => {
+            if network {
+                req.extensions_mut().insert(NetworkBearer);
+            }
+            next.run(req).await
+        }
         Err((status, message)) => refuse(status, message),
     }
 }
@@ -800,6 +815,7 @@ async fn call(
     Path(tool): Path<String>,
     uri: axum::http::Uri,
     headers: HeaderMap,
+    bearer: Option<axum::Extension<NetworkBearer>>,
     body: Result<axum::body::Bytes, axum::extract::rejection::BytesRejection>,
 ) -> Response {
     // Before spawn_blocking: a refused call never reaches the dispatcher.
@@ -966,6 +982,29 @@ async fn call(
             "invalid encoded caller identity".into(),
         );
     };
+    // Restrict-only: a principal narrows an agent call and is accepted solely from the loopback
+    // listener under the network bearer. Anything else that carries one is refused, never run
+    // as an unrestricted local call.
+    let principal = match headers.get_all(PRINCIPAL_HEADER).iter().collect::<Vec<_>>()[..] {
+        [] => None,
+        [value] => {
+            if bearer.is_none() || !mcp || cli || tool.starts_with("host_") {
+                return principal_refusal(
+                    "a remote principal is accepted only on the loopback listener under the network token",
+                );
+            }
+            let parsed = value
+                .to_str()
+                .ok()
+                .and_then(decode_actor)
+                .and_then(|wire| Principal::from_wire(&wire).ok());
+            match parsed {
+                Some(p) if actor.as_deref() == Some(p.actor()) => Some(p),
+                _ => return principal_refusal("remote principal refused"),
+            }
+        }
+        _ => return principal_refusal("remote principal refused"),
+    };
     let spec = if cli && tool == shards::cli::daemon_request::CAPABILITY {
         match shards::cli::daemon_request::Invocation::deserialize(&args) {
             Ok(invocation) => (invocation.long_running(), invocation.mutates()),
@@ -996,7 +1035,8 @@ async fn call(
     let Some(in_flight) = st.core.try_enter() else {
         return busy_response();
     };
-    let accepts_jobs = headers.get("x-shards-jobs").is_some_and(|v| v == "1");
+    let accepts_jobs =
+        principal.is_none() && headers.get("x-shards-jobs").is_some_and(|v| v == "1");
     let id = if spec.0 && accepts_jobs {
         let Ok(id) = new_token() else {
             return envelope(
@@ -1028,7 +1068,17 @@ async fn call(
                     ),
                 }
             } else {
-                let r = if ui {
+                let r = if let Some(principal) = principal {
+                    match host.admit_principal(&principal) {
+                        Ok(config) => host.call_principal(config, &tool, &args, principal),
+                        Err(_) => {
+                            return (
+                                StatusCode::FORBIDDEN,
+                                json!({"kind":"forbidden","code":2,"message":"remote principal is not declared in this vault"}),
+                            )
+                        }
+                    }
+                } else if ui {
                     host.call_ui(&tool, &args, actor.as_deref())
                 } else {
                     host.call_agent(&tool, &args, profile, actor, client_name)
@@ -1167,6 +1217,10 @@ async fn shutdown(State(st): State<AppState>, headers: HeaderMap) -> Response {
         );
     }
     (StatusCode::OK, Json(json!({"ok": true}))).into_response()
+}
+
+fn principal_refusal(message: &str) -> Response {
+    envelope(StatusCode::FORBIDDEN, "forbidden", 2, message.into())
 }
 
 fn ui_refusal() -> Response {
@@ -2632,6 +2686,19 @@ mod tests {
         no_host.remove("host");
         assert!(check(&no_host, "/api/call/x", &g).is_err());
         assert!(check(&no_host, "/api/health", &g).is_err());
+    }
+
+    #[test]
+    fn only_the_network_token_marks_a_network_bearer() {
+        let mut g = guard();
+        g.network = Some("v1.0123456789abcdef.network".into());
+        assert_eq!(check(&ok_with(&[]), "/api/call/x", &g), Ok(false));
+        let network = ok_with(&[(TOKEN_HEADER, "v1.0123456789abcdef.network")]);
+        assert_eq!(check(&network, "/api/call/x", &g), Ok(true));
+        // The network token is a call credential only.
+        assert!(check(&network, "/api/jobs/x/y", &g).is_err());
+        g.network = None;
+        assert!(check(&network, "/api/call/x", &g).is_err());
     }
 
     #[test]

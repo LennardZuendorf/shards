@@ -274,6 +274,20 @@ fn policy(
     }
     let (vault, actor) = match deps.reader.context() {
         Ok(value) => value,
+        // Without its daemon an enrolled session cannot be verified: even orientation is
+        // refused, with the reason the operator needs to start one.
+        Err(error) if event.event_kind == "PreToolUse" && deps.reader.core_unavailable() => {
+            if safe {
+                eprintln!("Shards harness: {error}");
+                return Ok(result(
+                    event,
+                    "deny",
+                    format!("Shards harness: {error}"),
+                    String::new(),
+                ));
+            }
+            return Err(error);
+        }
         Err(_) if event.event_kind == "PreToolUse" && safe => return Ok(allow(event)),
         Err(error) => return Err(error),
     };
