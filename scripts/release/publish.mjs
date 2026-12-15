@@ -40,9 +40,12 @@ export function assertCompleteAssets(release, payloads) {
   const missing = payloads.filter(payload => !release.assets.some(asset => asset.name === payload.filename)).map(payload => payload.filename);
   invariant(!missing.length && release.assets.length === payloads.length, `release asset set incomplete: ${missing.length ? `missing ${missing.join(', ')}` : 'unexpected extra assets'}`);
 }
-export function planRelease({ repo, tag, prerelease, payloads = [], lookup = releaseFor }) {
+export function planRelease({ repo, tag, prerelease, payloads = [], lookup = releaseFor, treeVersion = versionAtTag }) {
   const release = lookup(repo, tag), assets = release?.assets.map(asset => asset.name) ?? [];
   try {
+    const tagged = treeVersion(repo, tag);
+    if (tagged !== null)
+      invariant(`v${tagged}` === tag, `tag ${tag} carries v${tagged}: release preflight refuses that tag before any job runs, so no candidate run can exist and a release at this tag can never be filled; prepare a version whose Cargo.toml matches its tag, merge it, and tag that instead`);
     const state = publicationState(release, { plan: { tag, prerelease }, payloads });
     const action = { create: 'would create draft', 'complete-draft': 'would complete draft', adopt: 'would adopt published empty release', verify: 'already complete' }[state];
     return { tag, channel: channel(prerelease), action, assets };
@@ -79,6 +82,18 @@ export function releaseFor(repo, tag, runner = run) {
     if (!matches.length) return null;
     invariant(Number.isSafeInteger(matches[0].id) && matches[0].id > 0, 'invalid release ID');
     return api(`repos/${repo}/releases/${matches[0].id}`, runner);
+  }
+}
+export function versionAtTag(repo, tag, runner = run) {
+  try {
+    const file = JSON.parse(runner('gh', ['api', `repos/${repo}/contents/Cargo.toml?ref=${tag}`], { stdio: ['ignore', 'pipe', 'pipe'] }));
+    const manifest = Buffer.from(String(file.content ?? '').replace(/\s+/g, ''), 'base64').toString('utf8');
+    const authority = manifest.match(/\[package\][\s\S]*?^version\s*=\s*"([^"]+)"/m)?.[1];
+    invariant(authority, `cannot read the product version at ${tag}`);
+    return authority;
+  } catch (error) {
+    if (/HTTP 404/.test(String(error.stderr))) return null;
+    throw error;
   }
 }
 function assertAsset(repo, tag, artifact, existing) {
