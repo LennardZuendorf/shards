@@ -230,6 +230,14 @@ export function SettingsView() {
   return (
     <div className={PAGE_WIDTH.wide}>
     <PageHeader title="Settings" subtitle={<span>Vault, identity, members, appearance and shortcuts</span>} />
+    <div className="mb-4 min-[1200px]:hidden">
+      <label className="flex items-center gap-2 text-sm">Section
+        <select aria-label="Settings section" defaultValue="" onChange={(event) => { const section = document.getElementById(`settings-${event.target.value}`); section?.scrollIntoView({ block: "start" }); section?.focus({ preventScroll: true }); event.target.value = ""; }} className="min-w-0 rounded-md border bg-background px-2 py-1">
+          <option value="" disabled>Choose section</option>
+          {SECTIONS.filter(([id]) => id !== "todoist" || hasTodoist).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+        </select>
+      </label>
+    </div>
     <div className="flex w-full gap-10">
       <nav aria-label="Settings sections" className="sticky top-8 hidden h-fit w-40 shrink-0 space-y-0.5 min-[1200px]:block">
         {SECTIONS.filter(([id]) => id !== "todoist" || hasTodoist).map(([id, label, Icon]) => (

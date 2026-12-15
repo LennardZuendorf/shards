@@ -133,7 +133,13 @@ describe("ttv/15 table-state helpers", () => {
     const t = (id: string) => POOL.find((x) => x.id === id) as Task;
     expect(rowState(t("i03"), open).kind).toBe("working");
     expect(rowState(t("i10"), open)).toMatchObject({ kind: "blocked", label: "Blocked", blockers: 1 });
+    expect(rowState({ ...t("i11"), blocked_by_unsatisfied: ["outside"] }, new Set())).toMatchObject({ kind: "blocked", blockers: 1 });
+    expect(rowState({ ...t("i10"), blocked_by_unsatisfied: [] }, open).kind).toBe("ready");
     expect(rowState(t("i11"), open).kind).toBe("ready");
+    const resting = { ...t("i11"), ready: true, available_ready: false, blocked_by_unsatisfied: [] };
+    expect(rowState(resting, open)).toMatchObject({ kind: "scheduled", label: "Scheduled" });
+    expect(rowState({ ...resting, tags: ["needs-input"] }, open).kind).toBe("needs");
+    expect(rowState({ ...resting, available_ready: true }, open).kind).toBe("ready");
     expect(rowState(t("c01"), open).kind).toBe("done");
     expect(rowState({ ...t("i11"), tags: ["needs-input"] }, open).label).toBe("Needs you");
     expect(rowState({ ...t("i11"), owner: "bot" }, open, () => "agent").label).toBe("Queued");

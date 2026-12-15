@@ -1,11 +1,9 @@
 import { ProjectDot } from "@/components/shared/ProjectDot";
 import { EllipsisIcon } from "lucide-react";
-import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useEffect, useMemo, useState } from "react";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { openQuickAdd } from "@/app/quickadd-store";
 import { Button } from "@/components/ui/button";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { DisplayMenu } from "@/components/task/DisplayMenu";
 import { FilterChips } from "@/components/task/FilterChips";
 import { FilterMenu } from "@/components/task/FilterMenu";
@@ -17,7 +15,7 @@ import { TaskTable } from "@/components/task/table/TaskTable";
 import { useSectionStore } from "@/components/task/section-store";
 import { ProjectDialogs, ProjectMenuItems } from "@/components/task/ProjectMenu";
 import { useArchiveProject, type ProjectDialog } from "@/components/task/project-actions";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { TaskBoard } from "@/components/task/TaskBoard";
 import { TaskComposer } from "@/components/task/TaskComposer";
 import { countTopLevel } from "@/components/task/model";
@@ -26,7 +24,6 @@ import { useHeaderTitle } from "@/app/header";
 import { useProjects, useTasks } from "@/lib/hooks";
 import { useRouteParams } from "@/lib/router";
 import type { ViewId } from "@/lib/ui-contract";
-import { cn } from "@/lib/utils";
 import type { ViewLayout } from "@/lib/view-state";
 import { useSectionedModel } from "./layout";
 
@@ -95,33 +92,19 @@ export function ProjectView() {
       <DisplayMenu options={vo.options} onChange={vo.set} state={state} setState={setState} defaultLabel="Sections" sections>
         <LayoutToggle value={layout} onChange={switchLayout} />
       </DisplayMenu>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-pressed={showDone}
-            aria-label="Show completed tasks"
-            onClick={() => setShowDone((v) => !v)}
-            className={cn("text-muted-foreground", showDone && "bg-accent text-foreground")}
-          >
-            <ShardsGlyph.done /> <span className="hidden @2xl/view:inline">Completed</span>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="ghost" size="icon-sm" aria-label="Project actions" className="text-muted-foreground">
+            <EllipsisIcon />
           </Button>
-        </TooltipTrigger>
-        <TooltipContent side="bottom">{showDone ? "Hide" : "Show"} completed tasks (30 days)</TooltipContent>
-      </Tooltip>
-      {project && (
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon-sm" aria-label="Project actions" className="text-muted-foreground">
-              <EllipsisIcon />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-52">
-            <ProjectMenuItems project={project} kind="dropdown" onDialog={setDialog} />
-          </DropdownMenuContent>
-        </DropdownMenu>
-      )}
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-52">
+          <DropdownMenuCheckboxItem checked={showDone} onCheckedChange={setShowDone} aria-label="Show completed tasks">
+            Show completed tasks
+          </DropdownMenuCheckboxItem>
+          {project && <><DropdownMenuSeparator /><ProjectMenuItems project={project} kind="dropdown" onDialog={setDialog} /></>}
+        </DropdownMenuContent>
+      </DropdownMenu>
       <ProjectDialogs dialog={dialog} onClose={() => setDialog(null)} />
     </>
   );

@@ -513,3 +513,14 @@ describe("review-fix project term matches ids before titles", () => {
     expect(select("#p-9", pctx, pool)).toEqual([]);
   });
 });
+
+describe("authoritative readiness projection", () => {
+  it("uses full-graph blockers and recurring rest for status filters", () => {
+    const blocked = task("reverse", { blocked_by_unsatisfied: ["outside"], available_ready: false });
+    const resting = task("resting", { blocked_by_unsatisfied: [], available_ready: false });
+    const ready = task("ready", { blocked_by: ["finished"], blocked_by_unsatisfied: [], available_ready: true });
+    const rows = [blocked, resting, ready];
+    expect(select("status:blocked", ctx, rows)).toEqual(["reverse"]);
+    expect(select("status:ready", ctx, rows)).toEqual(["ready"]);
+  });
+});

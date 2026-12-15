@@ -1,3 +1,4 @@
+import { ScrollPane } from "@/components/shared/ScrollPane";
 import type { IconComponent } from "@/components/shared/ShardsIcon";
 /**
  * Task detail pane (registered for `?open=task:<id>`): editable title, Markdown description,
@@ -5,10 +6,10 @@ import type { IconComponent } from "@/components/shared/ShardsIcon";
  */
 import { HarnessChip } from "@/components/agent/HarnessChip";
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronDownIcon, ChevronRightIcon, CopyIcon, EllipsisIcon, FileIcon, FlagIcon, InboxIcon, LinkIcon, PencilIcon, SendHorizontalIcon, XIcon } from "lucide-react";
+import { ChevronRightIcon, CopyIcon, EllipsisIcon, FileIcon, FlagIcon, InboxIcon, LinkIcon, PencilIcon, SendHorizontalIcon, XIcon } from "lucide-react";
 import { TargetIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { changedOnDisk, copied, refusedSave } from "@/lib/copy";
 import { Avatar, MemberAvatar } from "@/components/shared/Avatar";
@@ -110,37 +111,6 @@ export function TaskDetail({ id, onClose }: DetailRendererProps) {
 }
 
 function Shell({ children, onClose, header, actions }: { children: ReactNode; onClose: () => void; header?: ReactNode; actions?: ReactNode }) {
-  const bodyRef = useRef<HTMLDivElement>(null);
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const contentRef = useRef<HTMLDivElement>(null);
-  const downRef = useRef<HTMLButtonElement>(null);
-  const scrollId = useId();
-  const [moreBelow, setMoreBelow] = useState(false);
-
-  useLayoutEffect(() => {
-    const body = bodyRef.current;
-    const scroller = scrollRef.current;
-    const content = contentRef.current;
-    if (!body || !scroller || !content) return;
-
-    const update = () => {
-      // The row changes the scroller's height. Compare against the full body so it
-      // can disappear as the user approaches the end without changing its own threshold.
-      const more = scroller.scrollHeight - Math.max(scroller.scrollTop, 0) > body.clientHeight + 1;
-      if (!more && document.activeElement === downRef.current) scroller.focus({ preventScroll: true });
-      setMoreBelow(more);
-    };
-    const observer = new ResizeObserver(update);
-    observer.observe(body);
-    observer.observe(content);
-    scroller.addEventListener("scroll", update, { passive: true });
-    update();
-    return () => {
-      observer.disconnect();
-      scroller.removeEventListener("scroll", update);
-    };
-  }, []);
-
   return (
     <div data-task-detail className="flex h-full flex-col bg-(--sh-sheet)">
       <div className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
@@ -157,37 +127,7 @@ function Shell({ children, onClose, header, actions }: { children: ReactNode; on
           </TooltipContent>
         </Tooltip>
       </div>
-      <div ref={bodyRef} className="flex min-h-0 flex-1 flex-col">
-        <div
-          ref={scrollRef}
-          id={scrollId}
-          data-detail-scroll
-          role="region"
-          aria-label="Task content"
-          tabIndex={0}
-          className="min-h-0 flex-1 overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
-        >
-          <div ref={contentRef} className="flow-root">{children}</div>
-        </div>
-        {moreBelow && (
-          <div className="flex h-7 shrink-0 items-center justify-end px-3">
-            <Button
-              ref={downRef}
-              variant="ghost"
-              size="icon-xs"
-              aria-label="Scroll task details down"
-              aria-controls={scrollId}
-              className="w-8 text-muted-foreground"
-              onClick={() => {
-                const scroller = scrollRef.current;
-                scroller?.scrollBy(0, scroller.clientHeight);
-              }}
-            >
-              <ChevronDownIcon className="size-4" />
-            </Button>
-          </div>
-        )}
-      </div>
+      <ScrollPane label="Task content" detail viewportClassName="overscroll-contain">{children}</ScrollPane>
     </div>
   );
 }
@@ -241,6 +181,7 @@ function Loaded({ task, onClose }: { task: Task; onClose: () => void }) {
         {task.parent && <ParentCrumb id={task.parent} />}
         <div className="flex items-start gap-3">
           <PriorityCheckbox
+          cancelled={task.status === "cancelled"}
             priority={task.priority}
             checked={done}
             recurring={!!task.recur}
@@ -351,7 +292,7 @@ function TitleEditor({ task, actions }: { task: Task; actions: TaskActions }) {
   );
 }
 
-function StatusLine({ task, actions }: { task: Task; actions: TaskActions }) {
+export function StatusLine({ task, actions }: { task: Task; actions: TaskActions }) {
   const members = useMemberMap();
   const handoff = handoffContext(task, actions.me);
   // A task queued for an agent has a state to show although nobody holds it (R16). Only the
@@ -364,8 +305,8 @@ function StatusLine({ task, actions }: { task: Task; actions: TaskActions }) {
     <div className="mt-2 ml-[30px] flex flex-wrap items-center gap-2 text-xs">
       {task.status === "done" || task.status === "cancelled" ? (
         <>
-          <span className="inline-flex items-center gap-1 font-medium text-success">
-            <ShardsGlyph.done className="size-3.5" />
+          <span className={cn("inline-flex items-center gap-1 font-medium", task.status === "done" ? "text-success" : "text-muted-foreground")}>
+            {task.status === "done" && <ShardsGlyph.done className="size-3.5" />}
             {task.status === "done" ? "Completed" : "Cancelled"}
             {task.completed && <span className="font-normal text-muted-foreground">· {relativeTime(task.completed)}</span>}
           </span>
@@ -718,7 +659,7 @@ function Fields({ task, actions }: { task: Task; actions: TaskActions }) {
       <FieldRow icon={ShardsGlyph.due} label="Due">
         <Popover {...pop("due")}>
           <PopoverTrigger className={fieldBtn}>
-            {task.due ? <DueChip due={task.due} recur={task.recur} recurFrom={task.recur_from} className="text-[13px]" /> : <span className={placeholder}>No date</span>}
+            {task.due ? <DueChip inactive={task.status === "done" || task.status === "cancelled"} due={task.due} recur={task.recur} recurFrom={task.recur_from} className="text-[13px]" /> : <span className={placeholder}>No date</span>}
           </PopoverTrigger>
           <PopoverContent align="start" className="w-auto p-0">
             <ScheduleContent
@@ -758,7 +699,7 @@ function Fields({ task, actions }: { task: Task; actions: TaskActions }) {
           <PopoverTrigger className={fieldBtn}>
             {task.deadline ? (
               <>
-                <DeadlineChip deadline={task.deadline} className="text-[13px]" />
+                <DeadlineChip inactive={task.status === "done" || task.status === "cancelled"} deadline={task.deadline} className="text-[13px]" />
                 <span className="text-xs text-muted-foreground">{deadline && weekdayMonthDay(deadline.date)}</span>
               </>
             ) : (
@@ -889,29 +830,30 @@ function Section({ title, count, right, children }: { title: string; count?: Rea
   );
 }
 
-function Subtasks({ task }: { task: Task }) {
+export function Subtasks({ task }: { task: Task }) {
   const args = useMemo(() => ({ parent: task.id, status: "open,claimed,done,cancelled" }), [task.id]);
   const q = useTasks(args);
   const rows = useMemo(() => buildTree(q.data ?? [], compareManual).map((n) => n.task), [q.data]);
   const done = rows.filter((t) => t.status === "done" || t.status === "cancelled").length;
+  const completed = rows.filter((t) => t.status === "done").length;
   const [showDone, setShowDone] = useState(false);
   const visible = rows.filter((t) => showDone || (t.status !== "done" && t.status !== "cancelled"));
   const lastOrder = rows.reduce<number | null>((m, t) => (typeof t.order === "number" && (m === null || t.order > m) ? t.order : m), null);
   return (
     <Section
       title="Subtasks"
-      count={rows.length ? `${done}/${rows.length}` : undefined}
+      count={rows.length ? `${completed}/${rows.length}` : undefined}
       right={
         done > 0 ? (
           <Button variant="ghost" size="xs" className="text-muted-foreground" onClick={() => setShowDone((s) => !s)}>
-            {showDone ? "Hide completed" : `Show completed (${done})`}
+            {showDone ? `Hide ${done > completed ? "closed" : "completed"}` : `Show ${done > completed ? "closed" : "completed"} (${done})`}
           </Button>
         ) : null
       }
     >
       {rows.length > 0 && (
         <div className="mb-1 h-1 overflow-hidden rounded-full bg-muted">
-          <div className="h-full rounded-full bg-success transition-[width] duration-300" style={{ width: `${(done / rows.length) * 100}%` }} />
+          <div className="h-full rounded-full bg-success transition-[width] duration-300" style={{ width: `${(completed / rows.length) * 100}%` }} />
         </div>
       )}
       <div role="list" className="-mx-1">
@@ -939,8 +881,9 @@ function Dependencies({ task, actions }: { task: Task; actions: TaskActions }) {
   const openMap = useOpenTaskMap();
   const openIds = useOpenIds();
   const [adding, setAdding] = useState(false);
+  const effective = task.effective_blockers ?? task.blocked_by;
   const unsatisfied = openBlockers(task, openIds);
-  if (!task.blocked_by.length && !task.blocks.length && !adding) {
+  if (!effective.length && !task.blocks.length && !adding) {
     return (
       <Section
         title="Dependencies"
@@ -952,10 +895,10 @@ function Dependencies({ task, actions }: { task: Task; actions: TaskActions }) {
   }
   const row = (id: string, removable: boolean) => {
     const t = openMap.get(id);
-    const isOpen = openIds.has(id);
+    const isOpen = removable ? unsatisfied.includes(id) : openIds.has(id);
     return (
       <div key={id} className="group/dep flex h-8 items-center gap-2 rounded-md px-1.5 hover:bg-accent/50">
-        {isOpen ? <ShardsGlyph.blocked className="size-3.5 shrink-0 text-warning" /> : <ShardsGlyph.done className="size-3.5 shrink-0 text-success" />}
+        {isOpen ? <ShardsGlyph.blocked className="size-3.5 shrink-0 text-warning" /> : <ShardsGlyph.done className="size-3.5 shrink-0 text-muted-foreground" />}
         <button type="button" onClick={() => openTask(id)} className={cn("min-w-0 flex-1 truncate text-left text-[13px] hover:underline", !isOpen && "text-muted-foreground line-through")}>
           {t?.title ?? id}
         </button>
@@ -979,10 +922,10 @@ function Dependencies({ task, actions }: { task: Task; actions: TaskActions }) {
       count={unsatisfied.length ? <span className="text-warning">{unsatisfied.length} open</span> : undefined}
       right={<AddBlocker task={task} actions={actions} open={adding} setOpen={setAdding} />}
     >
-      {task.blocked_by.length > 0 && (
+      {effective.length > 0 && (
         <>
           <div className="mb-1 text-xs font-medium tracking-wide text-muted-foreground uppercase">Blocked by</div>
-          <div className="-mx-1.5 mb-2">{task.blocked_by.map((id) => row(id, true))}</div>
+          <div className="-mx-1.5 mb-2">{effective.map((id) => row(id, true))}</div>
         </>
       )}
       {task.blocks.length > 0 && (
@@ -1006,7 +949,7 @@ function AddBlocker({ task, actions, open, setOpen }: { task: Task; actions: Tas
       <PopoverContent align="end" className="w-auto p-0">
         <TaskPickerContent
           placeholder="Blocked by…"
-          exclude={[task.id, ...task.blocked_by]}
+          exclude={[task.id, ...(task.effective_blockers ?? task.blocked_by)]}
           onPick={(b) => {
             actions.block(task, b.id);
             setOpen(false);

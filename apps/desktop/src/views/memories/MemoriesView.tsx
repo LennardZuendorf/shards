@@ -124,7 +124,7 @@ export function MemoriesView() {
 
       {!listHidden && (
         <div className="@container/mlist flex min-w-0 flex-1 flex-col bg-muted/10">
-          <div className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
+          <div className="flex min-h-12 shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2">
             <div className="inline-flex h-7 rounded-full bg-muted p-0.5 text-xs font-medium">
               {(
                 [
@@ -135,8 +135,9 @@ export function MemoriesView() {
                 <button
                   key={key}
                   type="button"
+                  aria-pressed={tab === key}
                   onClick={() => setRouteQuery({ tab: key === "list" ? null : "recall" })}
-                  className={cn("inline-flex items-center gap-1.5 rounded-full px-2.5 whitespace-nowrap", tab === key ? "bg-background text-foreground ring-1 ring-border" : "text-muted-foreground hover:text-foreground")}
+                  className={cn("inline-flex items-center gap-1.5 rounded-full px-2.5 whitespace-nowrap", tab === key ? "bg-(--sh-selection) text-(--sh-selection-fg) ring-1 ring-border" : "text-muted-foreground hover:text-foreground")}
                 >
                   <Icon className="size-3.5" /> {label}
                 </button>
@@ -164,8 +165,8 @@ export function MemoriesView() {
                   )}
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
-                      <Button variant="ghost" size="sm" className="text-muted-foreground">
-                        <ArrowDownWideNarrowIcon /> <span className="hidden @xl/mlist:inline">{SORTS[sort]}</span>
+                      <Button variant="ghost" size="sm" aria-label="Sort memories" className="text-muted-foreground">
+                        <ArrowDownWideNarrowIcon /> <span>Sort</span>
                       </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">

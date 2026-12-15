@@ -319,6 +319,50 @@ pub(crate) fn graph_rows(cfg: &Config) -> Vec<Row> {
     rows(&full)
 }
 
+pub(crate) struct DesktopTaskReadiness {
+    pub effective: Vec<String>,
+    pub unsatisfied: Vec<String>,
+    pub ready: bool,
+    pub available_ready: bool,
+}
+
+pub(crate) type DesktopReadiness = std::collections::BTreeMap<String, DesktopTaskReadiness>;
+
+fn project_task(
+    row: &Row,
+    id: &str,
+    graph: &deps::ReadinessAll,
+    today: NaiveDate,
+) -> DesktopTaskReadiness {
+    let (effective, unsatisfied, ready) = graph.projection(id);
+    DesktopTaskReadiness {
+        effective,
+        unsatisfied,
+        ready,
+        available_ready: ready && is_available(&row.meta) && !rests(&row.meta, today),
+    }
+}
+
+pub(crate) fn desktop_readiness(rows: &[Row]) -> DesktopReadiness {
+    let graph = deps::readiness_all(rows);
+    let today = today_local();
+    rows.iter()
+        .filter_map(|row| {
+            let id = meta_str(&row.meta, "id")?;
+            Some((id.to_string(), project_task(row, id, &graph, today)))
+        })
+        .collect()
+}
+
+pub(crate) fn desktop_task_readiness(rows: &[Row], id: &str) -> Option<DesktopTaskReadiness> {
+    let row = rows
+        .iter()
+        .rev()
+        .find(|row| meta_str(&row.meta, "id") == Some(id))?;
+    let graph = deps::readiness_all(rows);
+    Some(project_task(row, id, &graph, today_local()))
+}
+
 /// The tasks space root, or the disabled-space validation error.
 pub(crate) fn root(cfg: &Config) -> Result<&Path> {
     cfg.root(Space::Tasks)
@@ -1824,6 +1868,16 @@ pub fn list_with_counted(
     av: Availability,
     q: &TaskQuery,
 ) -> Result<(Vec<View<Task>>, usize)> {
+    list_with_projection(cfg, f, av, q, false).map(|(views, count, _)| (views, count))
+}
+
+pub(crate) fn list_with_projection(
+    cfg: &Config,
+    f: &Filter,
+    av: Availability,
+    q: &TaskQuery,
+    project: bool,
+) -> Result<(Vec<View<Task>>, usize, Option<DesktopReadiness>)> {
     // A blank relation filter is a usage error, and finding out beats reading the folder.
     validate_relation_filters(f)?;
     // A blank `--parent` is the same lost relation: the selector is a predicate now, so the
@@ -1840,6 +1894,7 @@ pub fn list_with_counted(
     // Readiness is judged against the whole graph: an undated blocker must still block a
     // dated task, so the snapshot is taken before the predicates narrow the rows.
     let snapshot = graph_rows(cfg);
+    let projection = project.then(|| desktop_readiness(&snapshot));
     let all: Vec<Row> = snapshot
         .iter()
         .filter(|r| {
@@ -1879,7 +1934,8 @@ pub fn list_with_counted(
                 .collect()
         }
     };
-    Ok(crate::domain::select_counted(admitted, f))
+    let (views, count) = crate::domain::select_counted(admitted, f);
+    Ok((views, count, projection))
 }
 
 /// R14: a recurring task whose due date is after today is resting — it is not ready work until

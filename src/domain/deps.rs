@@ -128,6 +128,25 @@ fn adjacency(nodes: &BTreeMap<String, Node>) -> BTreeMap<String, Vec<String>> {
         .collect()
 }
 
+fn readiness_parts(
+    nodes: &BTreeMap<String, Node>,
+    adj: &BTreeMap<String, Vec<String>>,
+    id: &str,
+) -> (Vec<String>, bool) {
+    let unsatisfied: Vec<String> = adj
+        .get(id)
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .filter(|b| nodes.get(*b).is_some_and(|n| !n.satisfied()))
+        .cloned()
+        .collect();
+    let ready = nodes
+        .get(id)
+        .is_some_and(|n| n.status == "open" && !n.claimed && unsatisfied.is_empty());
+    (unsatisfied, ready)
+}
+
 /// The union of the edges declared in both directions, sorted ascending, `id` itself removed.
 pub fn effective_blockers(rows: &[Row], id: &str) -> Vec<String> {
     blockers_of(&index(rows), id)
@@ -155,17 +174,7 @@ fn readiness_of(
     adj: &BTreeMap<String, Vec<String>>,
     id: &str,
 ) -> Readiness {
-    let unsatisfied: Vec<String> = adj
-        .get(id)
-        .map(Vec::as_slice)
-        .unwrap_or_default()
-        .iter()
-        .filter(|b| nodes.get(*b).is_some_and(|n| !n.satisfied()))
-        .cloned()
-        .collect();
-    let ready = nodes
-        .get(id)
-        .is_some_and(|n| n.status == "open" && !n.claimed && unsatisfied.is_empty());
+    let (unsatisfied, ready) = readiness_parts(nodes, adj, id);
     // `ready()` never recurses: only the direct blockers' statuses are inspected, so a task
     // inside a cycle simply has a non-terminal blocker and is never ready.
     // A node is in a cycle exactly when a blocker path leaves it and comes back. One BFS
@@ -219,6 +228,13 @@ impl ReadinessAll {
     /// The same answer as [`readiness`], without rebuilding the graph.
     pub fn readiness(&self, id: &str) -> Readiness {
         readiness_of(&self.nodes, &self.adj, id)
+    }
+
+    /// Effective and unsatisfied blockers and dependency readiness, without cycle traversal.
+    pub fn projection(&self, id: &str) -> (Vec<String>, Vec<String>, bool) {
+        let effective = self.adj.get(id).cloned().unwrap_or_default();
+        let (unsatisfied, ready) = readiness_parts(&self.nodes, &self.adj, id);
+        (effective, unsatisfied, ready)
     }
 
     /// The whole-set verdict for `ids`, computed from this one snapshot.

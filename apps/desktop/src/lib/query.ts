@@ -253,6 +253,16 @@ export function runLastUndo(): boolean {
 
 type Snapshot = [QueryKey, unknown][];
 
+/** Suppress readiness for an optimistic claim or terminal status until host refresh. */
+function patchReadiness(before: Task, after: Task): Task {
+  if (after.status === "open" && !after.claimed_by) return after;
+  return {
+    ...after,
+    ...(before.ready === undefined ? {} : { ready: false }),
+    ...(before.available_ready === undefined ? {} : { available_ready: false }),
+  };
+}
+
 /** Patch a task in every cached list/detail. `fn` returns null to drop it from lists. */
 export async function patchTaskCaches(
   client: QueryClient,
@@ -270,13 +280,13 @@ export async function patchTaskCaches(
         else {
           changed = true;
           const p = fn(t);
-          if (p) next.push(p);
+          if (p) next.push(patchReadiness(t, p));
         }
       }
       if (changed) client.setQueryData(key, next);
     } else if (data && typeof data === "object" && (data as Task).id === id) {
       const p = fn(data as Task);
-      if (p) client.setQueryData(key, p);
+      if (p) client.setQueryData(key, patchReadiness(data as Task, p));
     }
   }
   return snap;

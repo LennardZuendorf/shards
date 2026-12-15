@@ -12,7 +12,7 @@ function copy(text: string) {
 
 export function Section({ id, title, icon: Icon, description, children }: { id: string; title: string; icon: IconComponent; description?: string; children: ReactNode }) {
   return (
-    <section id={`settings-${id}`} className="scroll-mt-6">
+    <section id={`settings-${id}`} tabIndex={-1} className="scroll-mt-6">
       <div className="mb-3 flex items-center gap-2">
         <Icon className="size-4 text-muted-foreground" />
         <h2 className="text-[15px] font-semibold tracking-tight">{title}</h2>
