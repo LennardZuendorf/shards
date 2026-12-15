@@ -212,18 +212,20 @@ jobs:
           TAG: ${{ github.ref_name }}
           SUMMARY: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          node -e '
-            const needs = JSON.parse(process.env.NEEDS);
-            const required = ["preflight", "quality", "build", "assemble", "brew", "publish"];
-            const bad = required.filter(name => needs[name]?.result !== "success");
-            if (!bad.length) { console.log("every release job succeeded"); process.exit(0); }
-            for (const name of bad) {
-              const result = needs[name]?.result ?? "missing";
-              const detail = result === "skipped" ? "skipped — an upstream job did not succeed (a cancelled job reads as skipped downstream)"
-                : result === "cancelled" ? "cancelled — usually runner capacity, not the code"
-                : result;
-              console.error(`::error::${name}: ${detail}`);
-            }
-            console.error(`::error::${process.env.TAG} is not published: ${bad.join(", ")} did not succeed. Re-run the failed jobs: ${process.env.SUMMARY}`);
-            process.exit(1);
-          '
+          # Heredoc with a quoted delimiter: no shell expansion, so the JS keeps its `$` and
+          # actionlint/shellcheck do not read them as shell variables (SC2016).
+          node - <<'JS'
+          const needs = JSON.parse(process.env.NEEDS);
+          const required = ["preflight", "quality", "build", "assemble", "brew", "publish"];
+          const bad = required.filter(name => needs[name]?.result !== "success");
+          if (!bad.length) { console.log("every release job succeeded"); process.exit(0); }
+          for (const name of bad) {
+            const result = needs[name]?.result ?? "missing";
+            const detail = result === "skipped" ? "skipped - an upstream job did not succeed (a cancelled job reads as skipped downstream)"
+              : result === "cancelled" ? "cancelled - usually runner capacity, not the code"
+              : result;
+            console.error(`::error::${name}: ${detail}`);
+          }
+          console.error(`::error::${process.env.TAG} is not published: ${bad.join(", ")} did not succeed. Re-run the failed jobs: ${process.env.SUMMARY}`);
+          process.exit(1);
+          JS
