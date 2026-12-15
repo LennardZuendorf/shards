@@ -791,23 +791,46 @@ async fn capabilities(State(st): State<AppState>, headers: HeaderMap) -> Respons
     }
 }
 
-/// The `shape` query parameter of `/api/call`: `Ok(true)` for `shape=cli`, `Ok(false)` when
-/// absent (the agent-MCP shape the desktop reads), and the offending pair for anything else.
-fn cli_shape(uri: &axum::http::Uri) -> Result<bool, String> {
-    let mut cli = false;
+/// A refused `/api/call` query. A bad `shape` value is an argument failure (422 `validation`);
+/// any other key is a malformed request (400 `bad_request`).
+#[derive(Debug, PartialEq)]
+enum QueryRefusal {
+    /// The `shape` key carries an unknown value, or two pairs disagree.
+    Shape(String),
+    /// A query key this endpoint does not define, as written.
+    Key(String),
+}
+
+/// The `shape` query parameter of `/api/call`: `Ok(true)` for `shape=cli`, `Ok(false)` for
+/// `shape=mcp` or an absent key (the agent-MCP shape the desktop reads).
+fn cli_shape(uri: &axum::http::Uri) -> Result<bool, QueryRefusal> {
+    let mut shape: Option<bool> = None;
     for pair in uri
         .query()
         .unwrap_or("")
         .split('&')
         .filter(|p| !p.is_empty())
     {
-        match pair.split_once('=') {
-            Some(("shape", "cli")) => cli = true,
-            Some(("shape", "mcp")) => cli = false,
-            _ => return Err(pair.to_string()),
+        let Some(("shape", value)) = pair.split_once('=') else {
+            return Err(QueryRefusal::Key(pair.to_string()));
+        };
+        let cli = match value {
+            "cli" => true,
+            "mcp" => false,
+            other => {
+                return Err(QueryRefusal::Shape(format!(
+                    "unknown shape '{other}': use shape=mcp or shape=cli"
+                )))
+            }
+        };
+        if shape.is_some_and(|seen| seen != cli) {
+            return Err(QueryRefusal::Shape(
+                "conflicting shape parameters: use shape=mcp or shape=cli".to_string(),
+            ));
         }
+        shape = Some(cli);
     }
-    Ok(cli)
+    Ok(shape.unwrap_or(false))
 }
 
 async fn call(
@@ -824,12 +847,15 @@ async fn call(
     }
     let cli = match cli_shape(&uri) {
         Ok(cli) => cli,
-        Err(pair) => {
+        Err(QueryRefusal::Shape(message)) => {
+            return envelope(StatusCode::UNPROCESSABLE_ENTITY, "validation", 2, message)
+        }
+        Err(QueryRefusal::Key(pair)) => {
             return envelope(
                 StatusCode::BAD_REQUEST,
                 "bad_request",
                 2,
-                format!("unknown /api/call query '{pair}'; only shape=cli is defined"),
+                format!("unknown /api/call query '{pair}'; only shape=mcp|cli is defined"),
             )
         }
     };
@@ -2289,20 +2315,47 @@ mod tests {
 
     const TOKEN: &str = "0123456789abcdef";
 
+    /// The `shape` parser cases: absent, `cli`, `mcp`, an unknown value, an empty value,
+    /// agreeing and conflicting duplicates, and another key.
     #[test]
-    fn only_shape_cli_selects_the_cli_rendering() {
+    fn the_shape_query_selects_one_rendering_or_names_its_refusal() {
         let shape = |uri: &str| cli_shape(&uri.parse::<axum::http::Uri>().unwrap());
+        let refusal = |uri: &str| match shape(uri) {
+            Err(QueryRefusal::Shape(message)) => message,
+            other => panic!("{uri}: expected a shape refusal, got {other:?}"),
+        };
         assert_eq!(shape("/api/call/shards_task_list"), Ok(false));
         assert_eq!(shape("/api/call/shards_task_list?shape=cli"), Ok(true));
         assert_eq!(shape("/api/call/shards_task_list?shape=mcp"), Ok(false));
         assert_eq!(
-            shape("/api/call/shards_task_list?shape=html"),
-            Err("shape=html".to_string())
+            refusal("/api/call/shards_task_list?shape=xml"),
+            "unknown shape 'xml': use shape=mcp or shape=cli"
         );
         assert_eq!(
-            shape("/api/call/shards_task_list?annotate=0"),
-            Err("annotate=0".to_string())
+            refusal("/api/call/shards_task_list?shape="),
+            "unknown shape '': use shape=mcp or shape=cli"
         );
+        assert_eq!(
+            refusal("/api/call/shards_task_list?shape=CLI"),
+            "unknown shape 'CLI': use shape=mcp or shape=cli"
+        );
+        assert_eq!(
+            refusal("/api/call/shards_task_list?shape=cli&shape=mcp"),
+            "conflicting shape parameters: use shape=mcp or shape=cli"
+        );
+        // Two agreeing pairs are one value; another key keeps the malformed-request path.
+        assert_eq!(
+            shape("/api/call/shards_task_list?shape=cli&shape=cli"),
+            Ok(true)
+        );
+        assert_eq!(
+            shape("/api/call/shards_task_list?shape=mcp&shape=mcp"),
+            Ok(false)
+        );
+        match shape("/api/call/shards_task_list?annotate=0") {
+            Err(QueryRefusal::Key(pair)) => assert_eq!(pair, "annotate=0"),
+            other => panic!("annotate=0: expected a query refusal, got {other:?}"),
+        }
     }
 
     fn guard() -> Guard {
