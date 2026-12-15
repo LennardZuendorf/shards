@@ -50,6 +50,10 @@ fn profile_header(profile: ToolProfile) -> String {
 /// The header naming the acting identity of a `shape=cli` call, percent-encoded.
 pub const ACTOR_HEADER: &str = "x-shards-actor";
 
+/// The header carrying a gateway-resolved principal (`Principal::to_wire`), percent-encoded.
+/// The core admits it only on its loopback listener, from a request bearing the network token.
+pub const PRINCIPAL_HEADER: &str = "x-shards-principal";
+
 /// A wedged core must fail a consumer instead of hanging it.
 pub const DEFAULT_DEADLINE: Duration = Duration::from_secs(5);
 
@@ -578,7 +582,30 @@ impl CoreClient {
         if let Some(name) = client_name {
             headers.push_str(&format!("{MCP_NAME_HEADER}: {}\r\n", encode_actor(name)));
         }
-        self.call_with_headers(tool, args, Shape::Mcp, actor, headers)
+        self.call_with_headers(tool, args, Shape::Mcp, actor, headers, true)
+    }
+
+    /// An agent-MCP call restricted to `principal` (its wire form), acting as `actor`. Only a
+    /// loopback listener client may send it, and the call never becomes a job: the network
+    /// token does not authorize job polls, so the reply arrives on this connection.
+    pub fn call_as_principal(
+        &self,
+        tool: &str,
+        args: &serde_json::Value,
+        actor: &str,
+        principal: &str,
+    ) -> Result<CallReply, CoreClientError> {
+        if self.tcp.is_none() {
+            return Err(CoreClientError::Protocol(
+                "a principal travels only over the loopback listener".into(),
+            ));
+        }
+        let headers = format!(
+            "{}{PRINCIPAL_HEADER}: {}\r\n",
+            profile_header(ToolProfile::All),
+            encode_actor(principal)
+        );
+        self.call_with_headers(tool, args, Shape::Mcp, Some(actor), headers, false)
     }
 
     /// `POST /api/call/{tool}` with the agent-MCP shape; returns the `value` half.
@@ -600,7 +627,7 @@ impl CoreClient {
         shape: Shape,
         actor: Option<&str>,
     ) -> Result<CallReply, CoreClientError> {
-        self.call_with_headers(tool, args, shape, actor, String::new())
+        self.call_with_headers(tool, args, shape, actor, String::new(), true)
     }
 
     fn call_with_headers(
@@ -610,6 +637,7 @@ impl CoreClient {
         shape: Shape,
         actor: Option<&str>,
         mut extra: String,
+        jobs: bool,
     ) -> Result<CallReply, CoreClientError> {
         if !(shape == Shape::Cli && tool == "cli.v1")
             && (tool.is_empty() || !tool.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
@@ -625,7 +653,9 @@ impl CoreClient {
         let json = text_frame::bounded_json(args).map_err(|error| {
             CoreClientError::Protocol(format!("arguments do not serialise: {error}"))
         })?;
-        extra.push_str("x-shards-jobs: 1\r\n");
+        if jobs {
+            extra.push_str("x-shards-jobs: 1\r\n");
+        }
         let mut path = format!("/api/call/{tool}");
         let body = if let Some(body) = json {
             extra.push_str("content-type: application/json\r\n");
