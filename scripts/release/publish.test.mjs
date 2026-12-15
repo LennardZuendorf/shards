@@ -123,15 +123,44 @@ test('after upload the complete asset set is required', async () => {
 test('plan reports adoption or the exact refusal without mutating', async () => {
   const { planRelease } = await feature('publish');
   const lookup = release => () => release;
+  const treeVersion = repo => () => '0.2.0';
   assert.deepEqual(
-    planRelease({ repo: 'owner/repo', tag: 'v0.2.0', prerelease: false, payloads: [], lookup: lookup({ draft: false, prerelease: false, assets: [] }) }),
+    planRelease({ repo: 'owner/repo', tag: 'v0.2.0', prerelease: false, payloads: [], lookup: lookup({ draft: false, prerelease: false, assets: [] }), treeVersion: treeVersion() }),
     { tag: 'v0.2.0', channel: 'stable', action: 'would adopt published empty release', assets: [] },
   );
-  const refused = planRelease({ repo: 'owner/repo', tag: 'v0.2.0', prerelease: false, payloads: [], lookup: lookup({ draft: false, prerelease: true, assets: [] }) });
+  assert.equal(
+    planRelease({ repo: 'owner/repo', tag: 'v0.2.0', prerelease: false, payloads: [], lookup: () => null, treeVersion: () => null }).action,
+    'would create draft',
+  );
+  const refused = planRelease({ repo: 'owner/repo', tag: 'v0.2.0', prerelease: false, payloads: [], lookup: lookup({ draft: false, prerelease: true, assets: [] }), treeVersion: treeVersion() });
   assert.equal(refused.tag, 'v0.2.0');
   assert.equal(refused.action, 'refused');
   assert.match(refused.reason, /prerelease/);
   assert.match(refused.reason, /stable/);
+});
+
+test('a tag whose tree carries another version never promises an adoption it cannot perform', async () => {
+  const { planRelease } = await feature('publish');
+  const empty = () => ({ draft: false, prerelease: false, assets: [] });
+  const refused = planRelease({ repo: 'owner/repo', tag: 'v0.5.2', prerelease: false, lookup: empty, treeVersion: () => '0.5.1' });
+  assert.equal(refused.tag, 'v0.5.2');
+  assert.equal(refused.action, 'refused');
+  assert.match(refused.reason, /v0\.5\.1/);
+  assert.match(refused.reason, /no candidate run can exist/);
+  assert.deepEqual(refused.assets, []);
+});
+
+test('the version at a tag is read from that tag tree, and a missing tag is not a version', async () => {
+  const { versionAtTag } = await feature('publish');
+  const cargo = `[package]\nname = "shards"\nversion = "0.5.2"\n`;
+  const found = versionAtTag('owner/repo', 'v0.5.2', (command, args) => {
+    assert.deepEqual([command, ...args.slice(0, 1)], ['gh', 'api']);
+    assert.match(args[1], /contents\/Cargo\.toml\?ref=v0\.5\.2$/);
+    return JSON.stringify({ content: Buffer.from(cargo).toString('base64') });
+  });
+  assert.equal(found, '0.5.2');
+  const missing = versionAtTag('owner/repo', 'v9.9.9', () => { throw Object.assign(new Error('not found'), { stderr: 'gh: Not Found (HTTP 404)' }); });
+  assert.equal(missing, null);
 });
 
 test('notify without a tap token fails the release step and names the secret', async () => {
