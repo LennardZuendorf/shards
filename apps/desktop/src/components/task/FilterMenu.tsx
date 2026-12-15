@@ -96,7 +96,7 @@ export function FilterMenu({ view }: FilterMenuProps) {
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button ref={editor?.trigger} variant="ghost" size="sm" aria-label="Filter tasks" className="relative text-muted-foreground" data-filter-trigger="">
-          <ListFilterIcon /> <span className="hidden @2xl/view:inline">Filter</span>
+          <ListFilterIcon /> <span >Filter</span>
           {active && <span aria-hidden className="absolute top-1 right-1 size-1.5 rounded-full bg-foreground" data-active-dot="" />}
         </Button>
       </PopoverTrigger>

@@ -83,7 +83,7 @@ export function isDoneToday(t: Task, now: Date = new Date()): boolean {
 export function isAwaitingHuman(t: Task, byId: Map<string, Task>, kindOf: (id: string) => Member["kind"]): boolean {
   if (!isOpen(t)) return false;
   if (t.tags.some((x) => NEEDS_INPUT_LABELS.includes(x))) return true;
-  return t.blocked_by.some((b) => {
+  return (t.blocked_by_unsatisfied ?? t.blocked_by).some((b) => {
     const blocker = byId.get(b);
     if (!blocker || !isOpen(blocker)) return false;
     const holder = blocker.claimed_by ?? blocker.owner;
@@ -95,7 +95,7 @@ export const isErrored = (t: Task) => isOpen(t) && t.tags.some((x) => ERROR_LABE
 
 /** Queue order: ready first, then priority, then oldest. */
 export function sortQueue(tasks: Task[], readyIds?: Set<string>): Task[] {
-  const ready = (t: Task) => (readyIds ? (readyIds.has(t.id) ? 0 : 1) : t.blocked_by.length ? 1 : 0);
+  const ready = (t: Task) => (t.available_ready !== undefined ? (t.available_ready ? 0 : 1) : readyIds ? (readyIds.has(t.id) ? 0 : 1) : t.blocked_by.length ? 1 : 0);
   return [...tasks].sort(
     (a, b) => ready(a) - ready(b) || priorityRank(a.priority) - priorityRank(b.priority) || (a.created ?? "").localeCompare(b.created ?? ""),
   );

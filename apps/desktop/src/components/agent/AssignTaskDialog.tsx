@@ -59,7 +59,7 @@ export function AssignTaskDialog({ member, open, onOpenChange }: { member: Membe
             >
               <PriorityFlag priority={t.priority} className="w-3.5" />
               <span className="min-w-0 flex-1 truncate">{t.title}</span>
-              <DueChip due={t.due} />
+              <DueChip inactive={t.status === "done" || t.status === "cancelled"} due={t.due} />
               {projectTitle(t.project) && <span className="max-w-28 truncate text-xs text-muted-foreground">{projectTitle(t.project)}</span>}
               {t.owner ? <MemberAvatar id={t.owner} size="xs" tooltip /> : <span className="text-xs text-muted-foreground">unassigned</span>}
               <span className="sr-only">{members.get(t.owner ?? "")?.name}</span>

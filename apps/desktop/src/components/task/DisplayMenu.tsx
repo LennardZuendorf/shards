@@ -140,7 +140,7 @@ export function DisplayMenu({ options, onChange, state, setState, defaultLabel, 
     <Popover>
       <PopoverTrigger asChild>
         <Button variant="ghost" size="sm" aria-label="View options" className="relative text-muted-foreground" data-display-trigger="">
-          <SlidersHorizontalIcon /> <span className="hidden @2xl/view:inline">View</span>
+          <SlidersHorizontalIcon /> <span >View</span>
           {changed && <span aria-hidden className="absolute top-1 right-1 size-1.5 rounded-full bg-foreground" data-active-dot="" />}
         </Button>
       </PopoverTrigger>

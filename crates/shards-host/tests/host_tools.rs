@@ -1531,3 +1531,64 @@ fn member_without_avatar_has_no_avatar_key() {
         assert!(m.as_object().unwrap().get("avatar").is_none());
     }
 }
+
+#[test]
+fn desktop_task_reads_project_full_graph_readiness() {
+    let v = vault();
+    let blocker = v.task("blocker", json!({}));
+    let target = v.task("target", json!({"project": "other"}));
+    v.value(
+        "shards_task_update",
+        json!({"task_id": blocker, "blocks": [target]}),
+    );
+    let list = v.value("shards_task_list", json!({"project": "other", "limit": -1}));
+    let row = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] == target)
+        .unwrap();
+    assert_eq!(row["effective_blockers"], json!([blocker]));
+    assert_eq!(row["blocked_by_unsatisfied"], json!([blocker]));
+    assert_eq!(row["available_ready"], false);
+    // Remove only the mirrored half: a hand-edited, one-sided `blocks` edge still blocks.
+    let detail = v.value("shards_task_get", json!({"id": target}));
+    let path = v.abs(detail["path"].as_str().unwrap());
+    let source = read(&path);
+    let mirrored = format!("blocked_by:\n  - {blocker}");
+    assert!(source.contains(&mirrored), "{source}");
+    std::fs::write(&path, source.replace(&mirrored, "blocked_by: []")).unwrap();
+    let detail = v.value("shards_task_get", json!({"id": target}));
+    assert_eq!(detail["blocked_by_unsatisfied"], json!([blocker]));
+    assert_eq!(detail["effective_blockers"], json!([blocker]));
+
+    // Agent MCP responses do not acquire desktop-only fields.
+    let agent = v
+        .host
+        .call_agent(
+            "shards_task_get",
+            &json!({"id": target}),
+            shards::mcp::ToolProfile::All,
+            None,
+            None,
+        )
+        .unwrap();
+    let agent = &agent["value"];
+    assert!(agent.get("effective_blockers").is_none());
+    assert!(agent.get("available_ready").is_none());
+
+    v.value("shards_task_finish", json!({"task_id": blocker}));
+    let detail = v.value("shards_task_get", json!({"id": target}));
+    assert_eq!(detail["blocked_by_unsatisfied"], json!([]));
+    assert_eq!(detail["available_ready"], true);
+
+    let resting = v.task(
+        "resting",
+        json!({"due": "2999-01-01", "recur": "FREQ=DAILY", "blocked_by": ["t-MISSING"]}),
+    );
+    let detail = v.value("shards_task_get", json!({"id": resting}));
+    assert_eq!(detail["effective_blockers"], json!(["t-MISSING"]));
+    assert_eq!(detail["blocked_by_unsatisfied"], json!([]));
+    assert_eq!(detail["ready"], true);
+    assert_eq!(detail["available_ready"], false);
+}

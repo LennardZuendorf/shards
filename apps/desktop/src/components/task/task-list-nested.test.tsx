@@ -414,3 +414,11 @@ describe("ttv/11 reorder gate", () => {
     expect(rows().length).toBeGreaterThan(0);
   });
 });
+
+describe("list row separation", () => {
+  it("keeps row spacing outside the interactive target", async () => {
+    await mount(state(["project"]));
+    const row = document.querySelector<HTMLElement>("[data-task-row]");
+    expect(row?.parentElement?.classList.contains("pb-1")).toBe(true);
+  });
+});

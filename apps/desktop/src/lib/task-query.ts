@@ -525,7 +525,7 @@ export function compileQuery(ast: QueryNode, ctx: QueryContext = {}): (t: Task) 
           case "blocked":
             return (t) => openBlockers(t, openIds).length > 0;
           case "ready":
-            return (t) => t.status === "open" && openBlockers(t, openIds).length === 0;
+            return (t) => t.available_ready ?? (t.status === "open" && openBlockers(t, openIds).length === 0);
         }
         return () => false;
       }

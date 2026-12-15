@@ -125,7 +125,7 @@ export function CommandPalette({ trigger }: { trigger?: ReactElement }) {
                   <ShardsGlyph.task className="text-muted-foreground" />
                   <span className="truncate">{t.title}</span>
                   <span className="ml-auto flex shrink-0 items-center gap-2">
-                    <DueChip due={t.due} recur={t.recur} />
+                    <DueChip inactive={t.status === "done" || t.status === "cancelled"} due={t.due} recur={t.recur} />
                     <PriorityFlag priority={t.priority} />
                   </span>
                 </CommandItem>

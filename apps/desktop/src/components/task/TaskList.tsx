@@ -573,18 +573,20 @@ function NodeRows({
   const count = descendantCount(node);
   return (
     <Fragment>
-      <TaskRow
-        task={node.task}
-        depth={depth}
-        subtaskCount={count}
-        collapsed={collapsed}
-        onToggleCollapse={count ? () => toggleParent(node.task.id) : undefined}
-        parentTitle={depth === 0 ? parentTitle(node) : null}
-        blockedCount={openBlockers(node.task, openIds).length}
-        project={projectOf(node.task)}
-        drag={drag}
-        {...rowProps}
-      />
+      <div className="pb-1">
+        <TaskRow
+          task={node.task}
+          depth={depth}
+          subtaskCount={count}
+          collapsed={collapsed}
+          onToggleCollapse={count ? () => toggleParent(node.task.id) : undefined}
+          parentTitle={depth === 0 ? parentTitle(node) : null}
+          blockedCount={openBlockers(node.task, openIds).length}
+          project={projectOf(node.task)}
+          drag={drag}
+          {...rowProps}
+        />
+      </div>
       {!collapsed && !drag?.isDragging &&
         node.children.map((c) => (
           <NodeRows
