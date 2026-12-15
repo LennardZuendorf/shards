@@ -305,9 +305,16 @@ tests and public installation evidence are separate results.
 - A published release whose channel flag disagrees with the tag (for example a stable tag marked
   prerelease) is refused and the error names both channels. Clear the flag on the release first,
   then rerun the publisher; do not move the tag.
+- A tag whose commit carries another product version can never publish: `preflight` refuses it
+  before any job runs (`release: tag v0.5.2 does not match v0.5.1`), so no candidate run exists for
+  that tag and a release created at it stays empty. Prepare the version the tag will carry, merge
+  it and tag that commit; creating the release from GitHub's UI tags whatever `main` is at that
+  moment, which is how a tag and its tree drift apart.
 - Inspect that decision without mutating anything: `node scripts/release/publish.mjs plan v0.2.0`
   (optionally with a candidate `DIST` so the asset set is compared) reports the action the publisher
-  would take — create draft, complete draft, adopt, verify — or the exact refusal.
+  would take — create draft, complete draft, adopt, verify — or the exact refusal. The version a
+  tag carries is read from that tag's own `Cargo.toml`, so a tag that can never publish is refused
+  rather than reported as adoptable.
 - If the release is public but the notify step fails (`HOMEBREW_TAP_TOKEN is not set` or
   `tap dispatch failed`), add or repair the secret and rerun the job. It re-sends the same
   dispatch and never rebuilds; the tap's reconciler is idempotent. To notify by hand, run
