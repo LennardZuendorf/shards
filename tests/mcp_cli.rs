@@ -906,6 +906,68 @@ fn note_update_moves_the_file_when_the_type_changes() {
 }
 
 // ---------------------------------------------------------------------------------------
+// one result, two renderings
+// ---------------------------------------------------------------------------------------
+
+/// The daemon's default `?shape=mcp` reply and a stdio `tools/call` are one result: stdio
+/// advertises exactly the daemon's `{value, list}` envelope, wrapped only for a list.
+#[test]
+fn daemon_mcp_shape_matches_the_stdio_structured_content() {
+    use shards::core_client::{CoreClient, Shape};
+
+    let f = VaultFixture::new();
+    let note_id = seed_note(&f, "Parity note", "parity body");
+    let task_id = seed_task(&f, "Parity task");
+    // A raw client only dials a core that already serves the vault.
+    let warm = f
+        .cmd()
+        .env("SHARDS_CORE", "auto")
+        .args(["task", "list", "--json"])
+        .output()
+        .expect("warm the daemon");
+    assert!(
+        warm.status.success(),
+        "{}",
+        String::from_utf8_lossy(&warm.stderr)
+    );
+    let client = CoreClient::in_run_dir(&f.vault, shards::core_client::default_run_dir())
+        .expect("a client for the fixture's daemon");
+
+    for name in [
+        "shards_recent_activity",
+        "shards_task_list",
+        "shards_note_list",
+    ] {
+        let reply = client
+            .call_shaped(name, &json!({}), Shape::Mcp, None)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let advertised = structured(&tool(&f, name, json!({})));
+        assert_eq!(
+            reply.list,
+            advertised.get("result").is_some_and(Json::is_array),
+            "{name}: the envelope's list half is stdio's wrapper"
+        );
+        if reply.list {
+            let rows = reply
+                .value
+                .as_array()
+                .unwrap_or_else(|| panic!("{name}: list without an array"));
+            assert!(!rows.is_empty(), "{name} listed nothing");
+            assert_eq!(advertised, json!({"result": &reply.value}), "{name}");
+        } else {
+            assert_eq!(advertised, reply.value, "{name}");
+        }
+    }
+
+    let activity = client
+        .call("shards_recent_activity", &json!({}))
+        .expect("recent activity");
+    let text = activity.to_string();
+    assert!(text.contains(&note_id), "{activity}");
+    assert!(text.contains(&task_id), "{activity}");
+}
+
+// ---------------------------------------------------------------------------------------
 // tasks
 // ---------------------------------------------------------------------------------------
 
