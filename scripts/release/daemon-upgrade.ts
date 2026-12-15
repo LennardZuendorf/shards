@@ -4,6 +4,7 @@
 // compatible|single-build-rehearsal|major-mismatch|protocol-mismatch, feature-fixture.json.
 // This runner stages the tools installation; native desktop acceptance runs separately.
 import assert from 'node:assert/strict';
+import { TARGETS } from './config.mjs';
 import { checkFeatureSkew, featureFixture } from './daemon-upgrade-features.ts';
 import { startDesktopUpgrade } from './daemon-upgrade-desktop.ts';
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
@@ -33,10 +34,18 @@ async function hashFile(path: string) {
 async function installation(path: string, destination: string, expectedHash?: string): Promise<Input> {
   const absolute = await realpath(path);
   if ((await lstat(absolute)).isDirectory()) return { bin: absolute };
-  assert.match(expectedHash ?? '', /^[0-9a-f]{64}$/, 'supply a trusted archive SHA-256 for each archive');
+  const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+export function archiveNamePattern(): RegExp {
+  return new RegExp(`^shards-cli-(.+)-(${TARGETS.map(escape).join('|')})\\.tar\\.gz$`);
+}
+
+assert.match(expectedHash ?? '', /^[0-9a-f]{64}$/, 'supply a trusted archive SHA-256 for each archive');
   const hash = await hashFile(absolute);
   assert.equal(hash, expectedHash, 'archive digest does not match');
-  const match = /^shards-cli-(.+)-(x86_64-unknown-linux-gnu|aarch64-apple-darwin|x86_64-apple-darwin)\.tar\.gz$/.exec(basename(absolute));
+  // Derived from config.TARGETS: this list was written out by hand and did not include
+  // aarch64-unknown-linux-gnu, so the arm64 Linux release archive failed as "unrecognized" the
+  // first time it was built.
+  const match = archiveNamePattern().exec(basename(absolute));
   assert(match, 'unrecognized release archive name');
   const verifier = await import(new URL('./verify.mjs', import.meta.url).href) as {
     assertNativeTarget(target: string): void;
