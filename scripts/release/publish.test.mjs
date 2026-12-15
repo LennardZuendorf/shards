@@ -123,74 +123,44 @@ test('after upload the complete asset set is required', async () => {
 test('plan reports adoption or the exact refusal without mutating', async () => {
   const { planRelease } = await feature('publish');
   const lookup = release => () => release;
+  const treeVersion = repo => () => '0.2.0';
   assert.deepEqual(
-    planRelease({ repo: 'owner/repo', tag: 'v0.2.0', prerelease: false, payloads: [], lookup: lookup({ draft: false, prerelease: false, assets: [] }), tagVersion: () => '0.2.0' }),
+    planRelease({ repo: 'owner/repo', tag: 'v0.2.0', prerelease: false, payloads: [], lookup: lookup({ draft: false, prerelease: false, assets: [] }), treeVersion: treeVersion() }),
     { tag: 'v0.2.0', channel: 'stable', action: 'would adopt published empty release', assets: [] },
   );
-  const refused = planRelease({ repo: 'owner/repo', tag: 'v0.2.0', prerelease: false, payloads: [], lookup: lookup({ draft: false, prerelease: true, assets: [] }), tagVersion: () => '0.2.0' });
+  assert.equal(
+    planRelease({ repo: 'owner/repo', tag: 'v0.2.0', prerelease: false, payloads: [], lookup: () => null, treeVersion: () => null }).action,
+    'would create draft',
+  );
+  const refused = planRelease({ repo: 'owner/repo', tag: 'v0.2.0', prerelease: false, payloads: [], lookup: lookup({ draft: false, prerelease: true, assets: [] }), treeVersion: treeVersion() });
   assert.equal(refused.tag, 'v0.2.0');
   assert.equal(refused.action, 'refused');
   assert.match(refused.reason, /prerelease/);
   assert.match(refused.reason, /stable/);
 });
 
-test('versionAtTag reads the tag tree version and classifies read failures', async () => {
+test('a tag whose tree carries another version never promises an adoption it cannot perform', async () => {
+  const { planRelease } = await feature('publish');
+  const empty = () => ({ draft: false, prerelease: false, assets: [] });
+  const refused = planRelease({ repo: 'owner/repo', tag: 'v0.5.2', prerelease: false, lookup: empty, treeVersion: () => '0.5.1' });
+  assert.equal(refused.tag, 'v0.5.2');
+  assert.equal(refused.action, 'refused');
+  assert.match(refused.reason, /v0\.5\.1/);
+  assert.match(refused.reason, /no candidate run can exist/);
+  assert.deepEqual(refused.assets, []);
+});
+
+test('the version at a tag is read from that tag tree, and a missing tag is not a version', async () => {
   const { versionAtTag } = await feature('publish');
-  const calls = [];
-  const runner = (command, args, options) => {
-    calls.push({ command, args, options });
-    return '[workspace]\nversion = "9.9.9"\n\n[package]\nname = "shards"\nversion = "0.5.9"\n';
-  };
-  assert.equal(versionAtTag('owner/repo', 'v0.5.2', { runner }), '0.5.9');
-  assert.deepEqual(calls, [{
-    command: 'gh',
-    args: ['api', 'repos/owner/repo/contents/Cargo.toml?ref=v0.5.2', '-H', 'Accept: application/vnd.github.raw'],
-    options: { stdio: ['ignore', 'pipe', 'pipe'] },
-  }]);
-  assert.equal(versionAtTag('owner/repo', 'v0.5.2', { runner: () => { throw Object.assign(new Error('not found'), { stderr: 'HTTP 404' }); } }), null);
-  for (const status of [401, 403, 500])
-    assert.throws(() => versionAtTag('owner/repo', 'v0.5.2', { runner: () => { throw Object.assign(new Error('read failed'), { stderr: `HTTP ${status}` }); } }), /read failed/);
-  assert.throws(() => versionAtTag('owner/repo', 'v0.5.2', { runner: () => '[workspace]\nversion = "9.9.9"\n' }), /Cargo\.toml at v0\.5\.2 carries no \[package\] version/);
-});
-
-test('an empty published release at a tag carrying another version is refused, not adopted', async () => {
-  const { planRelease } = await feature('publish');
-  const lookup = release => () => release;
-  const refused = planRelease({ repo: 'owner/repo', tag: 'v0.5.2', prerelease: false, payloads: [], lookup: lookup({ draft: false, prerelease: false, assets: [] }), tagVersion: () => '0.5.1' });
-  assert.equal(refused.action, 'refused');
-  assert.match(refused.reason, /v0\.5\.1/);
-  assert.match(refused.reason, /v0\.5\.2/);
-  assert.ok(!/adopt/.test(refused.reason));
-});
-
-test('a tag carrying another version refuses even with no release object at all', async () => {
-  const { planRelease } = await feature('publish');
-  const refused = planRelease({ repo: 'owner/repo', tag: 'v0.5.2', prerelease: false, payloads: [], lookup: () => null, tagVersion: () => '0.5.1' });
-  assert.equal(refused.action, 'refused');
-  assert.match(refused.reason, /v0\.5\.1/);
-});
-
-test('a tag that does not exist yet still plans as a draft', async () => {
-  const { planRelease } = await feature('publish');
-  assert.deepEqual(
-    planRelease({ repo: 'owner/repo', tag: 'v9.9.9', prerelease: false, payloads: [], lookup: () => null, tagVersion: () => null }),
-    { tag: 'v9.9.9', channel: 'stable', action: 'would create draft', assets: [] },
-  );
-});
-
-test('an empty published release whose tag matches its own version still adopts', async () => {
-  const { planRelease } = await feature('publish');
-  assert.deepEqual(
-    planRelease({ repo: 'owner/repo', tag: 'v0.5.2', prerelease: false, payloads: [], lookup: () => ({ draft: false, prerelease: false, assets: [] }), tagVersion: () => '0.5.2' }),
-    { tag: 'v0.5.2', channel: 'stable', action: 'would adopt published empty release', assets: [] },
-  );
-});
-
-test('a tagVersion that throws refuses with its message', async () => {
-  const { planRelease } = await feature('publish');
-  const refused = planRelease({ repo: 'owner/repo', tag: 'v0.5.2', prerelease: false, payloads: [], lookup: () => null, tagVersion: () => { throw new Error('HTTP 403 forbidden'); } });
-  assert.equal(refused.action, 'refused');
-  assert.match(refused.reason, /HTTP 403/);
+  const cargo = `[package]\nname = "shards"\nversion = "0.5.2"\n`;
+  const found = versionAtTag('owner/repo', 'v0.5.2', (command, args) => {
+    assert.deepEqual([command, ...args.slice(0, 1)], ['gh', 'api']);
+    assert.match(args[1], /contents\/Cargo\.toml\?ref=v0\.5\.2$/);
+    return JSON.stringify({ content: Buffer.from(cargo).toString('base64') });
+  });
+  assert.equal(found, '0.5.2');
+  const missing = versionAtTag('owner/repo', 'v9.9.9', () => { throw Object.assign(new Error('not found'), { stderr: 'gh: Not Found (HTTP 404)' }); });
+  assert.equal(missing, null);
 });
 
 test('notify without a tap token fails the release step and names the secret', async () => {

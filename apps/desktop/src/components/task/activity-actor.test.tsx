@@ -14,6 +14,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { Task } from "@/lib/types";
 
+const fixtures = vi.hoisted(() => ({ subtasks: [] as Task[] }));
+vi.mock("./TaskComposer", () => ({ TaskComposer: () => null }));
+vi.mock("./TaskRow", () => ({ TaskRow: () => null }));
 vi.mock("@/lib/hooks", () => ({
   useMemberMap: () =>
     new Map([
@@ -21,7 +24,7 @@ vi.mock("@/lib/hooks", () => ({
       ["claude", { id: "claude", kind: "agent", name: "claude" }],
     ]),
   useMe: () => "alice",
-  useTasks: () => ({ data: [] }),
+  useTasks: () => ({ data: fixtures.subtasks }),
   useProjects: () => ({ data: [] }),
 }));
 
@@ -33,7 +36,7 @@ vi.mock("@/app/detail", () => ({
 
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { parseTerminalStamp } from "./model";
-import { Activity } from "./TaskDetail";
+import { Activity, StatusLine, Subtasks } from "./TaskDetail";
 
 /** Days ago, RFC 3339 — the rows print relative time, so the fixtures ride the clock. */
 const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
@@ -138,5 +141,33 @@ describe("parseTerminalStamp", () => {
     const again = "2026-11-24T08:00:00Z";
     const body = `## Outcome\n\n${at} — claude\nShipped.\n\n## Comments\n\n2026-11-21T09:00:00Z — alice\nReopening this.\n\n## Outcome\n\n${again} — alice\nDone for real.`;
     expect(parseTerminalStamp(body)).toEqual({ at: again, actor: "alice" });
+  });
+});
+
+
+describe("terminal task presentation", () => {
+  it("shows cancellation without the green completion glyph", () => {
+    const markup = renderToStaticMarkup(<StatusLine task={task({ status: "cancelled" })} actions={{ me: "alice", reopen: vi.fn() } as never} />);
+    expect(markup).toContain("Cancelled");
+    expect(markup).toContain("Reopen");
+    expect(markup).not.toContain("text-success");
+    expect(markup).not.toContain('data-icon="done"');
+  });
+
+  it("keeps cancelled subtasks hidden while green progress counts only done", () => {
+    fixtures.subtasks = [task({ id: "c", status: "cancelled" }), task({ id: "d", status: "done" })];
+    const markup = renderToStaticMarkup(<Subtasks task={task()} />);
+    expect(markup).toContain("Show closed (2)");
+    expect(markup).toContain("1/2");
+    expect(markup).toContain("width:50%");
+    fixtures.subtasks = [task({ id: "c", status: "cancelled" })];
+    const cancelled = renderToStaticMarkup(<Subtasks task={task()} />);
+    expect(cancelled).toContain("width:0%");
+    expect(cancelled).toContain("0/1");
+    expect(cancelled).toContain("Show closed (1)");
+    expect(cancelled).not.toContain("Show completed");
+    fixtures.subtasks = [task({ id: "d", status: "done" })];
+    expect(renderToStaticMarkup(<Subtasks task={task()} />)).toContain("Show completed (1)");
+    fixtures.subtasks = [];
   });
 });

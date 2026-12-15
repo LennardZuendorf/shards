@@ -95,12 +95,12 @@ function matchRecurrence(rest: string): RecurMatch | null {
   // "month on the 1st" / "month on the 15th"
   if ((m = /^(?:(\d+)\s+months?|month)\s+on\s+the\s+(\d{1,2})(?:st|nd|rd|th)?\b/i.exec(rest))) {
     const day = Number(m[2]);
-    if (day >= 1 && day <= 31) return { rule: { freq: "MONTHLY", interval: Number(m[1] ?? 1), bymonthday: day }, length: m[0].length };
+    if (day >= 1 && day <= 31) return { rule: { freq: "MONTHLY", interval: Number(m[1] ?? 1), bymonthdays: [day] }, length: m[0].length };
   }
   // "15th" / "1st of the month"
   if ((m = /^(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)(?:\s+of\s+(?:the|every)\s+month)?\b/i.exec(rest))) {
     const day = Number(m[1]);
-    if (day >= 1 && day <= 31) return { rule: { freq: "MONTHLY", interval: 1, bymonthday: day }, length: m[0].length };
+    if (day >= 1 && day <= 31) return { rule: { freq: "MONTHLY", interval: 1, bymonthdays: [day] }, length: m[0].length };
   }
   // "weekday" / "workday"
   if ((m = /^(?:week|work)days?\b/i.exec(rest))) {

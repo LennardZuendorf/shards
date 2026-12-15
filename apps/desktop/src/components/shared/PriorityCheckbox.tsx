@@ -5,6 +5,7 @@ import { priorityMeta } from "@/lib/priority";
 export interface PriorityCheckboxProps {
   priority: string | null | undefined;
   checked: boolean;
+  cancelled?: boolean;
   onCheckedChange?: (checked: boolean) => void;
   disabled?: boolean;
   size?: "sm" | "md";
@@ -21,6 +22,7 @@ export interface PriorityCheckboxProps {
 export function PriorityCheckbox({
   priority,
   checked,
+  cancelled = false,
   onCheckedChange,
   disabled,
   size = "md",
@@ -53,10 +55,10 @@ export function PriorityCheckbox({
         "group/check relative inline-flex shrink-0 items-center justify-center rounded-full border-[1.5px] transition-[background-color,border-color] duration-(--dur-quick) outline-none",
         "focus-visible:ring-3 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
         size === "sm" ? "size-4" : "size-[18px]",
-        // Open = hollow circle (priority only changes the neutral ring weight); done = chalk fill, ink check.
+        // Open = hollow circle (priority only changes the neutral ring weight); done = green fill and contrasting check.
         tinted ? m.border : "border-input",
         recurring && !checked && "border-dashed",
-        checked && "border-foreground bg-foreground",
+        checked && (cancelled ? "border-foreground bg-foreground" : "border-(--sh-complete) bg-(--sh-complete)"),
         className,
       )}
     >
@@ -66,7 +68,7 @@ export function PriorityCheckbox({
         className={cn(
           "pointer-events-none size-[70%] fill-none stroke-[3.2] [stroke-linecap:round] [stroke-linejoin:round]",
           checked
-            ? "stroke-primary-foreground opacity-100"
+            ? cancelled ? "stroke-primary-foreground opacity-100" : "stroke-(--sh-on-complete) opacity-100"
             : cn("opacity-0 group-hover/check:opacity-100", tinted ? m.stroke : "stroke-muted-foreground"),
           "transition-opacity duration-(--dur-quick)",
         )}

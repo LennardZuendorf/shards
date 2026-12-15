@@ -228,6 +228,25 @@ impl<'a> Args<'a> {
 // the server
 // ---------------------------------------------------------------------------------------
 
+fn insert_desktop_readiness(
+    map: &mut serde_json::Map<String, Json>,
+    fields: &tasks::DesktopTaskReadiness,
+) {
+    map.insert(
+        "effective_blockers".into(),
+        serde_json::json!(fields.effective),
+    );
+    map.insert(
+        "blocked_by_unsatisfied".into(),
+        serde_json::json!(fields.unsatisfied),
+    );
+    map.insert("ready".into(), serde_json::json!(fields.ready));
+    map.insert(
+        "available_ready".into(),
+        serde_json::json!(fields.available_ready),
+    );
+}
+
 /// The stdio server's state: where the config lives, the tool profile it mounts, and the
 /// instructions built once.
 pub struct Server {
@@ -236,6 +255,7 @@ pub struct Server {
     profile: ToolProfile,
     instructions: String,
     bound_config: Option<Config>,
+    desktop_reads: bool,
     /// `clientInfo.name` from `initialize`: the default harness for a session-owned claim.
     client_name: Mutex<Option<String>>,
 }
@@ -261,6 +281,7 @@ impl Server {
             profile,
             instructions,
             bound_config: None,
+            desktop_reads: false,
             client_name: Mutex::new(None),
         }
     }
@@ -277,8 +298,15 @@ impl Server {
             profile,
             instructions: instructions::build(Some(&cfg)),
             bound_config: Some(cfg),
+            desktop_reads: false,
             client_name: Mutex::new(client_name),
         }
+    }
+
+    /// Enable desktop-only derived task fields on the existing local read routes.
+    pub fn with_desktop_reads(mut self) -> Self {
+        self.desktop_reads = true;
+        self
     }
 
     /// Record the MCP client's self-reported name from `initialize`.
@@ -396,6 +424,7 @@ impl Server {
             profile: self.profile,
             instructions: String::new(),
             bound_config: Some(cfg.clone()),
+            desktop_reads: self.desktop_reads && ctx.principal.is_none(),
             // A remote caller gets no client-name default: its identity is its token.
             client_name: Mutex::new(if ctx.principal.is_none() {
                 self.client_name.lock().ok().and_then(|g| g.clone())
@@ -613,7 +642,15 @@ impl Server {
         let cfg = ctx.cfg()?;
         let id = a.req_str("id")?;
         let view = tasks::get(cfg, &id)?;
-        let ready = deps::readiness(&tasks::graph_rows(cfg), &id).ready;
+        let graph_rows = tasks::graph_rows(cfg);
+        let projection = self
+            .desktop_reads
+            .then(|| tasks::desktop_task_readiness(&graph_rows, &id))
+            .flatten();
+        let ready = projection.as_ref().map_or_else(
+            || deps::readiness(&graph_rows, &id).ready,
+            |fields| fields.ready,
+        );
         let mut payload = entry(
             &view.item.meta,
             TASK_FIELDS.fields(),
@@ -622,6 +659,9 @@ impl Server {
         );
         if let Some(map) = payload.as_object_mut() {
             map.insert("ready".to_string(), Json::Bool(ready));
+            if let Some(fields) = projection.as_ref() {
+                insert_desktop_readiness(map, fields);
+            }
             // The token a checked body write passes back (`task get --json` reports the same
             // key): the hash of exactly the description this reply carries.
             map.insert(
@@ -694,7 +734,8 @@ impl Server {
             section: Sel::parse(a.str("section")?.as_deref()),
         };
 
-        let views = tasks::list_with(cfg, &filter, availability, &query)?;
+        let (views, _, projection) =
+            tasks::list_with_projection(cfg, &filter, availability, &query, self.desktop_reads)?;
         let views: Vec<View<Task>> = match &statuses {
             Some(wanted) => {
                 let mut kept: Vec<View<Task>> = views
@@ -713,6 +754,11 @@ impl Server {
                 .iter()
                 .map(|v| {
                     let mut entry = entry(&v.item.meta, TASK_FIELDS.fields(), None, Some(&v.path));
+                    if let Some(fields) = projection.as_ref().and_then(|p| p.get(&v.item.id)) {
+                        if let Some(map) = entry.as_object_mut() {
+                            insert_desktop_readiness(map, fields);
+                        }
+                    }
                     // The same conditional marker the CLI carries: a stale claim is the fleet's
                     // stuck signal, and `takeover` is what clears it.
                     if tasks::claim_is_recoverable(&v.item) {

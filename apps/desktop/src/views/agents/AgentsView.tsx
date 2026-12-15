@@ -43,7 +43,7 @@ export function AgentsView() {
   const firstAgent = board.agents[0]?.member ?? null;
 
   if (error) {
-    return <EmptyState icon={TriangleAlertIcon} tone="muted" title="Couldn’t load the board" description={(error as Error).message} />;
+    return <div className={PAGE_WIDTH.task}>{!id && <PageHeader title="Agents" />}<EmptyState icon={TriangleAlertIcon} tone="muted" title="Couldn’t load the board" description={(error as Error).message} /></div>;
   }
 
   if (id) {

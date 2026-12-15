@@ -72,8 +72,8 @@ function FallbackDetail({ target, onClose }: DetailRendererProps) {
             <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
               <span>{statusLabel(t)}</span>
               <PriorityFlag priority={t.priority} withLabel />
-              <DueChip due={t.due} recur={t.recur} recurFrom={t.recur_from} />
-              <DeadlineChip deadline={t.deadline} />
+              <DueChip inactive={t.status === "done" || t.status === "cancelled"} due={t.due} recur={t.recur} recurFrom={t.recur_from} />
+              <DeadlineChip inactive={t.status === "done" || t.status === "cancelled"} deadline={t.deadline} />
               {t.owner && (
                 <span className="inline-flex items-center gap-1">
                   <MemberAvatar id={t.owner} size="xs" /> {t.owner}

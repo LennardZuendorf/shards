@@ -41,27 +41,12 @@ export function assertCompleteAssets(release, payloads) {
   const missing = payloads.filter(payload => !release.assets.some(asset => asset.name === payload.filename)).map(payload => payload.filename);
   invariant(!missing.length && release.assets.length === payloads.length, `release asset set incomplete: ${missing.length ? `missing ${missing.join(', ')}` : 'unexpected extra assets'}`);
 }
-export function versionAtTag(repo, tag, { runner = run } = {}) {
-  let raw;
+export function planRelease({ repo, tag, prerelease, payloads = [], lookup = releaseFor, treeVersion = versionAtTag }) {
+  const release = lookup(repo, tag), assets = release?.assets.map(asset => asset.name) ?? [];
   try {
-    raw = runner('gh', ['api', `repos/${repo}/contents/Cargo.toml?ref=${tag}`, '-H', 'Accept: application/vnd.github.raw'], { stdio: ['ignore', 'pipe', 'pipe'] });
-  } catch (error) {
-    // The root Cargo.toml exists at every commit in this repo, so a 404 on this path can only mean the ref is absent.
-    if (/\bHTTP 404\b/.test(String(error.stderr))) return null;
-    throw error;
-  }
-  const version = packageVersion(raw);
-  invariant(version !== undefined, `Cargo.toml at ${tag} carries no [package] version`);
-  return version;
-}
-export function planRelease({ repo, tag, prerelease, payloads = [], lookup = releaseFor, tagVersion = versionAtTag }) {
-  let assets = [];
-  try {
-    const versionAt = tagVersion(repo, tag);
-    if (versionAt !== null && `v${versionAt}` !== tag)
-      throw new Error(`tag ${tag} carries v${versionAt} (Cargo.toml [package].version at that tag); the release workflow refuses this tag in preflight, so no candidate run can exist and nothing can be published for it`);
-    const release = lookup(repo, tag);
-    assets = release?.assets.map(asset => asset.name) ?? [];
+    const tagged = treeVersion(repo, tag);
+    if (tagged !== null)
+      invariant(`v${tagged}` === tag, `tag ${tag} carries v${tagged}: release preflight refuses that tag before any job runs, so no candidate run can exist and a release at this tag can never be filled; prepare a version whose Cargo.toml matches its tag, merge it, and tag that instead`);
     const state = publicationState(release, { plan: { tag, prerelease }, payloads });
     const action = { create: 'would create draft', 'complete-draft': 'would complete draft', adopt: 'would adopt published empty release', verify: 'already complete' }[state];
     return { tag, channel: channel(prerelease), action, assets };
@@ -98,6 +83,18 @@ export function releaseFor(repo, tag, runner = run) {
     if (!matches.length) return null;
     invariant(Number.isSafeInteger(matches[0].id) && matches[0].id > 0, 'invalid release ID');
     return api(`repos/${repo}/releases/${matches[0].id}`, runner);
+  }
+}
+export function versionAtTag(repo, tag, runner = run) {
+  try {
+    const file = JSON.parse(runner('gh', ['api', `repos/${repo}/contents/Cargo.toml?ref=${tag}`], { stdio: ['ignore', 'pipe', 'pipe'] }));
+    const manifest = Buffer.from(String(file.content ?? '').replace(/\s+/g, ''), 'base64').toString('utf8');
+    const authority = manifest.match(/\[package\][\s\S]*?^version\s*=\s*"([^"]+)"/m)?.[1];
+    invariant(authority, `cannot read the product version at ${tag}`);
+    return authority;
+  } catch (error) {
+    if (/HTTP 404/.test(String(error.stderr))) return null;
+    throw error;
   }
 }
 function assertAsset(repo, tag, artifact, existing) {

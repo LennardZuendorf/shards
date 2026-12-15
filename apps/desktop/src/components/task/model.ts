@@ -288,7 +288,7 @@ export const BOARD_STATUS_LABEL: Record<BoardStatus, string> = {
 
 /** Unsatisfied blockers: `blocked_by` ids that are still in the open/claimed set. */
 export function openBlockers(t: Task, openIds: ReadonlySet<string>): string[] {
-  return (t.blocked_by ?? []).filter((id) => openIds.has(id));
+  return t.blocked_by_unsatisfied ?? (t.blocked_by ?? []).filter((id) => openIds.has(id));
 }
 
 export const isDoneStatus = (s: TaskStatus | string) => s === "done" || s === "cancelled";

@@ -65,9 +65,9 @@ it("uses WCAG reference luminance", () => {
   expect(luminance(oklchToSrgb(0, 0, 0))).toBeCloseTo(0, 3);
   expect(luminance(toRgb("#FFFFFF", "white"))).toBeCloseTo(1, 5);
 });
-const SURFACES = ["sh-card", "sh-tray", "sh-raise", "sh-sheet", "sh-frame"];
+const SURFACES = ["sh-card", "sh-tray", "sh-raise", "sh-sheet", "sh-frame", "sh-selection", "task-row-selected"];
 // Every text colour that can sit on a surface. Carnelian is the one accent; the aliases resolve to it.
-const TEXT = ["foreground", "muted-foreground", "sh-carnelian", "due-overdue", "status-awaiting", "warning", "danger", "destructive", "status-error"];
+const TEXT = ["foreground", "muted-foreground", "sh-carnelian", "due-overdue", "status-awaiting", "warning", "danger", "destructive", "status-error", "sh-selection-fg", "sh-complete", "success", "status-done"];
 for (const dark of [false, true]) {
   describe(dark ? "dark" : "light", () => {
     const resolve = palette(dark);
@@ -80,6 +80,9 @@ for (const dark of [false, true]) {
         expect(contrast(resolve, "input", surface)).toBeGreaterThanOrEqual(3);
       });
     }
+    it("keeps the completion check readable on its fill", () => {
+      expect(contrast(resolve, "sh-on-complete", "sh-complete")).toBeGreaterThanOrEqual(3);
+    });
     it("keeps inverted buttons readable", () => {
       expect(contrast(resolve, "primary-foreground", "primary")).toBeGreaterThanOrEqual(4.5);
     });

@@ -435,11 +435,11 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
         }
         for (const detail of [false, true]) {
           await routeTo(page, detail ? "#/today?open=task:t-a11y1" : "#/today");
-          const search = page.getByRole("button", { name: "Search", exact: true });
+          const search = page.getByRole("link", { name: /^Search(?:$|\s)/ });
           await expect(search).toHaveCount(1);
           await expect(search).toBeVisible();
-          if (detail) await page.keyboard.press(`${mod}+k`);
-          else await search.click();
+          if (detail || collapsed) await page.keyboard.press(`${mod}+k`);
+          else await page.getByRole("button", { name: "Command menu", exact: true }).click();
           const palette = page.getByRole("dialog", { name: "Command menu" });
           await expect(palette.getByRole("combobox")).toBeFocused();
           const box = await palette.boundingBox();
@@ -449,6 +449,10 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
           const footer = await palette.getByText("close", { exact: false }).last().boundingBox();
           assert.ok(footer && footer.y + footer.height < viewport.height, "palette footer is inside the window");
           await page.keyboard.press("Escape");
+          await expect(palette).toBeHidden();
+          await search.click();
+          await expect(page.getByRole("textbox", { name: "Search", exact: true })).toBeVisible();
+          await expect(page.getByRole("heading", { name: "Search", exact: true, level: 1 })).toHaveCount(1);
         }
       }
     } finally { await context.close(); }
@@ -524,6 +528,20 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
         const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
         assert.deepEqual(results.violations.map(v => ({ rule: v.id, nodes: v.nodes.map(node => ({ target: node.target, detail: node.failureSummary, html: node.html })) })), [], "each mode must pass the actual rendered AA scan");
         if (screenshotDir) await page.screenshot({ path: path.join(screenshotDir, `flint-today-${mode}.png`), fullPage: true });
+        await routeTo(page, "#/notes");
+        const tab = page.getByRole("tab", { name: "Folders", exact: true });
+        await expect(tab).toHaveAttribute("aria-selected", "true");
+        const selected = await tab.evaluate(el => {
+          const canvas = document.createElement("canvas");
+          const ctx = canvas.getContext("2d");
+          const normalize = value => { ctx.fillStyle = value; return ctx.fillStyle; };
+          const color = getComputedStyle(el);
+          return {
+            actual: normalize(color.backgroundColor),
+            expected: normalize(color.getPropertyValue("--sh-selection").trim()),
+          };
+        });
+        assert.equal(selected.actual, selected.expected, "the rendered active Notes tab uses the slate surface");
       } finally { await context.close(); }
     });
   }

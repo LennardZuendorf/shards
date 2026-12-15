@@ -1,3 +1,4 @@
+import { ScrollPane } from "@/components/shared/ScrollPane";
 import { useQueryClient } from "@tanstack/react-query";
 import { CloudOffIcon, RotateCwIcon, TriangleAlertIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
@@ -6,6 +7,7 @@ import { EmptyState } from "@/components/shared/EmptyState";
 import { DeleteTaskConfirm } from "@/components/task/DeleteTaskConfirm";
 import { TakeBackConfirm } from "@/components/task/TakeBackConfirm";
 import { Kbd } from "@/components/shared/Kbd";
+import { Link } from "@/components/shared/Link";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { SidebarInset, SidebarProvider, SidebarTrigger, useSidebar } from "@/components/ui/sidebar";
@@ -32,7 +34,7 @@ import { closeAddProjectFrom, useAddProjectState } from "./project-dialog-store"
 import { ROUTES } from "./routes";
 import { ShortcutsDialog } from "./ShortcutsDialog";
 import { AppSidebar } from "./Sidebar";
-import { openCommandPalette, paletteStore, shortcutsStore } from "./ui-store";
+import { paletteStore, shortcutsStore } from "./ui-store";
 import { focusModeStore } from "./focus-mode";
 
 /* -------------------------------------------------------------- header */
@@ -111,6 +113,9 @@ function Header({ windowToolbar }: { windowToolbar: boolean }) {
   const crumb = useBreadcrumb(route);
   const { state, isMobile, openMobile } = useSidebar();
   const def = ROUTES[route.name];
+  const compactHeading = route.name === "notes" || route.name === "memories" || route.name === "scratch"
+    || (route.name === "agents" && !!route.params.id);
+  const BreadcrumbTitle = compactHeading ? "h1" : "span";
   return (
     <header
       data-tauri-drag-region="deep"
@@ -129,15 +134,19 @@ function Header({ windowToolbar }: { windowToolbar: boolean }) {
         ) : (
           <def.icon className="size-4 shrink-0 text-muted-foreground" />
         )}
-        <h1 className="truncate font-semibold tracking-tight">{crumb.title}</h1>
+        <BreadcrumbTitle className="truncate font-semibold tracking-tight">{crumb.title}</BreadcrumbTitle>
       </nav>
       <div className="ml-auto flex items-center gap-1">
         <div id={HEADER_ACTIONS_ID} ref={setHeaderActionsEl} className="flex items-center gap-1" />
-        {!windowToolbar && (isMobile ? !openMobile : state === "collapsed") && <Button variant="ghost" size="sm" aria-label="Search" className="gap-2 text-muted-foreground" onClick={openCommandPalette}>
-          <ShardsGlyph.search />
-          <span className="hidden sm:inline">Search</span>
-          <Kbd keys="mod+k" className="hidden sm:inline-flex" />
-        </Button>}
+        {!windowToolbar && (isMobile ? !openMobile : state === "collapsed") && (
+          <Button asChild variant="ghost" size="sm" className="gap-2 text-muted-foreground">
+            <Link to={paths.search()} aria-label="Search" aria-keyshortcuts="/">
+              <ShardsGlyph.search />
+              <span className="hidden sm:inline">Search</span>
+              <Kbd keys="/" className="hidden sm:inline-flex" />
+            </Link>
+          </Button>
+        )}
         {!windowToolbar && <AddTaskButton />}
       </div>
     </header>
@@ -348,9 +357,9 @@ export function AppShell() {
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           {!focus && <Header windowToolbar={windowToolbar} />}
           <OfflineBanner />
-          <div id="main" ref={mainRef} className="relative min-h-0 flex-1 overflow-y-auto">
+          <ScrollPane id="main" label="Main content" viewportRef={mainRef} viewportClassName="relative" contentClassName="h-full">
             <RouteView />
-          </div>
+          </ScrollPane>
         </div>
         <DetailPane />
       </SidebarInset>
