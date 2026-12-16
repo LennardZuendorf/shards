@@ -19,9 +19,18 @@ export function packageCli({ root = ROOT, binaryDir, staging, outDir, version, t
   run('tar', ['-czf', archive, '-C', resolve(staging), 'bin', 'completions', 'LICENSE', 'README.md']);
   return archive;
 }
+export const CLI_BUILD_TIMEOUT_MS = 45 * 60_000;
+// A cold `cargo build --release` of the whole workspace (shards + shards-host + the daemon and MCP
+// binaries) does not fit the 10 minute default on a macOS runner: 0.5.0, 0.5.1 and 0.6.0 each lost
+// a build job to that cap while it was still compiling, and the tag published nothing. This is the
+// same build-sized cap desktop.mjs already gives `tauri build`, and it stays inside the 60 minute
+// job so a genuinely hung cargo still fails instead of burning the runner.
+export function runCliBuild(target, execute = run) {
+  return execute('cargo', ['build', '--release', '--locked', '-p', 'shards', '-p', 'shards-host', '--bin', 'shards', '--bin', 'shards-mcp', '--bin', 'shards-daemon', '--target', target], { env: { ...process.env, MACOSX_DEPLOYMENT_TARGET: '13.3' }, stdio: 'inherit', timeout: CLI_BUILD_TIMEOUT_MS });
+}
 export function buildCli({ target, version, outDir }) {
   invariant(TARGETS.includes(target), 'unsupported target');
-  run('cargo', ['build', '--release', '--locked', '-p', 'shards', '-p', 'shards-host', '--bin', 'shards', '--bin', 'shards-mcp', '--bin', 'shards-daemon', '--target', target], { env: { ...process.env, MACOSX_DEPLOYMENT_TARGET: '13.3' }, stdio: 'inherit' });
+  runCliBuild(target);
   const work = mkdtempSync(join(tmpdir(), 'shards-cli-build-'));
   const archive = packageCli({ binaryDir: join(ROOT, 'target', target, 'release'), staging: join(work, 'payload'), outDir, version, target });
   const evidence = verifyCli({ directory: extractArchive(archive, join(work, 'verify')), version, target });
