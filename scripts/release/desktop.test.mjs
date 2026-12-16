@@ -78,6 +78,61 @@ test('failed DMG creation cleans staging and preserves the previous output', asy
   }
 });
 
+const busy = 'hdiutil: couldn\'t unmount "disk5" - Resource busy';
+function detachRecorder(calls, fail = () => false) {
+  return (command, args) => { calls.push(args); if (fail(args)) throw Object.assign(new Error(busy), { stderr: busy }); };
+}
+
+test('DMG detach retries a busy volume once and succeeds', async () => {
+  const { detachVolume } = await feature('desktop');
+  const mount = '/Volumes/shards-dmg-busy-once', calls = [];
+  await detachVolume(mount, detachRecorder(calls, () => calls.length === 1), { delayMs: 0 });
+  assert.deepEqual(calls, [['detach', mount], ['detach', mount]]);
+  assert.ok(!calls.some(args => args.includes('-force')));
+});
+
+test('DMG detach gives up on retries and forces the volume once', async () => {
+  const { detachVolume } = await feature('desktop');
+  const mount = '/Volumes/shards-dmg-busy-always', calls = [];
+  await detachVolume(mount, detachRecorder(calls, args => !args.includes('-force')), { delayMs: 0 });
+  assert.equal(calls.filter(args => !args.includes('-force')).length, 5);
+  assert.deepEqual(calls.filter(args => args.includes('-force')), [['detach', '-force', mount]]);
+  assert.equal(calls.length, 6);
+});
+
+test('a forced DMG detach failure names the mount and the last stderr', async () => {
+  const { detachVolume } = await feature('desktop');
+  const mount = '/Volumes/shards-dmg-stuck', calls = [];
+  await assert.rejects(detachVolume(mount, detachRecorder(calls, () => true), { delayMs: 0 }), error => {
+    assert.match(error.message, /could not detach/);
+    assert.ok(error.message.includes(mount));
+    assert.ok(error.message.includes(busy));
+    return true;
+  });
+  assert.equal(calls.filter(args => !args.includes('-force')).length, 5);
+  assert.deepEqual(calls.filter(args => args.includes('-force')), [['detach', '-force', mount]]);
+});
+
+test('a free DMG volume is detached exactly once without a forced detach', async () => {
+  const { detachVolume } = await feature('desktop');
+  const mount = '/Volumes/shards-dmg-free', calls = [];
+  await detachVolume(mount, detachRecorder(calls), { delayMs: 0 });
+  assert.deepEqual(calls, [['detach', mount]]);
+});
+
+test('a verification failure survives a failing DMG detach', async t => {
+  const { verifyMountedDmg } = await feature('desktop');
+  const logged = t.mock.method(console, 'error', () => {});
+  const mount = '/Volumes/shards-dmg-verify', calls = [];
+  const verification = new Error('desktop version mismatch');
+  await assert.rejects(verifyMountedDmg({ mount, image: '/tmp/Shards.dmg', version: '0.6.0', target: 'aarch64-apple-darwin' },
+    detachRecorder(calls, args => args[0] === 'detach'),
+    { verify: () => { throw verification; }, detach: { delayMs: 0 } }), error => error === verification);
+  assert.deepEqual(calls[0], ['attach', '-readonly', '-nobrowse', '-mountpoint', mount, '/tmp/Shards.dmg']);
+  assert.ok(calls.slice(1).every(args => args.includes('detach')));
+  assert.equal(logged.mock.callCount(), 1);
+});
+
 test('sidecars use explicit target and contain the clients and daemon without development host', async t => {
   const { stageSidecars } = await feature('desktop');
   const root = workspace(t), binaries = join(root, 'bin');
