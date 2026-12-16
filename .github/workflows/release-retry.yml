@@ -1,0 +1,52 @@
+name: Retry cancelled release jobs
+
+# Release runs keep dying on runner capacity: a macOS job is cancelled while queued, its downstream
+# jobs report "skipped", and the run ends quietly with an empty release page. A cancelled job carries
+# no information about the code, so re-running it is safe — but only it, and only twice, and only when
+# every non-successful job in the run was cancelled. A genuine failure, a timeout, or a red test stays
+# red for a human to read.
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  retry:
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.event == 'push' &&
+      startsWith(github.event.workflow_run.head_branch, 'v')
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Re-run only if every failure was a cancellation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -eu
+          # Two attempts after the first: enough for a capacity flake, not enough to loop.
+          if [ "$ATTEMPT" -ge 3 ]; then
+            echo "::error::run $RUN_ID has already been retried twice; leaving it for a human"
+            exit 0
+          fi
+          jobs=$(gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/jobs")
+          # `verdict` is excluded on purpose: it fails precisely BECAUSE jobs were cancelled, so
+          # counting it as an independent failure would block the very retry that fixes the run.
+          other=$(printf '%s' "$jobs" | jq -r '[.jobs[] | select(.conclusion != null) | .conclusion as $c | select(["success","cancelled","skipped"] | index($c) | not) | select(.name != "verdict")] | length')
+          cancelled=$(printf '%s' "$jobs" | jq -r '[.jobs[] | select(.conclusion == "cancelled")] | length')
+          if [ "$other" -ne 0 ]; then
+            echo "::notice::$other job(s) failed for a reason other than cancellation; not retrying"
+            exit 0
+          fi
+          if [ "$cancelled" -eq 0 ]; then
+            echo "::notice::no cancelled jobs to retry"
+            exit 0
+          fi
+          echo "retrying $cancelled cancelled job(s) in run $RUN_ID (attempt $ATTEMPT)"
+          gh run rerun "$RUN_ID" --repo "$REPO" --failed
