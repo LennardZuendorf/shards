@@ -4,6 +4,7 @@
 // compatible|single-build-rehearsal|major-mismatch|protocol-mismatch, feature-fixture.json.
 // This runner stages the tools installation; native desktop acceptance runs separately.
 import assert from 'node:assert/strict';
+import { parseArchiveName } from './archive-name.ts';
 import { checkFeatureSkew, featureFixture } from './daemon-upgrade-features.ts';
 import { startDesktopUpgrade } from './daemon-upgrade-desktop.ts';
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
@@ -19,6 +20,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 
 const exec = promisify(execFile);
+const config = await import(new URL('./config.mjs', import.meta.url).href) as { TARGETS: readonly string[] };
 const tools = ['shards', 'shards-mcp', 'shards-daemon'] as const;
 type Env = NodeJS.ProcessEnv;
 
@@ -36,17 +38,19 @@ async function installation(path: string, destination: string, expectedHash?: st
   assert.match(expectedHash ?? '', /^[0-9a-f]{64}$/, 'supply a trusted archive SHA-256 for each archive');
   const hash = await hashFile(absolute);
   assert.equal(hash, expectedHash, 'archive digest does not match');
-  const match = /^shards-cli-(.+)-(x86_64-unknown-linux-gnu|aarch64-apple-darwin|x86_64-apple-darwin)\.tar\.gz$/.exec(basename(absolute));
-  assert(match, 'unrecognized release archive name');
+  // Name parsed against config.TARGETS, not a hand-written list: the list here named three
+  // targets and left out aarch64-unknown-linux-gnu, so the first arm64 Linux release archive
+  // was rejected as "unrecognized" after the tag had already been cut.
+  const { version: expectedVersion, target } = parseArchiveName(basename(absolute), config.TARGETS);
   const verifier = await import(new URL('./verify.mjs', import.meta.url).href) as {
     assertNativeTarget(target: string): void;
     extractArchive(archive: string, destination: string): string;
     verifyArchitecture(path: string, target: string): void;
   };
-  verifier.assertNativeTarget(match[2]);
+  verifier.assertNativeTarget(target);
   const bin = join(verifier.extractArchive(absolute, destination), 'bin');
-  for (const name of tools) verifier.verifyArchitecture(join(bin, name), match[2]);
-  return { bin, archive: absolute, archiveSha256: hash, target: match[2], expectedVersion: match[1] };
+  for (const name of tools) verifier.verifyArchitecture(join(bin, name), target);
+  return { bin, archive: absolute, archiveSha256: hash, target, expectedVersion };
 }
 
 async function identify(input: Input) {
