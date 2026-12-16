@@ -89,7 +89,7 @@ export function versionAtTag(repo, tag, runner = run) {
   try {
     const file = JSON.parse(runner('gh', ['api', `repos/${repo}/contents/Cargo.toml?ref=${tag}`], { stdio: ['ignore', 'pipe', 'pipe'] }));
     const manifest = Buffer.from(String(file.content ?? '').replace(/\s+/g, ''), 'base64').toString('utf8');
-    const authority = manifest.match(/\[package\][\s\S]*?^version\s*=\s*"([^"]+)"/m)?.[1];
+    const authority = packageVersion(manifest);
     invariant(authority, `cannot read the product version at ${tag}`);
     return authority;
   } catch (error) {
