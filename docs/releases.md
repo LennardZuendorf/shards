@@ -229,8 +229,11 @@ GitHub prerelease. It does not notify the tap, which remains on the prior stable
 
 **The release page is born a draft.** Tagging creates nothing visible: the publisher creates the
 page as a draft, attaches the verified bytes, checks every asset's digest, and only then flips it
-to published. A failed, cancelled or partial run therefore leaves a draft — invisible to users,
-`latest` untouched, notes preserved, one rerun from publication. Never create the page by hand in
+to published. A run that fails, is cancelled or uploads only part of the set **before**
+publication therefore leaves a draft — invisible to users, `latest` untouched, notes
+preserved, one rerun from publication. The one failure a draft cannot cover is after the flip:
+if the tap notification then fails, the page is already public, and that is recovered in place
+as "Retry or recover a release" says, never by publishing by hand. Never create the page by hand in
 the GitHub UI or with `gh release create` without `--draft`: a page published before its assets
 exist is an install promise with nothing behind it, which is how `v0.5.2` and `v0.6.0` shipped
 empty. `publish.test.mjs` fails if any script or this guide creates a page without `--draft`.
@@ -305,12 +308,14 @@ tests and public installation evidence are separate results.
 
 - A failed source/build/install job publishes nothing. Fix it in a feature branch, merge,
   prepare a new version and tag it. Do not move an existing public version tag.
-- A failed run leaves the page a **draft**, so nothing is promised to users. Rerun the failed
-  jobs: the publisher finds the draft, keeps its notes, uploads any missing assets and flips it
-  only after the full set verifies. To abandon a stranded draft instead, delete the release
-  object and prepare the next version — `gh release delete <tag> --yes` removes the page and
-  leaves the tag alone; a draft that carries a tag you must also retire is a tag you delete
-  separately, never a published tag you move.
+- A run that fails **before publication** leaves the page a **draft**, so nothing is promised to
+  users. Rerun the failed jobs: the publisher finds the draft, keeps its notes, uploads any missing
+  assets and flips it only after the full set verifies. A run that fails after publication (the
+  notify step) has already published the page; recover that with the notify-step bullet below,
+  which reruns the dispatch instead of re-touching the page. To abandon a stranded draft instead,
+  delete the release object and prepare the next version — `gh release delete <tag> --yes` removes
+  the page and leaves the tag alone; a draft that carries a tag you must also retire is a tag you
+  delete separately, never a published tag you move.
 - If a transient publication step fails, rerun failed jobs in the tag workflow. It verifies
   candidate identity and reuses identical assets. An existing incomplete draft can be completed.
   A published release with **no assets** is adopted: the publisher uploads the verified payloads
