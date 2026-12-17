@@ -5,14 +5,15 @@ import { ROOT, invariant, json, main, version } from './common.mjs';
 const manifests = ['Cargo.toml', 'crates/shards-host/Cargo.toml', 'apps/desktop/src-tauri/Cargo.toml'];
 const metadata = ['apps/desktop/package.json', 'apps/desktop/src-tauri/tauri.conf.json', 'plugins/shards/.claude-plugin/plugin.json', 'plugins/shards/plugin.json'];
 const packagePattern = /(\[package\][\s\S]*?^version\s*=\s*")([^"]+)(")/m;
+export function packageVersion(text) { return text.match(packagePattern)?.[2]; }
 function ownedManifests(root) {
   return existsSync(join(root, 'crates/shards-server/Cargo.toml')) ? [...manifests, 'crates/shards-server/Cargo.toml'] : manifests;
 }
 function packageNames(root) { return ownedManifests(root).map(path => readFileSync(join(root, path), 'utf8').match(/^name\s*=\s*"([^"]+)"/m)?.[1]); }
 export function checkVersions(root = ROOT, expectedTag) {
-  const authority = readFileSync(join(root, 'Cargo.toml'), 'utf8').match(packagePattern)?.[2];
+  const authority = packageVersion(readFileSync(join(root, 'Cargo.toml'), 'utf8'));
   version(authority);
-  for (const path of ownedManifests(root)) invariant(readFileSync(join(root, path), 'utf8').match(packagePattern)?.[2] === authority, `version mismatch: ${path}`);
+  for (const path of ownedManifests(root)) invariant(packageVersion(readFileSync(join(root, path), 'utf8')) === authority, `version mismatch: ${path}`);
   for (const path of metadata) invariant(json(join(root, path)).version === authority, `version mismatch: ${path}`);
   const lock = readFileSync(join(root, 'Cargo.lock'), 'utf8');
   for (const name of packageNames(root)) {
