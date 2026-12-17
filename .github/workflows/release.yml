@@ -195,8 +195,17 @@ jobs:
       source-sha: ${{ needs.preflight.outputs.sha }}
       manifest-hash: ${{ needs.assemble.outputs.manifest_hash }}
       checks: ${{ toJSON(needs) }}
+
+  # Stable releases only. The tap's shared notify (one implementation for every product) dispatches
+  # `release` and never waits: the tap renders, verifies and merges on its own pace, which took
+  # ~35 minutes for vibe 0.6.3, longer than any wait this run could hold. A missing token or a
+  # failed dispatch fails this job; re-run it. Whether the tap installs is the tap's own verify.
+  notify-tap:
+    needs: publish
+    if: ${{ needs.publish.result == 'success' && !contains(github.ref_name, '-') }}
+    uses: LennardZuendorf/homebrew-tap/.github/workflows/notify.yml@main
     secrets:
-      tap-token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+      token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
 
   # A cancelled job is not a failure, so a tag run could end "completed" while publish never ran:
   # v0.5.0, v0.5.1 and v0.6.0 each died this way, with the release page empty and nothing red to

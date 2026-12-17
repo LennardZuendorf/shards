@@ -74,9 +74,10 @@ runtime compatibility on macOS 13.3. Linux desktop and Windows are not release t
 4. Permit the publisher's declared GitHub Actions permissions: release contents writes,
    Actions artifact reads, OIDC and artifact attestations. The built-in token publishes
    Shards releases; it cannot notify another repository's tap.
-5. Keep the tap token a repository secret, not a `release` environment secret. `release.yml`
-   passes `tap-token: ${{ secrets.HOMEBREW_TAP_TOKEN }}` to the reusable `publish.yml` from a
-   caller job with no environment, so an environment secret is not visible to it. The default
+5. Keep the tap token a repository secret, not a `release` environment secret. `release.yml`'s
+   `notify-tap` job passes `token: ${{ secrets.HOMEBREW_TAP_TOKEN }}` to the tap's shared
+   `notify.yml` from a caller job with no environment, so an environment secret is not visible to
+   it. The job only dispatches; it never waits for the tap to merge. The default
    routine has no additional manual approval after a tag push; environment protection may add
    one if desired.
 6. Run a manual candidate first. Inspect every matrix target, native app result and generated
@@ -319,7 +320,7 @@ tests and public installation evidence are separate results.
   would take — create draft, complete draft, adopt, verify — or the exact refusal. The version a
   tag carries is read from that tag's own `Cargo.toml`, so a tag that can never publish is refused
   rather than reported as adoptable.
-- If the release is public but the notify step fails (`HOMEBREW_TAP_TOKEN is not set` or
+- If the release is public but the `notify-tap` job fails (`HOMEBREW_TAP_TOKEN is not set` or
   `tap dispatch failed`), add or repair the secret and rerun the job. It re-sends the same
   dispatch and never rebuilds; the tap's reconciler is idempotent. To notify by hand, run
   `gh api repos/LennardZuendorf/homebrew-tap/dispatches -f event_type=release -f client_payload[project]=LennardZuendorf/shards`

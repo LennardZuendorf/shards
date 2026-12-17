@@ -3,7 +3,7 @@ type: feature-tech
 feature: release-pipeline
 sibling: product.md
 parent: ../../tech/architecture/README.md
-updated: 2026-12-14
+updated: 2026-12-17
 ---
 
 # Release pipeline — Architecture
@@ -89,9 +89,9 @@ The release evidence includes artifact identities and results of the [mixed-vers
 5. Promotion uploads those bytes to a GitHub draft, checks the complete set, then publishes.
    Existing identical releases are idempotent; same-name/different-hash assets are refused.
    Prereleases remain prereleases and never modify the stable tap.
-6. For stable versions, once the release is public the publisher notifies the tap: `publish.mjs notify`
-   sends a `repository_dispatch` (`event_type=release`, `client_payload.project`) with
-   `HOMEBREW_TAP_TOKEN`. Shards never writes the tap. The tap's reconciler renders the formula and
+6. For stable versions, once the release is public `release.yml`'s `notify-tap` job calls the tap's
+   shared `notify.yml`, which sends a `repository_dispatch` (`event_type=release`) with
+   `HOMEBREW_TAP_TOKEN` and never waits for the tap. Shards never writes the tap. The tap's reconciler renders the formula and
    cask with `packaging/homebrew/render` from the release tag, then opens and auto-merges the PR.
    A missing token or failed dispatch fails the step with an `::error::`; rerunning the job
    re-notifies, and the tap is idempotent. Prereleases never notify.

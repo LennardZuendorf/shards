@@ -3,7 +3,7 @@ type: feature-plan
 feature: release-pipeline
 sibling: tech.md
 parent: ../../flows/delivery/README.md
-updated: 2026-12-13
+updated: 2026-12-17
 ---
 
 # Release pipeline implementation plan
@@ -214,8 +214,8 @@ Only explicit execution of this validated plan may mutate GitHub. Tests inject f
   unpublished candidate. Fetch exact tested bytes, compare identities, and publish a complete draft.
   Require the public tag to resolve to the full tested SHA; refuse conflicting existing tags.
   Never load candidate executable code in the privileged job.
-- [ ] Notify the tap's reconciler once the stable release is public (`publish.mjs notify`, tap-scoped
-  credential); the tap renders and merges. A failed notification fails the step and is safe to rerun.
+- [ ] Notify the tap's reconciler once the stable release is public (`notify-tap` job, the tap's shared
+  `notify.yml`, tap-scoped credential; no wait for the tap); the tap renders and merges. A failed notification fails the step and is safe to rerun.
   Refuse release replacement or retagging.
 - [ ] Run `node --test scripts/release/publish.test.mjs`, complete release-tool suite and `actionlint`;
   exercise a credential-free end-to-end dry run from fixture build through rendered tap payload.
