@@ -232,7 +232,7 @@ page as a draft, attaches the verified bytes, checks every asset's digest, and o
 to published. For a page the publisher created, a run that fails, is cancelled or uploads only part
 of the set **before** publication therefore leaves a draft — invisible to users, `latest`
 untouched, notes preserved, one rerun from publication. The one failure a draft cannot cover is
-after the flip: if the tap notification then fails, the page is already public, and that is
+after the flip: if the `notify-tap` job then fails, the page is already public, and that is
 recovered in place as "Retry or recover a release" says, never by publishing by hand. Never create
 the page by hand in the GitHub UI or with `gh release create` without `--draft`: a page published
 before its assets exist is an install promise with nothing behind it, which is how `v0.5.2` and
@@ -312,8 +312,8 @@ tests and public installation evidence are separate results.
 - A run that fails **before publication** on a page this publisher created leaves that page a
   **draft** — the page is born a draft, so nothing is promised to users. Rerun the failed jobs: the
   publisher finds the draft, keeps its notes, uploads any missing assets and flips it only after the
-  full set verifies. A run that fails after publication (the notify step) has already published the
-  page; recover that with the notify-step bullet below, which reruns the dispatch instead of
+  full set verifies. A run that fails after publication (the `notify-tap` job) has already published
+  the page; recover that with the `notify-tap` bullet below, which reruns the dispatch instead of
   re-touching the page. To abandon a stranded draft instead, delete the release object and prepare
   the next version — `gh release delete <tag> --yes` removes the page and leaves the tag alone; a
   draft that carries a tag you must also retire is a tag you delete separately, never a published
