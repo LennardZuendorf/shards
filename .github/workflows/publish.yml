@@ -6,9 +6,6 @@ on:
       source-sha: {required: true, type: string}
       manifest-hash: {required: true, type: string}
       checks: {required: true, type: string}
-    secrets:
-      tap-token:
-        required: true
 permissions:
   contents: write
   actions: read
@@ -89,9 +86,3 @@ jobs:
           CANDIDATE_MANIFEST_HASH: ${{ inputs.manifest-hash }}
           CANDIDATE_CHECKS: ${{ inputs.checks }}
         run: node scripts/release/publish.mjs release dist/release
-      - name: Notify the Homebrew tap
-        if: ${{ !contains(github.ref_name, '-') }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HOMEBREW_TAP_TOKEN: ${{ secrets.tap-token }}
-        run: node scripts/release/publish.mjs notify
