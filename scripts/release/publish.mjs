@@ -136,11 +136,20 @@ export function publishRelease(options) {
     }
   }
   release = releaseFor(repo, manifest.tag);
-  assertCompleteAssets(release, payloads);
-  for (const artifact of payloads) assertAsset(repo, manifest.tag, artifact, release.assets.find(a => a.name === artifact.filename));
   const advanceLatest = stableMayAdvance(manifest.version, newestPublishedStable(repo));
-  if (release.draft) run('gh', ['release', 'edit', manifest.tag, '--repo', repo, '--draft=false', `--latest=${advanceLatest}`]);
+  flipDraft({ repo, tag: manifest.tag, release, payloads, advanceLatest, verify: (artifact, existing) => assertAsset(repo, manifest.tag, artifact, existing) });
   return plan;
+}
+// The page is the promise, the assets are the delivery. A draft becomes published only once the
+// full, digest-verified payload set is attached, so a partial upload, a failed step or a cancelled
+// job leaves it a draft: invisible to users, `latest` untouched, notes preserved, one rerun from
+// publication. Hand-creating the page at tag time is what left v0.5.2 and v0.6.0 published empty.
+export function flipDraft({ repo, tag, release, payloads, advanceLatest, runner = run, verify = validateExistingAsset }) {
+  assertCompleteAssets(release, payloads);
+  for (const artifact of payloads) verify(artifact, release.assets.find(asset => asset.name === artifact.filename));
+  if (!release.draft) return 'already-published';
+  runner('gh', ['release', 'edit', tag, '--repo', repo, '--draft=false', `--latest=${advanceLatest}`]);
+  return 'published';
 }
 main(import.meta.url, async () => {
   const [command, directory, dist] = process.argv.slice(2);
