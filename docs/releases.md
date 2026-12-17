@@ -314,8 +314,13 @@ tests and public installation evidence are separate results.
   publisher finds the draft, keeps its notes, uploads any missing assets and flips it only after the
   full set verifies. A run that fails after publication (the `notify-tap` job) has already published
   the page; recover that with the `notify-tap` bullet below, which reruns the dispatch instead of
-  re-touching the page. To abandon a stranded draft instead, delete the release object and prepare
-  the next version — `gh release delete <tag> --yes` removes the page and leaves the tag alone; a
+  re-touching the page. A rerun that stops on `existing asset differs` met a same-named asset with
+  other bytes on the draft: delete that asset (`gh release delete-asset <tag> <file> --yes`) or the
+  whole draft, then rerun the failed jobs; the version stays, and the flip still waits for the full
+  set to verify. To abandon a stranded draft instead, first confirm it is still a draft and no rerun
+  is active (`gh release view <tag> --json isDraft` must print `true`), since a failed job can follow
+  a flip that already succeeded; then delete the release object and prepare the next version —
+  `gh release delete <tag> --yes` removes the page and leaves the tag alone; a
   draft that carries a tag you must also retire is a tag you delete separately, never a published
   tag you move.
 - If a transient publication step fails, rerun failed jobs in the tag workflow. It verifies
