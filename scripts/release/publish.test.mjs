@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { feature, configFixture, workspace, put } from './test-support.mjs';
 
 test('publication finds a draft on a later release page and retains its notes', async () => {
@@ -118,6 +121,59 @@ test('after upload the complete asset set is required', async () => {
   const assets = publicationPayloads.map(payload => ({ name: payload.filename }));
   assert.doesNotThrow(() => assertCompleteAssets({ assets }, publicationPayloads));
   assert.throws(() => assertCompleteAssets({ assets: assets.slice(1) }, publicationPayloads), /release asset set incomplete/);
+});
+
+// v0.5.2 and v0.6.0 shipped a published page with no assets: the page is born a draft now, and only
+// the verified payload set may flip it. These four cases are the whole contract.
+const verifiedPayloads = publicationPayloads.map((payload, index) => ({ ...payload, sha256: String(index + 1).repeat(64), size: 1024 + index }));
+const attachAll = () => verifiedPayloads.map(payload => ({ name: payload.filename, size: payload.size, digest: `sha256:${payload.sha256}` }));
+const flip = (release, assets, calls) => ({
+  repo: 'owner/repo', tag: 'v0.2.0', release: { tag_name: 'v0.2.0', draft: true, ...release, assets },
+  payloads: verifiedPayloads, advanceLatest: true, runner: (command, args) => { calls.push([command, ...args]); },
+});
+
+test('a draft is published only after the full digest-verified payload set is attached', async () => {
+  const { flipDraft } = await feature('publish');
+  const calls = [];
+  assert.equal(flipDraft(flip({}, attachAll(), calls)), 'published');
+  assert.deepEqual(calls, [['gh', 'release', 'edit', 'v0.2.0', '--repo', 'owner/repo', '--draft=false', '--latest=true']]);
+});
+
+test('a partial upload leaves the page a draft and names the missing asset', async () => {
+  const { flipDraft } = await feature('publish');
+  const calls = [];
+  assert.throws(
+    () => flipDraft(flip({}, attachAll().slice(1), calls)),
+    error => /release asset set incomplete/.test(error.message) && error.message.includes(verifiedPayloads[0].filename),
+  );
+  assert.deepEqual(calls, [], 'a partial upload must never reach the publish edit');
+});
+
+test('an attached asset with different bytes leaves the page a draft', async () => {
+  const { flipDraft } = await feature('publish');
+  const calls = [], assets = attachAll();
+  assets[0] = { ...assets[0], digest: `sha256:${'f'.repeat(64)}` };
+  assert.throws(
+    () => flipDraft(flip({}, assets, calls)),
+    error => /existing asset differs/.test(error.message) && error.message.includes(verifiedPayloads[0].filename),
+  );
+  assert.deepEqual(calls, []);
+});
+
+test('an already published complete release is verified, never edited again', async () => {
+  const { flipDraft } = await feature('publish');
+  const calls = [];
+  assert.equal(flipDraft(flip({ draft: false }, attachAll(), calls)), 'already-published');
+  assert.deepEqual(calls, []);
+});
+
+test('no release tooling or cut procedure creates a published page', async () => {
+  const root = fileURLToPath(new URL('../..', import.meta.url));
+  const files = [...readdirSync(join(root, 'scripts/release')).filter(name => name.endsWith('.mjs') && !name.endsWith('.test.mjs')).map(name => join(root, 'scripts/release', name)), join(root, 'docs/releases.md')];
+  for (const file of files) for (const line of readFileSync(file, 'utf8').split('\n')) {
+    if (!/'release', 'create'|gh release create/.test(line)) continue;
+    assert.ok(line.includes('--draft'), `${basename(file)} creates a release page without --draft: ${line.trim()}`);
+  }
 });
 
 test('plan reports adoption or the exact refusal without mutating', async () => {
