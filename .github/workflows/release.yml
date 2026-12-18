@@ -208,8 +208,10 @@ jobs:
       token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
 
   # A cancelled job is not a failure, so a tag run could end "completed" while publish never ran:
-  # v0.5.0, v0.5.1 and v0.6.0 each died this way, with the release page empty and nothing red to
-  # point at. This job turns that silence into a failure that names what did not run.
+  # v0.5.2 and v0.6.0 each died this way, leaving a published page with no assets and nothing red
+  # to point at. (v0.5.1 published all eight assets and v0.5.0 has no release object at all, so
+  # neither belongs in that list.) This job turns that silence into a failure that names what did
+  # not run.
   verdict:
     needs: [preflight, quality, build, assemble, brew, publish]
     if: always() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
