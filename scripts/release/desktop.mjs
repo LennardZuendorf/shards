@@ -29,6 +29,26 @@ export function createDesktopDmg({ appPath, filename }, execute = run) {
     renameSync(image, filename);
   } finally { rmSync(staging, { recursive: true, force: true }); }
 }
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+function stderrText(error) {
+  return String(error?.stderr ?? error?.message ?? error).trim() || 'no output';
+}
+// macOS keeps a freshly attached image busy while Spotlight indexes it, or while a killed app
+// launch still holds a handle, so a single `hdiutil detach` fails after the DMG already built.
+// Retry with a doubling delay (500 + 1000 + 2000 + 4000 ms at the defaults, well inside the
+// build job budget), then try one forced detach. `delayMs: 0` or an injected `sleep` keeps
+// the tests from waiting.
+export async function detachVolume(mount, execute = run, { attempts = 5, delayMs = 500, sleep = wait } = {}) {
+  let last;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try { execute('hdiutil', ['detach', mount]); return; }
+    catch (error) { last = error; }
+    if (attempt < attempts && delayMs > 0) await sleep(delayMs * 2 ** (attempt - 1));
+  }
+  try { execute('hdiutil', ['detach', '-force', mount]); return; }
+  catch (error) { last = error; }
+  throw new Error(`hdiutil could not detach ${mount} after ${attempts} ${attempts === 1 ? 'attempt' : 'attempts'} and a forced detach: ${stderrText(last)}`);
+}
 export function stageSidecars({ target, binaryDir, tauriDir: destination = tauriDir }) {
   invariant(['aarch64-apple-darwin', 'x86_64-apple-darwin', 'x86_64-unknown-linux-gnu'].includes(target), 'unsupported target');
   output(join(destination, 'binaries'));
@@ -68,7 +88,24 @@ export async function launchDesktop(appPath) {
   await new Promise(resolve => { child.once('exit', resolve); setTimeout(() => { child.kill('SIGKILL'); resolve(); }, 5000).unref(); });
   return 'native-process-launch';
 }
-export async function buildDesktop({ target, version, outDir }) {
+export async function verifyMountedDmg({ mount, image, version, target }, execute = run, { verify = verifyDesktop, detach = {} } = {}) {
+  execute('hdiutil', ['attach', '-readonly', '-nobrowse', '-mountpoint', mount, image]);
+  const app = join(mount, 'Shards.app');
+  let evidence, failure;
+  try { evidence = [...verify({ appPath: app, version, target }), await launchDesktop(app)]; }
+  catch (error) { failure = error; }
+  finally {
+    try { await detachVolume(mount, execute, detach); }
+    catch (error) {
+      // A verification failure is the error that propagates; a detach failure is only logged.
+      if (!failure) throw error;
+      console.error(`release: detach failed after a verification failure: ${error.message}`);
+    }
+  }
+  if (failure) throw failure;
+  return evidence;
+}
+export async function buildDesktop({ target, version, outDir }, execute = run) {
   invariant(['aarch64-apple-darwin', 'x86_64-apple-darwin'].includes(target), 'desktop requires macOS target');
   prepareSidecars(target);
   runDesktopBuild(target);
@@ -76,10 +113,7 @@ export async function buildDesktop({ target, version, outDir }) {
   const filename = `Shards-${version}-${target}.dmg`; output(outDir);
   createDesktopDmg({ appPath: join(bundle, 'macos/Shards.app'), filename: join(outDir, filename) });
   const mount = mkdtempSync(join(tmpdir(), 'shards-dmg-'));
-  run('hdiutil', ['attach', '-readonly', '-nobrowse', '-mountpoint', mount, join(outDir, filename)]);
-  let evidence;
-  try { const app = join(mount, 'Shards.app'); evidence = [...verifyDesktop({ appPath: app, version, target }), await launchDesktop(app)]; }
-  finally { run('hdiutil', ['detach', mount]); }
+  const evidence = await verifyMountedDmg({ mount, image: join(outDir, filename), version, target }, execute);
   const artifact = recordArtifact(outDir, { filename, variant: 'desktop', target, signing: 'ad-hoc', evidence });
   writeFileSync(join(outDir, `${filename}.json`), `${JSON.stringify(artifact, null, 2)}\n`);
   return artifact;

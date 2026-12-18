@@ -301,7 +301,11 @@ tests and public installation evidence are separate results.
   A published release with **no assets** is adopted: the publisher uploads the verified payloads
   and then requires the complete set. A published release that already carries assets is refused
   unless it holds exactly the verified payload set; a partial or changed published release is
-  never overwritten.
+  never overwritten. A published release with no assets is only adoptable when the tag's own tree
+  carries that version. If `Cargo.toml` at the tag says another version, the release workflow
+  refuses the tag in preflight, so no run and no assets can ever exist for it: the release stays
+  empty and the number has to be reclaimed (delete the empty release and its tag, prepare that
+  version, tag the new commit) or the next version prepared. Do not move an existing public tag.
 - A published release whose channel flag disagrees with the tag (for example a stable tag marked
   prerelease) is refused and the error names both channels. Clear the flag on the release first,
   then rerun the publisher; do not move the tag.
