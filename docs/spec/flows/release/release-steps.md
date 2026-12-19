@@ -35,10 +35,10 @@ git push origin v0.7.0      # the tag is the release trigger; merging is not
 | `build` | every target built once, and the candidate survived the single-build daemon rehearsal |
 | `server` | the server handoff, when that variant is enabled |
 | `assemble` | one manifest over digests recorded from the bytes, not from a rerun |
-| `brew` | the rendered tap files pass `brew style`, and the smoke install works |
-| `publish` | upgrade proof, then the draft flip after the **complete** asset set is attached |
+| `brew` | the rendered tap files pass `brew style`, the smoke install works, and the candidate upgrades a verified previous release |
+| `publish` | promotion: the draft is completed from the verified bytes (or adopted/verified when it already exists), then flipped |
 | `notify-tap` | the tap was told; the job succeeds without waiting for the tap to merge |
-| `verdict` | fails the run when any job above is missing, cancelled or skipped |
+| `verdict` | fails the run when `preflight`, `quality`, `build`, `assemble`, `brew` or `publish` did not succeed |
 
 The release page is created **as a draft**, and only the last publish step flips it
 (`gh release edit <tag> --draft=false`). A run that dies before the flip leaves a draft with no
