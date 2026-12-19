@@ -31,7 +31,11 @@ class ShardsCli < Formula
       vault_path = "#{testpath}/vault"
     TOML
     mkdir testpath/"vault"
-    with_env(SHARDS_CONFIG_PATH: (testpath/"config.toml").to_s) do
+    # `SHARDS_CORE=off` on purpose: this test proves the installed CLI answers, not that a daemon
+    # can boot inside Homebrew's sandbox. Left to spawn a core it tries to create
+    # ~/.shards/run/... during `brew test` and fails with a core_spawn envelope, which reads as a
+    # broken formula in a release run that is otherwise fine.
+    with_env(SHARDS_CONFIG_PATH: (testpath/"config.toml").to_s, SHARDS_CORE: "off") do
       assert_match "notes", shell_output("#{bin}/shards --json status")
     end
   end
