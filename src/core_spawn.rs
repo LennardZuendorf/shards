@@ -196,7 +196,10 @@ pub fn pin_daemon(handle: &CoreHandle) -> Result<(), CoreSpawnError> {
 fn already_stopping(error: &CoreClientError) -> bool {
     match error {
         CoreClientError::Http { status, .. } => *status == 503,
-        other => other.to_string().to_ascii_lowercase().contains("shutting down"),
+        other => other
+            .to_string()
+            .to_ascii_lowercase()
+            .contains("shutting down"),
     }
 }
 
@@ -639,9 +642,19 @@ mod tests {
         // The stop request races an idle exit (or a second `daemon stop`); the core answers 503
         // core_busy to its own acknowledgement. Treating that as an error made
         // `shards daemon stop` fail on a core that was doing exactly what it was told.
-        assert!(already_stopping(&CoreClientError::Http { status: 503, kind: Some("core_busy".into()) }));
-        assert!(!already_stopping(&CoreClientError::Http { status: 500, kind: None }));
-        assert!(!already_stopping(&CoreClientError::Protocol("something else".into())));
-        assert!(already_stopping(&CoreClientError::Protocol("daemon is shutting down".into())));
+        assert!(already_stopping(&CoreClientError::Http {
+            status: 503,
+            kind: Some("core_busy".into())
+        }));
+        assert!(!already_stopping(&CoreClientError::Http {
+            status: 500,
+            kind: None
+        }));
+        assert!(!already_stopping(&CoreClientError::Protocol(
+            "something else".into()
+        )));
+        assert!(already_stopping(&CoreClientError::Protocol(
+            "daemon is shutting down".into()
+        )));
     }
 }
