@@ -191,13 +191,33 @@ pub fn pin_daemon(handle: &CoreHandle) -> Result<(), CoreSpawnError> {
 }
 
 /// Stop only the verified endpoint. Never send process signals based on a recorded pid.
+/// A 503 from the core means "busy, shutting down, or draining" — for a stop request all three are
+/// success. Kept as a predicate so the distinction is testable without a live core.
+fn already_stopping(error: &CoreClientError) -> bool {
+    match error {
+        CoreClientError::Http { status, .. } => *status == 503,
+        other => other
+            .to_string()
+            .to_ascii_lowercase()
+            .contains("shutting down"),
+    }
+}
+
 pub fn stop_daemon(handle: &CoreHandle, config: &Path) -> Result<(), CoreSpawnError> {
     let client = handle.client();
     let state = handle
         .log()
         .parent()
         .ok_or_else(|| CoreClientError::Protocol("missing daemon runtime directory".into()))?;
-    client.set_running(false, handle.pid())?;
+    // A core that is already draining answers 503 core_busy to its own stop request — the caller
+    // ran `shards daemon stop` twice, or the idle timer won the race. That is the outcome we asked
+    // for, not a failure: fall through to the wait, which proves retirement by the lock rather than
+    // by an acknowledgement that may never come. Any other error still fails the stop.
+    match client.set_running(false, handle.pid()) {
+        Ok(()) => {}
+        Err(error) if already_stopping(&error) => {}
+        Err(error) => return Err(error.into()),
+    }
     let budget = Duration::from_secs(5);
     let started = Instant::now();
     loop {
@@ -615,5 +635,26 @@ mod tests {
         let result = stop_daemon(&handle, &config);
         peer.join().unwrap();
         assert!(result.is_ok(), "{result:?}");
+    }
+
+    #[test]
+    fn a_core_that_is_already_shutting_down_is_not_a_failed_stop() {
+        // The stop request races an idle exit (or a second `daemon stop`); the core answers 503
+        // core_busy to its own acknowledgement. Treating that as an error made
+        // `shards daemon stop` fail on a core that was doing exactly what it was told.
+        assert!(already_stopping(&CoreClientError::Http {
+            status: 503,
+            kind: Some("core_busy".into())
+        }));
+        assert!(!already_stopping(&CoreClientError::Http {
+            status: 500,
+            kind: None
+        }));
+        assert!(!already_stopping(&CoreClientError::Protocol(
+            "something else".into()
+        )));
+        assert!(already_stopping(&CoreClientError::Protocol(
+            "daemon is shutting down".into()
+        )));
     }
 }
