@@ -1,6 +1,6 @@
 ---
 type: hub
-updated: 2026-12-10
+updated: 2026-12-19
 ---
 
 # Shards — Plan
@@ -9,6 +9,7 @@ The [daemon rollout](flows/delivery/plan-resident-core-rollout.md) leads with a 
 
 - [delivery](flows/delivery/README.md).
 - [now](flows/now/README.md).
+- [release](flows/release/README.md).
 
 - [Product](concepts/product/README.md).
 - [Technical architecture](tech/architecture/README.md).
