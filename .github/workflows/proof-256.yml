@@ -1,6 +1,9 @@
 name: Proof256
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/proof-256.yml'
 permissions:
   contents: read
 
