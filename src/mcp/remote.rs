@@ -368,20 +368,9 @@ impl Principal {
         let resolved = crate::storage::realpath(path);
         let path = resolved.as_path();
         let Some(space) = space_of(spaces, path) else {
-            diag("visible:space_of-none", diag_roots(spaces, path));
             return false;
         };
         if !self.allows(space, false) {
-            diag(
-                "visible:allows",
-                format!(
-                    "space={} actor={} kind={} scopes={:?}",
-                    space.name(),
-                    self.actor,
-                    self.kind,
-                    self.scopes.iter().collect::<Vec<_>>()
-                ),
-            );
             return false;
         }
         // A narrower configured root changes the required space scope, never the
@@ -392,17 +381,6 @@ impl Principal {
             && meta_str(meta, "scope") == Some("private")
             && !meta_str(meta, "owner").is_some_and(|owner| self.namespace(owner))
         {
-            diag(
-                "visible:private-memory-namespace",
-                format!(
-                    "path={} actor={} kind={} scope={:?} owner={:?}",
-                    path.display(),
-                    self.actor,
-                    self.kind,
-                    meta_str(meta, "scope"),
-                    meta_str(meta, "owner")
-                ),
-            );
             return false;
         }
         if let Ok(root) = spaces.root(Space::Scratch) {

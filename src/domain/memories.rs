@@ -369,6 +369,14 @@ pub fn create_with_warnings(
         let id = generate_id(MEMORY_ID_PREFIX, &iso_z(&now), title, &|candidate| {
             taken.iter().any(|t| t == candidate)
         });
+        if std::env::var_os("SHARDS_DIAG_DENY").is_some() {
+            eprintln!(
+                "[diag-create] thread={:?} id={id} title={title:?} taken.len={} taken={taken:?} target_exists={}",
+                std::thread::current().id(),
+                taken.len(),
+                root.join(format!("{id}.md")).exists(),
+            );
+        }
 
         let mut meta = Meta::new();
         meta.insert("id".to_string(), Value::str(id.as_str()));
