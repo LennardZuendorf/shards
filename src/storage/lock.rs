@@ -68,7 +68,6 @@ impl Drop for LockGuard {
         if let (Ok(on_disk), Ok(ours)) = (std::fs::metadata(&self.path), file.metadata()) {
             if (on_disk.dev(), on_disk.ino()) == (ours.dev(), ours.ino()) {
                 let _ = std::fs::remove_file(&self.path);
-                diag_lock("released", &self.path);
             }
         }
     }
@@ -194,10 +193,7 @@ pub fn hold(lock_path: &Path) -> Result<LockGuard> {
     let start = Instant::now();
     loop {
         match acquire(lock_path) {
-            Ok(guard) => {
-                diag_lock("acquired", lock_path);
-                return Ok(guard);
-            }
+            Ok(guard) => return Ok(guard),
             Err(ShardsError::Lock(msg)) => {
                 if start.elapsed() >= LOCK_WAIT {
                     return Err(ShardsError::Lock(msg));
@@ -206,21 +202,6 @@ pub fn hold(lock_path: &Path) -> Result<LockGuard> {
             }
             Err(other) => return Err(other),
         }
-    }
-}
-
-// --- temporary #256 diagnosis instrumentation (removed before merge) ---
-fn diag_lock(event: &str, path: &Path) {
-    if std::env::var_os("SHARDS_DIAG_DENY").is_some() {
-        eprintln!(
-            "[diag-lock] {event}: thread={:?} path={} nanos={:?}",
-            std::thread::current().id(),
-            path.display(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0)
-        );
     }
 }
 
