@@ -1027,11 +1027,7 @@ mod tests {
 
         // Minting the same fixture now extends past bob's reserved id instead of colliding.
         let minted = mint_id(&cfg, iso, title);
-        assert_ne!(
-            minted,
-            bob_id,
-            "the allocator minted an id bob's private memory already holds"
-        );
+        assert_ne!(minted, bob_id, "the allocator minted an id bob's private memory already holds");
         // Bob's file is byte-identical afterwards.
         assert_eq!(
             std::fs::read_to_string(v.cfg.vault().join(format!("memories/{bob_id}.md"))).unwrap(),
