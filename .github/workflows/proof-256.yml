@@ -1,0 +1,31 @@
+name: Proof256
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  repeated-run:
+    name: concurrent_calls_keep_actor_and_private_data_separate, 100 iterations
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - name: Build the test binary
+        run: cargo test --locked -p shards --test remote_policy --no-run
+      - name: Loop 100 iterations
+        run: |
+          for i in $(seq 1 100); do
+            echo "=== iteration $i ==="
+            cargo test --locked -p shards --test remote_policy -- \
+              concurrent_calls_keep_actor_and_private_data_separate --exact \
+              || { echo "FAILED at iteration $i"; exit 1; }
+          done
+          echo "all 100 iterations passed"
