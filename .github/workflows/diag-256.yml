@@ -1,0 +1,110 @@
+name: Diag256
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/diag-256.yml'
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  single-default:
+    name: single test, 50 iters, default threads
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - name: Build once
+        run: cargo test --locked -p shards --test remote_policy --no-run
+      - name: Loop 50 iterations (default threads)
+        env:
+          SHARDS_DIAG_DENY: "1"
+        run: |
+          for i in $(seq 1 50); do
+            echo "=== iteration $i ==="
+            cargo test --locked -p shards --test remote_policy -- \
+              concurrent_calls_keep_actor_and_private_data_separate --exact \
+              || { echo "FAILED at iteration $i"; exit 1; }
+          done
+          echo "all 50 iterations passed"
+
+  single-serial:
+    name: single test, 50 iters, threads=1
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - name: Build once
+        run: cargo test --locked -p shards --test remote_policy --no-run
+      - name: Loop 50 iterations (threads=1)
+        env:
+          SHARDS_DIAG_DENY: "1"
+        run: |
+          for i in $(seq 1 50); do
+            echo "=== iteration $i ==="
+            cargo test --locked -p shards --test remote_policy -- \
+              concurrent_calls_keep_actor_and_private_data_separate --exact --test-threads=1 \
+              || { echo "FAILED at iteration $i"; exit 1; }
+          done
+          echo "all 50 iterations passed"
+
+  binary:
+    name: whole remote_policy binary, 20 iters, default threads
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - name: Build once
+        run: cargo test --locked -p shards --test remote_policy --no-run
+      - name: Loop 20 iterations (default threads)
+        env:
+          SHARDS_DIAG_DENY: "1"
+        run: |
+          for i in $(seq 1 20); do
+            echo "=== iteration $i ==="
+            cargo test --locked -p shards --test remote_policy \
+              || { echo "FAILED at iteration $i"; exit 1; }
+          done
+          echo "all 20 iterations passed"
+
+  coverage:
+    name: real coverage job (instrumented), diag on
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32
+        with:
+          tool: cargo-llvm-cov@0.9.1
+      - name: Install matching LLVM coverage tools for the pinned toolchain
+        run: rustup component add llvm-tools-preview
+      - name: Coverage floor (diagnosis workload)
+        env:
+          SHARDS_DIAG_DENY: "1"
+        run: |
+          source <(cargo llvm-cov show-env --sh)
+          cargo llvm-cov clean --workspace
+          cargo build --locked -p shards-host --bins
+          cargo test --locked -p shards
+          cargo llvm-cov report --package shards --fail-under-lines 80

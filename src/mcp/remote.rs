@@ -1,6 +1,7 @@
 //! Immutable authority for private remote calls. Local calls carry no principal.
 use std::collections::HashSet;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::config::Config;
 use crate::error::{Result, ShardsError};
@@ -26,6 +27,39 @@ pub struct Principal {
 }
 fn denied() -> ShardsError {
     ShardsError::validation("remote access denied")
+}
+
+// --- temporary #256 diagnosis instrumentation (removed before merge) ---
+
+fn diag_enabled() -> bool {
+    static ENABLED: AtomicBool = AtomicBool::new(false);
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        ENABLED.store(std::env::var_os("SHARDS_DIAG_DENY").is_some(), Ordering::Relaxed);
+    });
+    ENABLED.load(Ordering::Relaxed)
+}
+
+fn diag(site: &str, detail: impl std::fmt::Display) {
+    if diag_enabled() {
+        eprintln!("[diag-deny] {site}: {detail}");
+    }
+}
+
+fn diag_roots(spaces: &Spaces, path: &Path) -> String {
+    let mut out = format!(
+        "path={} realpath={}",
+        path.display(),
+        crate::storage::realpath(path).display()
+    );
+    for s in Space::ALL {
+        let root = spaces
+            .root(s)
+            .map(|r| r.display().to_string())
+            .unwrap_or_else(|_| "<disabled>".to_string());
+        out.push_str(&format!("; root[{}]={}", s.name(), root));
+    }
+    out
 }
 impl Principal {
     /// Validate the complete local membership and scope declaration, then bind the actor.
@@ -195,6 +229,16 @@ impl Principal {
     pub(crate) fn authorize(&self, cfg: &Config, name: &str, args: &Json) -> Result<()> {
         self.validate_config(cfg)?;
         if !self.permitted(name) {
+            diag(
+                "authorize:permitted",
+                format!(
+                    "name={} actor={} kind={} scopes={:?}",
+                    name,
+                    self.actor,
+                    self.kind,
+                    self.scopes.iter().collect::<Vec<_>>()
+                ),
+            );
             return Err(denied());
         }
         let acting = match name {
@@ -324,9 +368,20 @@ impl Principal {
         let resolved = crate::storage::realpath(path);
         let path = resolved.as_path();
         let Some(space) = space_of(spaces, path) else {
+            diag("visible:space_of-none", diag_roots(spaces, path));
             return false;
         };
         if !self.allows(space, false) {
+            diag(
+                "visible:allows",
+                format!(
+                    "space={} actor={} kind={} scopes={:?}",
+                    space.name(),
+                    self.actor,
+                    self.kind,
+                    self.scopes.iter().collect::<Vec<_>>()
+                ),
+            );
             return false;
         }
         // A narrower configured root changes the required space scope, never the
@@ -337,6 +392,17 @@ impl Principal {
             && meta_str(meta, "scope") == Some("private")
             && !meta_str(meta, "owner").is_some_and(|owner| self.namespace(owner))
         {
+            diag(
+                "visible:private-memory-namespace",
+                format!(
+                    "path={} actor={} kind={} scope={:?} owner={:?}",
+                    path.display(),
+                    self.actor,
+                    self.kind,
+                    meta_str(meta, "scope"),
+                    meta_str(meta, "owner")
+                ),
+            );
             return false;
         }
         if let Ok(root) = spaces.root(Space::Scratch) {
@@ -356,20 +422,79 @@ impl Principal {
     }
 
     pub(crate) fn check_write(&self, spaces: &Spaces, path: &Path, meta: &Meta) -> Result<()> {
-        let space = space_of(spaces, path).ok_or_else(denied)?;
-        self.require(space, true)?;
+        let space = match space_of(spaces, path) {
+            Some(s) => s,
+            None => {
+                diag("check_write:space_of-none", diag_roots(spaces, path));
+                return Err(denied());
+            }
+        };
+        if let Err(e) = self.require(space, true) {
+            diag(
+                "check_write:require",
+                format!(
+                    "space={} actor={} kind={} scopes={:?} err={}",
+                    space.name(),
+                    self.actor,
+                    self.kind,
+                    self.scopes.iter().collect::<Vec<_>>(),
+                    e
+                ),
+            );
+            return Err(e);
+        }
         if !self.visible(spaces, path, meta) {
+            diag(
+                "check_write:visible(meta)",
+                format!(
+                    "path={} actor={} kind={} scope={:?} owner={:?}",
+                    path.display(),
+                    self.actor,
+                    self.kind,
+                    meta_str(meta, "scope"),
+                    meta_str(meta, "owner")
+                ),
+            );
             return Err(denied());
         }
         if let Some(before) = read_meta_only(path) {
             if !self.visible(spaces, path, &before) {
+                diag(
+                    "check_write:visible(before)",
+                    format!(
+                        "path={} actor={} kind={} before.scope={:?} before.owner={:?} before.id={:?}",
+                        path.display(),
+                        self.actor,
+                        self.kind,
+                        meta_str(&before, "scope"),
+                        meta_str(&before, "owner"),
+                        meta_str(&before, "id")
+                    ),
+                );
                 return Err(denied());
             }
             if meta_str(&before, "id").is_some_and(|id| id.starts_with("m-"))
                 && meta_str(&before, "owner") != meta_str(meta, "owner")
             {
-                let owner = meta_str(meta, "owner").ok_or_else(denied)?;
+                let owner = meta_str(meta, "owner").ok_or_else(|| {
+                    diag(
+                        "check_write:m-owner-missing",
+                        format!("path={} actor={}", path.display(), self.actor),
+                    );
+                    denied()
+                })?;
                 if self.kind != "human" || !self.namespace(owner) {
+                    diag(
+                        "check_write:m-owner-not-namespace",
+                        format!(
+                            "path={} actor={} kind={} owner={} before.owner={:?}",
+                            path.display(),
+                            self.actor,
+                            self.kind,
+                            owner,
+                            meta_str(&before, "owner")
+                        ),
+                    );
                     return Err(denied());
                 }
             }
@@ -377,8 +502,24 @@ impl Principal {
                 && meta_str(&before, "claimed_by").is_some_and(|o| o != self.actor)
                 && meta_str(meta, "claimed_by").is_none()
             {
-                let prior = meta_str(&before, "claimed_by").ok_or_else(denied)?;
+                let prior = meta_str(&before, "claimed_by").ok_or_else(|| {
+                    diag(
+                        "check_write:n-claimed_by-missing",
+                        format!("path={} actor={}", path.display(), self.actor),
+                    );
+                    denied()
+                })?;
                 if self.kind != "human" || !self.namespace(prior) {
+                    diag(
+                        "check_write:n-claimed_by-not-namespace",
+                        format!(
+                            "path={} actor={} kind={} prior={}",
+                            path.display(),
+                            self.actor,
+                            self.kind,
+                            prior
+                        ),
+                    );
                     return Err(denied());
                 }
             }
