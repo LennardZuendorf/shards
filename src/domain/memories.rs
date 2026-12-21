@@ -135,6 +135,27 @@ fn shards_paths(cfg: &Config) -> Vec<PathBuf> {
     out
 }
 
+/// Every `m-` stem in the memories space, unfiltered by the caller's visibility. The allocator
+/// reserves ids against the whole space: a private memory owned by another actor is invisible to
+/// this caller, but its id is still taken, and minting the same id would collide on write.
+fn all_stems(cfg: &Config) -> Vec<String> {
+    let Ok(root) = cfg.root(Space::Memories) else {
+        return Vec::new();
+    };
+    iter_md(root, true, cfg.spaces.exclusions_for(Space::Memories))
+        .filter_map(|p| stem(&p).map(str::to_string))
+        .filter(|s| s.starts_with(MEMORY_ID_PREFIX))
+        .collect()
+}
+
+/// Mint a fresh memory id against the whole space, regardless of the caller's visibility.
+fn mint_id(cfg: &Config, created_iso: &str, title: &str) -> String {
+    let taken = all_stems(cfg);
+    generate_id(MEMORY_ID_PREFIX, created_iso, title, &|candidate| {
+        taken.iter().any(|t| t == candidate)
+    })
+}
+
 /// Up to five nearest ids, by edit distance over both the id and the title slug.
 fn candidates(paths: &[PathBuf], target: &str) -> Vec<String> {
     let want = slugify(target);
@@ -361,14 +382,7 @@ pub fn create_with_warnings(
     let memory = {
         let _guard = hold(&create_lock(&root))?;
         let now = now_utc();
-        let taken: Vec<String> = shards_paths(cfg)
-            .iter()
-            .filter_map(|p| stem(p))
-            .map(str::to_string)
-            .collect();
-        let id = generate_id(MEMORY_ID_PREFIX, &iso_z(&now), title, &|candidate| {
-            taken.iter().any(|t| t == candidate)
-        });
+        let id = mint_id(cfg, &iso_z(&now), title);
 
         let mut meta = Meta::new();
         meta.insert("id".to_string(), Value::str(id.as_str()));
@@ -405,6 +419,15 @@ pub fn create_with_warnings(
         meta.insert("superseded_by".to_string(), Value::Null);
 
         let path = safe_resolve(&cfg.spaces, &root.join(format!("{id}.md")))?;
+        // The allocator reserved the id against every `m-` stem, but a create must never
+        // rename over an existing target: a collision that slips through (a race or a foreign
+        // file) fails loudly instead of silently overwriting another entity.
+        if path.exists() {
+            return Err(ShardsError::Validation(format!(
+                "memory id {id} already exists; refusing to overwrite {}",
+                path.display()
+            )));
+        }
         let doc = Doc::new(meta, o.body.clone());
         write_doc(&cfg.spaces, &path, &ordered(&MEMORY_FIELDS, &doc))?;
         Memory::from_meta(&doc.meta).ok_or_else(|| memory_not_found(&id))?
@@ -963,6 +986,56 @@ mod tests {
             scope: DEFAULT_SCOPE.to_string(),
             ..NewMemory::default()
         }
+    }
+
+    fn alice() -> crate::mcp::remote::Principal {
+        use crate::mcp::remote::{Principal, RemoteMember};
+        Principal::new(
+            "alice",
+            &["memories:write".to_string()],
+            &[
+                RemoteMember {
+                    id: "alice".into(),
+                    kind: "human".into(),
+                    sponsor: None,
+                },
+                RemoteMember {
+                    id: "bob".into(),
+                    kind: "human".into(),
+                    sponsor: None,
+                },
+            ],
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn the_allocator_never_mints_an_id_a_private_memory_already_holds() {
+        let v = vault();
+        // In an empty vault this fixture mints bob's id; a private memory bob owns occupies it.
+        let iso = "2026-01-02T00:00:00Z";
+        let title = "reserved";
+        let bob_id = mint_id(&v.cfg, iso, title);
+        let text = format!(
+            "---\nid: {bob_id}\ntype: memory\ntitle: {title}\nowner: bob\nscope: private\n---\n\nsecret\n"
+        );
+        write(&v.cfg, &format!("memories/{bob_id}.md"), &text);
+
+        // Alice cannot see bob's private memory, but the allocator must still reserve its id.
+        let mut cfg = v.cfg.clone();
+        cfg.spaces.set_principal(Some(alice()));
+
+        // Minting the same fixture now extends past bob's reserved id instead of colliding.
+        let minted = mint_id(&cfg, iso, title);
+        assert_ne!(
+            minted, bob_id,
+            "the allocator minted an id bob's private memory already holds"
+        );
+        // Bob's file is byte-identical afterwards.
+        assert_eq!(
+            std::fs::read_to_string(v.cfg.vault().join(format!("memories/{bob_id}.md"))).unwrap(),
+            text
+        );
     }
 
     #[test]

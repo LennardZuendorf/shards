@@ -89,6 +89,27 @@ fn shards_paths(cfg: &Config) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Every id a minted `n-` id must not collide with, unfiltered by the caller's visibility: the
+/// frontmatter ids (adopted files carry theirs in a foreign stem) and the `n-` stems. Id
+/// uniqueness is global, so a note this caller cannot see is still reserved.
+fn all_ids(cfg: &Config) -> Vec<String> {
+    let Ok(root) = cfg.root(Space::Notes) else {
+        return Vec::new();
+    };
+    let mut taken: Vec<String> = Vec::new();
+    for path in iter_md(root, true, cfg.spaces.exclusions_for(Space::Notes)) {
+        if let Some(id) = meta_id(&path) {
+            taken.push(id);
+        }
+        if let Some(s) = stem(&path) {
+            if s.starts_with(NOTE_ID_PREFIX) {
+                taken.push(s.to_string());
+            }
+        }
+    }
+    taken
+}
+
 /// Foreign Markdown in the notes space: no shards id in the frontmatter and a stem shards would
 /// never mint. Classification is by id, so an adopted file keeps its foreign stem and still
 /// leaves this set — and an `n-`-stemmed file with no id key lands here, honestly.
@@ -242,20 +263,8 @@ pub fn create(cfg: &Config, title: &str, o: NewNote) -> Result<Note> {
 
     let _guard = hold(&create_lock(&root))?;
     let now = now_utc();
-    // Both namespaces a minted id must not collide with: the frontmatter ids (adopted files
-    // carry theirs in a foreign-stemmed name) and the `n-` stems (create names files by
-    // id, so a stem collision would be a filename collision).
-    let mut taken: Vec<String> = Vec::new();
-    for path in shards_paths(cfg) {
-        if let Some(id) = meta_id(&path) {
-            taken.push(id);
-        }
-        if is_shards_stem(&path) {
-            if let Some(s) = stem(&path) {
-                taken.push(s.to_string());
-            }
-        }
-    }
+    // Every id a minted `n-` id must not collide with, regardless of the caller's visibility.
+    let taken: Vec<String> = all_ids(cfg);
     let id = generate_id(NOTE_ID_PREFIX, &iso_z(&now), title, &|candidate| {
         taken.iter().any(|t| t == candidate)
     });
@@ -277,6 +286,14 @@ pub fn create(cfg: &Config, title: &str, o: NewNote) -> Result<Note> {
     );
 
     let path = safe_resolve(&cfg.spaces, &folder.join(format!("{id}.md")))?;
+    // The allocator reserved the id against every note id, but a create must never rename over
+    // an existing target: a collision that slips through fails loudly instead of overwriting.
+    if path.exists() {
+        return Err(ShardsError::Validation(format!(
+            "note id {id} already exists; refusing to overwrite {}",
+            path.display()
+        )));
+    }
     let doc = Doc::new(meta, o.body);
     write_doc(&cfg.spaces, &path, &ordered(&NOTE_FIELDS, &doc))?;
     Note::from_meta(&doc.meta).ok_or(ShardsError::NoteNotFound(id))
@@ -407,19 +424,8 @@ fn adopt_one(cfg: &Config, root: &Path, target: &Path, owner: Option<&str>) -> R
         .map(str::to_string)
         .or_else(|| derived_title(&resolved, &body))
         .ok_or_else(missing)?;
-    // The same two namespaces a minted id must not collide with as `create`: frontmatter
-    // ids (adopted files carry theirs in a foreign stem) and `n-` stems.
-    let mut taken: Vec<String> = Vec::new();
-    for path in shards_paths(cfg) {
-        if let Some(id) = meta_id(&path) {
-            taken.push(id);
-        }
-        if let Some(s) = stem(&path) {
-            if s.starts_with(NOTE_ID_PREFIX) {
-                taken.push(s.to_string());
-            }
-        }
-    }
+    // Every id a minted `n-` id must not collide with, regardless of the caller's visibility.
+    let taken: Vec<String> = all_ids(cfg);
     let id = generate_id(NOTE_ID_PREFIX, &iso_z(&created), &title, &|candidate| {
         taken.iter().any(|t| t == candidate)
     });
@@ -1026,6 +1032,41 @@ mod tests {
              created: 2026-01-02T00:00:00Z\nupdated: 2026-01-02T00:00:00Z\nrelated: []\n\
              ---\n\nbody\n"
         )
+    }
+
+    fn no_notes_scope() -> crate::mcp::remote::Principal {
+        use crate::mcp::remote::{Principal, RemoteMember};
+        Principal::new(
+            "alice",
+            &[],
+            &[RemoteMember {
+                id: "alice".into(),
+                kind: "human".into(),
+                sponsor: None,
+            }],
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn the_allocator_reserves_note_ids_even_when_the_caller_has_no_notes_scope() {
+        let v = vault();
+        let note_id = "n-AAAA".to_string();
+        let text = format!("---\nid: {note_id}\ntype: note\ntitle: Secret\n---\n\nbody\n");
+        write(&v.cfg, &format!("notes/{note_id}.md"), &text);
+
+        // A caller with no notes scope cannot read or list notes, but the id is still reserved
+        // for minting: a fresh note must never collide with one this caller cannot see.
+        let mut cfg = v.cfg.clone();
+        cfg.spaces.set_principal(Some(no_notes_scope()));
+        assert!(
+            shards_paths(&cfg).is_empty(),
+            "a no-scope caller must see no notes"
+        );
+        assert!(
+            all_ids(&cfg).contains(&note_id),
+            "the allocator set dropped a note id the caller cannot see"
+        );
     }
 
     #[test]
