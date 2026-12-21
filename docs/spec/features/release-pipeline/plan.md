@@ -3,7 +3,7 @@ type: feature-plan
 feature: release-pipeline
 sibling: tech.md
 parent: ../../flows/delivery/README.md
-updated: 2026-12-17
+updated: 2026-12-19
 ---
 
 # Release pipeline implementation plan
@@ -74,7 +74,7 @@ version tags triggering verified publication. No separate routine manual promoti
 | `.github/workflows/release.yml`, `release-server.yml`, `publish.yml` | Candidate builds, server integration, approved promotion |
 | `packaging/homebrew/` | Tap templates, generated payload layout, tap CI template |
 | `apps/desktop/src-tauri/tauri.conf.json`, `.gitignore` | App/DMG sidecars and ignored generated binaries |
-| `docs/releases.md`, `README.md` | Operator runbook and user installation instructions |
+| `docs/releases.md`, `README.md`, `flows/release/` | Operator runbook, user installation instructions, and the ordered operator steps |
 
 ## Implementation units
 
