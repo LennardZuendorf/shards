@@ -31,12 +31,19 @@ pub fn atomic_write(path: &Path, contents: &str) -> Result<()> {
 }
 
 /// The mode a brand-new file gets: `0o666 & !umask`.
+///
+/// The process umask is read exactly once and cached. Reading it is a process-global
+/// read-modify-write (`umask(0)` then restoring the old value); two threads interleaving it
+/// left the whole process at umask `0`, so every file written afterwards was world-writable.
 // `mode_t` is u16 on macOS and u32 on Linux, so the widening is a no-op on one platform.
 #[allow(clippy::useless_conversion)]
 pub fn fresh_file_mode() -> u32 {
-    let current = rustix::process::umask(rustix::fs::Mode::empty());
-    rustix::process::umask(current);
-    0o666 & !u32::from(current.bits())
+    static MODE: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| {
+        let current = rustix::process::umask(rustix::fs::Mode::empty());
+        rustix::process::umask(current);
+        0o666 & !u32::from(current.bits())
+    })
 }
 
 fn match_destination_mode(file: &std::fs::File, path: &Path) {
@@ -100,5 +107,38 @@ mod tests {
         atomic_write(&inside, "overwritten").unwrap();
         assert_eq!(std::fs::read_to_string(&outside).unwrap(), "secret");
         assert_eq!(std::fs::read_to_string(&inside).unwrap(), "overwritten");
+    }
+
+    #[test]
+    fn concurrent_fresh_file_mode_does_not_corrupt_the_process_umask() {
+        // The old read-modify-write (`umask(0)` then restore) raced across threads and left
+        // the process at umask 0, so every later file was created world-writable. Reading the
+        // umask once and caching it must leave the process umask untouched under concurrency.
+        let before = rustix::process::umask(rustix::fs::Mode::empty());
+        rustix::process::umask(before);
+
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(8));
+        let handles: Vec<_> = (0..8)
+            .map(|_| {
+                let barrier = barrier.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    for _ in 0..100_000 {
+                        let _ = fresh_file_mode();
+                    }
+                })
+            })
+            .collect();
+        for handle in handles {
+            handle.join().unwrap();
+        }
+
+        let after = rustix::process::umask(rustix::fs::Mode::empty());
+        rustix::process::umask(after);
+        assert_eq!(
+            after.bits(),
+            before.bits(),
+            "concurrent fresh_file_mode corrupted the process umask"
+        );
     }
 }
