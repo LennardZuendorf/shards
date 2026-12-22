@@ -20,7 +20,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value as Json;
 
-use crate::config::{Config, ENV_INDEXED_BIN};
+use crate::config::Config;
+#[cfg(not(target_family = "wasm"))]
+use crate::config::ENV_INDEXED_BIN;
 use crate::domain::select::matches_filters;
 use crate::fm::read_doc;
 use crate::model::common::{meta_str, meta_strings, meta_time};
@@ -123,6 +125,7 @@ pub struct IndexedHit {
 /// A virtualenv install (`…/.venv/bin/indexed`) is not on `PATH`, so the variable is the
 /// escape hatch; a literal `~/…` value used to reach `execve` unexpanded and always fail.
 /// This never executes the binary — it is the only "is indexed installed" detection there is.
+#[cfg(not(target_family = "wasm"))]
 pub fn binary() -> Option<PathBuf> {
     if let Some(value) = crate::config::env_var(ENV_INDEXED_BIN) {
         let candidate = crate::spaces::expand_user(value.trim());
@@ -131,6 +134,12 @@ pub fn binary() -> Option<PathBuf> {
         }
     }
     which::which(INDEXED_BIN).ok()
+}
+
+/// The hub cannot start a process, so ranked retrieval is always the builtin engine there.
+#[cfg(target_family = "wasm")]
+pub fn binary() -> Option<PathBuf> {
+    None
 }
 
 /// Whether an `indexed` binary is reachable. A pure lookup.

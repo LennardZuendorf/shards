@@ -12,7 +12,7 @@ use serde_json::{Map, Value as Json};
 
 use crate::domain::recur::Due;
 use crate::ids::sha256_hex;
-use crate::timefmt::local_minute;
+use crate::timefmt::{local_minute, Zone};
 
 /// `GET /api/v1/projects`.
 #[derive(Clone, Debug, Deserialize)]
@@ -183,10 +183,10 @@ fn calendar_date(raw: &str) -> Option<String> {
 }
 
 /// The vault `due`: a date, or the local wall-clock minute of a zoned datetime.
-fn due_value(due: &DueIn, unsupported: &mut Vec<String>) -> Option<String> {
+fn due_value(zone: Zone, due: &DueIn, unsupported: &mut Vec<String>) -> Option<String> {
     if let Some(datetime) = due.datetime.as_deref().filter(|s| !s.is_empty()) {
         match DateTime::parse_from_rfc3339(datetime) {
-            Ok(dt) => return Some(local_minute(dt.with_timezone(&Utc))),
+            Ok(dt) => return Some(local_minute(zone, dt.with_timezone(&Utc))),
             Err(_) => unsupported.push("due.datetime".to_string()),
         }
     }
@@ -254,6 +254,7 @@ fn unsupported_fields(task: &TaskIn) -> Vec<String> {
 /// `project_name` is already resolved by the caller; `section_name` and `parent_vault` are the
 /// resolved targets, `None` when Todoist has no section or the task is top-level.
 pub fn desired(
+    zone: Zone,
     task: &TaskIn,
     project_name: &str,
     section_name: Option<&str>,
@@ -263,7 +264,7 @@ pub fn desired(
     let due = task
         .due
         .as_ref()
-        .and_then(|due| due_value(due, &mut unsupported));
+        .and_then(|due| due_value(zone, due, &mut unsupported));
     let deadline = task.deadline.as_ref().and_then(|deadline| {
         deadline
             .date
@@ -352,7 +353,7 @@ mod tests {
 
     #[test]
     fn a_full_task_maps_onto_the_vault_fields() {
-        let d = desired(&task(), "Work", Some("Today"), Some("t-AB12"));
+        let d = desired(Zone::System, &task(), "Work", Some("Today"), Some("t-AB12"));
         assert_eq!(d.snapshot.title, "Ship it");
         assert_eq!(d.snapshot.body, "the body");
         assert_eq!(d.snapshot.tags, ["a", "b"]);
@@ -377,11 +378,11 @@ mod tests {
             "duration": {"amount": 30, "unit": "minute"}
         });
         let t: TaskIn = serde_json::from_value(raw).unwrap();
-        let d = desired(&t, "Work", None, None);
+        let d = desired(Zone::System, &t, "Work", None, None);
         let utc = DateTime::parse_from_rfc3339("2026-11-05T09:00:00Z")
             .unwrap()
             .with_timezone(&Utc);
-        assert_eq!(d.snapshot.due, local_minute(utc));
+        assert_eq!(d.snapshot.due, local_minute(Zone::System, utc));
         assert!(!d.unsupported.contains(&"recurrence".to_string()));
         assert!(d.unsupported.contains(&"due.timezone".to_string()));
         assert!(d.unsupported.contains(&"duration".to_string()));
@@ -392,7 +393,7 @@ mod tests {
         let mut t = task();
         t.priority = 0;
         t.is_completed = true;
-        let d = desired(&t, "Work", None, None);
+        let d = desired(Zone::System, &t, "Work", None, None);
         assert_eq!(d.snapshot.state, "done");
         assert_eq!(d.snapshot.priority, "low");
         assert!(d.unsupported.contains(&"priority".to_string()));
@@ -400,13 +401,16 @@ mod tests {
 
     #[test]
     fn the_digest_changes_with_a_mapped_field_and_not_with_the_id() {
-        let a = desired(&task(), "Work", None, None);
+        let a = desired(Zone::System, &task(), "Work", None, None);
         let mut other = task();
         other.content = "Renamed".to_string();
-        let b = desired(&other, "Work", None, None);
+        let b = desired(Zone::System, &other, "Work", None, None);
         assert_ne!(a.digest(), b.digest());
         let mut same = task();
         same.id = "99".to_string();
-        assert_eq!(a.digest(), desired(&same, "Work", None, None).digest());
+        assert_eq!(
+            a.digest(),
+            desired(Zone::System, &same, "Work", None, None).digest()
+        );
     }
 }

@@ -9,8 +9,6 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value as Json};
 
-use crate::cli::globals::GlobalOpts;
-use crate::cli::task::TASK_SORT_KEYS;
 use crate::config::{load_config, Config};
 use crate::ctx::CallCtx;
 use crate::ctx::Ctx;
@@ -27,6 +25,7 @@ use crate::domain::{activity, assets, context, lenses};
 use crate::domain::{AppendOpts, Filter, SortKey};
 use crate::error::{Result, ShardsError};
 use crate::fm::View;
+use crate::globals::GlobalOpts;
 use crate::mcp::{errors, guide, instructions, schema, ToolProfile};
 use crate::model::asset::ASSET_FIELDS;
 use crate::model::memory::MEMORY_FIELDS;
@@ -645,7 +644,7 @@ impl Server {
         let graph_rows = tasks::graph_rows(cfg);
         let projection = self
             .desktop_reads
-            .then(|| tasks::desktop_task_readiness(&graph_rows, &id))
+            .then(|| tasks::desktop_task_readiness(cfg.zone(), &graph_rows, &id))
             .flatten();
         let ready = projection.as_ref().map_or_else(
             || deps::readiness(&graph_rows, &id).ready,
@@ -704,7 +703,7 @@ impl Server {
             me: cfg.agent().map(str::to_string),
             cutoff: cutoff(a, "since")?,
             stale_cutoff: cutoff(a, "stale")?,
-            sort: SortKey::parse(&sort_name, &TASK_SORT_KEYS)?,
+            sort: SortKey::parse(&sort_name, &tasks::TASK_SORT_KEYS)?,
             // A status union is a membership set the shared filter cannot express, so it and
             // the limit are both applied after the select.
             limit: if statuses.is_some() {
@@ -999,9 +998,7 @@ impl Server {
             session.as_ref(),
         )?;
         let Some(view) = picked else {
-            return Err(ShardsError::Empty(
-                crate::cli::task_dep::NO_READY_TASK.to_string(),
-            ));
+            return Err(ShardsError::Empty(tasks::NO_READY_TASK.to_string()));
         };
         Ok(object(entry(
             &view.item.meta,
@@ -1112,7 +1109,7 @@ impl Server {
         let ctx = self.ctx(None)?;
         let (removed, placed) = memories::forget(ctx.cfg()?, &a.req_str("target")?)?;
         // One delete payload for the CLI and MCP both: `{id, deleted, trash}`.
-        Ok(object(crate::cli::out::deleted_payload(&removed, &placed)))
+        Ok(object(crate::render::deleted_payload(&removed, &placed)))
     }
 
     fn memory_get(&self, a: &Args) -> Result<Outcome> {

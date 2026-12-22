@@ -651,7 +651,7 @@ pub fn status_report(cfg: &Config) -> serde_json::Value {
     vault_obj.insert("exists".to_string(), Json::Bool(vault.is_dir()));
     out.insert("vault".to_string(), Json::Object(vault_obj));
 
-    let watcher = crate::cli::watch::watcher_pid(cfg);
+    let watcher = crate::storage::watch_lock::watcher_pid(cfg);
     out.insert("daemon".to_string(), liveness(cfg.daemon_pid));
 
     // agents: registered on sight as owner or claimer, sorted by identity.

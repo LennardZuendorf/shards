@@ -1,6 +1,8 @@
 //! Every timestamp on every surface is rendered here. Nothing else formats a time.
 
-use chrono::{DateTime, Datelike, Duration, FixedOffset, NaiveDate, NaiveDateTime, Timelike, Utc};
+use chrono::{
+    DateTime, Datelike, Duration, FixedOffset, NaiveDate, NaiveDateTime, TimeZone, Timelike, Utc,
+};
 
 use crate::error::{Result, ShardsError};
 use crate::fm::value::TsValue;
@@ -10,23 +12,65 @@ pub fn now_utc() -> DateTime<Utc> {
     Utc::now()
 }
 
-/// The local wall clock — a timed `due` is overdue once it is before this. The only call
-/// site of `Local::now`.
-pub fn now_local() -> NaiveDateTime {
-    chrono::Local::now().naive_local()
+/// The calendar "today", a timed `due` and recurrence are read in: `[core].timezone`, else the
+/// system zone. A hosted hub has no meaningful system zone, so it always sets one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Zone {
+    #[default]
+    System,
+    Named(chrono_tz::Tz),
+}
+
+impl Zone {
+    /// Parse an IANA name such as `Europe/Berlin`.
+    pub fn parse(name: &str) -> Result<Zone> {
+        name.trim().parse().map(Zone::Named).map_err(|_| {
+            ShardsError::Validation(format!(
+                "[core].timezone is not an IANA time zone: '{name}' (use a name like Europe/Berlin)"
+            ))
+        })
+    }
+
+    /// A UTC instant as this zone's wall clock.
+    pub fn wall(self, at: DateTime<Utc>) -> NaiveDateTime {
+        match self {
+            Zone::System => at.with_timezone(&chrono::Local).naive_local(),
+            Zone::Named(tz) => at.with_timezone(&tz).naive_local(),
+        }
+    }
+
+    /// This zone's wall clock as a UTC instant: the earlier one when the clock repeats an hour,
+    /// `None` inside a skipped hour.
+    pub fn instant(self, wall: &NaiveDateTime) -> Option<DateTime<Utc>> {
+        match self {
+            Zone::System => chrono::Local
+                .from_local_datetime(wall)
+                .earliest()
+                .map(|t| t.with_timezone(&Utc)),
+            Zone::Named(tz) => tz
+                .from_local_datetime(wall)
+                .earliest()
+                .map(|t| t.with_timezone(&Utc)),
+        }
+    }
+}
+
+/// The local wall clock — a timed `due` is overdue once it is before this.
+pub fn now_local(zone: Zone) -> NaiveDateTime {
+    zone.wall(now_utc())
 }
 
 /// Today in local time — the calendar `due`, `deadline` and `--overdue` are read against.
-pub fn today_local() -> NaiveDate {
-    now_local().date()
+pub fn today_local(zone: Zone) -> NaiveDate {
+    now_local(zone).date()
 }
 
 /// A UTC instant as a floating local `YYYY-MM-DDTHH:MM` — the form a timed task `due` stores.
 ///
 /// Todoist sends a zoned datetime; the vault keeps a wall clock with no zone, so the conversion
 /// happens here, in the one module that owns the local clock.
-pub fn local_minute(dt: DateTime<Utc>) -> String {
-    let local = dt.with_timezone(&chrono::Local).naive_local();
+pub fn local_minute(zone: Zone, dt: DateTime<Utc>) -> String {
+    let local = zone.wall(dt);
     format!(
         "{:04}-{:02}-{:02}T{:02}:{:02}",
         local.year(),
@@ -274,6 +318,34 @@ mod tests {
             TsValue::Naive(d) => d.and_utc(),
             TsValue::Date(d) => d.and_hms_opt(0, 0, 0).unwrap().and_utc(),
         }
+    }
+
+    #[test]
+    fn a_named_zone_owns_the_calendar_day_and_its_daylight_saving() {
+        let berlin = Zone::parse("Europe/Berlin").unwrap();
+        let at = |s: &str| DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc);
+        assert_eq!(
+            local_minute(berlin, at("2026-12-22T23:30:00Z")),
+            "2026-12-23T00:30"
+        );
+        assert_eq!(
+            local_minute(berlin, at("2026-07-01T23:30:00Z")),
+            "2026-07-02T01:30"
+        );
+        let winter = at("2026-12-22T23:30:00Z");
+        assert_eq!(berlin.instant(&berlin.wall(winter)), Some(winter));
+        let wall = |s: &str| NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M").unwrap();
+        assert_eq!(
+            berlin.instant(&wall("2026-03-29T02:30")),
+            None,
+            "skipped hour"
+        );
+        assert_eq!(
+            berlin.instant(&wall("2026-10-25T02:30")),
+            Some(at("2026-10-25T00:30:00Z")),
+            "repeated hour takes the earlier instant"
+        );
+        assert_eq!(Zone::parse("Mars/Base").unwrap_err().code(), 2);
     }
 
     #[test]

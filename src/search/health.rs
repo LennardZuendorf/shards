@@ -33,7 +33,7 @@ pub fn reason(hybrid: bool, collection: Option<&str>, binary: bool) -> Option<&'
 
 /// Whether a `shards watch` holds this vault.
 pub fn watcher_up(cfg: &Config) -> bool {
-    crate::cli::watch::watcher_pid(cfg).is_some()
+    crate::storage::watch_lock::watcher_pid(cfg).is_some()
 }
 
 /// The `--health` payload: five keys in order, plus `reason` only when degraded.

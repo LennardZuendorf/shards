@@ -4,9 +4,12 @@ use std::path::Path;
 
 use serde_json::{Map, Value as Json};
 
+use crate::error::ShardsError;
 use crate::fm::{Meta, Value};
 use crate::model::common::{CALENDAR_FIELDS, TIMESTAMP_FIELDS};
 use crate::spaces::Space;
+use crate::storage::lock::LOCK_RETRY_AFTER_MS;
+use crate::storage::trash::Placed;
 use crate::timefmt::ts_wire;
 
 /// Convert a frontmatter value to JSON.
@@ -144,6 +147,61 @@ pub fn hit(h: &crate::search::Hit, meta_only: bool, full: bool, space: Option<Sp
         out.insert("space".to_string(), Json::String(space.name().to_string()));
     }
     Json::Object(out)
+}
+
+/// The `trash` object in every delete payload: where the file went, and whether the platform
+/// Trash (as opposed to the vault's own `.shards/trash/`) took it.
+pub fn trash_json(placed: &Placed) -> Json {
+    let mut obj = Map::new();
+    obj.insert(
+        "path".to_string(),
+        Json::String(placed.location().display().to_string()),
+    );
+    obj.insert("system".to_string(), Json::Bool(placed.is_system()));
+    Json::Object(obj)
+}
+
+/// The payload every delete renders — CLI and MCP share one shape:
+/// `{"id", "deleted": true, "trash": {"path", "system"}}`.
+pub fn deleted_payload(id: &str, placed: &Placed) -> Json {
+    let mut payload = Map::new();
+    payload.insert("id".to_string(), Json::String(id.to_string()));
+    payload.insert("deleted".to_string(), Json::Bool(true));
+    payload.insert("trash".to_string(), trash_json(placed));
+    Json::Object(payload)
+}
+
+/// The JSON error envelope: `kind`, `message`, `next_action`, structured fields, then the
+/// two additions.
+pub fn error_envelope(e: &ShardsError) -> Json {
+    // A core-reported failure is already this envelope, rendered by this function in the core.
+    if let ShardsError::Remote { envelope, .. } = e {
+        return envelope.clone();
+    }
+    let mut payload = Map::new();
+    payload.insert("kind".to_string(), Json::String(e.kind().to_string()));
+    payload.insert("message".to_string(), Json::String(e.to_string()));
+    payload.insert(
+        "next_action".to_string(),
+        Json::String(e.next_action().to_string()),
+    );
+    for (key, value) in e.structured() {
+        payload.insert(key.to_string(), value);
+    }
+    let candidates = e.candidates();
+    if !candidates.is_empty() {
+        payload.insert(
+            "candidates".to_string(),
+            Json::Array(candidates.iter().map(|c| Json::String(c.clone())).collect()),
+        );
+    }
+    if e.kind() == "lock_conflict" {
+        payload.insert(
+            "retry_after_ms".to_string(),
+            Json::from(LOCK_RETRY_AFTER_MS),
+        );
+    }
+    Json::Object(payload)
 }
 
 #[cfg(test)]

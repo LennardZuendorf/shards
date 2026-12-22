@@ -5,9 +5,18 @@
 
 ## hub/0 — Publish a current release
 
-Run the daemon upgrade acceptance for the lines the gate names, then re-run the failed
-`upgrade-proof` job for v0.7.0, following `docs/releases.md`. This publishes, so the owner starts it.
-**Done when:** Homebrew installs 0.7.0 on macOS and Linux and `shards --version` prints it.
+The v0.7.0 build cannot pass its upgrade gate: `shards daemon stop` treats a busy daemon as one
+that is already stopping. The build also has no older builds to be compared with.
+
+1. Merge the `daemon stop` fix, then release it as 0.7.1.
+2. Build three baselines with manual `release.yml` runs, which never publish: one without the three
+   newest CLI capabilities, one with major version 1, one with protocol 1.
+3. Run the compatible, major-mismatch and protocol-mismatch acceptance on all four targets.
+4. Re-run the failed `upgrade-proof` job. The owner starts publication.
+
+Unverified: whether GitHub's macOS runners allow the Accessibility control the desktop check needs.
+
+**Done when:** Homebrew installs 0.7.1 on macOS and Linux and `shards --version` prints it.
 
 ## hub/1 — Core builds for WASM
 
@@ -20,6 +29,17 @@ Run the daemon upgrade acceptance for the lines the gate names, then re-run the 
 
 **Done when:** `cargo build --target wasm32-wasip1` runs in CI, the native suite passes with no
 golden changes, and tests cover time zones, visible holders and hidden holders.
+
+**Open:** the CI step. Add it to the Linux `check` job in `.github/workflows/quality.yml`, using a
+login that may edit workflows:
+
+```yaml
+      - name: Core builds for the hosted hub (wasm32-wasip1)
+        if: runner.os == 'Linux'
+        run: |
+          rustup target add wasm32-wasip1
+          cargo clippy --locked -p shards --lib --target wasm32-wasip1 -- -D warnings
+```
 
 ## hub/2 — Hub service
 
@@ -56,7 +76,7 @@ crash after a Todoist write but before the commit recovers.
 
 ## hub/6 — `shards setup`
 
-Service install, client registration, hub link, token output, checks, `--dry-run` and `--undo`.
+Service install, plugin install with its MCP connection and skills, a cloud variant of the plugin, hub link, token output, checks, `--dry-run` and `--undo`.
 Reuse the packaging and verification in PR #260. Can run beside hub/5.
 **Done when:** a clean macOS and Linux account goes from install to a verified task in every
 client found, a second run changes nothing, and undo restores the original files.

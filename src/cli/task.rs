@@ -6,6 +6,7 @@ use crate::cli::{out, TaskSub};
 use crate::ctx::Ctx;
 use crate::domain::claim_session::ClaimSession;
 use crate::domain::recur::parse_filter_date;
+pub use crate::domain::tasks::TASK_SORT_KEYS;
 use crate::domain::tasks::{
     self, Availability, DueFilter, NewTask, Sel, TaskQuery, Terminal, UpdateTask,
 };
@@ -15,16 +16,6 @@ use crate::fm::Meta;
 use crate::model::task::{Task, TASK_FIELDS};
 use crate::render::entry;
 use crate::timefmt::{parse_since, ts_wire};
-
-/// The sort keys `task list` accepts.
-pub const TASK_SORT_KEYS: [SortKey; 6] = [
-    SortKey::Updated,
-    SortKey::Created,
-    SortKey::Title,
-    SortKey::Priority,
-    SortKey::Due,
-    SortKey::Order,
-];
 
 /// Run one lifecycle `task` subcommand. `block`/`unblock`/`next` live in `task_dep`.
 pub fn run(ctx: &mut Ctx, sub: TaskSub) -> Result<()> {

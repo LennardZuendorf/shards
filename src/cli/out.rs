@@ -9,7 +9,7 @@ use serde_json::{Map, Value as Json};
 use super::presentation::{Block, DetailFormat, RowFormat};
 use crate::ctx::Ctx;
 use crate::error::{Result, ShardsError};
-use crate::storage::lock::LOCK_RETRY_AFTER_MS;
+pub use crate::render::{deleted_payload, error_envelope, trash_json};
 use crate::storage::trash::Placed;
 use crate::timefmt::iso_z;
 
@@ -152,28 +152,6 @@ pub fn line(text: &str) {
 /// same shape clap's own usage errors print.
 pub fn err_line(text: &str) {
     err(&format!("{text}\n"));
-}
-
-/// The `trash` object in every delete payload: where the file went, and whether the platform
-/// Trash (as opposed to the vault's own `.shards/trash/`) took it.
-pub fn trash_json(placed: &Placed) -> Json {
-    let mut obj = Map::new();
-    obj.insert(
-        "path".to_string(),
-        Json::String(placed.location().display().to_string()),
-    );
-    obj.insert("system".to_string(), Json::Bool(placed.is_system()));
-    Json::Object(obj)
-}
-
-/// The payload every delete renders — CLI and MCP share one shape:
-/// `{"id", "deleted": true, "trash": {"path", "system"}}`.
-pub fn deleted_payload(id: &str, placed: &Placed) -> Json {
-    let mut payload = Map::new();
-    payload.insert("id".to_string(), Json::String(id.to_string()));
-    payload.insert("deleted".to_string(), Json::Bool(true));
-    payload.insert("trash".to_string(), trash_json(placed));
-    Json::Object(payload)
 }
 
 /// The human line for a delete: `deleted <id> (<where it went>)`.
@@ -429,39 +407,6 @@ pub fn delete_guard(ctx: &Ctx, id: &str, force: bool) -> Result<()> {
     }
 }
 
-/// The JSON error envelope: `kind`, `message`, `next_action`, structured fields, then the
-/// two additions.
-pub fn error_envelope(e: &ShardsError) -> Json {
-    // A core-reported failure is already this envelope, rendered by this function in the core.
-    if let ShardsError::Remote { envelope, .. } = e {
-        return envelope.clone();
-    }
-    let mut payload = Map::new();
-    payload.insert("kind".to_string(), Json::String(e.kind().to_string()));
-    payload.insert("message".to_string(), Json::String(e.to_string()));
-    payload.insert(
-        "next_action".to_string(),
-        Json::String(e.next_action().to_string()),
-    );
-    for (key, value) in e.structured() {
-        payload.insert(key.to_string(), value);
-    }
-    let candidates = e.candidates();
-    if !candidates.is_empty() {
-        payload.insert(
-            "candidates".to_string(),
-            Json::Array(candidates.iter().map(|c| Json::String(c.clone())).collect()),
-        );
-    }
-    if e.kind() == "lock_conflict" {
-        payload.insert(
-            "retry_after_ms".to_string(),
-            Json::from(LOCK_RETRY_AFTER_MS),
-        );
-    }
-    Json::Object(payload)
-}
-
 /// Report a failure: plain text on stderr, or the JSON envelope under `--json`.
 pub fn render_error(ctx: &Ctx, e: &ShardsError) {
     if ctx.g.json {
@@ -593,7 +538,10 @@ mod tests {
     fn a_lock_conflict_carries_retry_after_ms() {
         let payload = error_envelope(&ShardsError::Lock("lock is held: /x".into()));
         assert_eq!(payload["kind"], Json::String("lock_conflict".into()));
-        assert_eq!(payload["retry_after_ms"], Json::from(LOCK_RETRY_AFTER_MS));
+        assert_eq!(
+            payload["retry_after_ms"],
+            Json::from(crate::storage::lock::LOCK_RETRY_AFTER_MS)
+        );
     }
 
     #[test]

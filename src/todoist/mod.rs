@@ -32,7 +32,7 @@ use serde_json::{json, Map, Value as Json};
 
 use crate::config::{Config, TodoistConfig};
 use crate::error::{Result, ShardsError};
-use crate::timefmt::{iso_z, now_utc};
+use crate::timefmt::{iso_z, now_utc, Zone};
 use client::Client;
 use model::{Project, Section, TaskIn};
 use store::Applied;
@@ -257,6 +257,7 @@ impl Remote {
 
 /// Map one Todoist task onto the vault's fields, resolving its section name.
 pub(crate) fn desired_for(
+    zone: Zone,
     task: &TaskIn,
     project_name: &str,
     section_names: &HashMap<&str, &str>,
@@ -266,7 +267,7 @@ pub(crate) fn desired_for(
         .section_id
         .as_deref()
         .and_then(|id| section_names.get(id).copied());
-    model::desired(task, project_name, section, parent_vault)
+    model::desired(zone, task, project_name, section, parent_vault)
 }
 
 /// Read projects, sections, active tasks and the recently completed window.
@@ -379,7 +380,13 @@ pub(crate) fn apply_pull(
             }
         }
 
-        let desired = desired_for(task, project_name, &section_names, parent_vault.as_deref());
+        let desired = desired_for(
+            cfg.zone(),
+            task,
+            project_name,
+            &section_names,
+            parent_vault.as_deref(),
+        );
 
         let mut unsupported = desired.unsupported.clone();
         if let Some(section_id) = task.section_id.as_deref() {

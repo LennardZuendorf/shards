@@ -79,6 +79,10 @@ scopes = ["read"]
 # it the core refuses to start.
 actor = ""
 
+# The IANA time zone "today", overdue and recurring dates are read in. Unset means
+# the system zone. Set it when more than one machine works on the same vault.
+# timezone = "Europe/Berlin"
+
 [spaces]
 # The five spaces. This whole table is optional, and so is every key in it:
 # omitting it reproduces the pre-rewrite layout exactly, so a shards 0.1.0 config

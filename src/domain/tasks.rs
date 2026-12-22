@@ -8,6 +8,7 @@ use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, Utc};
 use crate::config::Config;
 use crate::domain::claim_session::{held_from_meta, ClaimSession, HeldSession};
 use crate::domain::recur::{self, Due, Rule};
+use crate::domain::select::SortKey;
 use crate::domain::taskline;
 use crate::domain::{deps, validate_owner, AppendOpts, Filter};
 use crate::error::{Result, ShardsError};
@@ -22,7 +23,7 @@ use crate::storage::{create_lock, entity_lock, hold, iter_md, safe_resolve};
 use crate::text::{
     append_to_end, append_under_section, edit_distance, format_block, format_stamp, slugify,
 };
-use crate::timefmt::{iso_seconds_z, iso_z, now_local, now_utc, parse_since, today_local};
+use crate::timefmt::{iso_seconds_z, iso_z, now_local, now_utc, parse_since, today_local, Zone};
 
 /// The two folders a task can live in, walked in this order and never recursively.
 pub const TASK_SUBDIRS: [&str; 2] = ["open", "done"];
@@ -343,9 +344,9 @@ fn project_task(
     }
 }
 
-pub(crate) fn desktop_readiness(rows: &[Row]) -> DesktopReadiness {
+pub(crate) fn desktop_readiness(zone: Zone, rows: &[Row]) -> DesktopReadiness {
     let graph = deps::readiness_all(rows);
-    let today = today_local();
+    let today = today_local(zone);
     rows.iter()
         .filter_map(|row| {
             let id = meta_str(&row.meta, "id")?;
@@ -354,14 +355,31 @@ pub(crate) fn desktop_readiness(rows: &[Row]) -> DesktopReadiness {
         .collect()
 }
 
-pub(crate) fn desktop_task_readiness(rows: &[Row], id: &str) -> Option<DesktopTaskReadiness> {
+pub(crate) fn desktop_task_readiness(
+    zone: Zone,
+    rows: &[Row],
+    id: &str,
+) -> Option<DesktopTaskReadiness> {
     let row = rows
         .iter()
         .rev()
         .find(|row| meta_str(&row.meta, "id") == Some(id))?;
     let graph = deps::readiness_all(rows);
-    Some(project_task(row, id, &graph, today_local()))
+    Some(project_task(row, id, &graph, today_local(zone)))
 }
+
+/// The sort keys `task list` accepts.
+pub const TASK_SORT_KEYS: [SortKey; 6] = [
+    SortKey::Updated,
+    SortKey::Created,
+    SortKey::Title,
+    SortKey::Priority,
+    SortKey::Due,
+    SortKey::Order,
+];
+
+/// The stderr line `task next` prints when the queue is empty.
+pub const NO_READY_TASK: &str = "no ready task";
 
 /// The tasks space root, or the disabled-space validation error.
 pub(crate) fn root(cfg: &Config) -> Result<&Path> {
@@ -374,6 +392,7 @@ pub(crate) fn folder(cfg: &Config, sub: &str) -> Result<PathBuf> {
 }
 
 /// Whether the tasks space resolves and at least one of its `open/` or `done/` folders exists.
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
 pub(crate) fn folders_present(cfg: &Config) -> bool {
     let Ok(base) = root(cfg) else {
         return false;
@@ -925,6 +944,7 @@ fn copy_to_conflicts(cfg: &Config, id: &str, content: &str) -> Result<PathBuf> {
 }
 
 /// Keep the current bytes of one task file in `.conflicts/` before a sync replaces them.
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
 pub(crate) fn keep_conflict_copy(cfg: &Config, path: &Path, id: &str) -> Result<PathBuf> {
     let current = std::fs::read_to_string(path)?;
     copy_to_conflicts(cfg, id, &current)
@@ -957,8 +977,11 @@ pub(crate) fn read_task_doc(cfg: &Config, path: &Path) -> Option<Doc> {
     let had_completed = doc.meta.get("completed").is_some();
     taskline::reconcile(&mut doc.meta, &line);
     if line.checked && !line.cancelled && !had_completed {
-        doc.pending =
-            taskline::advance_on_tick(&mut doc.meta, taskline::tick_instant(line.done_on));
+        doc.pending = taskline::advance_on_tick(
+            &mut doc.meta,
+            taskline::tick_instant(line.done_on),
+            today_local(cfg.zone()),
+        );
     }
     Some(doc)
 }
@@ -1027,7 +1050,12 @@ pub(crate) fn create_imported(
     // due default can add a key here, so re-emitting it from the plan keeps `v2` complete.
     let mut planned = Meta::new();
     apply_edits(&mut planned, v2.clone());
-    recur_rules(&mut planned, false, set(&o.recur).is_some(), today_local())?;
+    recur_rules(
+        &mut planned,
+        false,
+        set(&o.recur).is_some(),
+        today_local(cfg.zone()),
+    )?;
     if let Some(due) = planned.get("due") {
         if !v2.iter().any(|(key, _)| *key == "due") {
             v2.push(("due", Some(due.clone())));
@@ -1174,7 +1202,12 @@ pub fn update(cfg: &Config, id: &str, o: UpdateTask) -> Result<Task> {
     {
         let mut planned = row.meta.clone();
         apply_edits(&mut planned, edits.clone());
-        recur_rules(&mut planned, due_cleared, recur_written, today_local())?;
+        recur_rules(
+            &mut planned,
+            due_cleared,
+            recur_written,
+            today_local(cfg.zone()),
+        )?;
     }
 
     let task = {
@@ -1228,7 +1261,12 @@ pub fn update(cfg: &Config, id: &str, o: UpdateTask) -> Result<Task> {
         }
         // The same rules on the map actually read under the lock, so a file that moved between
         // the pre-lock scan and here is still refused before it is written.
-        recur_rules(&mut doc.meta, due_cleared, recur_written, today_local())?;
+        recur_rules(
+            &mut doc.meta,
+            due_cleared,
+            recur_written,
+            today_local(cfg.zone()),
+        )?;
         // No-op detection, before `updated` and before `persist`: an update that changes nothing
         // writes nothing, so the file stays byte-identical and both `updated` and `updated_by`
         // keep the values the last real write gave them.
@@ -1767,7 +1805,7 @@ pub fn terminate_with(
         } else if let Some(rule) = recurrence {
             let now = now_utc();
             let from_completion = meta_str(&doc.meta, "recur_from") == Some("completion");
-            let step = recur::advance(&rule, from_completion, current, today_local())?;
+            let step = recur::advance(&rule, from_completion, current, today_local(cfg.zone()))?;
             doc.meta.insert("due".into(), step.due.to_value());
             if let Some(pinned) = &step.rule {
                 doc.meta
@@ -1890,11 +1928,11 @@ pub(crate) fn list_with_projection(
         }
     }
     root(cfg)?;
-    let now = now_local();
+    let now = now_local(cfg.zone());
     // Readiness is judged against the whole graph: an undated blocker must still block a
     // dated task, so the snapshot is taken before the predicates narrow the rows.
     let snapshot = graph_rows(cfg);
-    let projection = project.then(|| desktop_readiness(&snapshot));
+    let projection = project.then(|| desktop_readiness(cfg.zone(), &snapshot));
     let all: Vec<Row> = snapshot
         .iter()
         .filter(|r| {
@@ -1914,7 +1952,7 @@ pub(crate) fn list_with_projection(
             // One graph build for the whole slice: readiness is a property of the scan, not of
             // the row, so asking `deps::readiness` per row rebuilt the index O(n) times.
             let readiness = deps::readiness_all(&snapshot);
-            let today = today_local();
+            let today = today_local(cfg.zone());
             all.into_iter()
                 .filter(|r| {
                     is_available(&r.meta)
@@ -2913,7 +2951,7 @@ mod tests {
     #[test]
     fn resting_recurring_tasks_leave_ready_but_stay_in_every_other_list() {
         let (_d, cfg) = vault();
-        let today = today_local();
+        let today = today_local(Zone::System);
         let tomorrow = recur::date_text(recur::shift_days(today, 1));
         let daily = |due: String| NewTask {
             due: Some(due),
@@ -2979,7 +3017,7 @@ mod tests {
     #[test]
     fn next_skips_a_resting_recurring_task_and_takes_the_same_task_without_recur() {
         let (_d, cfg) = vault();
-        let tomorrow = recur::date_text(recur::shift_days(today_local(), 1));
+        let tomorrow = recur::date_text(recur::shift_days(today_local(Zone::System), 1));
         new_task(
             &cfg,
             "daily tomorrow",
@@ -3176,7 +3214,7 @@ mod tests {
     #[test]
     fn a_rule_without_due_starts_on_the_first_occurrence_on_or_after_today() {
         let (_d, cfg) = vault();
-        let today = today_local();
+        let today = today_local(Zone::System);
         let t = new_task(
             &cfg,
             "Review",
@@ -3636,7 +3674,7 @@ mod tests {
     #[test]
     fn finishing_a_recurring_task_advances_due_and_deadline_in_place() {
         let (_d, cfg) = vault();
-        let today = today_local();
+        let today = today_local(Zone::System);
         let past = recur::shift_days(today, -10);
         let t = new_task(
             &cfg,
@@ -3682,7 +3720,10 @@ mod tests {
             &cfg,
             "Standup",
             NewTask {
-                due: Some(recur::date_text(recur::shift_days(today_local(), -2))),
+                due: Some(recur::date_text(recur::shift_days(
+                    today_local(Zone::System),
+                    -2,
+                ))),
                 recur: Some("FREQ=DAILY".into()),
                 body: "Template body.".into(),
                 ..NewTask::default()
@@ -3720,7 +3761,10 @@ mod tests {
             &cfg,
             "Plain",
             NewTask {
-                due: Some(recur::date_text(recur::shift_days(today_local(), -2))),
+                due: Some(recur::date_text(recur::shift_days(
+                    today_local(Zone::System),
+                    -2,
+                ))),
                 recur: Some("FREQ=DAILY".into()),
                 body: "Template body.".into(),
                 ..NewTask::default()
@@ -3799,7 +3843,10 @@ mod tests {
             &cfg,
             "B",
             NewTask {
-                due: Some(recur::date_text(recur::shift_days(today_local(), -1))),
+                due: Some(recur::date_text(recur::shift_days(
+                    today_local(Zone::System),
+                    -1,
+                ))),
                 blocked_by: vec![a.id.clone()],
                 ..NewTask::default()
             },
@@ -3824,7 +3871,7 @@ mod tests {
     #[test]
     fn due_filters_compare_calendar_days() {
         let (_d, cfg) = vault();
-        let today = today_local();
+        let today = today_local(Zone::System);
         let mk = |title: &str, due: Option<NaiveDate>| {
             new_task(
                 &cfg,

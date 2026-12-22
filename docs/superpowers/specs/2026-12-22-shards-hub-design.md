@@ -3,7 +3,7 @@
 **Date:** 2026-12-22
 **Status:** direction approved by the owner on 2026-12-22 (always-on hub, ahead of the dogfood
 gate, `shards sync` and `shards setup`, Todoist on the hub, a TypeScript service on Cloudflare
-Workers). The choices marked **Proposed** below are open for review.
+Workers). The owner also confirmed the setup default and no automatic claim expiry that day.
 **Plan:** [implementation plan](../plans/2026-12-22-shards-hub.md)
 **Decision:** [hosted hub](../../spec/decisions/hosted-hub.md)
 **Evidence:** [spike receipt](../../research/shards-hub-spike.md)
@@ -88,7 +88,7 @@ Existing ids do not change.
 - **Online:** a laptop claim goes to the hub first, with a 3 second limit. The hub's answer is final.
 - **Offline:** the claim is written locally and marked tentative. If another agent claimed the
   task first, the next sync replaces the claim and reports who holds it.
-- **Abandoned:** the existing two-day `takeover` rule applies. **Proposed:** no automatic
+- **Abandoned:** the existing two-day `takeover` rule applies. There is no automatic
   expiry in this release, because an agent can work for an hour without writing to its task.
 
 ### Todoist
@@ -104,14 +104,16 @@ Existing ids do not change.
 
 ### Setup
 
-`shards setup` finds what is installed and configures it. **Proposed default:** it configures
-everything it finds, prints each change, and supports `--dry-run` and `--undo`.
+`shards setup` configures every agent it finds, prints each change, and supports `--dry-run`
+and `--undo`.
 
 1. Create the config and vault if they are missing.
 2. Install the daemon as a login service (launchd or systemd user unit).
-3. Register the local MCP server and plugin in Claude Code and Codex.
+3. Install the Shards plugin in every agent found. The plugin carries the MCP connection and the
+   skills that explain when and how to use the tools.
 4. With `--hub URL`, link the vault, upload tasks and move the Todoist bases.
-5. Create one token per chosen cloud agent and print its cloud configuration.
+5. Create one token per chosen cloud agent and print its cloud configuration. The cloud plugin has
+   the same skills and points at the hub instead of the local binary.
 6. Read and write one test task through every configured path, then delete it.
 
 It edits only entries it owns, keeps a backup of each changed file, and can run again safely.
@@ -142,8 +144,8 @@ OAuth uses Cloudflare's `workers-oauth-provider`. It follows static tokens.
 
 ## Security
 
-- The hub stores tasks as readable text. Cloudflare can technically access them. This is not
-  end-to-end encrypted.
+- The hub runs in the owner's Cloudflare account and every call needs a token. Cloudflare
+  encrypts the data at rest and in transit, but as the host it can technically read it.
 - Agent tokens cannot call `/sync`, and the device token cannot call `/mcp`.
 - Tokens never appear in logs, repository files or command arguments.
 - Request bodies are limited to 4 MiB. Each token has a rate limit.
@@ -171,6 +173,4 @@ daemon design and the Tailscale route in #112 and PR #234. Nothing is removed be
 
 ## Open for review
 
-1. Hub location: an EU-restricted Durable Object is proposed.
-2. Setup configures everything it finds by default.
-3. No automatic claim expiry in this release.
+Hub location: an EU-restricted Durable Object is assumed until the first deployment.

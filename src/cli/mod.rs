@@ -10,7 +10,6 @@ pub mod daemon_capabilities;
 pub mod daemon_request;
 pub mod dashboard;
 pub mod forward;
-pub mod globals;
 pub mod lens;
 pub mod memory;
 pub mod note;
@@ -18,11 +17,12 @@ pub mod out;
 mod presentation;
 pub mod scratch;
 pub mod search;
-pub mod style;
 pub mod task;
 pub mod task_dep;
 pub mod todoist;
 pub mod watch;
+
+pub use crate::{globals, style};
 
 use std::path::PathBuf;
 

@@ -10,12 +10,13 @@ pub struct CallCtx {
     pub principal: Option<crate::mcp::remote::Principal>,
 }
 
-use crate::cli::globals::GlobalOpts;
-use crate::cli::style::{Caps, Style};
 use crate::config::{load_config, Config};
 use crate::error::{Result, ShardsError};
+use crate::globals::GlobalOpts;
+use crate::style::{Caps, Style};
 
 #[derive(Debug, Default)]
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
 pub(crate) enum DeleteApproval {
     #[default]
     Local,
@@ -33,7 +34,9 @@ pub struct Ctx {
     pub g: GlobalOpts,
     pub tty: bool,
     pub(crate) caps: Caps,
+    #[cfg_attr(target_family = "wasm", allow(dead_code))]
     pub(crate) delete_approval: DeleteApproval,
+    #[cfg_attr(target_family = "wasm", allow(dead_code))]
     pub(crate) config_revision: Option<String>,
 }
 

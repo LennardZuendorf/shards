@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use crate::error::{Result, ShardsError};
 use crate::spaces::{expand_user, Space, SpaceSetting, Spaces};
+use crate::timefmt::Zone;
 
 /// `$SHARDS_CONFIG_PATH`.
 pub const ENV_CONFIG_PATH: &str = "SHARDS_CONFIG_PATH";
@@ -55,6 +56,8 @@ pub struct CoreConfig {
     pub agent: Option<String>,
     pub me: Option<String>,
     pub idle_timeout_s: u64,
+    /// `[core].timezone`: the zone "today" and timed due dates are read in.
+    pub timezone: Zone,
     pub network: NetworkConfig,
 }
 
@@ -174,6 +177,11 @@ pub struct Config {
 }
 
 impl Config {
+    /// The zone the vault's calendar is read in.
+    pub fn zone(&self) -> Zone {
+        self.core.timezone
+    }
+
     /// The acting identity, when one is configured.
     pub fn agent(&self) -> Option<&str> {
         self.core.agent.as_deref().filter(|a| !a.is_empty())
@@ -271,9 +279,8 @@ pub fn value_kind(key: &str) -> Option<ValueKind> {
         return Space::from_name(name).map(|_| ValueKind::SpacePath);
     }
     Some(match key {
-        "core.vault_path" | "core.me" | "core.agent" | "search.collection" | "search.engine" => {
-            ValueKind::Str
-        }
+        "core.vault_path" | "core.me" | "core.agent" | "core.timezone" | "search.collection"
+        | "search.engine" => ValueKind::Str,
         "search.hybrid" | "tasks.strict" => ValueKind::Bool,
         "search.threshold" => ValueKind::Float,
         "search.spaces" | "tasks.collections" | "todoist.projects" => ValueKind::Strings,
@@ -518,6 +525,12 @@ pub fn from_table(table: &toml::Table, vault_flag: Option<&Path>) -> Result<Conf
             })?,
         None => 300,
     };
+    let timezone = match core.get("timezone") {
+        Some(raw) => Zone::parse(raw.as_str().ok_or_else(|| {
+            ShardsError::validation("[core].timezone must be an IANA time zone name")
+        })?)?,
+        None => Zone::System,
+    };
     let network = network_config(core)?;
     let search = SearchConfig {
         collection: table_str(search_raw, "collection"),
@@ -586,6 +599,7 @@ pub fn from_table(table: &toml::Table, vault_flag: Option<&Path>) -> Result<Conf
             agent,
             me,
             idle_timeout_s,
+            timezone,
             network,
         },
         search,
@@ -690,6 +704,7 @@ pub mod test_support {
                 agent: Some("test-agent".to_string()),
                 me: None,
                 idle_timeout_s: 300,
+                timezone: Zone::System,
                 network: NetworkConfig::default(),
             },
             search: SearchConfig::default(),
@@ -745,6 +760,23 @@ mod tests {
         .unwrap();
         assert!(cfg.search.threshold_explicit);
         assert!((cfg.search.threshold - 0.4).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn the_time_zone_is_an_iana_name_or_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = dir.path().display();
+        let with = |line: &str| parse(&format!("[core]\nvault_path = \"{v}\"\n{line}\n"));
+        assert_eq!(with("").unwrap().zone(), Zone::System);
+        assert_eq!(
+            with("timezone = \"Europe/Berlin\"").unwrap().zone(),
+            Zone::Named(chrono_tz::Europe::Berlin)
+        );
+        for raw in ["\"Berlin time\"", "\"\"", "1"] {
+            let err = with(&format!("timezone = {raw}")).unwrap_err();
+            assert_eq!(err.code(), 2, "{raw}");
+            assert!(err.to_string().contains("timezone"), "{raw}: {err}");
+        }
     }
 
     #[test]
