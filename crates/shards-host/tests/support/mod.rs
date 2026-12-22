@@ -172,7 +172,9 @@ pub fn run_with(env: &Env, label: &str, args: &[&str], vars: &[(&str, &OsStr)]) 
         .env_remove("SHARDS_VAULT")
         .env_remove("SHARDS_AGENT")
         .env_remove("SHARDS_CORE_SOCKET")
-        .env_remove("SHARDS_CORE_IDLE_TIMEOUT");
+        .env_remove("SHARDS_CORE_IDLE_TIMEOUT")
+        .env_remove("SHARDS_CORE_BIND")
+        .env_remove("SHARDS_CORE_EXPOSE");
     for (k, v) in vars {
         cmd.env(k, v);
     }

@@ -45,7 +45,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use axum::extract::{Path, Request, State};
+use axum::extract::{Extension, Path, Request, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
@@ -74,6 +74,8 @@ use tokio_stream::StreamExt;
 const DEFAULT_PORT: u16 = 7878;
 const CLIENT_HEADER: &str = "x-shards-client";
 const TOKEN_HEADER: &str = "x-shards-token";
+#[path = "service/network.rs"]
+mod network;
 #[path = "service/watch_stream.rs"]
 mod watch_stream;
 
@@ -694,10 +696,16 @@ fn unknown_operation() -> Response {
     )
 }
 
-async fn capabilities(State(st): State<AppState>, headers: HeaderMap) -> Response {
+async fn capabilities(
+    State(st): State<AppState>,
+    net: Option<Extension<network::NetCtx>>,
+    headers: HeaderMap,
+) -> Response {
     if let Some(r) = request_refusal(&headers, &st.core) {
         return r;
     }
+    // A network caller with the read scope alone never sees a mutating tool.
+    let net_read_only = net.as_ref().is_some_and(|Extension(n)| !n.write);
     let Some(profile) = mcp_profile(&headers) else {
         return unknown_operation();
     };
@@ -721,6 +729,7 @@ async fn capabilities(State(st): State<AppState>, headers: HeaderMap) -> Respons
         for tool in &schema::TOOLS {
             if !profile.mounts(tool.name)
                 || shards_host::tool_space(tool.name).is_some_and(|s| !spaces.contains(&s))
+                || (net_read_only && shards_host::tool_mutates(tool.name))
             {
                 continue;
             }
@@ -837,6 +846,7 @@ async fn call(
     State(st): State<AppState>,
     Path(tool): Path<String>,
     uri: axum::http::Uri,
+    net: Option<Extension<network::NetCtx>>,
     headers: HeaderMap,
     bearer: Option<axum::Extension<NetworkBearer>>,
     body: Result<axum::body::Bytes, axum::extract::rejection::BytesRejection>,
@@ -992,6 +1002,21 @@ async fn call(
             );
         }
     }
+    // Off loopback the caller acts as [core.network].actor and nothing else: an identity
+    // argument must be absent or equal it, and the guard has already removed the headers a
+    // local caller would use to name itself.
+    if let Some(Extension(net)) = &net {
+        if !cli {
+            if let Some(key) = shards_host::network::foreign_identity(&args, &net.actor) {
+                return envelope(
+                    StatusCode::FORBIDDEN,
+                    "identity_mismatch",
+                    2,
+                    format!("{key} must be absent or equal [core.network].actor"),
+                );
+            }
+        }
+    }
     let read_identity = |key| {
         headers
             .get(key)
@@ -1007,6 +1032,10 @@ async fn call(
             2,
             "invalid encoded caller identity".into(),
         );
+    };
+    let actor = match &net {
+        Some(Extension(net)) => Some(net.actor.clone()),
+        None => actor,
     };
     // Restrict-only: a principal narrows an agent call and is accepted solely from the loopback
     // listener under the network bearer. Anything else that carries one is refused, never run
@@ -2045,6 +2074,26 @@ async fn serve(
         Ok(host) => host,
         Err(error) => return report(&error),
     };
+    // The opt-in tailnet listener is decided and bound before any socket, token or manifest
+    // exists: a refused bind rule or token file fails the start with nothing published, and a
+    // failure never falls back to another address.
+    let network = {
+        let cfg = match host.admitted_config() {
+            Ok(cfg) => cfg,
+            Err(error) => return report(&error),
+        };
+        match network::plan(&cfg.core.network, service.lock.dir(), &service.vault) {
+            Ok(Some(plan)) => match network::bind(plan, service.lock.dir()).await {
+                Ok(bound) => Some(bound),
+                Err(why) => return network::refused(&why),
+            },
+            Ok(None) => None,
+            Err(why) => return network::refused(&why),
+        }
+    };
+    let network_info = network
+        .as_ref()
+        .map(|b| (b.url.clone(), b.token_path.clone(), b.minted));
     let publish_port_token = port.is_some();
     let Some(path) = core_service::core_socket_path(&service.vault) else {
         eprintln!("shards-daemon: no path for the per-vault socket");
@@ -2232,6 +2281,15 @@ async fn serve(
     for endpoint in socket_text.iter().chain(listener_url.iter()) {
         println!("shards-host listening on {endpoint}");
     }
+    if let Some((url, token_path, minted)) = &network_info {
+        println!("shards-host network listening on {url}");
+        if *minted {
+            eprintln!(
+                "shards-host network token  {} (minted 0600)",
+                token_path.display()
+            );
+        }
+    }
 
     // A watch channel, not a Notify: every server sees the stop, whenever it starts waiting.
     let (stop, stopped) = watch::channel(false);
@@ -2242,6 +2300,17 @@ async fn serve(
         axum::serve(
             PeerListener::new(l),
             router(host.clone(), tx.clone(), core.clone(), ui.clone()),
+        )
+        .with_graceful_shutdown(until_stopped(stopped.clone()))
+    });
+    // The same router behind the network guard; the connection's source address feeds the
+    // audit log.
+    let network_server = network.map(|bound| {
+        let app = router(host.clone(), tx.clone(), core.clone(), ui.clone())
+            .layer(middleware::from_fn_with_state(bound.guard, network::guard));
+        axum::serve(
+            bound.listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
         )
         .with_graceful_shutdown(until_stopped(stopped.clone()))
     });
@@ -2269,7 +2338,13 @@ async fn serve(
                 None => Ok(()),
             }
         };
-        tokio::try_join!(unix, tcp).map(|_| ())
+        let net = async {
+            match network_server {
+                Some(s) => s.await,
+                None => Ok(()),
+            }
+        };
+        tokio::try_join!(unix, tcp, net).map(|_| ())
     };
     tokio::pin!(servers);
     let stopped_early = tokio::select! {
