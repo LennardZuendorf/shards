@@ -1,0 +1,15 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "shards-hub",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "durable_objects": { "bindings": [{ "name": "VAULT", "class_name": "Vault" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Vault"] }],
+  // Where the vault is stored. Changing this after the first deployment starts an empty vault.
+  "vars": { "VAULT_JURISDICTION": "eu" },
+  "limits": { "cpu_ms": 30000 },
+  // Request URLs and outcomes only. Tokens travel in headers, which are not logged.
+  "observability": { "enabled": true }
+}
