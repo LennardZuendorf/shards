@@ -5,6 +5,7 @@
 import { useMutation, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { toast } from "sonner";
+import { assignmentContext, notifyAssignment } from "@/components/agent/assignment-notice";
 import { notSaved } from "@/lib/copy";
 import {
   createTask,
@@ -33,7 +34,7 @@ import {
   useCompleteTask,
   useReopenTask,
 } from "@/lib/query";
-import type { Priority, Task } from "@/lib/types";
+import type { HostStatus, Member, Priority, Task } from "@/lib/types";
 import { duplicateArgs } from "./duplicate";
 import { openDescendants } from "./model";
 import { droppedFields, errorText, inverseOf, optimisticClaim, isUnknownTool, toPreview, toWire } from "./patch";
@@ -168,6 +169,7 @@ export interface PatchVars {
   args: TaskUpdateArgs;
   /** Toast with Undo restoring the touched fields. */
   undo?: string;
+  handoff?: ReturnType<typeof assignmentContext>;
 }
 
 /** Optimistic `shards_task_update` with `""`-clearing and an optional Undo toast. */
@@ -183,9 +185,10 @@ export function usePatchTask() {
       restoreSnap(client, ctx?.snap);
       toast.error(`Couldn’t update task: ${errorText(e)}`);
     },
-    onSuccess: (res, { task, args, undo }) => {
+    onSuccess: (res, { task, args, undo, handoff }) => {
       const dropped = droppedFields(toWire(args), res);
       if (dropped.length) toast.warning(notSaved(dropped));
+      notifyAssignment(res, handoff ?? null);
       if (undo) {
         const inv = inverseOf(task, args);
         toastWithUndo(undo, () => taskUpdate(task.id, toWire(inv) as TaskUpdateArgs));
@@ -391,7 +394,11 @@ export function useTaskActions() {
         if (spec) update(t, { tags: spec });
       },
       setOwner: (t: Task, owner: string) => {
-        if (owner && owner !== t.owner) update(t, { owner }, `Assigned to ${owner}`);
+        if (owner && owner !== t.owner) {
+          const vault = client.getQueryData<HostStatus>(qk.host.status)?.vault;
+          const members = client.getQueryData<Member[]>(qk.host.members) ?? [];
+          patch.mutate({ task: t, args: { owner }, undo: `Assigned to ${owner}`, handoff: assignmentContext(owner, members, vault) });
+        }
       },
       claim: (t: Task) => claim.mutate({ task: t }),
       /** Done/cancelled → claimed: reopen first, then claim (never in parallel). */

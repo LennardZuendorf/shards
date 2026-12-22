@@ -82,3 +82,55 @@ test('prepared release packages both native hosts with synchronized plugin versi
   assert.equal(JSON.parse(fs.readFileSync(path.join(output,`.${host}-plugin/plugin.json`),'utf8')).version,'0.3.0');
  }
 });
+test('marketplace packages bind copied MCP environment and retain native plugin identity',t=>{
+ const {root,binary}=setup(t);const config=path.join(root,'config.toml');fs.writeFileSync(config,'');
+ for(const host of ['claude','codex'] as const) {
+  const output=path.join(root,host);const files=packagePlugin({source,output,host,binary,marketplace:true,config,agent:'agent-one',vault:root});
+  const catalog=JSON.parse(fs.readFileSync(path.join(output,host==='claude'?'.claude-plugin/marketplace.json':'.agents/plugins/marketplace.json'),'utf8'));
+  assert.equal(catalog.name,'shards-local');assert.equal(host==='claude'?catalog.plugins[0].source:catalog.plugins[0].source.path,'./plugins/shards');
+  const plugin=path.join(output,'plugins/shards');assert.equal(JSON.parse(fs.readFileSync(path.join(plugin,`.${host}-plugin/plugin.json`),'utf8')).version,releaseVersion);
+  const mcp=JSON.parse(fs.readFileSync(path.join(plugin,host==='claude'?'.mcp.json':'mcp.json'),'utf8')).mcpServers.shards;
+  assert.equal(mcp.command,host==='codex'?path.join(plugin,'bin/shards-harness'):'${CLAUDE_PLUGIN_ROOT}/bin/shards-harness');
+  assert.deepEqual(mcp.env,{SHARDS_CONFIG_PATH:config,SHARDS_AGENT:'agent-one',SHARDS_VAULT:root});
+  assert.equal(fs.statSync(path.join(plugin,'bin/shards-daemon')).mode&0o777,0o755);
+  assert.equal(fs.statSync(path.join(plugin,'bin/shards-harness')).mode&0o777,0o755);assert.equal(fs.readdirSync(path.join(plugin,'skills')).length,2);assert.ok(files.includes('plugins/shards/bin/shards-harness'));
+ }
+ assert.equal(JSON.parse(fs.readFileSync(path.join(source,'.mcp.json'),'utf8')).mcpServers.shards.env,undefined);
+});
+test('bound marketplace validation fails before output creation',t=>{
+ const {root,binary}=setup(t),config=path.join(root,'config.toml');fs.writeFileSync(config,'');
+ for(const extra of [{marketplace:true,config},{config,agent:'a',vault:root},{marketplace:true,config:'relative',agent:'a',vault:root},{marketplace:true,config,agent:' ',vault:root},{marketplace:true,config,agent:'a',vault:path.join(root,'missing')}]) {
+  const output=path.join(root,'out');assert.throws(()=>packagePlugin({source,output,host:'claude',binary,...extra}));assert.ok(!fs.existsSync(output));
+ }
+});
+test('marketplace CLI accepts flag and explicit binding',t=>{
+ const {root,binary}=setup(t),config=path.join(root,'config.toml'),output=path.join(root,'cli-marketplace');fs.writeFileSync(config,'');
+ const result=spawnSync(process.execPath,[path.resolve('scripts/package-agent-plugin.ts'),'--host','codex','--output',output,'--binary',binary,'--marketplace','--config',config,'--agent','test','--vault',root],{encoding:'utf8'});
+ assert.equal(result.status,0,result.stderr);assert.ok(fs.existsSync(path.join(output,'.agents/plugins/marketplace.json')));
+});
+test('unbound Codex marketplace also uses its absolute native command',t=>{
+ const {root,binary}=setup(t),output=path.join(root,'unbound');
+ packagePlugin({source,output,host:'codex',binary,marketplace:true});
+ const server=JSON.parse(fs.readFileSync(path.join(output,'plugins/shards/mcp.json'),'utf8')).mcpServers.shards;
+ assert.equal(server.command,path.join(output,'plugins/shards/bin/shards-harness'));
+});
+test('bound user paths accept symlinks and store canonical paths',t=>{
+ const {root,binary}=setup(t);const config=path.join(root,'config.toml'),vault=path.join(root,'vault');
+ fs.writeFileSync(config,'');fs.mkdirSync(vault);const configLink=path.join(root,'config-link'),vaultLink=path.join(root,'vault-link');
+ fs.symlinkSync(config,configLink);fs.symlinkSync(vault,vaultLink);
+ const output=path.join(root,'linked');packagePlugin({source,output,host:'codex',binary,marketplace:true,config:configLink,vault:vaultLink,agent:'test'});
+ const env=JSON.parse(fs.readFileSync(path.join(output,'plugins/shards/mcp.json'),'utf8')).mcpServers.shards.env;
+ assert.equal(env.SHARDS_CONFIG_PATH,fs.realpathSync(config));assert.equal(env.SHARDS_VAULT,fs.realpathSync(vault));
+});
+test('bound packages reject malformed MCP stdio servers before output creation',t=>{
+ const {root,binary}=setup(t);const config=path.join(root,'config.toml');fs.writeFileSync(config,'');
+ const copy=path.join(root,'source');fs.cpSync(source,copy,{recursive:true});
+ for(const host of ['claude','codex'] as const) {
+  const file=path.join(copy,host==='claude'?'.mcp.json':'mcp.json');
+  for(const server of [[],null,{}, {command:'x',args:[],type:'http'}, {command:'',args:[]}, {command:'x',args:'--mcp'}, {command:'x',args:[1]}, {command:'x',args:[],env:[]}]) {
+   fs.writeFileSync(file,JSON.stringify({mcpServers:{shards:server}}));const output=path.join(root,'bad');
+   assert.throws(()=>packagePlugin({source:copy,output,host,binary,marketplace:true,config,vault:root,agent:'test'}),/invalid Shards MCP stdio server/);
+   assert.ok(!fs.existsSync(output));
+  }
+ }
+});

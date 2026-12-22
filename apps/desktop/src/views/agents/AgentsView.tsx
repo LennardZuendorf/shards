@@ -7,6 +7,7 @@ import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useMemo, useState } from "react";
 import { HeaderActions, useHeaderTitle } from "@/app/header";
 import { AgentCard } from "@/components/agent/AgentCard";
+import { AgentSetupDialog } from "@/components/agent/AgentSetupDialog";
 import { AssignTaskDialog } from "@/components/agent/AssignTaskDialog";
 import { AgentCrewRow, NeedsYouSection, PeopleSection, RecentMemoriesSection } from "@/components/agent/AgentsOverview";
 import { useBoard, READY_ARGS } from "@/components/agent/hooks";
@@ -23,7 +24,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { Link } from "@/components/shared/Link";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useProjects, useTasks } from "@/lib/hooks";
+import { useMembers, useProjects, useTasks } from "@/lib/hooks";
 import { paths, useRouteParams } from "@/lib/router";
 import type { Member } from "@/lib/types";
 
@@ -34,7 +35,10 @@ export function AgentsView() {
   const ready = useTasks({ ...READY_ARGS });
   const readyIds = useMemo(() => (ready.data ? new Set(ready.data.map((t) => t.id)) : undefined), [ready.data]);
   const projects = useProjects().data ?? [];
+  const configuredAgents = (useMembers().data ?? []).filter((m) => m.kind === "agent");
   const projectTitle = (pid: string | null) => (pid ? (projects.find((p) => p.id === pid)?.title ?? pid) : null);
+  const [setupOpen, setSetupOpen] = useState(false);
+  const [setupMember, setSetupMember] = useState<Member | null>(null);
   const [assignTo, setAssignTo] = useState<Member | null>(null);
 
   const focused = id ? [...board.agents, ...board.humans].find((c) => c.member.id === id) : undefined;
@@ -55,11 +59,12 @@ export function AgentsView() {
         {loading ? (
           <Skeleton className="h-80 rounded-xl" />
         ) : focused ? (
-          <AgentCard card={focused} now={now} readyIds={readyIds} projectTitle={projectTitle} expanded isMe={focused.member.id === me} onAssign={setAssignTo} />
+          <AgentCard card={focused} now={now} readyIds={readyIds} projectTitle={projectTitle} expanded isMe={focused.member.id === me} onAssign={setAssignTo} onSetup={(m) => { setSetupMember(m); setSetupOpen(true); }} />
         ) : (
           <EmptyState compact icon={ShardsGlyph.agent} tone="muted" title={`No one called “${id}”`} description="They may not own or have touched anything in this vault yet." />
         )}
-        <AssignTaskDialog member={assignTo} open={!!assignTo} onOpenChange={(o) => !o && setAssignTo(null)} />
+        <AssignTaskDialog member={assignTo} open={!!assignTo} onOpenChange={(o) => !o && setAssignTo(null)} onSetup={(m) => { setSetupMember(m); setSetupOpen(true); }} />
+        {setupOpen && <AgentSetupDialog members={configuredAgents} initialMember={setupMember} open onOpenChange={setSetupOpen} />}
       </div>
     );
   }
@@ -77,6 +82,7 @@ export function AgentsView() {
         }
       />
       <HeaderActions>
+        <Button size="sm" variant="outline" onClick={() => { setSetupMember(null); setSetupOpen(true); }}>Set up an agent</Button>
         {firstAgent && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -116,11 +122,9 @@ export function AgentsView() {
             <div className="rounded-xl border border-dashed">
               <EmptyState
                 title="No agents yet"
-                description={<>Agents appear once they own or claim a task, write a memory or keep a scratchpad; connect one through <code className="font-mono text-xs">shards-mcp</code>.</>}
+                description="Add or select an identity to connect a local AI session."
                 action={
-                  <Button asChild variant="outline" size="sm">
-                    <a href={`#${paths.settings()}`}>Open Settings</a>
-                  </Button>
+                  <Button variant="outline" size="sm" onClick={() => { setSetupMember(null); setSetupOpen(true); }}>Set up an agent</Button>
                 }
               />
             </div>
@@ -151,7 +155,8 @@ export function AgentsView() {
         )}
       </div>
 
-      <AssignTaskDialog member={assignTo} open={!!assignTo} onOpenChange={(o) => !o && setAssignTo(null)} />
+      <AssignTaskDialog member={assignTo} open={!!assignTo} onOpenChange={(o) => !o && setAssignTo(null)} onSetup={(m) => { setSetupMember(m); setSetupOpen(true); }} />
+      {setupOpen && <AgentSetupDialog members={configuredAgents} initialMember={setupMember} open onOpenChange={setSetupOpen} />}
     </div>
   );
 }

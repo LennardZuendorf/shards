@@ -1,4 +1,8 @@
 /** "Assign task to …": pick an open task (or create one) and make the identity its owner. */
+import { toast } from "sonner";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { taskHandoff } from "./handoff";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useMemo, useState } from "react";
 import { openQuickAdd } from "@/app/quickadd-store";
@@ -6,13 +10,15 @@ import { MemberAvatar } from "@/components/shared/Avatar";
 import { DueChip } from "@/components/shared/DueChip";
 import { PriorityFlag } from "@/components/shared/PriorityFlag";
 import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
-import { useMemberMap, useProjects, useTasks } from "@/lib/hooks";
+import { useHostStatus, useMemberMap, useProjects, useTasks } from "@/lib/hooks";
 import { priorityRank } from "@/lib/priority";
 import { useUpdateTask } from "@/lib/query";
 import type { Member } from "@/lib/types";
 
-export function AssignTaskDialog({ member, open, onOpenChange }: { member: Member | null; open: boolean; onOpenChange: (o: boolean) => void }) {
+export function AssignTaskDialog({ member, open, onOpenChange, onSetup }: { member: Member | null; open: boolean; onOpenChange: (o: boolean) => void; onSetup: (member: Member) => void }) {
+  const [assigned, setAssigned] = useState<{ member: Member; id: string; vault: string | undefined } | null>(null);
   const tasks = useTasks();
+  const vault = useHostStatus().data?.vault;
   const projects = useProjects().data ?? [];
   const members = useMemberMap();
   // The dialog clears `member` on close, before the mutation's success toast runs: keep the
@@ -28,7 +34,7 @@ export function AssignTaskDialog({ member, open, onOpenChange }: { member: Membe
         .sort((a, b) => Number(!!a.owner) - Number(!!b.owner) || priorityRank(a.priority) - priorityRank(b.priority)),
     [tasks.data, member?.id],
   );
-  if (!member) return null;
+  if (!member) return assigned ? <Dialog open onOpenChange={(o) => !o && setAssigned(null)}><DialogContent><DialogTitle>Assigned to {assigned.member.name} in this vault</DialogTitle><DialogDescription>Open your AI app to start.</DialogDescription><div className="flex gap-2"><Button size="sm" disabled={!assigned.vault} onClick={() => void navigator.clipboard.writeText(taskHandoff(assigned.member.id, assigned.id, assigned.vault)).then(() => toast.success("Copied"), () => toast.error("Couldn’t copy"))}>Copy handoff</Button><Button size="sm" variant="outline" onClick={() => { onSetup(assigned.member); setAssigned(null); }}>Set up agent</Button></div></DialogContent></Dialog> : null;
   const projectTitle = (id: string | null) => (id ? (projects.find((p) => p.id === id)?.title ?? id) : null);
   return (
     <CommandDialog open={open} onOpenChange={onOpenChange} title={`Assign a task to ${member.name}`} description="Pick an open task to hand over.">
@@ -53,7 +59,7 @@ export function AssignTaskDialog({ member, open, onOpenChange }: { member: Membe
               key={t.id}
               value={`${t.title} ${t.id} ${projectTitle(t.project) ?? ""}`}
               onSelect={() => {
-                update.mutate({ task: t, args: { owner: member.id } });
+                update.mutate({ task: t, args: { owner: member.id } }, { onSuccess: (result) => { if (result.owner === member.id) setAssigned({ member, id: t.id, vault }); } });
                 onOpenChange(false);
               }}
             >

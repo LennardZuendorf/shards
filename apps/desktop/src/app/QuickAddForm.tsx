@@ -1,3 +1,4 @@
+import { assignmentContext, notifyAssignment } from "@/components/agent/assignment-notice";
 import type { IconComponent } from "@/components/shared/ShardsIcon";
 import { ProjectDot } from "@/components/shared/ProjectDot";
 import { addDays, nextSaturday, startOfDay } from "date-fns";
@@ -23,7 +24,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { formatDue, parseDue, startOfLocaleWeek, toDateKey } from "@/lib/dates";
-import { useLabels, useMembers, useProjectCounts, useProjects } from "@/lib/hooks";
+import { useHostStatus, useLabels, useMembers, useProjectCounts, useProjects } from "@/lib/hooks";
 import { PRIORITY_META } from "@/lib/priority";
 import { useCreateTask } from "@/lib/query";
 import { parseQuickAdd, segments, type NameKind, type Token, type TokenKind } from "@/lib/quickadd/parse";
@@ -190,6 +191,7 @@ export function QuickAddForm({ defaults, onDone }: { defaults: QuickAddDefaults;
   const labelInfo = useLabels();
   const projectCounts = useProjectCounts();
   const create = useCreateTask();
+  const vault = useHostStatus().data?.vault;
   const [caret, setCaret] = useState(0);
   const [active, setActive] = useState(0);
   const [dismissedAt, setDismissedAt] = useState<number | null>(null);
@@ -327,7 +329,9 @@ export function QuickAddForm({ defaults, onDone }: { defaults: QuickAddDefaults;
     for (const warning of result.warnings) toast.warning(warning);
     if (!result.ok || !result.args) return;
     try {
-      await create.mutateAsync(result.args);
+      const context = assignmentContext(result.args.owner, members, vault);
+      const created = await create.mutateAsync(result.args);
+      notifyAssignment(created.task, context);
     } catch {
       return; // error toast comes from the mutation cache
     }
