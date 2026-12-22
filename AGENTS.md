@@ -81,7 +81,8 @@ Before you touch anything:
    - The owner has signed off on this growth for the pivot: the task-model-v2 fields, recurrence,
      the UI-only `host_*` tools, the `[[members]]` config table and (2026-11-29) the
      `shards todoist projects` and `shards todoist sync` verbs, the host-only `[[members]] avatar` key
-     and (2026-12-04) the tty-only CLI styling layer and (2026-12-05) the optional project `icon` frontmatter key.
+     and (2026-12-04) the tty-only CLI styling layer and (2026-12-05) the optional project `icon` frontmatter key and (2026-12-22) the `shards sync` and
+     `shards setup` command groups.
    - Anything beyond that list needs its own sign-off.
 
 ---
@@ -210,6 +211,9 @@ scriptable verbs in the CLI and MCP. No database is the source of truth.
   before implementation. State the language, runtime prerequisites and dependencies plainly.
 - Owner-approved exception (2026-10-30): `services/shards-remote` runs the private cloud MCP
   adapter on TypeScript/Node. Rust retains local authorization, vault access and domain logic.
+- Owner-approved exception (2026-12-22): `services/shards-hub` runs the hosted hub on TypeScript
+  and Cloudflare Workers. The Rust core runs inside it as WASM and keeps all domain, merge and
+  authorization rules. See `docs/spec/decisions/hosted-hub.md`.
 
 **Core crates:** `clap` 4 + `clap_complete` (CLI), `yaml-rust2` (frontmatter *read* only; the
 emitter is hand-written), `serde_json` with `preserve_order` + `indexmap` (ordered payloads),

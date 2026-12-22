@@ -1,5 +1,7 @@
 # Design: remote MCP daemon for dot and codex — a thin consumer of the resident core
 
+> Superseded on 2026-12-22 by the [hosted hub](../../spec/decisions/hosted-hub.md).
+
 Status: **proposal for owner signoff. Nothing here is implemented.** Until §0.3 row 1 is true this is
 a document, not a plan.
 Date: 2026-12-06. Owner constraint source: kanban `t_eb39d00b` (four messages, quoted in §0.2).

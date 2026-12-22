@@ -6,7 +6,7 @@ sibling: tech.md
 parent: ../../concepts/product/README.md
 children:
   - research.md
-updated: 2026-12-10
+updated: 2026-12-22
 ---
 
 # Feature: Sync — Product
@@ -18,6 +18,8 @@ server orders and merges changes. Every human, agent and external editor keeps w
 files, and no edit is lost silently. Sync is opt-in and paid on the hosted service (Personal Sync,
 $5/month or $48/year; self-host is free). It also fixes the trust gap in today's free-string
 identity: on the server, every change carries a verified actor.
+
+**Superseded for the single-owner release:** the [hosted hub decision](../../decisions/hosted-hub.md) replaces the order, scope and claim-expiry rules here with a tasks-first sync.
 
 **Status:** designed, not started.
 **Parent:** [../../product.md](../../concepts/product/README.md)
