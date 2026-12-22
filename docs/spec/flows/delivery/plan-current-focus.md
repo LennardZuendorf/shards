@@ -1,15 +1,15 @@
 ---
 type: flow
-updated: 2026-12-10
+updated: 2026-12-22
 ---
 
 # plan: Current Focus
 
 ## Current Focus
 
-The first architecture milestone is the [shared local daemon](plan-resident-core-rollout.md#local-delivery-gates). Complete its UI, CLI and local MCP acceptance before hosted forwarding. Local work can proceed with the remote service offline.
+**First priority (owner, 2026-12-22):** the [hosted hub](../../decisions/hosted-hub.md), so cloud agents and an offline laptop share tasks. It runs before the dogfood gate below.
 
-The following delivery snapshot is dated 2026-11-30.
+The [shared local daemon](plan-resident-core-rollout.md#local-delivery-gates) remains the base for local surfaces. The following delivery snapshot is dated 2026-11-30.
 
 - **On `main` at that snapshot:** the rename to `shards` (`Cargo.toml` package `shards`, **now 0.2.0**; the
   rename itself landed at 0.1.0, #14);

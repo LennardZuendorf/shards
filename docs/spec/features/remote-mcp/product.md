@@ -6,7 +6,7 @@ sibling: tech.md
 parent: ../../concepts/product/README.md
 children:
   - research.md
-updated: 2026-12-10
+updated: 2026-12-22
 ---
 
 # Feature: Remote MCP — Product
@@ -17,6 +17,8 @@ or a personal access token. The future `shards-server` forwards allowed agent to
 An unreachable daemon makes that vault unavailable to remote calls. The acting member comes from the token, and
 each connection is limited to the spaces the human approved. The hosted endpoint is part of
 Personal Sync ($5/month) and Team; self-host is free and needs no third-party identity provider.
+
+**Superseded for the single-owner release:** the [hosted hub decision](../../decisions/hosted-hub.md) replaces the reachable-daemon boundary below.
 
 **Status:** future hosted service. The [daemon rollout](../../flows/delivery/plan-resident-core-rollout.md) gates exposure on the local milestone and a separate review of the remote trust boundary. The fuller accounts, OAuth and subscription design below belongs to roadmap #19.
 **Parent:** [../../product.md](../../concepts/product/README.md)

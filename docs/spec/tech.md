@@ -1,6 +1,6 @@
 ---
 type: hub
-updated: 2026-12-10
+updated: 2026-12-22
 ---
 
 # Shards — Tech
@@ -9,6 +9,7 @@ The [daemon design](tech/architecture/tech-resident-core-design.md) defines the 
 
 - [architecture](tech/architecture/README.md).
 - [Resident core spec sets](decisions/resident-core-spec-sets.md): `tech-resident-core-*` is the one canonical set; `tech-core-service-*` was the folded draft.
+- [Hosted hub](decisions/hosted-hub.md): always-on remote MCP and task sync.
 - [core](tech/core/README.md).
 - [surfaces](tech/surfaces/README.md).
 

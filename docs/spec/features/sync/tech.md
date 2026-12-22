@@ -4,10 +4,12 @@ feature: sync
 status: planned
 sibling: product.md
 parent: ../../tech/architecture/README.md
-updated: 2026-12-10
+updated: 2026-12-22
 ---
 
 # Feature: Sync — Architecture
+
+**Superseded for the single-owner release:** the [hosted hub decision](../../decisions/hosted-hub.md) replaces the server, storage and client-state choices below.
 
 Server-ordered, state-based record sync. Each Markdown entity is one record keyed by its
 frontmatter id. The client computes local changes as `scan(files) − base`, pushes revisions,
