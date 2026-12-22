@@ -5,18 +5,7 @@
 
 ## hub/0 — Publish a current release
 
-The v0.7.0 build cannot pass its upgrade gate: `shards daemon stop` treats a busy daemon as one
-that is already stopping. The build also has no older builds to be compared with.
-
-1. Merge the `daemon stop` fix, then release it as 0.7.1.
-2. Build three baselines with manual `release.yml` runs, which never publish: one without the three
-   newest CLI capabilities, one with major version 1, one with protocol 1.
-3. Run the compatible, major-mismatch and protocol-mismatch acceptance on all four targets.
-4. Re-run the failed `upgrade-proof` job. The owner starts publication.
-
-Unverified: whether GitHub's macOS runners allow the Accessibility control the desktop check needs.
-
-**Done when:** Homebrew installs 0.7.1 on macOS and Linux and `shards --version` prints it.
+Handled separately by the owner. The hub does not depend on it.
 
 ## hub/1 — Core builds for WASM
 
@@ -41,25 +30,31 @@ login that may edit workflows:
           cargo clippy --locked -p shards --lib --target wasm32-wasip1 -- -D warnings
 ```
 
-## hub/2 — Hub service
+## hub/2 — Hub service (built)
 
 - `crates/shards-hub`: a WASI command that reads one request and writes one result, no unsafe code.
-- `services/shards-hub`: Worker, Durable Object, SQLite files and revisions, hashed tokens.
-- The filesystem shim must read directories in linear time.
-- One admin secret creates and revokes tokens.
+- `services/shards-hub`: Worker, Durable Object, Markdown in SQLite, hashed tokens and an admin API
+  behind one secret. The official SDK handles MCP framing for current and older clients.
+- Stored files are read-only in memory, so a changed path is a new object and commits are exact.
 
-**Done when:** tests in the Workers runtime cover claim races, wrong actor, missing scope,
-revocation, restart, a trap during a call and a failed commit; `tsc --strict --noEmit` passes.
+Tests in the Workers runtime cover claim races, wrong actor, missing scope, revocation, restart, a
+trap during a call and a failed commit. File revisions move to hub/4, which defines their use.
+
+**Open:** a CI job, which needs a login that may edit workflows. It runs `pnpm install
+--frozen-lockfile`, `pnpm lint` and `pnpm test` in `services/shards-hub` on Linux.
 
 ## hub/3 — Real cloud proof
 
 Deploy to the owner's Cloudflare account with disposable tasks. From a real Claude Code cloud
 session, list, claim, append and finish a task with the laptop off.
+Load 5,000 tasks and make 200 calls as well. Locally the runtime settles about 170 MB above idle,
+and Cloudflare allows 128 MB per isolate.
 **Done when:** the run is recorded, including whether a network secret reaches MCP requests. If it
 does not, decide between an environment variable and OAuth before hub/4. **Needs owner access.**
 
 ## hub/4 — Task sync
 
+- File revisions and tombstones in the hub's SQLite.
 - `src/sync/`: bases, scan, apply and the pure merge. The same merge runs in the hub.
 - The daemon schedules passes. `shards sync` adds `setup`, `--once`, `status`, `conflicts`,
   `resolve`, `restore` and `token create|list|revoke`.

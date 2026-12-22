@@ -26,7 +26,8 @@ and the server, storage and client-state choices in [sync](../features/sync/tech
 single-owner release. Their account, team and billing requirements remain future scope. The
 [private gateway](../tech/surfaces/tech-surfaces-private-remote-mcp-1.md) stays until the hub passes acceptance.
 
-**Status:** design; nothing is deployed. See the
+**Status:** the [hub service](../../../services/shards-hub/README.md) is built and tested locally.
+Nothing is deployed, and sync is not built. See the
 [design](../../superpowers/specs/2026-12-22-shards-hub-design.md) and
 [plan](../../superpowers/plans/2026-12-22-shards-hub.md).
 

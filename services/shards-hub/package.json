@@ -1,0 +1,25 @@
+{
+  "name": "@shards/hub",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "packageManager": "pnpm@12.6.0",
+  "scripts": {
+    "core": "cargo build --locked --release --target wasm32-wasip1 -p shards-hub",
+    "lint": "tsc && tsc -p test",
+    "test": "pnpm core && node --test --test-timeout=60000 test/*.test.ts",
+    "deploy": "pnpm core && wrangler deploy"
+  },
+  "dependencies": {
+    "@bjorn3/browser_wasi_shim": "0.4.2",
+    "@modelcontextprotocol/server": "2.4.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261210.1",
+    "@modelcontextprotocol/client": "2.4.0",
+    "@types/node": "26.6.6",
+    "typescript": "7.0.2",
+    "wrangler": "4.173.1"
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "name": "shards-hub-test",
+  "main": "worker.ts",
+  "compatibility_date": "2026-12-01",
+  "durable_objects": { "bindings": [{ "name": "VAULT", "class_name": "FaultyVault" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["FaultyVault"] }],
+  "vars": { "VAULT_JURISDICTION": "", "ADMIN_SECRET": "test-admin-secret-test-admin-secret" }
+}
