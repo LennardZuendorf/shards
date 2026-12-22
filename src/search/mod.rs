@@ -448,7 +448,10 @@ fn notice(quiet: bool, text: &str) {
     // Through the one output surface, never straight to `stderr()`: a resident core runs this
     // verb inside `out::capture` and relays what it captured, so a direct write would reach the
     // core's own log instead of the caller that asked for the search.
+    #[cfg(not(target_family = "wasm"))]
     crate::cli::out::err_line(text);
+    #[cfg(target_family = "wasm")]
+    eprintln!("{text}");
 }
 
 #[cfg(test)]

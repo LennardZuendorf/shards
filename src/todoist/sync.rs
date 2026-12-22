@@ -8,7 +8,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
-use chrono::{Local, NaiveDateTime, TimeZone, Utc};
+use chrono::NaiveDateTime;
 use serde_json::{json, Map, Value as Json};
 
 use super::base::{self, Base};
@@ -24,7 +24,7 @@ use crate::config::{Config, TodoistConfig};
 use crate::domain::tasks::{self, Terminal};
 use crate::error::{Result, ShardsError};
 use crate::model::task::is_terminal;
-use crate::timefmt::iso_seconds_z;
+use crate::timefmt::{iso_seconds_z, Zone};
 
 /// The most local-delete closes one run sends to Todoist. The rest wait for the next run, so a
 /// bad scan can never close a whole project at once.
@@ -124,10 +124,9 @@ fn priority_number(label: &str) -> Option<u8> {
 }
 
 /// A local wall-clock `YYYY-MM-DDTHH:MM` as the UTC instant Todoist's `due_datetime` takes.
-fn due_datetime(local: &str) -> Option<String> {
+fn due_datetime(zone: Zone, local: &str) -> Option<String> {
     let naive = NaiveDateTime::parse_from_str(local, "%Y-%m-%dT%H:%M").ok()?;
-    let instant = Local.from_local_datetime(&naive).earliest()?;
-    Some(iso_seconds_z(&instant.with_timezone(&Utc)))
+    Some(iso_seconds_z(&zone.instant(&naive)?))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -156,6 +155,8 @@ impl Plan {
 
 /// What the plan needs to turn vault names back into Todoist ids.
 struct Ids<'a> {
+    /// The zone a timed `due` is a wall clock in.
+    zone: Zone,
     projects: &'a [Project],
     sections: &'a [Section],
     vault: &'a [VaultTask],
@@ -238,7 +239,7 @@ fn plan(m: &Merge, allowed: bool, recurring: bool, ids: &Ids) -> Plan {
             Field::Due if r.due.is_empty() => hold(&mut out, "clearing a due is not verified"),
             Field::Due => {
                 if r.due.contains('T') {
-                    match due_datetime(&r.due) {
+                    match due_datetime(ids.zone, &r.due) {
                         Some(value) => {
                             out.body.insert("due_datetime".into(), json!(value));
                         }
@@ -512,6 +513,7 @@ fn run(
         todoist,
         dry_run,
         ids: Ids {
+            zone: cfg.zone(),
             projects: &remote.projects,
             sections: &remote.sections,
             vault: &vault,
@@ -549,7 +551,13 @@ fn run(
                 .first()
                 .map(|found| found.id.clone())
         });
-        let mut desired = desired_for(task, project, &section_names, parent_vault.as_deref());
+        let mut desired = desired_for(
+            cfg.zone(),
+            task,
+            project,
+            &section_names,
+            parent_vault.as_deref(),
+        );
         let local = store::local_snapshot(file);
         if task.parent_id.is_some() && parent_vault.is_none() {
             // The parent is not in the vault: Todoist's parent is unknown here, so leave it alone.

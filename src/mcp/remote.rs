@@ -616,6 +616,9 @@ fn reference_visible(cfg: &Config, id: &str) -> bool {
 pub(crate) fn safe_error(error: ShardsError) -> ShardsError {
     match error {
         ShardsError::IdentityMismatch => error,
+        // Raised only after the visibility-checked read, so the caller could already see the
+        // holder; without it an agent cannot tell a taken task from a refused one.
+        ShardsError::ClaimConflict { .. } => error,
         ShardsError::Validation(ref s) if s == "remote access denied" => error,
         ShardsError::Blocked { .. } => ShardsError::Blocked {
             task_id: "requested task".into(),

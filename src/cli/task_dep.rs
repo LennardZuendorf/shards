@@ -5,6 +5,7 @@ use serde_json::{Map, Value as Json};
 use crate::cli::task::{identity, row, strings};
 use crate::cli::{out, TaskSub};
 use crate::ctx::Ctx;
+pub use crate::domain::tasks::NO_READY_TASK;
 use crate::domain::tasks::{self, Availability};
 use crate::domain::{deps, select::parse_csv, Filter, SortKey};
 use crate::error::{Result, ShardsError};
@@ -181,9 +182,6 @@ fn next(
     out::line(&row(&payload));
     Ok(())
 }
-
-/// The stderr line `task next` prints when the queue is empty.
-pub const NO_READY_TASK: &str = "no ready task";
 
 /// The availability slice `task next` selects from — exposed for the MCP and lens agents.
 pub const NEXT_AVAILABILITY: Availability = Availability::Ready;

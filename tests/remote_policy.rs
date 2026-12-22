@@ -449,6 +449,32 @@ fn identity_refusal_has_its_own_structured_error_kind() {
     assert_eq!(envelope["kind"], "identity_mismatch");
 }
 #[test]
+fn a_lost_claim_names_the_holder_only_to_callers_who_can_read_the_task() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = cfg(dir.path());
+    let task = local(&cfg, "shards_task_new", json!({"title":"Contested"}))["id"].clone();
+    let claim = |actor: &str, scopes: &[&str]| {
+        remote(
+            &cfg,
+            actor,
+            scopes,
+            "shards_task_claim",
+            json!({"task_id":task}),
+        )
+    };
+    claim("worker", &["tasks:write"]).unwrap();
+    let envelope =
+        shards::render::error_envelope(&claim("bob", &["tasks:write"]).unwrap_err()).to_string();
+    assert!(envelope.contains("claim_conflict"), "{envelope}");
+    assert!(envelope.contains("worker"), "{envelope}");
+    for scopes in [&["notes:write"][..], &["tasks:read"][..]] {
+        let refused =
+            shards::render::error_envelope(&claim("bob", scopes).unwrap_err()).to_string();
+        assert!(!refused.contains("worker"), "{refused}");
+        assert!(!refused.contains("claim_conflict"), "{refused}");
+    }
+}
+#[test]
 fn metadata_redaction_preserves_authored_nested_objects_and_mutation_fields() {
     let dir = tempfile::tempdir().unwrap();
     let cfg = cfg(dir.path());

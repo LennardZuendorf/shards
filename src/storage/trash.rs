@@ -36,8 +36,12 @@ pub enum Mode {
 }
 
 /// The invoking process supplies its trash mode and platform location together.
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug)]
+#[cfg_attr(
+    not(target_family = "wasm"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
+#[cfg_attr(not(target_family = "wasm"), serde(deny_unknown_fields))]
 pub struct Policy {
     mode: Mode,
     // OsString preserves non-UTF-8 paths across local IPC.
@@ -255,7 +259,7 @@ fn platform(root: Option<&Path>, path: &Path) -> std::result::Result<PathBuf, St
     let body = format!(
         "[Trash Info]\nPath={}\nDeletionDate={}\n",
         percent_encode(path),
-        crate::timefmt::naive_seconds(&crate::timefmt::now_local())
+        crate::timefmt::naive_seconds(&crate::timefmt::now_local(crate::timefmt::Zone::System))
     );
     std::fs::write(&info_path, body)
         .map_err(|err| format!("cannot write {}: {err}", info_path.display()))?;
