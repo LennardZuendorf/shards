@@ -1,5 +1,7 @@
 //! The `--tags` grammar, shared by every space that has tags.
 
+use std::collections::{HashMap, HashSet};
+
 use crate::error::{Result, ShardsError};
 
 /// The one sentence describing the grammar. Byte-identical in the CLI help, the MCP schema
@@ -15,14 +17,10 @@ fn tokens(text: &str) -> Vec<String> {
         .collect()
 }
 
-fn dedupe(items: Vec<String>) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for item in items {
-        if !out.contains(&item) {
-            out.push(item);
-        }
-    }
-    out
+fn dedupe(mut items: Vec<String>) -> Vec<String> {
+    let mut seen = HashSet::new();
+    items.retain(|item| seen.insert(item.clone()));
+    items
 }
 
 /// Apply a tag spec to an existing list.
@@ -48,33 +46,34 @@ pub fn apply_tag_spec(existing: &[String], spec: &str) -> Result<Vec<String>> {
              replace) — not a mix of them."
         )));
     }
-    let mut out: Vec<String> = existing.to_vec();
-    if is_delta {
-        for token in items {
-            let mut chars = token.chars();
-            let op = chars.next().unwrap_or('+');
-            let name: String = chars.collect();
-            if name.is_empty() {
-                continue;
-            }
-            match op {
-                '+' => {
-                    if !out.contains(&name) {
-                        out.push(name);
-                    }
-                }
-                '-' => out.retain(|t| t != &name),
-                _ => {}
-            }
-        }
-        return Ok(out);
+    // Removed entries become `None` and `at` names each tag's positions, so a long spec
+    // costs one lookup per token and never a scan of the list.
+    let mut out: Vec<Option<String>> = existing.iter().cloned().map(Some).collect();
+    let mut at: HashMap<String, Vec<usize>> = HashMap::new();
+    for (position, name) in existing.iter().enumerate() {
+        at.entry(name.clone()).or_default().push(position);
     }
     for token in items {
-        if !out.contains(&token) {
-            out.push(token);
+        let (remove, name) = match token.strip_prefix('-') {
+            Some(rest) if is_delta => (true, rest),
+            _ if is_delta => (false, token.strip_prefix('+').unwrap_or(&token)),
+            _ => (false, token.as_str()),
+        };
+        if name.is_empty() {
+            continue;
+        }
+        if remove {
+            for position in at.remove(name).unwrap_or_default() {
+                if let Some(slot) = out.get_mut(position) {
+                    *slot = None;
+                }
+            }
+        } else if !at.contains_key(name) {
+            at.insert(name.to_string(), vec![out.len()]);
+            out.push(Some(name.to_string()));
         }
     }
-    Ok(out)
+    Ok(out.into_iter().flatten().collect())
 }
 
 #[cfg(test)]
@@ -84,6 +83,16 @@ mod tests {
 
     fn v(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn a_delta_applies_its_tokens_in_order() {
+        let existing = v(&["a", "b", "a"]);
+        assert_eq!(apply_tag_spec(&existing, "-a,+a").unwrap(), ["b", "a"]);
+        assert_eq!(
+            apply_tag_spec(&existing, "+c,-c,+a").unwrap(),
+            ["a", "b", "a"]
+        );
     }
 
     #[test]

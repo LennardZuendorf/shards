@@ -35,6 +35,7 @@ export class FaultyVault extends Vault {
     const url = new URL(request.url);
     const sql = this.ctx.storage.sql;
     if (url.pathname === '/admin/test/trap') this.trap = true;
+    else if (url.pathname === '/admin/test/limit') this.storageLimit = Number(url.searchParams.get('bytes'));
     else if (url.pathname === '/admin/test/full') sql.exec("CREATE TRIGGER full BEFORE INSERT ON files BEGIN SELECT RAISE(ABORT, 'full'); END");
     else if (url.pathname === '/admin/test/free') sql.exec('DROP TRIGGER full');
     else if (url.pathname === '/admin/test/runs') return Response.json(this.runs);
