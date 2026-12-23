@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -30,6 +31,9 @@ pub const MAX_CHANGES: usize = 200;
 pub const MAX_BATCH_BYTES: usize = 2 * 1024 * 1024;
 /// Above this many missing tasks, and a fifth of all tasks, deletes wait for a person.
 const HELD_ABOVE: usize = 5;
+/// How long to wait for another pass: the daemon runs them on its own, so a command meets one
+/// often and should not fail for it.
+const PASS_WAIT: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Options {
@@ -277,10 +281,17 @@ pub fn run(cfg: &Config, client: &Client, options: Options) -> Result<Report> {
     let hub = cfg.sync.hub.clone().ok_or_else(not_linked)?;
     let vault = cfg.vault();
     tasks::root(cfg)?;
-    let Some(guard) = state::pass_lock(vault)? else {
-        return Err(ShardsError::Lock(
-            "sync: busy, another pass is running; nothing was changed".to_string(),
-        ));
+    let waiting_since = Instant::now();
+    let guard = loop {
+        if let Some(guard) = state::pass_lock(vault)? {
+            break guard;
+        }
+        if waiting_since.elapsed() >= PASS_WAIT {
+            return Err(ShardsError::Lock(
+                "sync: busy, another pass is running; nothing was changed".to_string(),
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(50));
     };
     let mut report = Report::default();
     let result = exchange(cfg, client, options, hub, guard.path(), &mut report);

@@ -858,13 +858,16 @@ impl Server {
         let strict = a.flag("strict")? || cfg.tasks.strict;
         let takeover = a.flag("takeover")?;
         let session = self.claim_identity(a, true)?;
-        let (task, unsatisfied) =
-            tasks::claim_session_with(cfg, &id, &who, strict, takeover, session.as_ref())?;
+        let (task, unsatisfied, tentative) =
+            tasks::claim_session_confirmed(cfg, &id, &who, strict, takeover, session.as_ref())?;
         let mut payload = entry(&task.meta, TASK_FIELDS.fields(), None, None);
         if !unsatisfied.is_empty() {
             if let Some(map) = payload.as_object_mut() {
                 map.insert("blocked_by_unsatisfied".to_string(), strings(&unsatisfied));
             }
+        }
+        if tentative {
+            mark_tentative(&mut payload);
         }
         Ok(object(payload))
     }
@@ -989,7 +992,7 @@ impl Server {
         } else {
             None
         };
-        let picked = deps::next(
+        let picked = deps::next_confirmed(
             cfg,
             &filter,
             claim,
@@ -997,15 +1000,19 @@ impl Server {
             claimer.as_deref(),
             session.as_ref(),
         )?;
-        let Some(view) = picked else {
+        let Some((view, tentative)) = picked else {
             return Err(ShardsError::Empty(tasks::NO_READY_TASK.to_string()));
         };
-        Ok(object(entry(
+        let mut payload = entry(
             &view.item.meta,
             TASK_FIELDS.fields(),
             None,
             Some(&view.path),
-        )))
+        );
+        if tentative {
+            mark_tentative(&mut payload);
+        }
+        Ok(object(payload))
     }
 
     // -----------------------------------------------------------------------------------
@@ -1544,6 +1551,13 @@ fn duplicate_warning(existing: Option<&str>) -> Vec<String> {
 }
 
 /// Append the `warnings` array a creation tool always carries, empty or not.
+/// The claim stands, but the hub has not confirmed it.
+fn mark_tentative(payload: &mut Json) {
+    if let Some(map) = payload.as_object_mut() {
+        map.insert("claim".to_string(), Json::String("tentative".to_string()));
+    }
+}
+
 fn with_warnings(payload: Json, warnings: Vec<String>) -> Json {
     let mut map = match payload {
         Json::Object(map) => map,

@@ -764,8 +764,21 @@ pub fn next(
     claimer: Option<&str>,
     session: Option<&crate::domain::claim_session::ClaimSession>,
 ) -> Result<Option<View<Task>>> {
+    next_confirmed(cfg, f, claim, strict, claimer, session).map(|picked| picked.map(|(v, _)| v))
+}
+
+/// [`next`] that also says whether the claim is only tentative.
+pub(crate) fn next_confirmed(
+    cfg: &Config,
+    f: &Filter,
+    claim: bool,
+    strict: bool,
+    claimer: Option<&str>,
+    session: Option<&crate::domain::claim_session::ClaimSession>,
+) -> Result<Option<(View<Task>, bool)>> {
     if !claim {
-        return Ok(candidates(cfg, f)?.into_iter().find_map(hydrate(cfg, f)));
+        let view = candidates(cfg, f)?.into_iter().find_map(hydrate(cfg, f));
+        return Ok(view.map(|view| (view, false)));
     }
     let Some(claimer) = claimer.filter(|c| !c.is_empty()) else {
         return Err(ShardsError::Validation(
@@ -781,7 +794,7 @@ pub fn next(
         };
         tried.push(view.item.id.clone());
         match tasks::claim_view(cfg, &view.item.id, claimer, strict, false, session) {
-            Ok((view, _)) => return Ok(Some(view)),
+            Ok((view, _, tentative)) => return Ok(Some((view, tentative))),
             // A conflict means someone beat us to it: try the next candidate.
             Err(e) if e.code() == 4 => last = Some(e),
             // `--strict` on a candidate that turned blocked under us is exit 5, not a skip.

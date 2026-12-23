@@ -29,7 +29,8 @@ export function todoistDisplay(result: TodoistStatusResult | undefined, syncing:
   const { status } = result;
   if (!status.config.configured) return "not_configured";
   if (syncing || status.state === "running") return "running";
-  if (!status.token.present) return "no_token";
+  // A linked vault's token is the hub's: only the hub can say it is missing.
+  if (status.source === "hub" ? status.state === "no_token" : !status.token.present) return "no_token";
   if (status.state === "error") return "error";
   if (status.state === "off") return "off";
   return "idle";
@@ -117,6 +118,7 @@ export interface SyncOutcomeMessage {
 /** The toast for a sync that returned (a held lock is `busy`, not an error). */
 export function syncOutcomeMessage(r: TodoistSyncResult): SyncOutcomeMessage {
   if (r.busy) return { tone: "info", text: "Another sync is already running. Try again in a moment." };
+  if (!r.report) return { tone: "info", text: "Asked the hub to sync with Todoist. Results arrive shortly." };
   const label = reportLabel(r.report);
   return { tone: r.report.failed > 0 ? "warning" : "success", text: label === "Nothing changed" ? "Already up to date" : `Synced: ${label}` };
 }

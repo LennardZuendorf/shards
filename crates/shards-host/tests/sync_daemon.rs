@@ -1,0 +1,557 @@
+//! The daemon's background sync through the real binaries against an in-process fake hub. One
+//! loop second is 100 ms here: fallback 6 s, ping 3 s, silence 9 s. The merge itself is tested
+//! with the hub. Needs `cargo build -p shards --bins`.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+mod support;
+
+use std::collections::BTreeMap;
+use std::ffi::OsStr;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::process::{Command, Output};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+use support::*;
+use tokio_tungstenite::tungstenite::{self, Message};
+
+#[derive(Default)]
+struct Hub {
+    rev: u64,
+    records: BTreeMap<String, (u64, String)>,
+    vault: Option<Value>,
+    /// Requests fail and sockets close.
+    down: bool,
+    /// `/sync` answers only after this long.
+    stall: Duration,
+    /// Claims by `tester` go to this agent.
+    winner: Option<String>,
+    syncs: usize,
+    todoist_runs: usize,
+    streams: usize,
+    /// Streams up to this number stay open and say nothing.
+    silent: usize,
+}
+
+impl Hub {
+    fn put(&mut self, key: &str, text: String) {
+        self.rev += 1;
+        self.records.insert(key.to_string(), (self.rev, text));
+    }
+
+    fn text(&self, key: &str) -> String {
+        self.records
+            .get(key)
+            .map_or_else(String::new, |(_, t)| t.clone())
+    }
+
+    fn respond(&mut self, method: &str, path: &str, body: &Value) -> (u16, Value) {
+        match (method, path) {
+            ("GET", "/admin/vault") => (200, self.vault.clone().unwrap_or(Value::Null)),
+            ("PUT", "/admin/vault") => {
+                self.vault = Some(body.clone());
+                (200, body.clone())
+            }
+            ("POST", "/admin/tokens") => (201, json!({ "id": "1", "token": "device-secret" })),
+            ("PUT", "/sync/todoist") => (200, json!({})),
+            ("POST", "/sync/todoist/run") => {
+                self.todoist_runs += 1;
+                (202, json!({}))
+            }
+            ("POST", "/sync") => {
+                self.syncs += 1;
+                let mut results = Vec::new();
+                for change in body["changes"].as_array().into_iter().flatten() {
+                    let key = change["key"].as_str().unwrap();
+                    let text = change["text"].as_str().unwrap_or_default().to_string();
+                    let claim = "claimed_by: tester";
+                    match &self.winner {
+                        Some(winner) if text.contains(claim) => {
+                            let winner = winner.clone();
+                            let theirs = text.replace(claim, &format!("claimed_by: {winner}"));
+                            self.put(key, theirs);
+                            results.push(
+                                json!({ "key": key, "status": "claim_lost", "holder": winner }),
+                            );
+                        }
+                        _ => {
+                            self.put(key, text);
+                            results.push(json!({ "key": key, "status": "accepted" }));
+                        }
+                    }
+                }
+                let since = body["since"].as_u64().unwrap();
+                let mut records: Vec<Value> = self
+                    .records
+                    .iter()
+                    .filter(|(_, (rev, _))| *rev > since)
+                    .map(|(key, (rev, text))| json!({ "key": key, "rev": rev, "text": text }))
+                    .collect();
+                records.sort_by_key(|r| r["rev"].as_u64());
+                (
+                    200,
+                    json!({ "rev": self.rev, "results": results, "records": records }),
+                )
+            }
+            _ => (404, json!({})),
+        }
+    }
+}
+
+#[derive(Clone)]
+struct FakeHub {
+    url: String,
+    state: Arc<Mutex<Hub>>,
+}
+
+impl FakeHub {
+    fn new() -> FakeHub {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let state: Arc<Mutex<Hub>> = Arc::default();
+        let shared = state.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let state = shared.clone();
+                std::thread::spawn(move || serve(stream, &state));
+            }
+        });
+        FakeHub { url, state }
+    }
+
+    fn state(&self) -> MutexGuard<'_, Hub> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+fn serve(stream: TcpStream, state: &Mutex<Hub>) {
+    let lock = || state.lock().unwrap_or_else(|e| e.into_inner());
+    if lock().down {
+        return;
+    }
+    let mut head = [0u8; 64];
+    let Ok(n) = stream.peek(&mut head) else {
+        return;
+    };
+    if head[..n].starts_with(b"GET /sync/stream") {
+        return socket(stream, state);
+    }
+    let mut reader = BufReader::new(stream.try_clone().unwrap());
+    let mut line = String::new();
+    if reader.read_line(&mut line).unwrap_or(0) == 0 {
+        return;
+    }
+    let mut parts = line.split_whitespace();
+    let method = parts.next().unwrap_or_default().to_string();
+    let path = parts.next().unwrap_or_default().to_string();
+    let mut length = 0;
+    loop {
+        let mut header = String::new();
+        if reader.read_line(&mut header).unwrap_or(0) == 0 || header.trim().is_empty() {
+            break;
+        }
+        if let Some((name, value)) = header.split_once(':') {
+            if name.eq_ignore_ascii_case("content-length") {
+                length = value.trim().parse().unwrap_or(0);
+            }
+        }
+    }
+    let mut bytes = vec![0; length];
+    if reader.read_exact(&mut bytes).is_err() {
+        return;
+    }
+    let stall = lock().stall;
+    if path == "/sync" {
+        std::thread::sleep(stall);
+    }
+    let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    let (status, reply) = lock().respond(&method, &path, &body);
+    let text = reply.to_string();
+    let mut stream = stream;
+    let _ = write!(
+        stream,
+        "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
+         Connection: close\r\n\r\n{text}",
+        text.len()
+    );
+}
+
+fn socket(stream: TcpStream, state: &Mutex<Hub>) {
+    use tungstenite::handshake::server::{ErrorResponse, Request, Response};
+    let lock = || state.lock().unwrap_or_else(|e| e.into_inner());
+    // The large error type is the library's callback signature.
+    #[allow(clippy::result_large_err)]
+    let check = |request: &Request, response: Response| match request.headers().get("authorization")
+    {
+        Some(value) if value.as_bytes() == b"Bearer device-secret" => Ok(response),
+        _ => Err(ErrorResponse::new(None)),
+    };
+    let Ok(mut socket) = tungstenite::accept_hdr(stream, check) else {
+        return;
+    };
+    socket
+        .get_ref()
+        .set_read_timeout(Some(Duration::from_millis(20)))
+        .unwrap();
+    let me = {
+        let mut hub = lock();
+        hub.streams += 1;
+        hub.streams
+    };
+    let mut announced = None;
+    loop {
+        let (down, silent, rev) = {
+            let hub = lock();
+            (hub.down, me <= hub.silent, hub.rev)
+        };
+        if down {
+            return;
+        }
+        if silent {
+            std::thread::sleep(Duration::from_millis(20));
+            continue;
+        }
+        if announced != Some(rev) {
+            announced = Some(rev);
+            let text = json!({ "rev": rev }).to_string();
+            if socket.send(Message::text(text)).is_err() {
+                return;
+            }
+        }
+        match socket.read() {
+            Ok(Message::Text(text)) if text.as_str() == "ping" => {
+                let _ = socket.send(Message::text("pong"));
+            }
+            Ok(_) => {}
+            Err(tungstenite::Error::Io(e))
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) => {}
+            Err(_) => return,
+        }
+    }
+}
+
+struct Laptop {
+    daemon: Proc,
+    hub: FakeHub,
+    env: Env,
+}
+
+impl Laptop {
+    fn unlinked(vars: &[(&str, &str)]) -> Laptop {
+        let env = env();
+        std::fs::write(
+            &env.config,
+            format!(
+                "[core]\nvault_path = \"{}\"\nme = \"tester\"\nagent = \"tester\"\n\
+                 timezone = \"UTC\"\n\n[tasks]\ncollections = [\"tester\", \"other\"]\n",
+                env.vault.display()
+            ),
+        )
+        .unwrap();
+        let mut all = vec![("SHARDS_SYNC_UNIT_MS", "100"), ("SHARDS_TRASH", "vault")];
+        all.extend_from_slice(vars);
+        let all: Vec<(&str, &OsStr)> = all.iter().map(|(k, v)| (*k, OsStr::new(*v))).collect();
+        let mut daemon = run_with(&env, "daemon", &["--service"], &all);
+        wait_manifest(&env, &mut daemon, DEADLINE);
+        Laptop {
+            daemon,
+            hub: FakeHub::new(),
+            env,
+        }
+    }
+
+    /// Linked, with the stream up.
+    fn new() -> Laptop {
+        let laptop = Laptop::unlinked(&[]);
+        laptop.link();
+        laptop
+    }
+
+    fn link(&self) {
+        let url = self.hub.url.clone();
+        self.ok(&["sync", "setup", "--hub", &url, "--device", "air"]);
+        until("the stream to connect", 3, || self.hub.state().streams > 0);
+    }
+
+    fn cli(&self, args: &[&str]) -> Output {
+        let exe = std::env::current_exe().unwrap();
+        let bin = exe.parent().unwrap().parent().unwrap().join("shards");
+        Command::new(bin)
+            .args(args)
+            .env("HOME", &self.env.home)
+            .env("XDG_RUNTIME_DIR", &self.env.xdg)
+            .env("SHARDS_CONFIG_PATH", &self.env.config)
+            .env("SHARDS_VAULT", &self.env.vault)
+            .env("SHARDS_HUB_ADMIN_SECRET", "admin")
+            .env_remove("SHARDS_AGENT")
+            .env_remove("SHARDS_SYNC_TOKEN")
+            .output()
+            .expect("run the real shards CLI")
+    }
+
+    fn ok(&self, args: &[&str]) -> String {
+        let out = self.cli(args);
+        assert!(
+            out.status.success(),
+            "{args:?}: {}{}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr),
+            self.daemon.output()
+        );
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    fn new_task(&self, title: &str) -> String {
+        self.ok(&["--quiet", "task", "new", title])
+            .trim()
+            .to_string()
+    }
+
+    fn file(&self, id: &str) -> String {
+        let path = self.env.vault.join("tasks/open").join(format!("{id}.md"));
+        std::fs::read_to_string(path).unwrap_or_default()
+    }
+
+    /// A task both sides already hold.
+    fn synced_task(&self, title: &str) -> String {
+        let id = self.new_task(title);
+        until("the new task to reach the hub", 3, || {
+            !self.hub.state().text(&id).is_empty()
+        });
+        id
+    }
+
+    /// `/sync` requests made during a quiet `window`.
+    fn syncs_during(&self, window: Duration) -> usize {
+        let before = self.hub.state().syncs;
+        std::thread::sleep(window);
+        self.hub.state().syncs - before
+    }
+
+    fn settle(&self) {
+        until("the passes to stop", 5, || {
+            self.syncs_during(Duration::from_millis(600)) == 0
+        });
+    }
+}
+
+fn until(what: &str, seconds: u64, mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(seconds);
+    while !done() {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        std::thread::sleep(POLL);
+    }
+}
+
+fn task(id: &str, title: &str) -> String {
+    let line = format!("- [ ] {title} 🆔 {id}");
+    let digest = shards::domain::taskline::digest(&line);
+    format!(
+        "---\nid: {id}\ntype: task\ntitle: {title}\ntags: []\ncreated: 2026-01-01T00:00:00Z\n\
+         updated: 2026-01-02T00:00:00Z\nrelated: []\nstatus: open\nline_digest: {digest}\n\
+         ---\n\n{line}\n"
+    )
+}
+
+#[test]
+fn changes_travel_both_ways_without_a_command_and_passes_stop() {
+    let laptop = Laptop::new();
+    laptop.settle();
+
+    let announced = Instant::now();
+    laptop.hub.state().put("t-HUB1", task("t-HUB1", "Cloud"));
+    until("the announced task", 2, || {
+        laptop.file("t-HUB1").contains("Cloud")
+    });
+    // Well before the 6 s fallback: the stream brought it.
+    assert!(announced.elapsed() < Duration::from_secs(2));
+    // The pass wrote a file the watcher sees. One more empty pass, then quiet.
+    assert!(laptop.syncs_during(Duration::from_secs(2)) <= 2);
+
+    let path = laptop.env.vault.join("tasks/open/t-HUB1.md");
+    let edited = laptop.file("t-HUB1").replace("Cloud", "Edited here");
+    std::fs::write(path, edited).unwrap();
+    until("the local edit", 3, || {
+        laptop.hub.state().text("t-HUB1").contains("Edited here")
+    });
+    laptop.settle();
+}
+
+#[test]
+fn a_hub_that_was_down_gets_the_edits_when_it_returns() {
+    let laptop = Laptop::new();
+    laptop.settle();
+    laptop.hub.state().down = true;
+    let id = laptop.new_task("Made while the hub was down");
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(laptop.hub.state().text(&id).is_empty());
+    laptop.hub.state().down = false;
+    until("the retry", 9, || !laptop.hub.state().text(&id).is_empty());
+    until("the stream to return", 9, || laptop.hub.state().streams > 1);
+}
+
+#[test]
+fn a_stream_that_dies_silently_is_replaced() {
+    let laptop = Laptop::new();
+    {
+        let mut hub = laptop.hub.state();
+        hub.silent = hub.streams;
+    }
+    // 9 s of silence, then a reconnect.
+    until("a new stream", 14, || laptop.hub.state().streams > 1);
+    laptop.settle();
+    laptop.hub.state().put("t-HUB1", task("t-HUB1", "Cloud"));
+    until("the task over the new stream", 2, || {
+        !laptop.file("t-HUB1").is_empty()
+    });
+}
+
+#[test]
+fn linking_and_unlinking_apply_at_once_and_only_a_linked_daemon_stays() {
+    let mut laptop = Laptop::unlinked(&[("SHARDS_CORE_IDLE_TIMEOUT", "2")]);
+    laptop.link();
+    std::thread::sleep(Duration::from_secs(4));
+    assert!(
+        laptop.daemon.child.try_wait().unwrap().is_none(),
+        "a linked daemon idled out\n{}",
+        laptop.daemon.output()
+    );
+    laptop.ok(&["sync", "unlink"]);
+    laptop.hub.state().put("t-HUB1", task("t-HUB1", "Cloud"));
+    assert_eq!(laptop.syncs_during(Duration::from_secs(1)), 0);
+    assert!(laptop.file("t-HUB1").is_empty());
+    let exit = laptop.daemon.wait_within(Duration::from_secs(5));
+    assert!(exit.success(), "{exit}");
+}
+
+#[test]
+fn a_linked_daemon_stops_when_asked_even_mid_pass() {
+    let mut laptop = Laptop::new();
+    laptop.settle();
+    laptop.hub.state().stall = Duration::from_secs(20);
+    let before = laptop.hub.state().syncs;
+    laptop.hub.state().put("t-HUB1", task("t-HUB1", "Cloud"));
+    // The request is in the fake hub's stall, so it is not counted yet.
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(laptop.hub.state().syncs, before);
+    let asked = Instant::now();
+    laptop.ok(&["daemon", "stop"]);
+    laptop.daemon.wait();
+    assert!(asked.elapsed() < Duration::from_secs(4));
+}
+
+#[test]
+fn a_claim_is_put_to_the_hub_and_can_be_won_or_lost() {
+    let laptop = Laptop::new();
+    let won = laptop.synced_task("Won");
+    let reply: Value =
+        serde_json::from_str(&laptop.ok(&["task", "claim", &won, "--json"])).unwrap();
+    assert!(reply.get("claim").is_none(), "{reply}");
+    // Already on the hub when the command returns.
+    assert!(laptop.hub.state().text(&won).contains("claimed_by: tester"));
+
+    let lost = laptop.synced_task("Lost");
+    laptop.hub.state().winner = Some("other".to_string());
+    let out = laptop.cli(&["task", "claim", &lost, "--json"]);
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(out.status.code(), Some(4), "{said}");
+    assert!(said.contains("claim_conflict"), "{said}");
+    assert!(said.contains("\"existing_owner\":\"other\""), "{said}");
+    assert!(laptop.file(&lost).contains("claimed_by: other"));
+
+    // The MCP dispatch the stdio server and the desktop use answers the same.
+    let id = laptop.synced_task("Lost over MCP");
+    let manifest = read_manifest(&laptop.env).unwrap();
+    let (status, reply) = http(
+        &endpoint(&manifest),
+        "POST",
+        "/api/call/shards_task_claim",
+        &[("x-shards-client", "1")],
+        &json!({ "task_id": id, "claimer": "tester" }).to_string(),
+    );
+    assert_eq!(status, 422, "{reply}");
+    let message = reply["message"].as_str().unwrap();
+    assert!(message.contains("claim_conflict"), "{message}");
+    assert!(message.contains("other"), "{message}");
+}
+
+#[test]
+fn a_claim_the_hub_cannot_answer_is_tentative_within_the_limit() {
+    let laptop = Laptop::new();
+    let slow = laptop.synced_task("Slow hub");
+    laptop.settle();
+
+    laptop.hub.state().stall = Duration::from_secs(30);
+    let asked = Instant::now();
+    let reply: Value =
+        serde_json::from_str(&laptop.ok(&["task", "claim", &slow, "--json"])).unwrap();
+    let took = asked.elapsed();
+    assert_eq!(reply["claim"], "tentative", "{reply}");
+    assert!(
+        took > Duration::from_millis(2900) && took < Duration::from_secs(6),
+        "{took:?}"
+    );
+    assert!(laptop.file(&slow).contains("claimed_by: tester"));
+    // Nothing else waits for the hub.
+    let asked = Instant::now();
+    laptop.new_task("Not held up");
+    assert!(asked.elapsed() < Duration::from_secs(1));
+}
+
+#[test]
+fn a_claim_with_no_hub_to_reach_is_tentative() {
+    let laptop = Laptop::new();
+    let id = laptop.synced_task("No hub");
+    laptop.hub.state().down = true;
+    let reply: Value = serde_json::from_str(&laptop.ok(&["task", "claim", &id, "--json"])).unwrap();
+    assert_eq!(reply["claim"], "tentative", "{reply}");
+    assert!(laptop.file(&id).contains("claimed_by: tester"));
+}
+
+#[test]
+fn the_desktop_todoist_tools_ask_the_hub() {
+    use shards_host::ui_session::{BOOTSTRAP_FILE, BOOTSTRAP_HEADER, SESSION_HEADER};
+    let laptop = Laptop::new();
+    let ep = endpoint(&read_manifest(&laptop.env).unwrap());
+    let bootstrap = std::fs::read_to_string(state_dir(&laptop.env).join(BOOTSTRAP_FILE)).unwrap();
+    let protocol = shards::core_client::PROTOCOL.to_string();
+    let version = ("x-shards-version", env!("CARGO_PKG_VERSION"));
+    let (_, reply) = http(
+        &ep,
+        "POST",
+        "/api/ui/session",
+        &[
+            (BOOTSTRAP_HEADER, &bootstrap),
+            ("x-shards-protocol", &protocol),
+            version,
+        ],
+        "{}",
+    );
+    let session = reply["session"].as_str().unwrap().to_string();
+    let call = |tool: &str| {
+        let (status, reply) = http(
+            &ep,
+            "POST",
+            &format!("/api/call/{tool}"),
+            &[("x-shards-client", "1"), (SESSION_HEADER, &session)],
+            "{}",
+        );
+        assert_eq!(status, 200, "{reply}");
+        reply["value"].clone()
+    };
+    assert_eq!(call("host_todoist_status")["source"], "hub");
+    assert_eq!(
+        call("host_todoist_sync"),
+        json!({ "busy": false, "report": null })
+    );
+    assert_eq!(laptop.hub.state().todoist_runs, 1);
+}

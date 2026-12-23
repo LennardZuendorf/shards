@@ -147,38 +147,42 @@ export function TodoistSettings() {
       </Row>
 
       <Row label="Token">
-        <form onSubmit={onSave} autoComplete="off">
-          <p>{tokenSourceLabel(s.token.source)}</p>
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            <Input
-              type="password"
-              name="todoist-api-token"
-              aria-label="Todoist API token"
-              autoComplete="off"
-              spellCheck={false}
-              autoCapitalize="off"
-              placeholder={s.token.present ? "Paste a new token" : "Paste your API token"}
-              value={token}
-              onChange={(e) => setToken(e.target.value)}
-              className="max-w-72 min-w-40 flex-1"
-            />
-            <Button type="submit" size="sm" disabled={!token.trim() || savingToken}>
-              Save token
-            </Button>
-            <Button type="button" variant="outline" size="sm" disabled={!canRemove || removingToken} onClick={onRemove}>
-              Remove token
-            </Button>
-          </div>
-          <Hint>
-            Write-only: Shards stores it in the macOS keychain (a 0600 file elsewhere) and never shows it again.
-            {s.token.present && !tokenFromStore && " It comes from outside Shards. Unset it where it is defined; Remove cannot reach it."}
-          </Hint>
-          {tokenMsg && (
-            <p role={tokenMsg.tone} className={cn("mt-1 text-xs", tokenMsg.tone === "alert" ? "text-destructive" : "text-muted-foreground")}>
-              {tokenMsg.text}
-            </p>
-          )}
-        </form>
+        {s.source === "hub" ? (
+          "The linked hub holds the token and syncs with Todoist."
+        ) : (
+          <form onSubmit={onSave} autoComplete="off">
+            <p>{tokenSourceLabel(s.token.source)}</p>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <Input
+                type="password"
+                name="todoist-api-token"
+                aria-label="Todoist API token"
+                autoComplete="off"
+                spellCheck={false}
+                autoCapitalize="off"
+                placeholder={s.token.present ? "Paste a new token" : "Paste your API token"}
+                value={token}
+                onChange={(e) => setToken(e.target.value)}
+                className="max-w-72 min-w-40 flex-1"
+              />
+              <Button type="submit" size="sm" disabled={!token.trim() || savingToken}>
+                Save token
+              </Button>
+              <Button type="button" variant="outline" size="sm" disabled={!canRemove || removingToken} onClick={onRemove}>
+                Remove token
+              </Button>
+            </div>
+            <Hint>
+              Write-only: Shards stores it in the macOS keychain (a 0600 file elsewhere) and never shows it again.
+              {s.token.present && !tokenFromStore && " It comes from outside Shards. Unset it where it is defined; Remove cannot reach it."}
+            </Hint>
+            {tokenMsg && (
+              <p role={tokenMsg.tone} className={cn("mt-1 text-xs", tokenMsg.tone === "alert" ? "text-destructive" : "text-muted-foreground")}>
+                {tokenMsg.text}
+              </p>
+            )}
+          </form>
+        )}
       </Row>
 
       <Row label="Sync now">

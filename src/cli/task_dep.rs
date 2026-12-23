@@ -2,7 +2,7 @@
 
 use serde_json::{Map, Value as Json};
 
-use crate::cli::task::{identity, row, strings};
+use crate::cli::task::{identity, row, strings, TENTATIVE_NOTICE};
 use crate::cli::{out, TaskSub};
 use crate::ctx::Ctx;
 pub use crate::domain::tasks::NO_READY_TASK;
@@ -159,18 +159,24 @@ fn next(
     .with_extra("project", project.as_deref());
 
     let claimer = if claim { Some(identity(ctx)?) } else { None };
-    let picked = deps::next(cfg, &filter, claim, strict, claimer.as_deref(), None)?;
-    let Some(view) = picked else {
+    let picked = deps::next_confirmed(cfg, &filter, claim, strict, claimer.as_deref(), None)?;
+    let Some((view, tentative)) = picked else {
         return Err(ShardsError::Empty(NO_READY_TASK.into()));
     };
     // One payload for all three renderings, so the human row is the listing row by
     // construction instead of a second, drifting format.
-    let payload = entry(
+    let mut payload = entry(
         &view.item.meta,
         TASK_FIELDS.fields(),
         None,
         Some(&view.path),
     );
+    if tentative {
+        if let Some(map) = payload.as_object_mut() {
+            map.insert("claim".into(), "tentative".into());
+        }
+        out::notice(ctx, TENTATIVE_NOTICE);
+    }
     if ctx.g.json {
         out::object(ctx, &payload, |_| String::new());
         return Ok(());
