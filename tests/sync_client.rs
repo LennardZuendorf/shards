@@ -161,7 +161,7 @@ impl Hub {
         if let (Some(mine), Some(theirs)) = (&text, &current) {
             if change["base"].is_null() && created(mine) != created(theirs) {
                 let id = format!("{key}NEW");
-                let moved = mine.replace(&key, &id);
+                let moved = rename_text(mine, &key, &id);
                 if self.text(&id).as_ref() != Some(&moved) {
                     self.put(&id, Some(moved));
                 }
@@ -474,6 +474,18 @@ fn task(id: &str, title: &str, status: &str) -> String {
          updated: 2026-01-02T00:00:00Z\nrelated: []\nstatus: {status}\nline_digest: {digest}\n\
          ---\n\n{line}\nfrom the hub\n"
     )
+}
+
+/// The text under another id, with the digest of its new managed line as the hub's core stores it.
+fn rename_text(text: &str, from: &str, to: &str) -> String {
+    let text = text.replace(from, to);
+    let line = text.lines().find(|l| l.starts_with("- ["));
+    let digest = shards::domain::taskline::digest(line.expect("managed line"));
+    let lines = text.lines().map(|l| match l.starts_with("line_digest: ") {
+        true => format!("line_digest: {digest}\n"),
+        false => format!("{l}\n"),
+    });
+    lines.collect()
 }
 
 fn retitle(path: &std::path::Path, from: &str, to: &str) {
