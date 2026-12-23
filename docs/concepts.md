@@ -1,306 +1,137 @@
-# Shards Concepts
+# Concepts
 
-Answers to recurring architecture questions about shards — a Rust CLI and MCP server for
-multi-agent collaboration over one shared Markdown vault. Each section is researched against the
-actual source and cites it; if the implementation changes, re-verify against the cited files
-rather than trusting this doc blindly.
+How Shards works, and what to expect from it. For exact flags and keys, see the
+[CLI reference](cli-reference.md) and [Configuration](configuration.md). Back to the
+[README](../README.md).
 
-The one-paragraph version: `src/main.rs` parses, dispatches into pure domain functions that read
-and write the folder directly, maps one error enum onto a fixed exit code, and exits. There is no
-daemon, no database and no async runtime. `src/cli/` and `src/mcp/` are two thin renderers over
-the same `src/domain/` functions.
+## One vault, one daemon
 
----
+A **vault** is a folder of Markdown files. The desktop app, the `shards` CLI and the MCP server all
+work on it through one local process, `shards-daemon`.
 
-## What is a "space", and why five of them?
+You rarely need to think about the daemon:
 
-A space is a named folder with its own verb family. `src/spaces.rs` defines exactly five —
-`Notes`, `Tasks`, `Memories`, `Scratch`, `Assets` — and resolves each one from the optional
-`[spaces]` table in the config (`src/config.rs::from_table`):
+- The first command that needs the vault starts it. There is one per vault.
+- It exits after five idle minutes. An open app, MCP session or `shards watch` keeps it running.
+- It stores no copy of your data. Every read comes from the files, so you can edit them in any editor
+  while Shards is running.
 
-| Value | Resolution |
-|---|---|
-| key absent | the built-in default folder name under `vault_path` |
-| `"subdir"` | relative to `vault_path` |
-| `"/abs/path"` | used verbatim, `~`-expanded, added to the sandbox explicitly |
-| `"."` or `""` | the vault root itself |
-| `false` | disabled — every verb for it exits 2, and it contributes no sandbox root and no corpus |
+`shards daemon status` shows whether it is running. After an upgrade, `shards daemon stop` makes the next
+command start the new version.
 
-Spaces are **configuration, not layout**. That is what lets the notes space *be* an existing
-Markdown vault (`shards init --obsidian` writes `notes = "."`) while tasks, memories, scratch and
-assets sit inside it as strict subfolders. `Spaces::resolve` rejects two enabled spaces landing
-on the same directory, requires every other root to be a strict descendant when notes is the
-vault root (recording those roots as exclusions so the notes walk skips them), and refuses a
-relative root that escapes `vault_path` — all three at load, all exit 2, all before any I/O.
+## The five spaces
 
-The sandbox (`src/storage/sandbox.rs`) is the **union of the enabled roots**, not `vault_path`:
-`vault_path` itself is only in the set when some space resolves to it. Space directories are
-created lazily on first write, never at load, so pointing shards at an existing folder scatters no
-empty directories.
+Each space is a folder with its own commands.
 
-Five is a closed set. A sixth space needs a spec change — that is the "keep the surface honest"
-thesis, restated for a granular surface.
-
-## What does shards see in a vault it didn't write?
-
-Two halves, and the split is deliberate: **search over everything, coordination over shards's own
-entities only.**
-
-- **Search sees every Markdown file.** `shards search` and `note get/list --foreign` read the
-  whole notes space; a file shards did not author surfaces with `id: null`
-  (`src/search/corpus.rs`, `src/domain/notes.rs::foreign_rows`).
-- **The lenses see shards-authored entities only.** `graph`, `build-context`, `project` and
-  `session-start` resolve seeds by shards id or title slug over id-bearing files
-  (`src/domain/context.rs::resolve_entry`, `src/domain/notes.rs::shards_paths`), so adopted
-  Markdown stays outside the coordination layer until shards itself writes entities into the
-  vault. A seed that names a file the lenses cannot address reports
-  `seed is not shards-native (no shards id)` (exit 3) — distinct from `seed not found`, so an
-  unadopted file never reads as a typo.
-- **`shards status` names the split instead of hiding it.** The human block prints
-  `notes: N (shards-native)`, adds a `foreign markdown: M` line when foreign files exist, and
-  the `--json` payload appends a `notes_foreign` count (`src/domain/lenses.rs::status_report`)
-  — so `notes: 0` on a vault full of foreign files is no longer mistakable for "shards sees
-  nothing".
-
-Two side effects of pointing shards at an existing vault are worth knowing before the first
-agent fleet runs:
-
-- **Write verbs create `<space>/.locks/` before anything else.** Acquiring an entity lock
-  creates the space's lock directory (`src/storage/lock.rs::acquire`), and the directory
-  persists after the lock is released — including after a failed write or an idempotent
-  no-op. With the default layout those are visible folders; point memories, scratch and
-  assets at dot-prefixed paths (Obsidian hides dotfolders) when the vault root is curated.
-- **Note types route into subfolders of the notes root.** With `notes = "."` the first
-  `note new --type project` creates `projects/` at the vault root
-  (`src/domain/notes.rs::note_folder`), and the same goes for `logs/`, `decisions/` and
-  `references/`. Type routing is fixed, not configurable — one more reason to give shards a
-  dedicated subfolder when the vault root is part of the information architecture.
-
-## Where do memories live, versus notes, versus scratch?
-
-All three are note-shaped Markdown files with the same frontmatter base block, the same lock and
-atomic-write mechanics, and the same wikilink-derived `related`. What separates them is
-*audience*, and shards makes that a folder rather than a convention:
-
-```
-notes/            type: note        durable knowledge; the operator reads it
-notes/logs/       type: log
-notes/decisions/  type: decision
-notes/references/ type: reference
-notes/projects/   type: project
-tasks/open/       status: open | claimed
-tasks/done/       status: done | cancelled
-memories/         type: memory      an agent's belief about the operator or the fleet
-scratch/<agent>/  type: scratch     this session's working state
-assets/           type: asset       a blob plus its sidecar
-```
-
-Routing is defined by `src/domain/notes.rs::note_folder` (notes) and the `open`/`done` split in
-`src/domain/tasks.rs`; both are relative to the **space root**, never `vault_path`. Notes and
-memories are walked recursively; tasks are `open/` then `done/`, each non-recursively, so a file
-at `tasks/open/sub/t-x.md` is not a task.
-
-Three deliberate choices are worth knowing:
-
-- **Memories are flat.** `src/domain/memories.rs` never derives a folder from an identity, so a
-  typo'd `$SHARDS_AGENT` cannot silently fork a namespace, and no memory verb ever moves a file.
-  `scope` is a frontmatter filter, not a folder. Reads are recursive, so a human who files
-  memories into subfolders keeps working.
-- **Memories are not a memory subsystem.** There is no `use_count`, no `last_used` and no
-  touch-on-read. A read verb that writes would break idempotence, contend locks, make
-  `readOnlyHint` a lie on the MCP surface and dirty git on every hit. Recall ranks on
-  `importance` and recency from `updated`, both of which the write path already maintains
-  (`memories::recall_score`).
-- **Scratch is excluded from every lens.** It carries frontmatter (six keys: `type`, `name`,
-  `agent`, `tags`, `created`, `updated`) so one reader and one filter path serve the whole
-  system, but it is out of the default search corpus, `recent-activity`, `graph`,
-  `build-context` and `session-start`. It is a workbench; `search --space scratch` opts in.
-
-"Agent memory versus human notes" is now a real split, where it used to be a convention. What is
-*still* not checked anywhere is which space a given piece of writing belongs in — that guidance
-lives in `.spec/design.md` § Which space wins, in the MCP instructions block and in the bundled
-skill, and shards decides nothing for you.
-
-## How are assets stored, and why a sidecar?
-
-`src/domain/assets.rs` writes two files sharing one stem:
-
-```
-assets/a-7Q3KDX9M.png     the blob, bytes verbatim
-assets/a-7Q3KDX9M.md      the sidecar — an ordinary shards entity
-```
-
-The id **is** the content address: `a-` plus Crockford base32 of `sha256(bytes)` (`src/ids.rs`),
-extended one character at a time on collision against existing sidecar stems. Because blob and
-sidecar share the stem, the universal "a shards file is named `<id>.md`" invariant survives and
-every stem-based resolver works unchanged — no bespoke stem→id map, no full sidecar scan per
-`asset get`.
-
-Consequences that follow from content addressing rather than from a policy:
-
-- `asset add` is idempotent by content. Identical bytes return the stored id, write nothing, do
-  not bump `updated`, and exit 0 with one stderr line.
-- The **blob is written before the sidecar**, always. A crash after the blob leaves an orphan
-  blob that `asset gc` finds; a sidecar-first write would leave a valid-looking asset pointing at
-  nothing, which every read verb, search hit and graph node would surface. A failed sidecar write
-  unlinks the blob on the way out.
-- Ingest is **copy only**. `move` (which unlinks the operator's source) and `link` were evaluated
-  and rejected as a data-loss footgun for a single saved copy.
-- The source extension is kept only when it lowercases to `[a-z0-9]{1,12}`
-  (`model::asset::blob_extension`); `media_type` comes from a static extension table in
-  `src/model/asset.rs`, never a crate. The original filename lives in frontmatter as data, never
-  as a path component, so a hostile filename cannot traverse.
-
-`asset attach` appends `![[<blob>]]` to the target's body through the ordinary append path and
-adds each id to the other's `related`, with no bespoke edge type. Both lenses default to
-`notes, tasks, memories` (`context::DEFAULT_SPACES`), so seeing the pair in
-`graph --direction in` or `build-context` means passing `--space notes,tasks,memories,assets`.
-
-## Why is task readiness computed instead of stored?
-
-Because storing it would mean one verb writing another entity's file. `src/domain/deps.rs` treats
-`blocked_by` as authoritative and `blocks` as a best-effort mirror, and computes readiness at
-read time from the **union of both edge directions** over the current `tasks/` scan.
-
-That single decision buys:
-
-- **No stale flag.** There is no `ready:` key on disk to disagree with the graph. `task get`
-  computes it per call; `task list --ready` computes it once per listing.
-- **No multi-file transaction.** `task finish` does not rewrite the tasks it unblocked; it
-  *reports* them as `"unblocked": [...]`. Mirrors are applied one task at a time, each under its
-  own lock, never held simultaneously, and a failure is a stderr warning rather than a rollback.
-- **Hand edits work.** A one-sided edge someone typed into a Markdown file still contributes,
-  because the union is what is read.
-
-Cycles are detected on the post-edit graph and only when they run through an edge being added
-(`deps::check_acyclic`), so a removal is never refused and a pre-existing hand-made cycle
-elsewhere never blocks an unrelated write. A cycle or a self-edge is exit 2; a strict claim on a
-blocked task is exit 5 and writes nothing.
-
-One pass is `deps::readiness_all` over a single snapshot. Ready work also excludes a *resting*
-recurring task — `recur` set with `due` after today (`domain::tasks::rests`) — which `task next`
-inherits and every other listing still shows.
-
-## What fields does a task carry?
-
-`src/model/task.rs::TASK_FIELDS` fixes the on-disk and `--json` order. Each v2 field is optional
-and read tolerantly: a wrong-shaped value reads as absent and round-trips untouched.
-
-| Field | Form | Note |
+| Space | Holds | Written for |
 |---|---|---|
-| `due` | `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM` | floating local time, no zone |
-| `deadline` | `YYYY-MM-DD` | hard limit, separate from `due`; it may fall before it |
-| `recur` | RRULE subset | finish advances `due`; `--final` ends the series |
-| `recur_from` | `due` / `completion` | default `due`; requires `recur` |
-| `parent` | task id | an existing task, no self and no cycle |
-| `section` | free text | groups tasks inside a project |
-| `order` | number | manual rank, lower first |
-| `completed` | timestamp | set on finish, cleared on reopen |
-| `created_by` | identity | written once, on create |
-| `updated_by` | identity | every write that changes the file |
+| `tasks` | Work to plan, claim and finish | Everyone |
+| `notes` | Knowledge, decisions, logs and projects | People, and agents that need the background |
+| `memories` | What an agent learned about you or the work | Agents in later sessions |
+| `scratch` | Working state, separate for each agent | The current session |
+| `assets` | Images and other files | Whatever links to them |
 
-A `recur` rule always needs a `due`: a rule written without one starts on the first occurrence on
-or after today, and clearing `due` while the rule stays is refused with `recur requires due`.
-`recur_from` without a rule is `recur_from requires recur`, and clearing `recur` also clears
-`recur_from`.
+By default they are folders inside the vault:
 
-## How do you inject a different schema?
+```
+tasks/open/          open and claimed tasks
+tasks/done/          finished and cancelled tasks
+notes/               notes, with logs/, decisions/, references/ and projects/ inside
+memories/            one flat folder
+scratch/<agent>/     one folder per agent
+assets/              each file, plus a Markdown file that describes it
+```
 
-Two tiers, by design — unchanged in substance from the Python era, with new mechanism names:
+You can move a space to another folder, or [turn it off](configuration.md#spaces). Shards creates a folder
+the first time it writes there, and never reads or writes outside the spaces you enabled.
 
-**1. Closed, code-level schema.** Each space has a typed *view* in `src/model/` (`Note`, `Task`,
-`Memory`, `Scratch`, `AssetSidecar`) with a fixed field set and a `FieldOrder` that drives both
-the on-disk key order and the `--json` key order. `type` is a closed set on write and free-form
-on read. There is no generic `--meta key=value` escape hatch on any verb. Adding a genuinely new
-typed field means editing the model.
+### Note, memory or scratch?
 
-**2. Open extension by construction.** The frontmatter is not deserialised into a struct and
-re-serialised. `src/fm/load.rs` parses it into an ordered map (`Meta`), verbs mutate that map key
-by key, and `src/fm/emit.rs` writes it back — so unknown keys survive because **nothing ever
-removes them**. The typed view is a *derived* read of that map, used for validation and for
-`--json`, never as the serialisation source on an amend path. A key literally named `extra` is an
-ordinary unknown key and is treated like any other.
+- Someone will want to read it later: **note**.
+- An agent should remember it next time: **memory**.
+- It only matters until the work is done: **scratch**.
 
-That is how a custom schema layers onto shards in practice: direct file edits, or another tool
-writing extra frontmatter keys. shards will not validate them, index them or expose them through
-CLI flags — but it will not drop or corrupt them either.
+Shards does not enforce this. Scratch stays out of search and activity unless you ask for it with
+`shards search --space scratch`.
 
-## How atomic are edits? What happens with two agents at once?
+## Tasks, owners and claims
 
-shards is a standalone filesystem tool; nothing needs to be running.
+A task answers two questions separately:
 
-- **Writes.** `src/storage/atomic.rs::atomic_write` — sibling temp file in the same directory →
-  write → match the destination's mode (or `0o666 & ~umask` for a fresh file) → `fsync` →
-  `rename` → best-effort parent `fsync`. Any failure before the rename unlinks the temp and
-  leaves the destination untouched, never half-written.
-- **Concurrency.** A per-entity `O_EXCL` lockfile under the space's `.locks/`, holding the
-  claiming PID (`src/storage/lock.rs`). A lock is stale only when its PID is dead **or** it is
-  older than 300 s; reclaiming a stale lock is a real compare-and-swap — open, `flock`, re-check
-  `(dev, ino)` before unlink — and so is releasing one, so a lock that landed at the same path in
-  between is never deleted by the wrong process. A permission error from `kill(pid, 0)` means
-  *alive*, not gone. Every mutating verb **re-resolves its target inside the lock**, which is the
-  TOCTOU rule the whole write layer is built on.
-- **Idempotence.** A no-op never rewrites the file: reclaiming your own task, releasing an
-  unclaimed one, a second `finish`, adding an existing edge, `scratch set` with an identical
-  body, `asset add` of identical bytes. The tests assert this byte-for-byte, because "no write"
-  is what keeps git clean and a watcher quiet.
-- **Reads.** One safe reader (`src/fm/doc.rs`) that yields nothing on an I/O error, malformed
-  YAML or non-UTF-8, and one walk (`src/storage/walk.rs::iter_md`) with one skip set:
-  dot-prefixed path components (`.obsidian/`, `.git/`, `.locks/`, `.trash/`), nested space roots,
-  files over 4 MiB, and anything that is not valid UTF-8. So one malformed or hostile file
-  degrades to "skipped" rather than crashing anyone else's read.
-- **Byte-level hygiene.** `src/fm/emit.rs` is hand-written and deterministic: model-declaration
-  key order then unknown keys in their original order, RFC 3339 `T…Z` timestamps for values shards
-  sets, unmodified scalars re-emitted verbatim from their preserved raw text, `null` for none,
-  `[]` for an empty list, no anchors or aliases ever, no line folding, one trailing newline.
+- **`owner`**: who is accountable? A person or an agent.
+- **`claimed_by`**: who is working on it right now?
 
-Net: real filesystem-level atomicity and lock-based concurrency, independent of any running app
-— and, since the daemon was deleted, independent of any shards process too. A write is durable on
-disk before anything else is told about it, so a create followed immediately by a list always
-sees the new entity.
+You can own a task that an agent has claimed. Claiming never changes the owner.
 
-## How is the vault located? Is a central config required?
+Only one agent can hold a claim. If two try at once, one succeeds and the other gets a conflict (exit
+code 4). A claim that nobody has touched for two days counts as abandoned, and another agent can take it
+over with `--takeover`.
 
-Yes — a real central config, resolved per machine (or per environment override). There is no
-git-style walk-up-the-tree discovery.
+**A claim is a promise, not a lock on your files.** Shards believes whatever name a local process gives
+itself. That works for agents you trust on your own machine. It is not access control.
 
-- Resolution order for the file (`src/config.rs::resolve_config_path`): `--config PATH`, then
-  `$SHARDS_CONFIG_PATH` when non-empty, then `~/.shards/config.toml`.
-- `[core].vault_path` is the one required key. `path` and `tolaria_path` remain permanent input
-  aliases for it (precedence `vault_path` > `path` > `tolaria_path`, no warning); `--vault` and
-  `$SHARDS_VAULT` override the file, in that order.
-- The path is expanded then non-strictly canonicalised once at load (`storage::realpath`), so the
-  sandbox, the watcher and every walker agree on one path space even when the tail does not exist
-  yet.
-- No config file → **exit 2**, with a three-line message naming the resolved path, `shards init`,
-  and the required key. `shards init` creates the config file and the vault directory.
-- Unknown tables and keys are **ignored, not rejected**, so a fleet mid-upgrade keeps working. A
-  leftover `[daemon]` table is inert.
-- Multiple vaults on one machine: point `--config`/`$SHARDS_CONFIG_PATH` at a different file per
-  vault. Nothing is shared between them — there is no socket and no process to collide. The one
-  per-vault singleton left is the `shards watch` lock, named from a digest of the resolved vault
-  path.
+### Dependencies
 
-`shards config show` prints the effective config after the environment overlay, every resolved
-space path, and the sandbox roots — the fastest way to answer "where will this write actually
-land".
+A task can wait for others. It is **ready** when it is open, unclaimed and nothing it waits for is still
+unfinished. A recurring task that is not due yet is not ready either.
 
-## Why was the daemon removed?
+`shards task next --claim` picks the ready task that is due soonest and claims it in one step, which makes
+it a safe starting point for an agent loop. When you finish a task, Shards tells you which ones it
+unblocked.
 
-The Python daemon existed to hide a ~150–180 ms interpreter floor behind a warm socket and an
-in-RAM frontmatter index. In Rust a full-vault scan of thousands of files is milliseconds, so the
-accelerator stopped paying for itself — and it cost a read-your-writes race (a create followed by
-a list could miss the agent's own new entity, until the writer started notifying the daemon), a
-second code path for every read, and a whole class of "is it up?" degradation notices.
+Readiness is worked out on every read and never saved, so it cannot go stale. If you edit `blocked_by` by
+hand, the next command sees it. Shards refuses an edge that would create a cycle.
 
-What the daemon genuinely did beyond caching — keeping the external `indexed` index fresh, and
-moving a file that ended up in the wrong status folder — is now `shards watch`
-(`src/cli/watch.rs`), an explicit foreground process. It is an accelerator, never a gatekeeper:
-every command behaves identically whether or not it runs. `shards daemon start|stop|status` remains
-as a hidden non-spawning shim that keeps every key, string and exit code so existing scripts do
-not crash.
+### Recurring tasks
 
----
+Finishing a recurring task moves its `due` date to the next occurrence and keeps the same file. The rule
+can count from the due date or from the day you finished. To end the series, finish with `--final`.
 
-For the broader architecture picture, see [`.spec/tech.md`](spec/tech/architecture/README.md) and
-[`README.md`](../README.md).
+## Memories
+
+Recall ranks memories by how well they match, how important they are and how recently they were updated.
+Reading a memory does not change its rank or its file.
+
+- Updating a memory makes it recent again.
+- A memory with an expiry date drops out of recall after that date, but its file stays.
+- A memory can replace an older one. The old one stays as history and leaves recall.
+
+`private` memories are hidden from other agents' lists. That is tidiness, not protection: the files are
+still readable.
+
+## Assets
+
+`shards asset add` copies a file into the vault and never moves the original. The ID comes from the file's
+content, so adding the same file twice stores it once. A small Markdown file beside it holds the title,
+tags and original filename.
+
+## What Shards does with your files
+
+**Files you already have** are searchable straight away and stay unchanged. Shards leaves them out of the
+graph and project views until you run `shards note adopt`, which adds an ID to the file's frontmatter.
+`shards status` counts them as `foreign markdown`.
+
+**Fields it does not know** survive. If another tool adds its own frontmatter keys, Shards keeps them, but
+does not check or search them. On its first write to a file, Shards puts the fields it knows in a standard
+order.
+
+**Writes are all or nothing.** Shards writes a complete new file and swaps it in, so a crash cannot leave
+half a task. A command that changes nothing leaves the file alone, which keeps git diffs and sync clients
+quiet.
+
+**Deletes go to the Trash** of your system, or to `.shards/trash/` in the vault if there is none. Assets are
+the exception: `shards asset remove` deletes them for good.
+
+**Some files are skipped:** anything over 4 MiB, anything that is not UTF-8, and folders that start with a
+dot, such as `.git` and `.obsidian`. A file with broken frontmatter does not stop other files from loading.
+
+Shards also creates a hidden `.locks/` folder in each space it writes to.
+
+## Finding the vault
+
+Shards reads one config file: the path in `--config`, then `$SHARDS_CONFIG_PATH`, then
+`~/.shards/config.toml`. It does not search parent folders the way git does. For several vaults, use one
+config file each.
+
+`shards config show` prints the settings in effect and where each space really is. Use it when you are not
+sure where something will be written.

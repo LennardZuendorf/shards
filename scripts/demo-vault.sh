@@ -10,7 +10,7 @@
 # marker).
 # Dates are relative to today, so the Today / Upcoming views always have content.
 #
-# Then:  cargo run -p shards-host -- --config DIR/config.toml
+# Then:  cargo run -p shards-host --bin shards-host -- --config DIR/config.toml
 #        pnpm -C apps/desktop dev        (http://localhost:5173)
 set -euo pipefail
 
@@ -140,7 +140,7 @@ if [ "$EMPTY" -eq 1 ]; then
   echo "  config: $CFG"
   echo "  vault:  $VAULT"
   echo
-  echo "run:  cargo run -p shards-host -- --config $CFG"
+  echo "run:  cargo run -p shards-host --bin shards-host -- --config $CFG"
   echo "      pnpm -C apps/desktop dev"
   exit 0
 fi
@@ -408,5 +408,5 @@ echo "  notes:  $(find "$VAULT/notes" -name '*.md' | wc -l | tr -d ' ')"
 echo "  memories: $(find "$VAULT/memories" -name '*.md' | wc -l | tr -d ' ')"
 echo "  scratch:  $(find "$VAULT/scratch" -name '*.md' -not -path '*/.locks/*' | wc -l | tr -d ' ')"
 echo
-echo "run:  cargo run -p shards-host -- --config $CFG"
+echo "run:  cargo run -p shards-host --bin shards-host -- --config $CFG"
 echo "      pnpm -C apps/desktop dev"

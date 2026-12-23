@@ -42,7 +42,7 @@ brew install --cask LennardZuendorf/tap/shards    # desktop app, macOS 13.3+
 ```
 
 The app is not notarized yet, so macOS asks you to approve it on first launch
-([how](docs/releases.md)).
+([how](docs/releases.md#first-mac-launch)).
 
 To build the CLI and MCP server from source, install Rust 1.94+ and run `./scripts/install.sh`.
 
@@ -131,7 +131,7 @@ exits when idle.
 
 Search works out of the box by keyword. For search by meaning, connect
 [indexed](https://github.com/LennardZuendorf/indexed), a local semantic index
-([setup](docs/configuration.md#config)).
+([setup](docs/configuration.md#search)).
 
 ## Know before you start
 
