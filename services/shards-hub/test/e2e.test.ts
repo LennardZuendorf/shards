@@ -516,6 +516,8 @@ test('of two hand edits of one line the later wins, whichever syncs first', { ti
     await a.ok('sync', '--once');
     await b.ok('sync', '--once');
     const edit = (one: Laptop, to: string) => writeFileSync(one.tasks().get(id)!.path, one.text(id)!.replace('the contested line', to));
+    // The hub takes an edit within 250 ms of a Shards write for that write itself.
+    await sleep(300);
     edit(a, 'earlier');
     const second = Math.floor(Date.now() / 1000);
     await until('the next second', 2000, () => Math.floor(Date.now() / 1000) > second);
