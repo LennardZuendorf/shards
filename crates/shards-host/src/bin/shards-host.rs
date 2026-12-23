@@ -1089,7 +1089,7 @@ async fn call(
     )
     .await
     else {
-        return busy_response();
+        return overloaded();
     };
     let Some(in_flight) = st.core.try_enter() else {
         return busy_response();
@@ -1106,7 +1106,7 @@ async fn call(
             );
         };
         if !st.core.jobs.reserve(&id, jobs::scope(&tool, &headers)) {
-            return busy_response();
+            return overloaded();
         }
         Some(id)
     } else {
@@ -1353,6 +1353,17 @@ async fn ui_open_path(
     }
 }
 
+/// The call was refused before any of its work started, by a daemon that goes on running.
+fn overloaded() -> Response {
+    envelope(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "core_busy",
+        1,
+        "daemon is busy with other operations; nothing was started, try again".to_string(),
+    )
+}
+
+/// The daemon is closing. Clients read the message to tell this from [`overloaded`].
 fn busy_response() -> Response {
     envelope(
         StatusCode::SERVICE_UNAVAILABLE,

@@ -687,6 +687,8 @@ fn a_ninth_concurrent_call_is_core_busy_after_the_queue_deadline() {
     );
     let waited = started.elapsed();
     assert_refusal(&busy, 503, "core_busy", 1);
+    let message = busy.body["message"].as_str().unwrap_or_default();
+    assert!(message.contains("daemon is busy"), "{message}");
     assert!(
         waited >= Duration::from_secs(1),
         "after the queue deadline: {waited:?}"
