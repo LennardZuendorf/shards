@@ -4,7 +4,7 @@
 //! merging the same change into its own result must give that result again. Where both sides
 //! differ, the hub wins ties and the stored `updated` is never older than a hub value's.
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 
 use crate::domain::taskline;
 use crate::domain::tasks::{fold_editor_line, validated};
@@ -81,6 +81,10 @@ fn content(doc: &Doc) -> String {
     dump_doc(&doc)
 }
 
+/// Shards stamps `updated` just before it saves the file. An edit time this close is that save, not
+/// a later edit, and restamping it would send every ordinary change back to its laptop.
+const SAVE_DELAY: TimeDelta = TimeDelta::milliseconds(250);
+
 /// [`normalize`] for a text a device sent: its `updated` is never later than the edit, which
 /// the hub has already limited to its own time. A text that differs from `before` in content is
 /// dated by the edit: an editor saves without touching `updated`, and the next merge must still
@@ -94,7 +98,7 @@ pub fn incoming_doc(
     let mut doc = normalize(text, edited, zone)?;
     let updated = meta_time(&doc.meta, "updated");
     let changed = before.is_none_or(|before| content(before) != content(&doc));
-    if updated.is_some_and(|at| at > edited || (at < edited && changed)) {
+    if updated.is_some_and(|at| at > edited || (edited - at > SAVE_DELAY && changed)) {
         doc.meta.insert("updated".into(), ts_value(&edited));
     }
     Some(doc)
