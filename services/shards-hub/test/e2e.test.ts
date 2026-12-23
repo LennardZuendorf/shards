@@ -692,3 +692,131 @@ for (const seed of SEEDS)
     undefined,
     120_000,
   );
+
+// --- a linked task deleted on one side and edited on the other ------------------------------------
+
+/** Two linked laptops that sync only when told, and one task that Todoist syncs on the hub. */
+async function linkedPair(w: World) {
+  todoist.reset(todoistTask('100', 'Linked'));
+  const a = await w.laptop('mac-a', { unit: 0, todoist: true });
+  await a.ok('todoist', 'sync');
+  await a.setup(w.url);
+  const b = await w.laptop('mac-b', { unit: 0 });
+  await b.setup(w.url);
+  const runs = async (): Promise<number> => (await w.server.admin('GET', 'test/runs')).json() as Promise<number>;
+  /** One finished hub run, asked for on A. */
+  const run = async () => {
+    const before = await runs();
+    await a.ok('todoist', 'sync');
+    await until('the hub to run Todoist', 10_000, async () => (await runs()) > before);
+    const status = JSON.parse((await w.server.files())['.shards/todoist/status.json'] ?? 'null');
+    assert.equal(status?.last_error ?? null, null, JSON.stringify(status));
+  };
+  const sync = (one: Laptop) => one.ok('sync', '--once');
+  await run();
+  await sync(a);
+  await sync(b);
+  const id = [...b.tasks().keys()][0]!;
+  assert.equal(field(b.text(id), 'todoist_id'), '100');
+  const edit = (one: Laptop, from: string, to: string) => writeFileSync(one.tasks().get(id)!.path, one.text(id)!.replace(from, to));
+  return { a, b, id, run, sync, edit };
+}
+
+/** The task is on both laptops and the hub as a normal task, and stays so through further runs. */
+async function isLocalTask(w: World, pair: Awaited<ReturnType<typeof linkedPair>>, title: string) {
+  const { a, b, id, run, sync } = pair;
+  const posts = todoist.posts();
+  for (let round = 0; round < 2; round++) {
+    await run();
+    await sync(a);
+    await sync(b);
+    const there = await converged(w, [a, b]);
+    const text = there.tasks.get(id)?.text;
+    assert.deepEqual([...there.tasks.keys()], [id], 'one task, neither trashed nor imported again');
+    assert.equal(field(text, 'title'), title);
+    assert.equal(field(text, 'status'), 'open');
+    assert.doesNotMatch(text!, /^todoist_/m, text!);
+  }
+  assert.deepEqual(todoist.posts(), posts, 'nothing more is sent to Todoist');
+}
+
+scenario(
+  'a linked task deleted on one laptop and edited on another comes back without its link',
+  async (w) => {
+    const pair = await linkedPair(w);
+    const { a, b, id, run, sync, edit } = pair;
+    edit(b, 'title: Linked', 'title: Edited offline');
+    await a.ok('task', 'delete', id, '--force');
+    await sync(a);
+    await run();
+    assert.equal(todoist.tasks.get('100')?.checked, true, `not closed: ${todoist.posts()}`);
+    assert.ok(!(await w.state()).tasks.has(id));
+    await sync(b);
+    assert.equal(field((await w.state()).tasks.get(id)?.text, 'todoist_id'), '100', 'the edit wins, link and all');
+    await isLocalTask(w, pair, 'Edited offline');
+
+    // Reopened and changed in Todoist: still not imported a second time.
+    Object.assign(todoist.tasks.get('100')!, { checked: false, completed_at: null, updated_at: new Date().toISOString() });
+    await isLocalTask(w, pair, 'Edited offline');
+  },
+  () => ({ TODOIST_URL: todoist.url, TODOIST_TOKEN }),
+);
+
+scenario(
+  'a linked task deleted in Todoist and edited on a laptop comes back without its link, as does a restored one',
+  async (w) => {
+    const pair = await linkedPair(w);
+    const { a, b, id, run, sync, edit } = pair;
+    edit(b, 'title: Linked', 'title: Edited offline');
+    todoist.tasks.delete('100');
+    await run();
+    assert.ok(!(await w.state()).tasks.has(id), 'trashed on the hub');
+    await sync(b);
+    const linked = b.text(id)!;
+    assert.equal(field(linked, 'todoist_id'), '100', 'the edit wins, link and all');
+    const onHub = async () => field((await w.state()).tasks.get(id)?.text, 'todoist_id');
+
+    // B edits again before it hears of the unlink: the merge keeps the link off.
+    await run();
+    assert.equal(await onHub(), undefined);
+    edit(b, 'title: Edited offline', 'title: Edited twice');
+    await sync(b);
+    assert.equal(await onHub(), undefined);
+    await isLocalTask(w, pair, 'Edited twice');
+
+    // B saves the text from before the unlink over the new one. That is an edit, so the merge
+    // takes the link back, and the next run drops it again.
+    writeFileSync(b.tasks().get(id)!.path, linked.replace('Edited offline', 'Edited again'));
+    await sync(b);
+    assert.equal(await onHub(), '100');
+    await isLocalTask(w, pair, 'Edited again');
+
+    // Deleted for good this time, then restored by hand.
+    await a.ok('task', 'delete', id, '--force');
+    await sync(a);
+    await run();
+    await sync(b);
+    assert.ok(!(await w.state()).tasks.has(id));
+    await a.ok('sync', 'restore', id);
+    await sync(a);
+    await isLocalTask(w, pair, 'Edited again');
+  },
+  () => ({ TODOIST_URL: todoist.url, TODOIST_TOKEN }),
+);
+
+scenario(
+  'a task restored after Todoist deleted its item stays',
+  async (w) => {
+    const pair = await linkedPair(w);
+    const { a, id, run, sync } = pair;
+    todoist.tasks.delete('100');
+    await run();
+    await sync(a);
+    assert.ok(!a.tasks().has(id));
+    await a.ok('sync', 'restore', id);
+    await sync(a);
+    assert.equal(field((await w.state()).tasks.get(id)?.text, 'todoist_id'), '100');
+    await isLocalTask(w, pair, 'Linked');
+  },
+  () => ({ TODOIST_URL: todoist.url, TODOIST_TOKEN }),
+);
