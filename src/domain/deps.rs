@@ -809,7 +809,7 @@ pub(crate) fn next_confirmed(
             Err(e) if e.code() == 3 => {
                 let id = &view.item.id;
                 if candidates(cfg, f)?.iter().any(|v| v.item.id == *id) {
-                    last = Some(e);
+                    last.get_or_insert(e);
                 }
             }
             // `--strict` on a candidate that turned blocked under us is exit 5, not a skip.
