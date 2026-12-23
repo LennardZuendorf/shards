@@ -555,3 +555,18 @@ fn the_desktop_todoist_tools_ask_the_hub() {
     );
     assert_eq!(laptop.hub.state().todoist_runs, 1);
 }
+
+/// Otherwise the daemon of a deleted vault would run until the machine restarts.
+#[test]
+fn a_linked_daemon_whose_config_is_gone_idles_out() {
+    let mut laptop = Laptop::unlinked(&[
+        ("SHARDS_SYNC_UNIT_MS", "10"),
+        ("SHARDS_CORE_IDLE_TIMEOUT", "1"),
+    ]);
+    laptop.link();
+    std::fs::remove_file(&laptop.env.config).unwrap();
+    std::fs::remove_dir_all(&laptop.env.vault).unwrap();
+    until("the daemon to exit", 10, || {
+        laptop.daemon.child.try_wait().unwrap().is_some()
+    });
+}
