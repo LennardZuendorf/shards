@@ -343,6 +343,13 @@ describe("TodoistSettings on a linked vault", () => {
     expect(text()).toContain("The linked hub reports that it has no Todoist token.");
     expect(text()).not.toContain("holds the token");
   });
+
+  it("when Todoist is switched off on the hub: no row claims that it syncs", async () => {
+    await mount({ ...linked, hub_reported: true, state: "off" });
+    expect(text()).toContain("Sync off");
+    expect(text()).toContain("Todoist sync is switched off on the linked hub.");
+    expect(text()).not.toContain("syncs with Todoist");
+  });
 });
 
 describe("TodoistSettings Sync now", () => {

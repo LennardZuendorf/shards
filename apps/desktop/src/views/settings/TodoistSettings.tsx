@@ -158,6 +158,8 @@ export function TodoistSettings() {
         {linked ? (
           display === "no_token" ? (
             "The linked hub reports that it has no Todoist token."
+          ) : display === "off" ? (
+            "Todoist sync is switched off on the linked hub."
           ) : hubSyncs ? (
             "The linked hub holds the token and syncs with Todoist."
           ) : (
