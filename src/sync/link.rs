@@ -100,28 +100,32 @@ pub fn default_device(cfg: &Config) -> String {
     })
 }
 
-/// The Todoist bases to hand over, by file stem. The status file is the laptop's own.
+/// The Todoist bases and deletion marks to hand over, by file stem. The status file is the
+/// laptop's own.
 fn todoist_files(vault: &Path) -> Result<BTreeMap<String, String>> {
-    let dir = vault.join(".shards").join("todoist");
-    let entries = match std::fs::read_dir(&dir) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
-        Err(e) => return Err(e.into()),
-    };
     let mut out = BTreeMap::new();
-    for entry in entries {
-        let entry = entry?;
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let Some(stem) = name.strip_suffix(".json") else {
-            continue;
+    for prefix in ["", "deleted/"] {
+        let dir = vault.join(".shards").join("todoist").join(prefix);
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e.into()),
         };
-        if stem == "status"
-            || !entry.file_type()?.is_file()
-            || Key::parse(&format!("todoist/{stem}")).is_none()
-        {
-            continue;
+        for entry in entries {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Some(name) = name.strip_suffix(".json") else {
+                continue;
+            };
+            let stem = format!("{prefix}{name}");
+            if stem == "status"
+                || !entry.file_type()?.is_file()
+                || Key::parse(&format!("todoist/{stem}")).is_none()
+            {
+                continue;
+            }
+            out.insert(stem, std::fs::read_to_string(entry.path())?);
         }
-        out.insert(stem.to_string(), std::fs::read_to_string(entry.path())?);
     }
     Ok(out)
 }
@@ -211,9 +215,20 @@ pub fn setup(
 
     if let Some(todoist) = &cfg.todoist {
         let files = todoist_files(vault)?;
-        if !files.is_empty() {
-            // A refusal means an earlier setup got as far as switching the hub on.
-            client.put_todoist_files(&files)?;
+        let mut batch = BTreeMap::new();
+        let mut bytes = 0;
+        for (stem, text) in files {
+            // Escaping can double a JSON text, so half of what a request may carry.
+            if bytes + stem.len() + text.len() > pass::MAX_BATCH_BYTES / 2 && !batch.is_empty() {
+                client.put_todoist_files(&std::mem::take(&mut batch))?;
+                bytes = 0;
+            }
+            bytes += stem.len() + text.len() + 16;
+            batch.insert(stem, text);
+        }
+        // A refusal means an earlier setup got as far as switching the hub on.
+        if !batch.is_empty() {
+            client.put_todoist_files(&batch)?;
         }
         let interval = if todoist.background {
             todoist.interval_secs

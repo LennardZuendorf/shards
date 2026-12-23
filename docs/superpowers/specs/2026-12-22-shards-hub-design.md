@@ -65,7 +65,7 @@ frontmatter id, never by path. The types are in `src/sync/mod.rs`, the keys in
 |---|---|---|
 | `t-XXXX` | A task | Both |
 | `conflict/<name>.md` | A kept version in `<tasks>/.conflicts/` | Hub to laptop; laptops send only deletes |
-| `todoist/<stem>` | A file in `.shards/todoist/` | Hub to laptop |
+| `todoist/<stem>` | A file in `.shards/todoist/`. `<stem>` may start with `deleted/`, the marks of tasks deleted here, so that the hub never brings one back | Hub to laptop |
 
 **Hub state.** Every commit that changes one of these files gives its record the next revision
 number. Writes by agents, by sync and by Todoist all pass that one place. A deleted record keeps its

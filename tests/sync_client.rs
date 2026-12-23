@@ -489,7 +489,13 @@ fn an_editor_saving_during_a_pass_is_never_overwritten() {
     let report = laptop.once();
     assert_eq!(report["sent"], 1, "{report}");
     assert!(laptop.hub.state().text(&id).expect("hub").contains("Typed"));
-    assert_eq!(laptop.once()["sent"], 0);
+    // The daemon refreshes the task line's digest after a hand edit, at a time of its own. That is
+    // one more change at most.
+    if laptop.once()["sent"] != 0 {
+        assert_eq!(laptop.once()["sent"], 0);
+    }
+    assert!(laptop.hub.state().text(&id).expect("hub").contains("Typed"));
+    assert!(laptop.read("open", &id).contains("Typed"));
 }
 
 #[test]
@@ -820,8 +826,13 @@ fn linking_hands_todoist_over_and_unlinking_takes_it_back() {
     let config = format!("{CONFIG}[todoist]\nprojects = [\"Work\"]\n");
     let laptop = Laptop::unlinked(&config);
     let dir = laptop.f.vault.join(".shards/todoist");
-    std::fs::create_dir_all(&dir).expect("mkdir");
+    std::fs::create_dir_all(dir.join("deleted")).expect("mkdir");
     std::fs::write(dir.join("101.json"), "{\"base\":1}").expect("base");
+    std::fs::write(dir.join("deleted/9.json"), "{}").expect("deletion mark");
+    // Together too large for one request.
+    for name in ["201.json", "202.json"] {
+        std::fs::write(dir.join(name), "x".repeat(600_000)).expect("large base");
+    }
     std::fs::write(dir.join("status.json"), "{}").expect("status");
     laptop.new_task("Linked");
     let done = laptop.setup();
@@ -829,7 +840,12 @@ fn linking_hands_todoist_over_and_unlinking_takes_it_back() {
     {
         let hub = laptop.hub.state();
         assert!(hub.todoist_enabled);
-        assert_eq!(hub.todoist_files.keys().collect::<Vec<_>>(), ["101"]);
+        assert_eq!(
+            hub.todoist_files.keys().collect::<Vec<_>>(),
+            ["101", "201", "202", "deleted/9"]
+        );
+        let uploads = |r: &&String| *r == "PUT /sync/todoist/files";
+        assert_eq!(hub.requests.iter().filter(uploads).count(), 2);
         let at = |request: &str| hub.requests.iter().position(|r| r == request);
         assert!(at("POST /sync") < at("PUT /sync/todoist/files"));
         assert!(at("PUT /sync/todoist/files") < at("PUT /sync/todoist"));
@@ -853,7 +869,12 @@ fn linking_hands_todoist_over_and_unlinking_takes_it_back() {
     // The hub's Todoist files are mirrored.
     let record = "{\"base\":2}".to_string();
     laptop.hub.state().put("todoist/102", Some(record.clone()));
+    laptop
+        .hub
+        .state()
+        .put("todoist/deleted/8", Some(record.clone()));
     laptop.once();
+    assert!(dir.join("deleted/8.json").exists());
     assert_eq!(
         std::fs::read_to_string(dir.join("102.json")).expect("mirror"),
         record
