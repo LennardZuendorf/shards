@@ -20,7 +20,8 @@ use tokio_tungstenite::{connect_async_with_config, MaybeTlsStream, WebSocketStre
 
 use crate::{Host, VaultChange};
 
-/// Shortens the loop's second, so tests of minute-long waits take seconds.
+/// Shortens the loop's second, so tests of minute-long waits take seconds. `0` stops the loop, for
+/// tests that run each pass themselves.
 const UNIT_ENV: &str = "SHARDS_SYNC_UNIT_MS";
 /// The hub sends only `{"rev":N}` and `pong`.
 const MAX_MESSAGE: usize = 4096;
@@ -82,6 +83,9 @@ impl SyncSignal {
 pub fn start(host: Host, linked: Arc<AtomicBool>) -> SyncSignal {
     linked.store(hub_of(&host).flatten().is_some(), Ordering::SeqCst);
     let (events, inbox) = mpsc::unbounded_channel();
+    if Timing::from_env().debounce.is_zero() {
+        return SyncSignal(events);
+    }
     tokio::spawn(run(host, events.clone(), inbox, linked));
     SyncSignal(events)
 }

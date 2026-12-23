@@ -297,6 +297,8 @@ impl Laptop {
             .f
             .cmd()
             .env("SHARDS_TRASH", "vault")
+            // These tests count passes, so the daemon runs none of its own.
+            .env("SHARDS_SYNC_UNIT_MS", "0")
             .env("SHARDS_HUB_ADMIN_SECRET", ADMIN)
             .args(args)
             .output()
