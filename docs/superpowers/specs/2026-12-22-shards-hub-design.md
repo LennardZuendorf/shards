@@ -51,8 +51,8 @@ Cloudflare, so a VPS remains the fallback if a Workers limit blocks delivery.
   hub stores only its hash. A revoked token fails on the next call.
 - Tools come from `Principal::tools`, so listing and dispatch use the same scopes.
 - Identity arguments that differ from the token's actor are refused.
-- A lost claim returns `claim_conflict` and the holder's name. Today `safe_error` hides both.
-  The hub shows the holder only if the token can read the task.
+- A lost claim returns `claim_conflict` and the holder's name. The
+  hub shows the holder only if the token can read the task.
 - `host_*` tools are never present.
 
 ### Sync
