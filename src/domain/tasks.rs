@@ -1400,8 +1400,21 @@ pub fn claim_session_with(
     takeover: bool,
     session: Option<&ClaimSession>,
 ) -> Result<(Task, Vec<String>)> {
+    claim_session_confirmed(cfg, id, claimer, strict, takeover, session)
+        .map(|(task, blockers, _)| (task, blockers))
+}
+
+/// [`claim_session_with`] that also says whether the claim is only tentative.
+pub(crate) fn claim_session_confirmed(
+    cfg: &Config,
+    id: &str,
+    claimer: &str,
+    strict: bool,
+    takeover: bool,
+    session: Option<&ClaimSession>,
+) -> Result<(Task, Vec<String>, bool)> {
     claim_view(cfg, id, claimer, strict, takeover, session)
-        .map(|(view, blockers)| (view.item, blockers))
+        .map(|(view, blockers, tentative)| (view.item, blockers, tentative))
 }
 
 /// The frontmatter keys a session-owned claim adds beside `claimed_by`.
@@ -1446,8 +1459,28 @@ fn held_owner_label(actor: &str, held: &HeldSession) -> String {
     }
 }
 
-/// Retain the exact authorized document used by the claim for body-returning callers.
+/// [`claim_locked`], then on a linked vault put the claim to the hub. Every surface claims through
+/// here. The flag is `true` when the hub did not answer and the claim is only tentative.
 pub(crate) fn claim_view(
+    cfg: &Config,
+    id: &str,
+    claimer: &str,
+    strict: bool,
+    takeover: bool,
+    session: Option<&ClaimSession>,
+) -> Result<(View<Task>, Vec<String>, bool)> {
+    // The entity lock is released when this returns: the pass needs it.
+    let (view, blockers) = claim_locked(cfg, id, claimer, strict, takeover, session)?;
+    #[cfg(not(target_family = "wasm"))]
+    if cfg.sync.hub.is_some() && !is_terminal(&view.item.status) {
+        let tentative = crate::sync::claim::confirm(cfg, id, claimer)?;
+        return Ok((view, blockers, tentative));
+    }
+    Ok((view, blockers, false))
+}
+
+/// Retain the exact authorized document used by the claim for body-returning callers.
+fn claim_locked(
     cfg: &Config,
     id: &str,
     claimer: &str,

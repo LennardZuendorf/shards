@@ -343,14 +343,18 @@ export interface TodoistStatus {
   next_due: string | null;
   consecutive_failures: number;
   last_report: TodoistReport | null;
-  source: "watch" | "cli" | "host" | "connect" | null;
+  /** `hub`: the vault is linked, and its hub holds the token and syncs. */
+  source: "watch" | "cli" | "host" | "connect" | "hub" | null;
   /** Never the value. */
   token: { present: boolean; source: TodoistTokenSource };
   config: { configured: boolean; interval_secs: number; background: boolean; allow_list: string[] };
 }
 
-/** `host_todoist_sync`: `busy` means another sync (watch, CLI) holds the lock. */
-export type TodoistSyncResult = { busy: false; report: TodoistReport } | { busy: true; report: null };
+/**
+ * `host_todoist_sync`: `busy` means another sync (watch, CLI) holds the lock. A linked vault's
+ * hub was only asked to run, so there is no report yet.
+ */
+export type TodoistSyncResult = { busy: false; report: TodoistReport | null } | { busy: true; report: null };
 
 /** `host_todoist_connect`: the token fact, the settings now in effect and the one sync it ran. */
 export interface TodoistConnectOutcome {
