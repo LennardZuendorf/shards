@@ -9,6 +9,8 @@ use chrono::{DateTime, Utc};
 use shards::config::{load_config, Config};
 use shards::domain::tasks::{self, NewTask, Terminal};
 use shards::fm::{dump_doc, Value};
+use shards::model::common::ordered;
+use shards::model::task::TASK_FIELDS;
 use shards::sync::merge::{merge, normalize, Merged, Side};
 use shards::sync::record::{self, parse};
 use shards::sync::{hub, Change, Verdict};
@@ -50,7 +52,7 @@ fn edit(text: &str, changes: &[(&str, &str)], append: &str) -> String {
         doc.meta.insert((*key).into(), parsed.meta[*key].clone());
     }
     doc.body = format!("{}{append}", doc.body);
-    dump_doc(&doc)
+    dump_doc(&ordered(&TASK_FIELDS, &doc))
 }
 
 fn run(base: Option<&str>, hub: &str, incoming: &str, edited: &str) -> Merged {
@@ -252,7 +254,7 @@ fn the_hubs_holder_wins_a_claim_race_and_the_loser_is_named() {
 fn a_takeover_loses_when_the_holder_wrote_since() {
     let base = task(&[("status", "claimed"), ("claimed_by", "codex")], "text");
     let takeover = edit(&base, &[("claimed_by", "claude")], "");
-    let worked = edit(&base, &[], "\n\nstill on it");
+    let worked = edit(&base, &[("updated_by", "codex")], "\n\nstill on it");
     let out = run(Some(&base), &worked, &takeover, LATER);
     assert_eq!(field(&out, "claimed_by"), "codex");
     assert_eq!(out.claim_lost.as_deref(), Some("codex"));
@@ -465,11 +467,76 @@ fn change(key: &str, base: Option<&str>, text: Option<&str>) -> Change {
     }
 }
 
+/// A change from a file untouched since Shards wrote it: the edit time is its `updated`.
+fn sent(key: &str, base: Option<&str>, text: &str) -> Change {
+    let updated = parse(text).unwrap().meta["updated"].as_scalar_text();
+    Change {
+        edited: updated.unwrap(),
+        ..change(key, base, Some(text))
+    }
+}
+
+#[test]
+fn a_hand_edit_is_dated_by_its_file_so_the_later_one_wins_in_either_order() {
+    let base = task(&[], "line");
+    let early = base.replace("\nline\n", "\nearly\n");
+    let late = base.replace("\nline\n", "\nlate\n");
+    let by = |text: &str, edited: &str| Change {
+        edited: edited.into(),
+        ..change("t-ABCD1234", Some(&base), Some(text))
+    };
+    let first = by(&early, "2026-03-01T00:00:00Z");
+    let second = by(&late, "2026-03-01T00:00:01Z");
+    for order in [[&first, &second], [&second, &first]] {
+        let v = Vault::new();
+        v.one(&sent("t-ABCD1234", None, &base));
+        for change in order {
+            assert_ne!(v.one(change), Verdict::Accepted, "the stamp is sent back");
+        }
+        let stored = v.read("open/t-ABCD1234.md");
+        assert!(
+            stored.contains("\nlate") && !stored.contains("early"),
+            "{stored}"
+        );
+        assert!(stored.contains("updated: 2026-03-01T00:00:01Z"), "{stored}");
+        let kept = v.files(".conflicts");
+        assert_eq!(kept.len(), 1);
+        assert!(v.read(&format!(".conflicts/{}", kept[0])).contains("early"));
+
+        // What the laptop got back, and either request again, change nothing.
+        assert_eq!(
+            v.one(&sent("t-ABCD1234", Some(&stored), &stored)),
+            Verdict::Accepted
+        );
+        v.apply(&[first.clone(), second.clone()]);
+        assert_eq!(v.read("open/t-ABCD1234.md"), stored);
+    }
+}
+
+#[test]
+fn a_record_whose_content_did_not_change_is_not_restamped() {
+    let v = Vault::new();
+    let base = task(&[], "text");
+    v.one(&sent("t-ABCD1234", None, &base));
+    let line = parse(&base).unwrap().meta["line_digest"]
+        .as_scalar_text()
+        .unwrap();
+    let digest_only = base.replace(&line, "0000000000000000");
+    for (from, text) in [
+        (Some(&base), &base),
+        (Some(&base), &digest_only),
+        (None, &digest_only),
+    ] {
+        v.one(&change("t-ABCD1234", from.map(String::as_str), Some(text)));
+        assert_eq!(v.read("open/t-ABCD1234.md"), base);
+    }
+}
+
 #[test]
 fn a_new_task_is_stored_and_sending_it_again_writes_nothing() {
     let v = Vault::new();
     let text = task(&[("updated_by", "laptop-me")], "text");
-    let send = change("t-ABCD1234", None, Some(&text));
+    let send = sent("t-ABCD1234", None, &text);
     assert_eq!(v.one(&send), Verdict::Accepted);
     assert_eq!(v.read("open/t-ABCD1234.md"), text, "stored as sent");
 
@@ -657,7 +724,7 @@ fn hostile_and_broken_records_stay_inside_the_tasks_folder_and_fail_alone() {
         ..change("t-ABCD1234", None, Some(&good))
     });
     let bad = changes.len();
-    changes.push(change("t-ABCD1234", None, Some(&good)));
+    changes.push(sent("t-ABCD1234", None, &good));
     std::fs::write(v.dir.path().join("escape.md"), "mine").unwrap();
     let verdicts = v.apply(&changes);
     for (i, verdict) in verdicts.iter().take(bad).enumerate() {
@@ -688,7 +755,7 @@ fn a_full_batch_against_a_large_vault() {
         .map(|n| {
             let base = v.read(&format!("open/{}.md", id(n)));
             let text = edit(&base, &[("priority", "high")], "\n\nmore");
-            change(&id(n), Some(&base), Some(&text))
+            sent(&id(n), Some(&base), &text)
         })
         .collect();
     let started = std::time::Instant::now();
@@ -698,4 +765,330 @@ fn a_full_batch_against_a_large_vault() {
     assert!(v
         .read(&format!("open/{}.md", id(0)))
         .contains("priority: high"));
+}
+
+// Data-loss findings ---------------------------------------------------------------------------
+
+#[test]
+fn a_deleted_task_sent_again_without_a_base_comes_back() {
+    let v = Vault::new();
+    let (id, text) = v.create("Undo me");
+    assert_eq!(v.one(&change(&id, Some(&text), None)), Verdict::Accepted);
+    let back = Change {
+        deleted: Some(text.clone()),
+        ..sent(&id, None, &text)
+    };
+    assert_eq!(v.one(&back), Verdict::Accepted);
+    assert_eq!(v.read(&format!("open/{id}.md")), text);
+}
+
+#[test]
+fn an_addition_that_is_only_part_of_a_hub_line_is_not_taken_as_present() {
+    let base = task(&[], "");
+    let hub = edit(&base, &[], "\n\ndo not cancel the card");
+    let inc = edit(&base, &[], "\ncancel the card");
+    let out = run(Some(&base), &hub, &inc, LATER);
+    assert!(out.doc.body.lines().any(|l| l == "cancel the card"));
+    assert!(out.doc.body.lines().any(|l| l == "do not cancel the card"));
+}
+
+#[test]
+fn additions_that_start_alike_keep_the_shared_start_once() {
+    let base = task(&[], "text");
+    let hub = edit(&base, &[], "\n\none");
+    let inc = edit(&base, &[], "\n\none\n\ntwo");
+    let out = run(Some(&base), &hub, &inc, LATER);
+    assert!(
+        out.doc.body.ends_with("text\n\none\n\ntwo"),
+        "{}",
+        out.doc.body
+    );
+    assert!(out.keep.is_none());
+    let hub = edit(&base, &[], "\n\n## Progress\n\nhub");
+    let inc = edit(&base, &[], "\n\n## Progress\n\nlaptop");
+    let out = run(Some(&base), &hub, &inc, LATER);
+    assert!(
+        out.doc.body.ends_with("## Progress\n\nhub\n\nlaptop"),
+        "{}",
+        out.doc.body
+    );
+}
+
+#[test]
+fn a_finish_beats_a_claim_even_after_an_unrelated_hub_edit() {
+    let base = task(&[("status", "claimed"), ("claimed_by", "bot")], "text");
+    // Even a write by the holder itself does not stop a finish.
+    let hub = edit(&base, &[("priority", "high"), ("updated_by", "bot")], "");
+    for status in ["done", "cancelled"] {
+        let inc = edit(&base, &[("status", status), ("claimed_by", "me")], "");
+        let out = run(Some(&base), &hub, &inc, LATER);
+        assert_eq!(
+            (field(&out, "status"), out.claim_lost),
+            (status.into(), None)
+        );
+    }
+}
+
+#[test]
+fn only_the_holders_own_write_stops_a_takeover() {
+    let base = task(&[("status", "claimed"), ("claimed_by", "codex")], "text");
+    let takeover = edit(
+        &base,
+        &[("claimed_by", "claude"), ("updated_by", "claude")],
+        "",
+    );
+    let other = edit(&base, &[("priority", "high"), ("updated_by", "alice")], "");
+    let out = run(Some(&base), &other, &takeover, LATER);
+    assert_eq!(field(&out, "claimed_by"), "claude");
+    let worked = edit(&base, &[("updated_by", "codex")], "\n\nstill on it");
+    let out = run(Some(&base), &worked, &takeover, LATER);
+    assert_eq!(field(&out, "claimed_by"), "codex");
+}
+
+#[test]
+fn a_reopen_against_another_ending_keeps_the_losing_version() {
+    let base = task(&[("status", "done"), ("completed", EARLIER)], "text");
+    let reopened = edit(&base, &[("status", "open"), ("completed", "null")], "");
+    let cancelled = edit(&base, &[("status", "cancelled")], "");
+    for (hub, inc) in [(&reopened, &cancelled), (&cancelled, &reopened)] {
+        let out = run(Some(&base), hub, inc, LATER);
+        assert_eq!(out.keep, Some(Side::Hub));
+    }
+}
+
+#[test]
+fn two_different_edits_of_the_unowned_part_of_the_line_keep_both() {
+    let base = task(&[], "text");
+    let scheduled = |day: &str| base.replace(" 🆔", &format!(" ⏳ {day} 🆔"));
+    let (hub, inc) = (scheduled("2027-01-10"), scheduled("2027-01-11"));
+    let out = run(Some(&base), &hub, &inc, LATER);
+    assert!(out.doc.body.contains("2027-01-11"));
+    assert_eq!(out.keep, Some(Side::Hub));
+    let out = run(Some(&base), &hub, &inc, EARLIER);
+    assert!(out.doc.body.contains("2027-01-10"));
+    assert_eq!(out.keep, Some(Side::Incoming));
+    // Without a base, a side that has nothing there does not remove the other's.
+    let out = run(None, &hub, &base, LATER);
+    assert!(out.doc.body.contains("2027-01-10") && out.keep.is_none());
+}
+
+#[test]
+fn a_renamed_task_retitled_before_a_retry_is_still_one_task() {
+    let v = Vault::new();
+    let (id, _) = v.create("Hub task");
+    let mine = |title: &str| task(&[("id", &id), ("title", title)], "same work");
+    let Verdict::Renamed { id: new } = v.one(&change(&id, None, Some(&mine("Mine")))) else {
+        panic!("expected a rename");
+    };
+    assert_eq!(
+        v.one(&change(&id, None, Some(&mine("Mine, better")))),
+        Verdict::Renamed { id: new.clone() }
+    );
+    assert_eq!(v.files("open").len(), 2);
+}
+
+#[test]
+fn a_verdict_is_accepted_only_when_the_sent_text_is_what_is_stored() {
+    let v = Vault::new();
+    // New, and stored in another form than it was sent: the editor's line is gone.
+    let text = task(&[], "text");
+    let bare: Vec<&str> = text.lines().filter(|l| !l.starts_with("- [")).collect();
+    let bare = bare.join("\n");
+    assert_eq!(
+        v.one(&change("t-ABCD1234", None, Some(&bare))),
+        Verdict::Merged
+    );
+    // The same against an existing task: only the hub's line differs.
+    let stored = v.read("open/t-ABCD1234.md");
+    let noted: Vec<&str> = stored.lines().filter(|l| !l.starts_with("- [")).collect();
+    let noted = format!("{}\nmore\n", noted.join("\n"));
+    assert_eq!(
+        v.one(&change("t-ABCD1234", Some(&stored), Some(&noted))),
+        Verdict::Merged
+    );
+
+    // A second editor tick of a series is ignored, so the sent text is not what is kept.
+    let series = task(
+        &[
+            ("id", "t-SERIES12"),
+            ("recur", "FREQ=DAILY"),
+            ("due", "2026-02-01"),
+        ],
+        "text",
+    );
+    v.one(&change("t-SERIES12", None, Some(&series)));
+    let due = |text: &str| {
+        let doc = parse(text).unwrap();
+        doc.meta["due"].as_scalar_text().unwrap()
+    };
+    let mut advanced = Vec::new();
+    for _ in 0..2 {
+        let stored = v.read("open/t-SERIES12.md");
+        let ticked = stored.replace("- [ ]", "- [x]");
+        let verdict = v.one(&change("t-SERIES12", Some(&stored), Some(&ticked)));
+        let now = v.read("open/t-SERIES12.md");
+        assert_eq!(verdict, Verdict::Merged);
+        assert!(!record::same(&now, &ticked));
+        advanced.push(due(&now));
+    }
+    assert_eq!(advanced[0], advanced[1], "the second tick is ignored");
+}
+
+/// The text one side would send: `base` after a few random edits; lines repeat on purpose.
+fn side(rng: &mut Rng, base: &str, who: &str) -> String {
+    let mut doc = parse(base).unwrap();
+    let set = |doc: &mut shards::fm::Doc, key: &str, value: &str| {
+        let parsed = parse(&format!("---\n{key}: {value}\n---\n")).unwrap();
+        doc.meta.insert(key.into(), parsed.meta[key].clone());
+    };
+    set(&mut doc, "updated_by", who);
+    let mut lines: Vec<String> = doc.body.lines().map(str::to_string).collect();
+    let line = |rng: &mut Rng| {
+        rng.pick(&["same", "## P", "not same", "a", "b", "c"])
+            .to_string()
+    };
+    for _ in 0..1 + rng.below(3) {
+        // Line 1 is left for the one clash every case has.
+        let at = 2 + rng.below(lines.len() as u64 - 1) as usize;
+        match rng.below(9) {
+            0 => set(&mut doc, "title", rng.pick(&["One", "Two"])),
+            1 => set(&mut doc, "priority", rng.pick(&["low", "high"])),
+            2 => set(&mut doc, "tags", rng.pick(&["[]", "[a]", "[b, a]"])),
+            3 => {
+                set(&mut doc, "status", "claimed");
+                set(&mut doc, "claimed_by", who);
+            }
+            4 => {
+                set(&mut doc, "status", rng.pick(&["done", "cancelled", "open"]));
+                set(&mut doc, "completed", LATER);
+            }
+            5 if at < lines.len() => lines[at] = line(rng),
+            6 if at < lines.len() => {
+                lines.remove(at);
+            }
+            7 => {
+                let day = rng.pick(&["⏳ 2027-01-10", "⏳ 2027-01-11"]);
+                lines[0] = lines[0].replace(" 🆔", &format!(" {day} 🆔"));
+            }
+            _ => {
+                // Appended text, under its own heading or straight below the last line.
+                if rng.below(2) == 0 {
+                    lines.push(String::new());
+                }
+                for _ in 0..1 + rng.below(2) {
+                    lines.push(line(rng));
+                }
+            }
+        }
+    }
+    doc.body = lines.join("\n");
+    dump_doc(&ordered(&TASK_FIELDS, &doc))
+}
+
+/// What `side` wrote that `base` did not have: whole body lines, and dates on the task line.
+fn additions(base: &str, side: &str) -> Vec<String> {
+    let (base, side) = (parse(base).unwrap().body, parse(side).unwrap().body);
+    let lines = side.lines().skip(1);
+    let dates = side.lines().take(1).flat_map(|l| l.split(' '));
+    lines
+        .filter(|line| !line.is_empty() && !base.lines().any(|b| b == *line))
+        .chain(dates.filter(|word| word.starts_with("2027-") && !base.contains(*word)))
+        .map(str::to_string)
+        .collect()
+}
+
+#[test]
+fn random_changes_applied_to_a_vault_lose_no_line_and_settle() {
+    let v = Vault::new();
+    let file = |id: &str| {
+        let open = format!("open/{id}.md");
+        if v.path(&open).exists() {
+            open
+        } else {
+            format!("done/{id}.md")
+        }
+    };
+    let copies = |id: &str| -> Vec<(String, String)> {
+        v.files(".conflicts")
+            .into_iter()
+            .filter(|name| name.starts_with(id))
+            .map(|name| {
+                let text = v.read(&format!(".conflicts/{name}"));
+                (name, text)
+            })
+            .collect()
+    };
+    for seed in 1..=600_u64 {
+        let mut rng = Rng(seed);
+        let id = format!("t-SEED{seed:04}");
+        let body: Vec<String> = (0..rng.below(4))
+            .map(|_| rng.pick(&["a", "b", "", "## P"]).to_string())
+            .collect();
+        let base = task(&[("id", &id)], &format!("shared\n{}", body.join("\n")));
+        v.one(&sent(&id, None, &base));
+        let hub = side(&mut rng, &base, "codex").replace("\nshared", "\nby codex");
+        let incoming = side(&mut rng, &base, "claude").replace("\nshared", "\nby claude");
+        let mut times = ["2026-03-01T00:00:00Z", "2026-03-01T00:00:01Z"];
+        if rng.below(2) == 0 {
+            times.reverse();
+        }
+        let by = |text: &str, edited: &str| Change {
+            edited: edited.into(),
+            ..change(&id, Some(&base), Some(text))
+        };
+        v.one(&by(&hub, times[0]));
+        let send = by(&incoming, times[1]);
+        let context =
+            format!("seed {seed} {times:?}\nbase:\n{base}\nhub:\n{hub}\nincoming:\n{incoming}");
+
+        let verdict = v.one(&send);
+        assert!(!matches!(verdict, Verdict::Invalid { .. }), "{context}");
+        let stored = v.read(&file(&id));
+        let kept = copies(&id);
+        assert!(
+            verdict != Verdict::Accepted || record::same(&stored, &incoming),
+            "{verdict:?}\n{context}\nstored:\n{stored}"
+        );
+        let winner = if times[1] > times[0] {
+            "by claude"
+        } else {
+            "by codex"
+        };
+        assert!(
+            stored.lines().any(|l| l == winner),
+            "{context}\nstored:\n{stored}"
+        );
+        let meta = parse(&stored).unwrap().meta;
+        assert!(
+            <shards::model::task::Task as shards::domain::FromMeta>::from_meta(&meta).is_some(),
+            "{context}"
+        );
+        for added in additions(&base, &hub)
+            .iter()
+            .chain(&additions(&base, &incoming))
+        {
+            // A date stands inside the task line; anything else is a line of its own.
+            let there = |text: &str| {
+                text.lines().any(|l| l == added)
+                    || (added.starts_with("2027-") && text.contains(added.as_str()))
+            };
+            assert!(
+                there(&stored) || kept.iter().any(|(_, text)| there(text)),
+                "lost {added:?}\n{context}\nstored:\n{stored}"
+            );
+        }
+
+        v.one(&send);
+        assert_eq!(
+            (v.read(&file(&id)), copies(&id)),
+            (stored.clone(), kept),
+            "applied twice\n{context}"
+        );
+        assert_eq!(
+            v.one(&change(&id, Some(&stored), Some(&stored))),
+            Verdict::Accepted,
+            "{context}"
+        );
+        assert_eq!(v.read(&file(&id)), stored, "{context}");
+    }
 }
