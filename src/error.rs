@@ -173,7 +173,8 @@ pub enum ShardsError {
 
 /// Every envelope `kind` a core or the linked CLI emits, so a [`ShardsError::Remote`] can
 /// answer [`ShardsError::kind`] with a static token.
-const REMOTE_KINDS: [&str; 30] = [
+const REMOTE_KINDS: [&str; 31] = [
+    "task_closed",
     "identity_mismatch",
     "config_missing",
     "claim_conflict",

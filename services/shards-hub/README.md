@@ -38,7 +38,13 @@ shards sync token revoke TOKEN-ID
 
 Each command asks for the admin secret at a hidden prompt, or reads `SHARDS_HUB_ADMIN_SECRET`.
 `setup` names you as the owner, sends your time zone and members, creates the laptop's device token
-and uploads the tasks. `token create` takes `--spaces`, `--read-only` and `--days`.
+and uploads the tasks. The device token has no expiry. Each laptop needs its own `--device` name (the
+host name by default): `setup` stops when another live token has it. `token create` takes `--spaces`,
+`--read-only` and `--days`.
+
+`shards sync unlink` hands Todoist back and removes the link. If the hub cannot be reached,
+`shards sync unlink --force` removes the link without it, keeps every local task and says what stays
+behind: the device token and possibly a running Todoist sync.
 
 What the CLI cannot do goes through the admin API. Pass the secret on stdin, so that it is in no
 process list, file or shell history:
@@ -63,12 +69,18 @@ A device token syncs one laptop. It works only on these routes, and agent tokens
 
 | Route | Use |
 |---|---|
-| `POST /sync` | `{since, epoch, request, changes}` returns `{rev, epoch, results, records, more}`. 200 changes and 2 MiB per request, 500 records or 2 MiB per reply. `request` is a random id, or null without changes; a repeated id returns its stored verdicts and applies nothing. 409 `cursor_ahead` when the hub is behind `since`, 409 `other_hub` when `epoch` is not this hub's, 507 when storage is full |
+| `POST /sync` | `{since, epoch, request, changes}` returns `{rev, epoch, results, records, more}`. 200 changes and 2 MiB per request, 500 records or 2 MiB per reply. `request` is a random id, or null without changes; a repeated id returns its stored verdicts and applies nothing. 409 `cursor_ahead` when the hub is behind `since`, 409 `other_hub` when `epoch` is not this hub's, 507 when storage is full, 500 `nothing_stored` when the hub failed before it stored anything |
 | `GET /sync/stream` | WebSocket. Sends `{"rev":N}` on connect and after each change. `ping` gets `pong` |
 | `POST /sync/restore` | `{key}` brings back a record deleted in the last 30 days |
 | `PUT /sync/todoist/files` | `{files: {stem: text}}` stores Todoist state, only while Todoist is off |
 | `PUT /sync/todoist` | `{enabled, projects, interval_secs}`. While Todoist is on, 409 for every device but the one that turned it on, unless that one has no working token left |
 | `POST /sync/todoist/run` | 202, and a run starts at once. It does nothing while Todoist is off |
+
+A failure that stored nothing is 507 or a 500 with `kind: "nothing_stored"`, on `/sync/restore` and
+`/sync/todoist/files` too. The laptop then drops the request and sends those changes one by one,
+deletes first; `shards sync status` lists what stays refused. After any other 5xx or a lost reply it
+repeats the same request, because the change may have been applied. 401 means the device token no
+longer works: run `shards sync setup` again.
 
 ## Todoist
 

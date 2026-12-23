@@ -248,10 +248,15 @@ test('a change that fails gets no revision and no message', async () => {
 
   const refused = (await (await post([bad])).json()) as any;
   assert.deepEqual([refused.results[0].status, refused.rev, refused.records], ['invalid', rev, []], 'the merge refused');
+  /** The mark tells the laptop that it may drop the request and send the changes one by one. */
+  const failed = async (what: string) => {
+    const reply = await post([good]);
+    assert.deepEqual([reply.status, ((await reply.json()) as any).kind], [500, 'nothing_stored'], what);
+  };
   await admin('POST', 'test/trap');
-  assert.equal((await post([good])).status, 500, 'the merge trapped');
+  await failed('the merge trapped');
   await admin('POST', 'test/full');
-  assert.equal((await post([good])).status, 500, 'the commit failed');
+  await failed('the commit failed');
   assert.equal((await call(claude, 'shards_task_new', { title: 'Lost' })).failed, true);
   await admin('POST', 'test/free');
 

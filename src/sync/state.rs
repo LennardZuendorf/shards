@@ -59,6 +59,7 @@ pub struct Status {
     pub unsynced: usize,
     pub lost_claims: Vec<LostClaim>,
     pub skipped: Vec<Skipped>,
+    pub refused: Vec<Skipped>,
     pub held_deletes: Vec<String>,
 }
 

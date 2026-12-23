@@ -23,6 +23,8 @@ struct Hub {
     vault: Option<Json>,
     /// Device and agent tokens by id: `(name, secret)`.
     tokens: Vec<(String, String)>,
+    /// What each token was asked for with, in the same order.
+    created: Vec<Json>,
     /// `METHOD path` of every request, and the body of every `/sync`.
     requests: Vec<String>,
     batches: Vec<usize>,
@@ -41,6 +43,12 @@ struct Hub {
     drop_reply: bool,
     /// Out of storage: takes deletes only.
     full: bool,
+    /// A request carrying this key fails before anything is stored.
+    poison: Option<String>,
+    /// Fail every `/sync` with a 500 that does not say whether anything was stored.
+    crash: bool,
+    /// A claim arrives after the task was closed here with this status.
+    closes: Option<&'static str>,
     /// Runs after the hub has merged and before it replies.
     during_sync: Option<Hook>,
     refuse: BTreeMap<String, String>,
@@ -128,6 +136,12 @@ impl Hub {
     fn merge(&mut self, change: &Json) -> Json {
         let key = change["key"].as_str().unwrap_or_default().to_string();
         let text = change["text"].as_str().map(str::to_string);
+        if let Some(status) = self.closes {
+            if text.as_deref().is_some_and(|t| t.contains("claimed_by: ")) {
+                self.put(&key, Some(task(&key, "Closed", status)));
+                return json!({ "key": key, "status": "merged" });
+            }
+        }
         if let Some(message) = self.refuse.get(&key) {
             return json!({ "key": key, "status": "invalid", "message": message });
         }
@@ -181,14 +195,21 @@ impl Hub {
                 let id = format!("id-{}", self.tokens.len() + 1);
                 let secret = format!("shards_secret_{}", self.tokens.len() + 1);
                 self.tokens.push((name, secret.clone()));
+                self.created.push(body.clone());
                 (201, json!({ "id": id, "token": secret }))
             }
             ("GET", "/admin/tokens") => {
                 let rows: Vec<Json> = self
-                    .tokens
+                    .created
                     .iter()
                     .enumerate()
-                    .map(|(i, (name, _))| json!({ "id": format!("id-{}", i + 1), "agent": name }))
+                    .map(|(i, asked)| {
+                        let mut row = asked.clone();
+                        row["id"] = json!(format!("id-{}", i + 1));
+                        row["revoked"] = Json::Null;
+                        row["expires"] = Json::Null;
+                        row
+                    })
                     .collect();
                 (200, json!(rows))
             }
@@ -202,6 +223,16 @@ impl Hub {
                         .is_some_and(|c| c.iter().any(grows))
                 {
                     return (507, json!({}));
+                }
+                if self.crash {
+                    return (500, json!({}));
+                }
+                let poisoned = |c: &Json| c["key"].as_str() == self.poison.as_deref();
+                if body["changes"]
+                    .as_array()
+                    .is_some_and(|c| c.iter().any(poisoned))
+                {
+                    return (500, json!({ "kind": "nothing_stored" }));
                 }
                 self.sync(auth, body)
             }
@@ -329,6 +360,8 @@ fn serve(stream: TcpStream, state: &Mutex<Hub>) {
 struct Laptop {
     hub: FakeHub,
     f: VaultFixture,
+    /// A hub tells laptops apart by this name.
+    device: &'static str,
 }
 
 struct Run {
@@ -345,6 +378,7 @@ impl Laptop {
         Laptop {
             hub: FakeHub::new(),
             f: VaultFixture::with(config),
+            device: "air",
         }
     }
 
@@ -353,6 +387,7 @@ impl Laptop {
         Laptop {
             hub: hub.clone(),
             f: VaultFixture::with(config),
+            device: "mini",
         }
     }
 
@@ -388,7 +423,7 @@ impl Laptop {
 
     fn setup(&self) -> Json {
         let url = self.hub.url();
-        self.json(&["sync", "setup", "--hub", &url, "--device", "air"])
+        self.json(&["sync", "setup", "--hub", &url, "--device", self.device])
     }
 
     fn once(&self) -> Json {
@@ -1303,4 +1338,171 @@ fn a_full_hub_still_takes_a_delete() {
     std::fs::remove_file(laptop.path("open", &old)).expect("make room");
     assert_eq!(laptop.once()["sent"], 1);
     assert_eq!(laptop.hub.state().text(&old), None);
+}
+
+fn status_of(laptop: &Laptop) -> Json {
+    laptop.json(&["sync", "status"])
+}
+
+fn saved_request(laptop: &Laptop) -> bool {
+    laptop.f.vault.join(".shards/sync/request.json").exists()
+}
+
+/// The hub failing on one change must not stop the others, in either direction.
+#[test]
+fn a_change_the_hub_cannot_store_is_left_alone_and_the_rest_goes_on() {
+    let laptop = Laptop::new();
+    let bad = laptop.new_task("Poison");
+    let good = laptop.new_task("Fine");
+    laptop.hub.state().poison = Some(bad.clone());
+    let theirs = "t-AGENT001";
+    let text = task(theirs, "From an agent", "open");
+    laptop.hub.state().put(theirs, Some(text));
+
+    let run = laptop.run(&["sync", "--once", "--json"]);
+    assert_eq!(run.code, 2, "{}{}", run.stdout, run.stderr);
+    assert!(run.stderr.contains(&bad), "{}", run.stderr);
+    assert!(run.stdout.contains("HTTP 500"), "{}", run.stdout);
+    assert!(laptop.hub.state().text(&good).is_some());
+    assert!(laptop.read("open", theirs).contains("From an agent"));
+    assert!(laptop.read("open", &bad).contains("Poison"));
+    assert!(!saved_request(&laptop), "a refused request is not kept");
+    let status = status_of(&laptop);
+    assert_eq!(status["refused"][0]["what"], bad.as_str(), "{status}");
+    assert_eq!(status["unsynced"], 1, "{status}");
+
+    laptop.hub.state().poison = None;
+    assert_eq!(laptop.once()["sent"], 1);
+    assert!(laptop.hub.state().text(&bad).is_some());
+    assert_eq!(status_of(&laptop)["refused"], json!([]));
+}
+
+/// Deletes make the room, so a new task in the same batch must not hold them back.
+#[test]
+fn a_full_hub_takes_the_deletes_of_a_batch_and_names_what_it_refused() {
+    let laptop = Laptop::new();
+    let old = laptop.new_task("Old");
+    laptop.once();
+    laptop.hub.state().full = true;
+    std::fs::remove_file(laptop.path("open", &old)).expect("make room");
+    let new = laptop.new_task("No room");
+    laptop.hub.state().batches.clear();
+
+    let run = laptop.run(&["sync", "--once"]);
+    assert_ne!(run.code, 0);
+    assert!(run.stderr.contains("storage is full"), "{}", run.stderr);
+    assert!(run.stderr.contains(&new), "{}", run.stderr);
+    assert_eq!(laptop.hub.state().text(&old), None, "the delete went out");
+    assert_eq!(laptop.hub.state().text(&new), None);
+    // A request that only fetches, the delete alone, and one more fetch. The refused requests,
+    // the pair and the new task alone, never arrived.
+    assert_eq!(laptop.hub.state().batches, [0, 1, 0]);
+    assert!(!saved_request(&laptop));
+}
+
+#[test]
+fn a_plain_failure_keeps_the_request_and_a_marked_one_on_replay_does_not_stop_sync() {
+    let laptop = Laptop::new();
+    let id = laptop.new_task("Waiting");
+    laptop.hub.state().crash = true;
+    assert_ne!(laptop.run(&["sync", "--once"]).code, 0);
+    assert!(saved_request(&laptop), "it may have been stored");
+
+    // The replay is refused with the mark: the request is dropped and the pass ends.
+    laptop.hub.state().crash = false;
+    laptop.hub.state().poison = Some(id.clone());
+    let run = laptop.run(&["sync", "--once"]);
+    assert_eq!(run.code, 2, "{}", run.stderr);
+    assert!(!saved_request(&laptop));
+    laptop.hub.state().poison = None;
+    assert_eq!(laptop.once()["sent"], 1);
+}
+
+#[test]
+fn setup_asks_for_a_token_without_expiry_and_a_refused_one_says_to_run_setup() {
+    let laptop = Laptop::new();
+    assert_eq!(
+        laptop.hub.state().created,
+        [json!({ "device": "air", "days": null })]
+    );
+    laptop.hub.state().tokens[0].1 = "revoked".to_string();
+    let run = laptop.run(&["sync", "--once"]);
+    assert_ne!(run.code, 0);
+    assert!(
+        run.stderr.contains("HTTP 401") && run.stderr.contains("shards sync setup"),
+        "{}",
+        run.stderr
+    );
+}
+
+#[test]
+fn setup_stops_before_anything_when_the_device_name_is_taken() {
+    let first = Laptop::new();
+    let mut second = Laptop::joined(&first.hub, CONFIG);
+    second.device = "air";
+    second.new_task("Mine");
+    let url = first.hub.url();
+    first.hub.state().requests.clear();
+
+    let run = second.run(&["sync", "setup", "--hub", &url, "--device", "air"]);
+    assert_eq!(run.code, 2, "{}", run.stderr);
+    assert!(
+        run.stderr.contains("--device") && run.stderr.contains("/admin/tokens/id-1"),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(first.hub.state().requests, ["GET /admin/tokens"]);
+    let config = std::fs::read_to_string(&second.f.config).expect("config");
+    assert!(!config.contains("[sync]"), "{config}");
+
+    // The laptop that owns the name runs setup again as often as it likes.
+    first.setup();
+    second.device = "mini";
+    second.setup();
+}
+
+#[test]
+fn a_claim_of_a_task_the_hub_already_closed_fails_and_names_the_state() {
+    for state in ["done", "cancelled"] {
+        let laptop = Laptop::new();
+        let id = laptop.new_task("Contested");
+        laptop.once();
+        laptop.hub.state().closes = Some(state);
+        let run = laptop.run(&["--owner", "lennard", "task", "claim", &id, "--json"]);
+        assert_eq!(run.code, 2, "{}{}", run.stdout, run.stderr);
+        assert!(
+            run.stderr.contains("task_closed") && run.stderr.contains(&format!("already {state}")),
+            "{}{}",
+            run.stdout,
+            run.stderr
+        );
+        assert!(laptop.path("done", &id).exists());
+    }
+}
+
+#[test]
+fn unlink_without_a_hub_needs_force_and_says_what_stays_behind() {
+    let config = format!("{CONFIG}[todoist]\nprojects = [\"Work\"]\n");
+    let laptop = Laptop::unlinked(&config);
+    laptop.setup();
+    let id = laptop.new_task("Kept");
+    laptop.hub.state().tokens.clear();
+
+    let run = laptop.run(&["sync", "unlink"]);
+    assert_ne!(run.code, 0);
+    assert!(run.stderr.contains("--force"), "{}", run.stderr);
+
+    laptop.hub.state().requests.clear();
+    let done = laptop.json(&["sync", "unlink", "--force"]);
+    let notice = done["notice"].as_str().expect("notice");
+    for said in ["token stays valid", "Todoist", "1 local changes"] {
+        assert!(notice.contains(said), "{notice}");
+    }
+    assert!(laptop.hub.state().requests.is_empty());
+    assert!(laptop.read("open", &id).contains("Kept"));
+    let text = std::fs::read_to_string(&laptop.f.config).expect("config");
+    assert!(
+        !text.contains("[sync]") && text.contains("background = false"),
+        "{text}"
+    );
 }
