@@ -1189,6 +1189,14 @@ fn bring_back(f: &VaultFixture, path: &str, text: &str) {
     std::fs::write(f.vault.join(path), text).expect("bring the file back");
 }
 
+/// The daemon's watcher refreshes `line_digest` some time after a file is edited from outside.
+fn without_line_digest(text: &str) -> String {
+    text.lines()
+        .filter(|line| !line.starts_with("line_digest: "))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn assert_unlinked(text: &str) {
     for key in ["todoist_id", "todoist_project", "todoist_digest"] {
         assert!(!text.contains(key), "{key} is still there: {text}");
@@ -1214,7 +1222,11 @@ fn a_task_back_after_a_todoist_delete_loses_its_link_and_stays() {
     let (stdout, stderr, code) = sync(&f, &["--dry-run", "--json"]);
     assert_eq!(code, 0, "stderr={stderr}");
     assert!(stdout.contains("would drop its Todoist link"), "{stdout}");
-    assert_eq!(f.read(&file), edited, "a dry run writes nothing");
+    assert_eq!(
+        without_line_digest(&f.read(&file)),
+        without_line_digest(&edited),
+        "a dry run writes nothing"
+    );
     assert_eq!(std::fs::read(mark_path(&f, "101")).expect("mark"), mark);
 
     // An item with no mark is imported as ever, in the same run.
