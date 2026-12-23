@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -248,6 +248,9 @@ fn socket(stream: TcpStream, state: &Mutex<Hub>) {
     }
 }
 
+/// A command that waits for something that never comes fails its test, not the whole job.
+const CLI_LIMIT: Duration = Duration::from_secs(60);
+
 struct Laptop {
     daemon: Proc,
     hub: FakeHub,
@@ -294,7 +297,7 @@ impl Laptop {
     fn cli(&self, args: &[&str]) -> Output {
         let exe = std::env::current_exe().unwrap();
         let bin = exe.parent().unwrap().parent().unwrap().join("shards");
-        Command::new(bin)
+        let mut child = Command::new(bin)
             .args(args)
             .env("HOME", &self.env.home)
             .env("XDG_RUNTIME_DIR", &self.env.xdg)
@@ -303,8 +306,23 @@ impl Laptop {
             .env("SHARDS_HUB_ADMIN_SECRET", "admin")
             .env_remove("SHARDS_AGENT")
             .env_remove("SHARDS_SYNC_TOKEN")
-            .output()
-            .expect("run the real shards CLI")
+            // With no keychain in this `HOME`, macOS would open a dialog and wait for an answer.
+            .env("SHARDS_KEYCHAIN", "none")
+            .env_remove("SHARDS_KEYCHAIN_FAKE_DIR")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("run the real shards CLI");
+        let deadline = Instant::now() + CLI_LIMIT;
+        while child.try_wait().expect("wait for the CLI").is_none() {
+            if Instant::now() > deadline {
+                let _ = child.kill();
+                panic!("{args:?} did not finish\n{}", self.daemon.output());
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        child.wait_with_output().expect("read the CLI's output")
     }
 
     fn ok(&self, args: &[&str]) -> String {
