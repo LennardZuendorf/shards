@@ -3,9 +3,8 @@
 An always-on Shards MCP server for cloud agents, on Cloudflare Workers. The Worker handles HTTP,
 tokens and storage. The Rust core runs inside it as WebAssembly and applies every task rule.
 
-**State:** tested locally in the Workers runtime, never deployed. The hub side of task sync is built,
-but the core's merge and the laptop client are not part of this service and Todoist does not run yet.
-Use throwaway tasks until a vault can be linked.
+**State:** tested locally in the Workers runtime against a fake Todoist, never deployed. Use
+throwaway tasks until a deployed hub has passed acceptance.
 
 ## Deploy
 
@@ -55,7 +54,23 @@ A device token syncs one laptop. It works only on these routes, and agent tokens
 | `POST /sync/restore` | `{key}` brings back a record deleted in the last 30 days |
 | `PUT /sync/todoist/files` | `{files: {stem: text}}` stores Todoist state, only while Todoist is off |
 | `PUT /sync/todoist` | `{enabled, projects, interval_secs}` |
-| `POST /sync/todoist/run` | 202. The run itself is not built yet |
+| `POST /sync/todoist/run` | 202, and a run starts at once. It does nothing while Todoist is off |
+
+## Todoist
+
+The hub syncs a linked vault with Todoist itself. It needs the API token as a secret:
+
+```bash
+pnpm wrangler secret put TODOIST_TOKEN   # paste the token when asked
+```
+
+`PUT /sync/todoist` turns it on and starts a run. A timer then repeats it every `interval_secs`
+seconds, at least 60; `0` means no repeat. Turning it off waits for a running sync to end. Upload
+the laptop's Todoist files before turning it on, or linked tasks can be duplicated.
+
+Each run records its state in the `todoist/status` record, which `POST /sync` returns:
+`state`, `last_ok`, `last_error`, `consecutive_failures`, `next_due` and the counts in
+`last_report`. A missing token shows there as an error.
 
 ## Connect Claude Code
 
