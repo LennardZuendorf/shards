@@ -1,10 +1,25 @@
 import type { CoreReply, CoreRequest } from '../src/core.ts';
 import hub, { Vault } from '../src/index.ts';
 
+/** What the hub logged, so a test can look for a secret in it. */
+const logged: string[] = [];
+const report = console.error;
+console.error = (...args: unknown[]) => {
+  logged.push(args.map(String).join(' '));
+  report(...args);
+};
+
 /** The real vault, plus switches that make one call fail and a look at what is stored. */
 export class FaultyVault extends Vault {
   private trap = false;
   private lastConfig = '';
+  /** Todoist runs that have ended. */
+  private runs = 0;
+
+  override async alarm(): Promise<void> {
+    await super.alarm();
+    this.runs++;
+  }
 
   protected override execute(request: CoreRequest, config: string): CoreReply {
     this.lastConfig = config;
@@ -22,6 +37,9 @@ export class FaultyVault extends Vault {
     if (url.pathname === '/admin/test/trap') this.trap = true;
     else if (url.pathname === '/admin/test/full') sql.exec("CREATE TRIGGER full BEFORE INSERT ON files BEGIN SELECT RAISE(ABORT, 'full'); END");
     else if (url.pathname === '/admin/test/free') sql.exec('DROP TRIGGER full');
+    else if (url.pathname === '/admin/test/runs') return Response.json(this.runs);
+    else if (url.pathname === '/admin/test/alarm') return Response.json(await this.ctx.storage.getAlarm());
+    else if (url.pathname === '/admin/test/logs') return Response.json(logged);
     else if (url.pathname === '/admin/test/config') return new Response(this.lastConfig);
     else if (url.pathname === '/admin/test/expire') sql.exec('UPDATE tokens SET expires = ? WHERE id = ?', Date.now() - 1, url.searchParams.get('id'));
     else if (url.pathname === '/admin/test/age') sql.exec('UPDATE records SET deleted_at = ? WHERE key = ?', Date.now() - 31 * 86_400_000, url.searchParams.get('key'));

@@ -271,14 +271,19 @@ export class Vault extends DurableObject<Env> {
   private todoistRun: Promise<void> | null = null;
 
   override async alarm(): Promise<void> {
+    // Set before anything is awaited, so switching Todoist off always finds the run to wait for.
+    this.todoistRun = this.scheduledRun();
+    await this.todoistRun;
+    this.todoistRun = null;
+  }
+
+  private async scheduledRun(): Promise<void> {
     const settings = this.todoist();
     if (!settings?.enabled) return;
     const next = settings.interval_secs ? Date.now() + Math.max(settings.interval_secs, 60) * 1000 : null;
     // Before the run: whatever ends it, the next one is already planned.
     if (next) await this.ctx.storage.setAlarm(next);
-    this.todoistRun = this.runTodoist(next ? new Date(next).toISOString() : undefined);
-    await this.todoistRun;
-    this.todoistRun = null;
+    await this.runTodoist(next ? new Date(next).toISOString() : undefined);
   }
 
   /** One Todoist sync. It pauses at every request, and what it finished before is stored then. */
