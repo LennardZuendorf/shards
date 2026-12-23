@@ -3,7 +3,7 @@
 //! Every interface that keeps Todoist fresh calls [`tick_if_due`]: `shards watch` from its loop,
 //! the desktop host from its own thread. The rules live here, not in either caller:
 //!
-//! - no `[todoist]` section, `background = false` or `interval_secs = 0` is never due, and
+//! - no `[todoist]` section, a linked hub, `background = false` or `interval_secs = 0` is never due, and
 //!   touches neither the network nor the status file;
 //! - due-ness comes from the shared status file, through [`Schedule::resume`], so a restarted
 //!   process honours the interval and failure backoff the last one wrote;
@@ -107,7 +107,8 @@ fn tick_in_observing(
     let Some(todoist) = cfg.todoist.as_ref() else {
         return Ok(TickOutcome::NotDue);
     };
-    if !todoist.background || todoist.interval_secs == 0 {
+    // A linked vault's hub does this.
+    if cfg.sync.hub.is_some() || !todoist.background || todoist.interval_secs == 0 {
         return Ok(TickOutcome::NotDue);
     }
 

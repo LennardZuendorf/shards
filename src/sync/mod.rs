@@ -4,9 +4,17 @@
 //! and does every merge ([`hub`]); a laptop only sends what changed since its base and writes
 //! what the hub answers. See `docs/superpowers/specs/2026-12-22-shards-hub-design.md`, "Sync".
 
+#[cfg(not(target_family = "wasm"))]
+pub mod client;
 pub mod hub;
+#[cfg(not(target_family = "wasm"))]
+pub mod link;
 pub mod merge;
+#[cfg(not(target_family = "wasm"))]
+pub mod pass;
 pub mod record;
+#[cfg(not(target_family = "wasm"))]
+pub mod state;
 
 use serde::{Deserialize, Serialize};
 

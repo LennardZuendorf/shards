@@ -157,6 +157,16 @@ collections = ["my-agent", "another-agent"]
 # stderr advisory. `--strict` / `--no-strict` override this per call.
 strict = false
 
+# Task sync with an always-on hub. `shards sync setup --hub URL` writes this table and
+# `shards sync unlink` removes it; you should not need to edit it. `hub` set means the
+# vault is linked: only the hub then syncs with Todoist. The address must be https (http
+# only for localhost). `device` names this laptop and is part of new task ids. The device
+# token is never stored here: macOS keychain, else an owner-only file under
+# ~/.shards/secrets/. $SHARDS_SYNC_TOKEN overrides it.
+# [sync]
+# hub = "https://shards-hub.example.workers.dev"
+# device = "laptop"
+
 # Todoist sync. Commented out by default. A pull mirrors every project; this table
 # only names the projects that may be pushed back. The token itself is never stored
 # here. Lookup order: the variable named by `token_env`, the macOS keychain (service

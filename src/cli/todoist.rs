@@ -187,10 +187,15 @@ fn report_token(ctx: &Ctx, present: bool, source: Source) {
 /// The token from stdin when piped, or a no-echo prompt on a terminal. `verb` names the command
 /// in every message; the value itself is never echoed.
 pub(super) fn read_token_input(verb: &str) -> Result<String> {
+    read_secret_input(verb, "Todoist API token", "token")
+}
+
+/// [`read_token_input`] for any secret: `label` names it in the prompt, `noun` in errors.
+pub(super) fn read_secret_input(verb: &str, label: &str, noun: &str) -> Result<String> {
     use std::io::{IsTerminal, Read};
     let stdin = std::io::stdin();
     let raw = if stdin.is_terminal() {
-        prompt_hidden(&format!("{verb}: Todoist API token (input hidden): "))?
+        prompt_hidden(&format!("{verb}: {label} (input hidden): "))?
     } else {
         let mut buf = String::new();
         stdin
@@ -203,7 +208,7 @@ pub(super) fn read_token_input(verb: &str) -> Result<String> {
     let first = raw.lines().next().unwrap_or("").trim().to_string();
     if first.is_empty() {
         return Err(ShardsError::Validation(format!(
-            "{verb}: the token is empty (pipe it on stdin)"
+            "{verb}: the {noun} is empty (pipe it on stdin)"
         )));
     }
     Ok(first)
@@ -292,6 +297,15 @@ fn pull(ctx: &mut Ctx, dry_run: bool, flags: crate::cli::OutFlags) -> Result<()>
 
 fn sync(ctx: &mut Ctx, dry_run: bool, flags: crate::cli::OutFlags) -> Result<()> {
     let (config_path, cfg) = setup(ctx, &flags)?;
+    if cfg.sync.hub.is_some() && !dry_run {
+        crate::sync::link::client(&cfg)?.run_todoist()?;
+        if ctx.g.json {
+            out::line(&out::json_line(&serde_json::json!({ "requested": "hub" })));
+        } else {
+            out::line("todoist: this vault is linked; asked the hub to run a sync now");
+        }
+        return Ok(());
+    }
     let options = SyncOptions::new(SyncSource::Cli, dry_run);
     let report = match todoist::sync(&cfg, &config_path, options)? {
         SyncOutcome::Done(report) => report,

@@ -1,0 +1,931 @@
+//! `shards sync` through the real binary against an in-process fake hub. The fake applies
+//! last-write-wins with revisions; the real merge is tested with the hub.
+
+mod common;
+
+use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use common::VaultFixture;
+use serde_json::{json, Value as Json};
+
+const ADMIN: &str = "admin-secret-5d1f";
+
+type Hook = Box<dyn FnOnce() + Send>;
+
+#[derive(Default)]
+struct Hub {
+    rev: u64,
+    records: BTreeMap<String, (u64, Option<String>)>,
+    deleted: BTreeMap<String, String>,
+    vault: Option<Json>,
+    /// Device and agent tokens by id: `(name, secret)`.
+    tokens: Vec<(String, String)>,
+    /// `METHOD path` of every request, and the body of every `/sync`.
+    requests: Vec<String>,
+    batches: Vec<usize>,
+    todoist_enabled: bool,
+    todoist_files: BTreeMap<String, String>,
+    page: usize,
+    /// Apply the next `/sync`, then close without replying.
+    drop_reply: bool,
+    /// Runs after the hub has merged and before it replies.
+    during_sync: Option<Hook>,
+    refuse: BTreeMap<String, String>,
+}
+
+impl Hub {
+    fn put(&mut self, key: &str, text: Option<String>) {
+        self.rev += 1;
+        if text.is_none() {
+            if let Some((_, Some(old))) = self.records.get(key) {
+                self.deleted.insert(key.to_string(), old.clone());
+            }
+        }
+        self.records.insert(key.to_string(), (self.rev, text));
+    }
+
+    fn text(&self, key: &str) -> Option<String> {
+        self.records.get(key).and_then(|(_, text)| text.clone())
+    }
+
+    fn keys(&self) -> Vec<String> {
+        self.records
+            .iter()
+            .filter(|(_, (_, text))| text.is_some())
+            .map(|(key, _)| key.clone())
+            .collect()
+    }
+
+    fn merge(&mut self, change: &Json) -> Json {
+        let key = change["key"].as_str().unwrap_or_default().to_string();
+        let text = change["text"].as_str().map(str::to_string);
+        if let Some(message) = self.refuse.get(&key) {
+            return json!({ "key": key, "status": "invalid", "message": message });
+        }
+        let current = self.text(&key);
+        let created = |t: &str| {
+            t.lines()
+                .find(|l| l.starts_with("created:"))
+                .map(str::to_string)
+        };
+        if let (Some(mine), Some(theirs)) = (&text, &current) {
+            if change["base"].is_null() && created(mine) != created(theirs) {
+                let id = format!("{key}NEW");
+                let moved = mine.replace(&key, &id);
+                if self.text(&id).as_ref() != Some(&moved) {
+                    self.put(&id, Some(moved));
+                }
+                return json!({ "key": key, "status": "renamed", "id": id });
+            }
+        }
+        if text != current {
+            self.put(&key, text);
+        }
+        json!({ "key": key, "status": "accepted" })
+    }
+
+    fn respond(&mut self, method: &str, path: &str, auth: &str, body: &Json) -> (u16, Json) {
+        let admin = auth == format!("Bearer {ADMIN}");
+        let device = self
+            .tokens
+            .iter()
+            .any(|(_, s)| auth == format!("Bearer {s}"));
+        if path.starts_with("/admin") {
+            if !admin {
+                return (401, json!({ "error": auth }));
+            }
+        } else if !device {
+            return (401, json!({ "error": auth }));
+        }
+        match (method, path) {
+            ("GET", "/admin/vault") => (200, self.vault.clone().unwrap_or(Json::Null)),
+            ("PUT", "/admin/vault") => {
+                self.vault = Some(body.clone());
+                (200, body.clone())
+            }
+            ("POST", "/admin/tokens") => {
+                let name = body["agent"].as_str().or(body["device"].as_str());
+                let name = name.unwrap_or_default().to_string();
+                let id = format!("id-{}", self.tokens.len() + 1);
+                let secret = format!("shards_secret_{}", self.tokens.len() + 1);
+                self.tokens.push((name, secret.clone()));
+                (201, json!({ "id": id, "token": secret }))
+            }
+            ("GET", "/admin/tokens") => {
+                let rows: Vec<Json> = self
+                    .tokens
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (name, _))| json!({ "id": format!("id-{}", i + 1), "agent": name }))
+                    .collect();
+                (200, json!(rows))
+            }
+            ("DELETE", _) => (204, Json::Null),
+            ("POST", "/sync") => {
+                let changes = body["changes"].as_array().cloned().unwrap_or_default();
+                self.batches.push(changes.len());
+                let results: Vec<Json> = changes.iter().map(|c| self.merge(c)).collect();
+                let since = body["since"].as_u64().unwrap_or(0);
+                let mut newer: Vec<(u64, String, Option<String>)> = self
+                    .records
+                    .iter()
+                    .filter(|(_, (rev, _))| *rev > since)
+                    .map(|(key, (rev, text))| (*rev, key.clone(), text.clone()))
+                    .collect();
+                newer.sort();
+                let page = if self.page == 0 { 500 } else { self.page };
+                let more = newer.len() > page;
+                let records: Vec<Json> = newer
+                    .into_iter()
+                    .take(page)
+                    .map(|(rev, key, text)| json!({ "key": key, "rev": rev, "text": text }))
+                    .collect();
+                (
+                    200,
+                    json!({ "rev": self.rev, "results": results, "records": records, "more": more }),
+                )
+            }
+            ("POST", "/sync/restore") => {
+                let key = body["key"].as_str().unwrap_or_default().to_string();
+                match self.deleted.remove(&key) {
+                    Some(text) => {
+                        self.put(&key, Some(text));
+                        (200, json!({}))
+                    }
+                    None => (404, json!({})),
+                }
+            }
+            ("PUT", "/sync/todoist/files") => {
+                if self.todoist_enabled {
+                    return (409, json!({}));
+                }
+                for (stem, text) in body["files"].as_object().into_iter().flatten() {
+                    let text = text.as_str().unwrap_or_default().to_string();
+                    self.todoist_files.insert(stem.clone(), text);
+                }
+                (200, json!({}))
+            }
+            ("PUT", "/sync/todoist") => {
+                self.todoist_enabled = body["enabled"].as_bool().unwrap_or(false);
+                (200, json!({}))
+            }
+            ("POST", "/sync/todoist/run") => (202, json!({})),
+            _ => (404, json!({})),
+        }
+    }
+}
+
+struct FakeHub {
+    addr: SocketAddr,
+    state: Arc<Mutex<Hub>>,
+}
+
+impl FakeHub {
+    fn new() -> FakeHub {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind fake hub");
+        let addr = listener.local_addr().expect("addr");
+        let state = Arc::new(Mutex::new(Hub::default()));
+        let shared = Arc::clone(&state);
+        // The thread ends with the test process.
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                serve(stream, &shared);
+            }
+        });
+        FakeHub { addr, state }
+    }
+
+    fn state(&self) -> MutexGuard<'_, Hub> {
+        self.state.lock().expect("fake hub")
+    }
+
+    fn url(&self) -> String {
+        format!("http://{}", self.addr)
+    }
+}
+
+fn serve(stream: TcpStream, state: &Mutex<Hub>) {
+    let Ok(clone) = stream.try_clone() else {
+        return;
+    };
+    let mut reader = BufReader::new(clone);
+    let mut line = String::new();
+    if reader.read_line(&mut line).is_err() {
+        return;
+    }
+    let mut parts = line.split_whitespace();
+    let method = parts.next().unwrap_or_default().to_string();
+    let path = parts.next().unwrap_or_default().to_string();
+    let (mut auth, mut length) = (String::new(), 0usize);
+    loop {
+        let mut header = String::new();
+        if reader.read_line(&mut header).unwrap_or(0) == 0 || header.trim().is_empty() {
+            break;
+        }
+        if let Some((name, value)) = header.split_once(':') {
+            if name.eq_ignore_ascii_case("authorization") {
+                auth = value.trim().to_string();
+            }
+            if name.eq_ignore_ascii_case("content-length") {
+                length = value.trim().parse().unwrap_or(0);
+            }
+        }
+    }
+    let mut bytes = vec![0u8; length];
+    if reader.read_exact(&mut bytes).is_err() {
+        return;
+    }
+    let body = serde_json::from_slice(&bytes).unwrap_or(Json::Null);
+    let (status, reply, hook, drop_reply) = {
+        let mut hub = state.lock().expect("fake hub");
+        hub.requests.push(format!("{method} {path}"));
+        let (status, reply) = hub.respond(&method, &path, &auth, &body);
+        let sync = path == "/sync";
+        let hook = if sync { hub.during_sync.take() } else { None };
+        let drop_reply = sync && std::mem::take(&mut hub.drop_reply);
+        (status, reply, hook, drop_reply)
+    };
+    if let Some(hook) = hook {
+        hook();
+    }
+    if drop_reply {
+        return;
+    }
+    let text = reply.to_string();
+    let mut stream = stream;
+    let _ = write!(
+        stream,
+        "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
+         Connection: close\r\n\r\n{text}",
+        text.len()
+    );
+}
+
+struct Laptop {
+    hub: FakeHub,
+    f: VaultFixture,
+}
+
+struct Run {
+    stdout: String,
+    stderr: String,
+    code: i32,
+}
+
+const CONFIG: &str = "[core]\nvault_path = \"{VAULT}\"\nme = \"lennard\"\n\
+                      timezone = \"Europe/Berlin\"\n";
+
+impl Laptop {
+    fn unlinked(config: &str) -> Laptop {
+        Laptop {
+            hub: FakeHub::new(),
+            f: VaultFixture::with(config),
+        }
+    }
+
+    fn new() -> Laptop {
+        let laptop = Laptop::unlinked(CONFIG);
+        laptop.setup();
+        laptop
+    }
+
+    fn run(&self, args: &[&str]) -> Run {
+        let output = self
+            .f
+            .cmd()
+            .env("SHARDS_TRASH", "vault")
+            .env("SHARDS_HUB_ADMIN_SECRET", ADMIN)
+            .args(args)
+            .output()
+            .expect("run shards");
+        Run {
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+            code: output.status.code().unwrap_or(-1),
+        }
+    }
+
+    fn json(&self, args: &[&str]) -> Json {
+        let run = self.run(&[args, &["--json"]].concat());
+        assert_eq!(run.code, 0, "{args:?}: {}{}", run.stdout, run.stderr);
+        serde_json::from_str(run.stdout.trim()).unwrap_or_else(|e| panic!("{e}: {}", run.stdout))
+    }
+
+    fn setup(&self) -> Json {
+        let url = self.hub.url();
+        self.json(&["sync", "setup", "--hub", &url, "--device", "air"])
+    }
+
+    fn once(&self) -> Json {
+        self.json(&["sync", "--once"])
+    }
+
+    fn new_task(&self, title: &str) -> String {
+        let run = self.run(&["--quiet", "task", "new", title]);
+        assert_eq!(run.code, 0, "{}", run.stderr);
+        run.stdout.trim().to_string()
+    }
+
+    fn path(&self, folder: &str, id: &str) -> std::path::PathBuf {
+        self.f
+            .vault
+            .join("tasks")
+            .join(folder)
+            .join(format!("{id}.md"))
+    }
+
+    fn read(&self, folder: &str, id: &str) -> String {
+        std::fs::read_to_string(self.path(folder, id))
+            .unwrap_or_else(|e| panic!("{folder}/{id}: {e}: {:?}", self.f.files()))
+    }
+
+    fn task_files(&self) -> Vec<String> {
+        self.f
+            .files()
+            .into_iter()
+            .filter(|p| p.starts_with("tasks/open/") || p.starts_with("tasks/done/"))
+            .collect()
+    }
+}
+
+/// A task file as the hub's core writes it, managed line and its digest included, so the
+/// daemon's reconciliation has nothing to add.
+fn task(id: &str, title: &str, status: &str) -> String {
+    let mark = if status == "done" { "x" } else { " " };
+    let line = format!("- [{mark}] {title} 🆔 {id}");
+    let digest = shards::domain::taskline::digest(&line);
+    format!(
+        "---\nid: {id}\ntype: task\ntitle: {title}\ntags: []\ncreated: 2026-01-01T00:00:00Z\n\
+         updated: 2026-01-02T00:00:00Z\nrelated: []\nstatus: {status}\nline_digest: {digest}\n\
+         ---\n\n{line}\nfrom the hub\n"
+    )
+}
+
+fn retitle(path: &std::path::Path, from: &str, to: &str) {
+    let text = std::fs::read_to_string(path).expect("read task");
+    std::fs::write(path, text.replace(from, to)).expect("write task");
+}
+
+#[test]
+fn setup_links_uploads_and_running_it_again_creates_no_second_token() {
+    let laptop = Laptop::unlinked(CONFIG);
+    let before = laptop.new_task("Made before linking");
+    let done = laptop.setup();
+    assert_eq!(done["token_created"], true, "{done}");
+    assert_eq!(done["pass"]["unsynced"], 0, "{done}");
+    assert_eq!(
+        laptop.hub.state().text(&before),
+        Some(laptop.read("open", &before))
+    );
+    assert_eq!(
+        laptop.hub.state().vault,
+        Some(json!({ "owner": "lennard", "timezone": "Europe/Berlin", "members": [] }))
+    );
+    let config = std::fs::read_to_string(&laptop.f.config).expect("config");
+    assert!(
+        config.contains("[sync]") && config.contains("device = \"air\""),
+        "{config}"
+    );
+    assert!(!config.contains("shards_secret"), "no token in the config");
+
+    let again = laptop.setup();
+    assert_eq!(again["token_created"], false, "{again}");
+    assert_eq!(laptop.hub.state().tokens.len(), 1);
+
+    // A linked vault mints long ids.
+    let after = laptop.new_task("Made after linking");
+    assert_eq!(after.len(), "t-".len() + 8, "{after}");
+    assert!(!done.to_string().contains("shards_secret"));
+}
+
+#[test]
+fn a_hub_that_lost_everything_is_uploaded_again() {
+    let laptop = Laptop::new();
+    let id = laptop.new_task("Survives");
+    laptop.once();
+    {
+        let mut hub = laptop.hub.state();
+        hub.records.clear();
+        hub.rev = 0;
+        hub.vault = None;
+    }
+    let run = laptop.run(&["sync", "--once"]);
+    assert_ne!(run.code, 0);
+    assert!(run.stderr.contains("behind this laptop"), "{}", run.stderr);
+    laptop.setup();
+    assert!(laptop.hub.state().text(&id).is_some());
+}
+
+#[test]
+fn hub_changes_are_written_exactly_moved_by_status_and_trashed_on_delete() {
+    let laptop = Laptop::new();
+    let text = task("t-HUB1", "From a cloud agent", "open");
+    laptop.hub.state().put("t-HUB1", Some(text.clone()));
+    let report = laptop.once();
+    assert_eq!(report["written"], 1, "{report}");
+    assert_eq!(laptop.read("open", "t-HUB1"), text);
+
+    let done = task("t-HUB1", "From a cloud agent", "done");
+    laptop.hub.state().put("t-HUB1", Some(done.clone()));
+    laptop.once();
+    assert_eq!(laptop.read("done", "t-HUB1"), done);
+    assert_eq!(laptop.task_files(), ["tasks/done/t-HUB1.md"]);
+
+    laptop.hub.state().put("t-HUB1", None);
+    let report = laptop.once();
+    assert_eq!(report["removed"], 1, "{report}");
+    assert!(laptop.task_files().is_empty());
+    assert!(laptop
+        .f
+        .files()
+        .iter()
+        .any(|p| p.starts_with(".shards/trash/")));
+    assert_eq!(laptop.once()["sent"], 0, "a hub delete is not echoed back");
+}
+
+#[test]
+fn local_edits_and_deletes_reach_the_hub_and_a_reformat_does_not() {
+    let laptop = Laptop::new();
+    let id = laptop.new_task("Draft");
+    laptop.once();
+    let path = laptop.path("open", &id);
+    retitle(&path, "tags: []", "tags:   []");
+    assert_eq!(laptop.once()["sent"], 0);
+
+    retitle(&path, "Draft", "Final");
+    assert_eq!(laptop.once()["sent"], 1);
+    assert!(laptop.hub.state().text(&id).expect("hub").contains("Final"));
+
+    std::fs::remove_file(&path).expect("delete");
+    assert_eq!(laptop.once()["sent"], 1);
+    assert_eq!(laptop.hub.state().text(&id), None);
+
+    let restored = laptop.json(&["sync", "restore", &id]);
+    assert_eq!(restored["written"], 1, "{restored}");
+    assert!(laptop.read("open", &id).contains("Final"));
+    assert_eq!(laptop.run(&["sync", "restore", "t-NOPE"]).code, 3);
+}
+
+#[test]
+fn an_editor_saving_during_a_pass_is_never_overwritten() {
+    let laptop = Laptop::new();
+    let id = laptop.new_task("Draft");
+    laptop.once();
+    let path = laptop.path("open", &id);
+    let theirs = laptop.read("open", &id).replace("Draft", "Hub title");
+    laptop.hub.state().put(&id, Some(theirs));
+    let editor = path.clone();
+    laptop.hub.state().during_sync = Some(Box::new(move || retitle(&editor, "Draft", "Typed")));
+
+    let report = laptop.once();
+    assert!(laptop.read("open", &id).contains("Typed"), "{report}");
+    assert_eq!(report["written"], 0, "{report}");
+    assert_eq!(report["unsynced"], 1, "{report}");
+
+    // The cursor stayed before the record, so the newer edit is sent and answered.
+    let report = laptop.once();
+    assert_eq!(report["sent"], 1, "{report}");
+    assert!(laptop.hub.state().text(&id).expect("hub").contains("Typed"));
+    assert_eq!(laptop.once()["sent"], 0);
+}
+
+#[test]
+fn a_new_file_appearing_during_a_pass_is_not_overwritten() {
+    let laptop = Laptop::new();
+    laptop
+        .hub
+        .state()
+        .put("t-HUB1", Some(task("t-HUB1", "Hub", "open")));
+    let path = laptop.path("open", "t-HUB1");
+    std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+    let mine = task("t-HUB1", "Restored by hand", "open");
+    let (file, text) = (path.clone(), mine.clone());
+    laptop.hub.state().during_sync =
+        Some(Box::new(move || std::fs::write(file, text).expect("write")));
+    laptop.once();
+    assert_eq!(laptop.read("open", "t-HUB1"), mine);
+}
+
+#[test]
+fn a_lost_reply_only_repeats_work() {
+    let laptop = Laptop::new();
+    let id = laptop.new_task("Sent once");
+    laptop.hub.state().drop_reply = true;
+    let run = laptop.run(&["sync", "--once"]);
+    assert_ne!(run.code, 0);
+    assert!(run.stderr.contains("POST /sync failed"), "{}", run.stderr);
+    let status = laptop.json(&["sync", "status"]);
+    assert_eq!(status["unsynced"], 1, "{status}");
+    assert!(status["last_error"].is_string(), "{status}");
+
+    laptop.once();
+    assert_eq!(laptop.hub.state().keys(), std::slice::from_ref(&id));
+    assert_eq!(laptop.task_files(), [format!("tasks/open/{id}.md")]);
+    let status = laptop.json(&["sync", "status"]);
+    assert_eq!(status["unsynced"], 0, "{status}");
+    assert!(status["last_error"].is_null(), "{status}");
+}
+
+#[test]
+fn a_crash_between_the_file_and_its_base_repeats_the_write() {
+    let laptop = Laptop::new();
+    let text = task("t-HUB1", "Hub", "open");
+    laptop.hub.state().put("t-HUB1", Some(text.clone()));
+    // A directory where the base goes makes the write after the file fail.
+    let base = laptop.f.vault.join(".shards/sync/base/task/t-HUB1.json");
+    std::fs::create_dir_all(base.join("x")).expect("block the base");
+    assert_ne!(laptop.run(&["sync", "--once"]).code, 0);
+    std::fs::remove_dir_all(&base).expect("unblock");
+
+    laptop.once();
+    assert_eq!(laptop.read("open", "t-HUB1"), text);
+    assert_eq!(laptop.task_files(), ["tasks/open/t-HUB1.md"]);
+    assert!(base.is_file());
+}
+
+#[test]
+fn a_crash_before_the_cursor_is_saved_changes_nothing() {
+    let laptop = Laptop::new();
+    let cursor = laptop.f.vault.join(".shards/sync/cursor.json");
+    let old = std::fs::read(&cursor).expect("cursor");
+    laptop
+        .hub
+        .state()
+        .put("t-HUB1", Some(task("t-HUB1", "Hub", "done")));
+    laptop.once();
+    std::fs::write(&cursor, old).expect("rewind");
+    let report = laptop.once();
+    assert_eq!(report["written"], 0, "{report}");
+    assert_eq!(report["sent"], 0, "{report}");
+    assert_eq!(laptop.task_files(), ["tasks/done/t-HUB1.md"]);
+}
+
+#[test]
+fn many_missing_tasks_wait_for_allow_deletes() {
+    let laptop = Laptop::new();
+    let ids: Vec<String> = (0..10).map(|i| laptop.new_task(&format!("T{i}"))).collect();
+    laptop.once();
+    for id in &ids[..6] {
+        std::fs::remove_file(laptop.path("open", id)).expect("delete");
+    }
+    let report = laptop.once();
+    assert_eq!(
+        report["held_deletes"].as_array().map(Vec::len),
+        Some(6),
+        "{report}"
+    );
+    assert_eq!(laptop.hub.state().keys().len(), 10);
+    let status = laptop.json(&["sync", "status"]);
+    assert_eq!(status["unsynced"], 6, "{status}");
+
+    let report = laptop.json(&["sync", "--once", "--allow-deletes"]);
+    assert_eq!(report["sent"], 6, "{report}");
+    assert_eq!(laptop.hub.state().keys().len(), 4);
+}
+
+#[test]
+fn a_missing_tasks_folder_sends_no_delete_and_writes_nothing() {
+    let laptop = Laptop::new();
+    let id = laptop.new_task("Unmounted");
+    laptop.once();
+    let tasks = laptop.f.vault.join("tasks");
+    std::fs::rename(&tasks, laptop.f.vault.join("elsewhere")).expect("unmount");
+    // The daemon pins its folders; a new one sees the vault as it now is.
+    laptop.run(&["daemon", "stop"]);
+    laptop
+        .hub
+        .state()
+        .put("t-HUB1", Some(task("t-HUB1", "Hub", "open")));
+    let report = laptop.once();
+    assert_eq!(report["held_deletes"], json!([id]), "{report}");
+    assert_eq!(report["written"], 0, "{report}");
+    assert!(laptop.hub.state().text(&id).is_some());
+    assert!(!tasks.join("open").exists());
+
+    std::fs::remove_dir_all(&tasks).ok();
+    std::fs::rename(laptop.f.vault.join("elsewhere"), &tasks).expect("mount");
+    laptop.run(&["daemon", "stop"]);
+    laptop.once();
+    assert!(laptop.path("open", "t-HUB1").is_file());
+}
+
+#[test]
+fn a_broken_or_doubled_file_is_reported_and_never_deleted_or_overwritten() {
+    let laptop = Laptop::new();
+    let broken = laptop.new_task("Broken");
+    let doubled = laptop.new_task("Doubled");
+    laptop.once();
+    let good = laptop.read("open", &broken);
+    std::fs::write(laptop.path("open", &broken), "half a save").expect("break");
+    let copy = laptop.f.vault.join("tasks/open/copy.md");
+    std::fs::copy(laptop.path("open", &doubled), &copy).expect("copy");
+    let hub_text = task(&broken, "Hub edit", "open");
+    laptop.hub.state().put(&broken, Some(hub_text));
+
+    let report = laptop.once();
+    assert_eq!(report["sent"], 0, "{report}");
+    assert_eq!(report["written"], 0, "{report}");
+    assert_eq!(report["unsynced"], 2, "{report}");
+    let skipped = report["skipped"].to_string();
+    assert!(
+        skipped.contains(&broken) && skipped.contains("two files"),
+        "{skipped}"
+    );
+    assert_eq!(laptop.hub.state().keys().len(), 2);
+    assert_eq!(laptop.read("open", &broken), "half a save");
+
+    // Repaired, it receives the record the cursor kept.
+    std::fs::write(laptop.path("open", &broken), good).expect("repair");
+    std::fs::remove_file(copy).expect("remove");
+    laptop.once();
+    assert!(laptop.read("open", &broken).contains("Hub edit"));
+}
+
+#[test]
+fn hub_data_that_is_not_a_valid_record_is_refused_and_passed() {
+    let laptop = Laptop::new();
+    {
+        let mut hub = laptop.hub.state();
+        hub.put("t-../../escape", Some(task("t-x", "Escape", "open")));
+        hub.put("t-LIAR", Some(task("t-OTHER", "Wrong id", "open")));
+        hub.put("t-JUNK", Some("not a task".to_string()));
+        hub.put("conflict/../../x.md", Some("x".to_string()));
+        hub.put("todoist/../../x", Some("x".to_string()));
+    }
+    let report = laptop.once();
+    assert_eq!(
+        report["skipped"].as_array().map(Vec::len),
+        Some(5),
+        "{report}"
+    );
+    assert!(laptop.task_files().is_empty());
+    assert!(!laptop.f.dir.path().join("escape.md").exists());
+    assert_eq!(
+        laptop.once()["skipped"],
+        json!([]),
+        "the cursor passed them"
+    );
+}
+
+#[test]
+fn a_refused_change_keeps_the_local_text() {
+    let laptop = Laptop::new();
+    let id = laptop.new_task("Mine");
+    laptop
+        .hub
+        .state()
+        .refuse
+        .insert(id.clone(), "no such owner".to_string());
+    laptop
+        .hub
+        .state()
+        .put(&id, Some(task(&id, "Theirs", "open")));
+    let report = laptop.once();
+    assert!(
+        report["skipped"].to_string().contains("no such owner"),
+        "{report}"
+    );
+    assert!(laptop.read("open", &id).contains("Mine"));
+}
+
+/// The hub holds another task under the id a task made offline got.
+fn collide(laptop: &Laptop) -> String {
+    let id = laptop.new_task("Mine");
+    let other = task(&id, "The hub's other task", "open");
+    laptop.hub.state().put(&id, Some(other));
+    id
+}
+
+fn assert_both(laptop: &Laptop, id: &str, mine: &str) {
+    let renamed = format!("{id}NEW");
+    let mut expected = [
+        format!("tasks/open/{id}.md"),
+        format!("tasks/open/{renamed}.md"),
+    ];
+    expected.sort();
+    assert_eq!(laptop.task_files(), expected);
+    assert!(laptop.read("open", id).contains("The hub's other task"));
+    assert!(laptop.read("open", &renamed).contains(mine));
+    assert_eq!(laptop.hub.state().keys().len(), 2);
+    assert!(laptop
+        .hub
+        .state()
+        .text(&renamed)
+        .expect("hub")
+        .contains(mine));
+}
+
+#[test]
+fn a_renamed_task_leaves_the_laptop_with_both_tasks() {
+    let laptop = Laptop::new();
+    let id = collide(&laptop);
+    let report = laptop.once();
+    assert_eq!(report["renamed"][0]["to"], format!("{id}NEW"), "{report}");
+    assert_both(&laptop, &id, "Mine");
+    assert_eq!(laptop.once()["sent"], 0);
+}
+
+#[test]
+fn a_renamed_task_edited_during_the_pass_is_not_duplicated() {
+    let laptop = Laptop::new();
+    let id = collide(&laptop);
+    let editor = laptop.path("open", &id);
+    laptop.hub.state().during_sync = Some(Box::new(move || retitle(&editor, "Mine", "Typed")));
+    laptop.once();
+    laptop.once();
+    assert_both(&laptop, &id, "Typed");
+    assert_eq!(laptop.once()["sent"], 0);
+}
+
+#[test]
+fn a_renamed_task_survives_a_lost_reply() {
+    let laptop = Laptop::new();
+    let id = collide(&laptop);
+    laptop.hub.state().drop_reply = true;
+    assert_ne!(laptop.run(&["sync", "--once"]).code, 0);
+    laptop.once();
+    assert_both(&laptop, &id, "Mine");
+}
+
+#[test]
+fn large_vaults_go_in_batches_and_pages() {
+    let laptop = Laptop::new();
+    for i in 0..205 {
+        let id = format!("t-L{i:03}");
+        let path = laptop.path("open", &id);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        std::fs::write(path, task(&id, "Local", "open")).expect("write");
+    }
+    for i in 0..5 {
+        let id = format!("t-H{i}");
+        laptop.hub.state().put(&id, Some(task(&id, "Hub", "open")));
+    }
+    laptop.hub.state().page = 3;
+    laptop.hub.state().batches.clear();
+    let report = laptop.once();
+    assert_eq!(report["sent"], 205, "{report}");
+    assert_eq!(report["written"], 5, "{report}");
+    assert_eq!(laptop.hub.state().batches[..2], [200, 5]);
+    assert_eq!(laptop.hub.state().keys().len(), 210);
+    let again = laptop.once();
+    assert_eq!(
+        (&again["sent"], &again["written"]),
+        (&json!(0), &json!(0)),
+        "{again}"
+    );
+}
+
+#[test]
+fn kept_versions_are_listed_resolved_and_dropped_on_the_hub() {
+    let laptop = Laptop::new();
+    let id = laptop.new_task("Current");
+    laptop.once();
+    let other = laptop.read("open", &id).replace("Current", "Other");
+    let (a, b) = (format!("{id}.aaaa.md"), format!("{id}.bbbb.md"));
+    for name in [&a, &b] {
+        let key = format!("conflict/{name}");
+        laptop.hub.state().put(&key, Some(other.clone()));
+    }
+    laptop.once();
+    let listed = laptop.json(&["sync", "conflicts"]);
+    assert_eq!(
+        listed["conflicts"].as_array().map(Vec::len),
+        Some(2),
+        "{listed}"
+    );
+    assert_eq!(listed["conflicts"][0]["title"], "Other");
+
+    laptop.json(&["sync", "resolve", &a, "--keep", "current"]);
+    assert!(laptop.read("open", &id).contains("Current"));
+    let written = laptop.json(&["sync", "resolve", &b, "--keep", "other"]);
+    assert_eq!(written["written"], id.as_str());
+    assert!(laptop.read("open", &id).contains("Other"));
+
+    laptop.once();
+    assert_eq!(laptop.hub.state().keys(), std::slice::from_ref(&id));
+    assert!(laptop.hub.state().text(&id).expect("hub").contains("Other"));
+    assert_ne!(
+        laptop
+            .run(&["sync", "resolve", "../x.md", "--keep", "other"])
+            .code,
+        0
+    );
+}
+
+#[test]
+fn linking_hands_todoist_over_and_unlinking_takes_it_back() {
+    let config = format!("{CONFIG}[todoist]\nprojects = [\"Work\"]\n");
+    let laptop = Laptop::unlinked(&config);
+    let dir = laptop.f.vault.join(".shards/todoist");
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    std::fs::write(dir.join("101.json"), "{\"base\":1}").expect("base");
+    std::fs::write(dir.join("status.json"), "{}").expect("status");
+    laptop.new_task("Linked");
+    let done = laptop.setup();
+    assert_eq!(done["todoist"], true, "{done}");
+    {
+        let hub = laptop.hub.state();
+        assert!(hub.todoist_enabled);
+        assert_eq!(hub.todoist_files.keys().collect::<Vec<_>>(), ["101"]);
+        let at = |request: &str| hub.requests.iter().position(|r| r == request);
+        assert!(at("POST /sync") < at("PUT /sync/todoist/files"));
+        assert!(at("PUT /sync/todoist/files") < at("PUT /sync/todoist"));
+    }
+    // Running it again meets the refusal of an enabled hub and finishes.
+    laptop.setup();
+
+    for args in [&["todoist", "pull"][..], &["todoist", "sync", "--dry-run"]] {
+        let run = laptop.run(args);
+        assert_ne!(run.code, 0, "{args:?}");
+        assert!(run.stderr.contains("linked to a hub"), "{}", run.stderr);
+    }
+    let asked = laptop.json(&["todoist", "sync"]);
+    assert_eq!(asked["requested"], "hub");
+    assert!(laptop
+        .hub
+        .state()
+        .requests
+        .contains(&"POST /sync/todoist/run".to_string()));
+
+    // The hub's Todoist files are mirrored.
+    let record = "{\"base\":2}".to_string();
+    laptop.hub.state().put("todoist/102", Some(record.clone()));
+    laptop.once();
+    assert_eq!(
+        std::fs::read_to_string(dir.join("102.json")).expect("mirror"),
+        record
+    );
+
+    laptop.hub.state().requests.clear();
+    laptop.json(&["sync", "unlink"]);
+    assert!(!laptop.hub.state().todoist_enabled);
+    assert_eq!(
+        laptop.hub.state().requests,
+        ["PUT /sync/todoist", "POST /sync"]
+    );
+    let config = std::fs::read_to_string(&laptop.f.config).expect("config");
+    assert!(
+        !config.contains("[sync]") && config.contains("[todoist]"),
+        "{config}"
+    );
+    let run = laptop.run(&["sync", "--once"]);
+    assert_eq!(run.code, 2);
+    assert!(run.stderr.contains("not linked"), "{}", run.stderr);
+}
+
+#[test]
+fn a_token_is_printed_once_and_the_agent_joins_the_roster() {
+    let config = format!("{CONFIG}[tasks]\ncollections = [\"lennard\"]\n");
+    let laptop = Laptop::unlinked(&config);
+    laptop.setup();
+    let made = laptop.json(&["sync", "token", "create", "claude-cloud", "--read-only"]);
+    assert_eq!(made["token"], "shards_secret_2", "{made}");
+    assert_eq!(made["added_to_collections"], true, "{made}");
+    assert_eq!(
+        made["mcp_json"]["mcpServers"]["shards"]["url"],
+        format!("{}/mcp", laptop.hub.url())
+    );
+    assert!(!made["mcp_json"].to_string().contains("shards_secret"));
+    let config = std::fs::read_to_string(&laptop.f.config).expect("config");
+    assert!(config.contains("claude-cloud") && !config.contains("shards_secret"));
+    // The roster is part of the daemon's authority.
+    laptop.run(&["daemon", "stop"]);
+
+    let list = laptop.run(&["sync", "token", "list"]);
+    assert_eq!(list.code, 0, "{}", list.stderr);
+    assert!(list.stdout.contains("claude-cloud") && !list.stdout.contains("shards_secret"));
+    assert_eq!(laptop.run(&["sync", "token", "revoke", "id-2"]).code, 0);
+    assert!(laptop
+        .hub
+        .state()
+        .requests
+        .contains(&"DELETE /admin/tokens/id-2".to_string()));
+
+    let wrong = laptop
+        .f
+        .cmd()
+        .env("SHARDS_HUB_ADMIN_SECRET", "wrong-secret-77")
+        .args(["sync", "token", "list"])
+        .output()
+        .expect("run");
+    let stderr = String::from_utf8_lossy(&wrong.stderr);
+    assert!(
+        stderr.contains("GET /admin/tokens returned HTTP 401"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("wrong-secret-77"), "{stderr}");
+}
+
+#[test]
+fn setup_needs_an_owner_and_a_safe_address() {
+    let laptop = Laptop::unlinked("[core]\nvault_path = \"{VAULT}\"\n");
+    let url = laptop.hub.url();
+    let run = laptop.run(&["sync", "setup", "--hub", &url]);
+    assert!(run.stderr.contains("[core].me"), "{}", run.stderr);
+    let run = laptop.run(&["sync", "setup", "--hub", "http://hub.example.com"]);
+    assert!(run.stderr.contains("https://"), "{}", run.stderr);
+    assert!(laptop.hub.state().requests.is_empty());
+}

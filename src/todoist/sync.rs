@@ -406,6 +406,7 @@ impl SyncReport {
 pub fn sync(cfg: &Config, config_path: &Path, options: SyncOptions) -> Result<SyncOutcome> {
     // A missing [todoist] section is a config error: no lock, no status.
     let todoist = todoist_cfg(cfg)?;
+    super::refuse_linked(cfg)?;
     if options.dry_run {
         let report = run(cfg, config_path, true, None)?;
         return Ok(SyncOutcome::Done(Box::new(report)));
@@ -414,6 +415,11 @@ pub fn sync(cfg: &Config, config_path: &Path, options: SyncOptions) -> Result<Sy
     let Some(lock) = SyncLock::acquire(vault)? else {
         return Ok(SyncOutcome::Busy);
     };
+    // `sync setup` may have linked the vault since `cfg` was loaded; it holds this lock while
+    // it does, so the file is read again under it.
+    if config_path.is_file() {
+        super::refuse_linked(&crate::config::load_config(Some(config_path), Some(vault))?)?;
+    }
     // The status is advisory: a sync never fails because it could not be written.
     // The same error every command gives, naming where the token was looked for.
     if let Err(error) = client::resolve_token(todoist, config_path, vault) {

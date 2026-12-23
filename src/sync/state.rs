@@ -1,0 +1,207 @@
+//! What this laptop remembers between passes, in `<vault>/.shards/sync/`: one base per record
+//! (the text both sides last agreed on), the cursor, and a small status file. Local changes are
+//! the difference between files and bases, so there is no queue to lose.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+
+use super::record::Key;
+use crate::error::{Result, ShardsError};
+use crate::storage::atomic::atomic_write;
+use crate::storage::lock::{self, LockGuard};
+
+/// How many lost claims the status file keeps.
+const MAX_LOST_CLAIMS: usize = 20;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Base {
+    /// The hub revision this text was agreed at.
+    pub rev: u64,
+    pub text: String,
+}
+
+/// How far this laptop has read the hub's records, and which hub that was.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cursor {
+    pub hub: String,
+    pub rev: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LostClaim {
+    pub id: String,
+    pub holder: String,
+    pub at: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Skipped {
+    /// A record key, or the path of a file that could not be read as a task.
+    pub what: String,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Status {
+    pub last_success: Option<String>,
+    pub last_error: Option<String>,
+    pub unsynced: usize,
+    pub lost_claims: Vec<LostClaim>,
+    pub skipped: Vec<Skipped>,
+    pub held_deletes: Vec<String>,
+}
+
+impl Status {
+    pub fn add_lost_claims(&mut self, new: &[LostClaim]) {
+        self.lost_claims.extend_from_slice(new);
+        let extra = self.lost_claims.len().saturating_sub(MAX_LOST_CLAIMS);
+        self.lost_claims.drain(..extra);
+    }
+}
+
+fn dir(vault: &Path) -> PathBuf {
+    vault.join(".shards").join("sync")
+}
+
+/// Refuse to follow a symlink: the vault may be shared, and these paths are written blind.
+pub(super) fn no_symlink(path: &Path) -> Result<()> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => Err(ShardsError::validation(format!(
+            "{} is a symlink; refusing to use it",
+            path.display()
+        ))),
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn load<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
+    no_symlink(path)?;
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    serde_json::from_str(&text)
+        .map(Some)
+        .map_err(|e| ShardsError::validation(format!("corrupt {}: {e}", path.display())))
+}
+
+fn save<T: Serialize>(path: &Path, value: &T) -> Result<()> {
+    no_symlink(path)?;
+    let text = serde_json::to_string_pretty(value)
+        .map_err(|e| ShardsError::validation(format!("cannot encode sync state: {e}")))?;
+    atomic_write(path, &text)
+}
+
+pub(super) fn remove_if_present(path: &Path) -> Result<()> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Only tasks and kept versions have bases: the laptop never sends a `todoist/` record.
+fn base_path(vault: &Path, key: &Key) -> Option<PathBuf> {
+    let (kind, name) = match key {
+        Key::Task(id) => ("task", id),
+        Key::Conflict(name) => ("conflict", name),
+        Key::Todoist(_) => return None,
+    };
+    Some(
+        dir(vault)
+            .join("base")
+            .join(kind)
+            .join(format!("{name}.json")),
+    )
+}
+
+pub fn load_base(vault: &Path, key: &str) -> Result<Option<Base>> {
+    match Key::parse(key).and_then(|key| base_path(vault, &key)) {
+        Some(path) => load(&path),
+        None => Ok(None),
+    }
+}
+
+pub fn save_base(vault: &Path, key: &str, base: &Base) -> Result<()> {
+    match Key::parse(key).and_then(|key| base_path(vault, &key)) {
+        Some(path) => save(&path, base),
+        None => Ok(()),
+    }
+}
+
+pub fn remove_base(vault: &Path, key: &str) -> Result<()> {
+    match Key::parse(key).and_then(|key| base_path(vault, &key)) {
+        Some(path) => remove_if_present(&path),
+        None => Ok(()),
+    }
+}
+
+/// Every base, by record key.
+pub fn bases(vault: &Path) -> Result<BTreeMap<String, Base>> {
+    let mut out = BTreeMap::new();
+    for (kind, prefix) in [("task", ""), ("conflict", "conflict/")] {
+        let entries = match std::fs::read_dir(dir(vault).join("base").join(kind)) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e.into()),
+        };
+        for entry in entries {
+            let name = entry?.file_name().to_string_lossy().into_owned();
+            // Temp files of an interrupted write start with a dot and fail the key check.
+            let Some(name) = name.strip_suffix(".json") else {
+                continue;
+            };
+            let key = format!("{prefix}{name}");
+            if let Some(base) = load_base(vault, &key)? {
+                out.insert(key, base);
+            }
+        }
+    }
+    Ok(out)
+}
+
+pub fn cursor(vault: &Path) -> Result<Cursor> {
+    Ok(load(&dir(vault).join("cursor.json"))?.unwrap_or_default())
+}
+
+pub fn save_cursor(vault: &Path, cursor: &Cursor) -> Result<()> {
+    save(&dir(vault).join("cursor.json"), cursor)
+}
+
+/// A missing or damaged status is the default one: it only reports, nothing depends on it.
+pub fn status(vault: &Path) -> Status {
+    load(&dir(vault).join("status.json"))
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+}
+
+pub fn save_status(vault: &Path, status: &Status) -> Result<()> {
+    save(&dir(vault).join("status.json"), status)
+}
+
+/// Forget every base and the cursor, so the next pass uploads the whole vault. For a new or
+/// emptied hub only.
+pub fn reset(vault: &Path) -> Result<()> {
+    remove_if_present(&dir(vault).join("cursor.json"))?;
+    match std::fs::remove_dir_all(dir(vault).join("base")) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// One pass at a time. `None` means another process is in one.
+pub fn pass_lock(vault: &Path) -> Result<Option<LockGuard>> {
+    match lock::acquire(&dir(vault).join("pass.lock")) {
+        Ok(guard) => Ok(Some(guard)),
+        Err(ShardsError::Lock(_)) => Ok(None),
+        Err(other) => Err(other),
+    }
+}
