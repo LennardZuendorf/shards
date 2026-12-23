@@ -10,7 +10,7 @@
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::error::{Result, ShardsError};
 use crate::storage::atomic::atomic_write;
@@ -61,6 +61,8 @@ pub enum Source {
     Host,
     /// The one sync a `connect` runs after the token is stored.
     Connect,
+    /// The hosted hub, for a linked vault.
+    Hub,
 }
 
 impl Source {
@@ -70,6 +72,7 @@ impl Source {
             Source::Cli => "cli",
             Source::Host => "host",
             Source::Connect => "connect",
+            Source::Hub => "hub",
         }
     }
 }
@@ -96,7 +99,17 @@ pub struct Status {
     /// Written by a caller that schedules syncs (`watch`); a one-shot sync leaves it alone.
     pub next_due: Option<String>,
     pub last_report: Option<Counts>,
+    #[serde(deserialize_with = "known_source")]
     pub source: Option<Source>,
+}
+
+/// The hub writes this file too and can be newer than its reader, so a source this build does
+/// not know reads as none instead of making the whole status unreadable.
+fn known_source<'de, D: Deserializer<'de>>(
+    input: D,
+) -> std::result::Result<Option<Source>, D::Error> {
+    let value = serde_json::Value::deserialize(input)?;
+    Ok(Source::deserialize(value).ok())
 }
 
 /// `<vault>/.shards/todoist/status.json`.
@@ -152,7 +165,8 @@ pub fn read_at(vault: &Path, now: DateTime<Utc>) -> Result<Status> {
 }
 
 fn running_is_stale(vault: &Path, status: &Status, now: DateTime<Utc>) -> bool {
-    if !lock_is_live(vault) {
+    // The hub takes no lock file, and its status reaches laptops, so only its age can tell.
+    if status.source != Some(Source::Hub) && !lock_is_live(vault) {
         return true;
     }
     let started = status
@@ -438,6 +452,26 @@ mod tests {
         .unwrap();
         let _held = SyncLock::acquire(v).unwrap().expect("lock is free");
         assert_eq!(read(v).unwrap().state, State::Error);
+    }
+
+    #[test]
+    fn a_running_hub_sync_needs_no_lock_but_still_ages_out() {
+        let dir = vault();
+        let v = dir.path();
+        record_running(v, Source::Hub).unwrap();
+        assert_eq!(read(v).unwrap().state, State::Running);
+        let later = now_utc() + Duration::seconds(LOCK_TTL.as_secs() as i64 + 60);
+        assert_eq!(read_at(v, later).unwrap().state, State::Error);
+    }
+
+    #[test]
+    fn an_unknown_source_reads_as_none_and_keeps_the_rest() {
+        let dir = vault();
+        let v = dir.path();
+        std::fs::create_dir_all(v.join(".shards/todoist")).unwrap();
+        std::fs::write(path(v), r#"{"state":"off","source":"satellite"}"#).unwrap();
+        let status = read(v).unwrap();
+        assert_eq!((status.state, status.source), (State::Off, None));
     }
 
     #[test]

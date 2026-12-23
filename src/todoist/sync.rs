@@ -22,7 +22,7 @@ use super::{
 };
 use crate::config::{Config, TodoistConfig};
 use crate::domain::tasks::{self, Terminal};
-use crate::error::{Result, ShardsError};
+use crate::error::Result;
 use crate::model::task::is_terminal;
 use crate::timefmt::{iso_seconds_z, Zone};
 
@@ -415,17 +415,12 @@ pub fn sync(cfg: &Config, config_path: &Path, options: SyncOptions) -> Result<Sy
         return Ok(SyncOutcome::Busy);
     };
     // The status is advisory: a sync never fails because it could not be written.
-    if client::token_store(todoist, config_path, vault)
-        .get()
-        .is_none()
-    {
+    // The same error every command gives, naming where the token was looked for.
+    if let Err(error) = client::resolve_token(todoist, config_path, vault) {
         if options.record_outcome {
             let _ = status::record_no_token(vault, options.source, None);
         }
-        // The same error every command gives, naming where the token was looked for.
-        return Err(client::resolve_token(todoist, config_path, vault)
-            .err()
-            .unwrap_or_else(|| ShardsError::Validation("todoist: no token".to_string())));
+        return Err(error);
     }
     let _ = status::record_running(vault, options.source);
     match run(cfg, config_path, false, Some(&lock)) {

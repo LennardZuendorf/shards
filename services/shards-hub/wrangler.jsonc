@@ -9,7 +9,8 @@
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Vault"] }],
   // Where the vault is stored. Changing this after the first deployment starts an empty vault.
   "vars": { "VAULT_JURISDICTION": "eu" },
-  "limits": { "cpu_ms": 30000 },
+  // A first Todoist import of thousands of tasks needs minutes. Normal calls take milliseconds.
+  "limits": { "cpu_ms": 300000 },
   // Request URLs and outcomes only. Tokens travel in headers, which are not logged.
   "observability": { "enabled": true }
 }

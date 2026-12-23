@@ -3,7 +3,7 @@
 //! The library half: domain logic, storage primitives, the CLI tree and the MCP server. The
 //! `shards` binary is a thin `parse → dispatch → map error → exit` shell over it.
 //!
-//! On `wasm32-wasip1` (the hosted hub) only the domain, search and MCP dispatcher are built.
+//! On `wasm32-wasip1` (the hosted hub) only the domain, search, MCP dispatcher and Todoist sync are built.
 
 #![forbid(unsafe_code)]
 #![deny(
@@ -39,7 +39,6 @@ pub mod style;
 pub mod sync;
 pub mod text;
 pub mod timefmt;
-#[cfg(not(target_family = "wasm"))]
 pub mod todoist;
 
 pub use error::{Result, ShardsError};

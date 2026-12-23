@@ -1,5 +1,5 @@
 /** Shape checks for the sync API's request bodies. What a record may contain is the core's rule. */
-import { safeName } from './records.ts';
+import { todoistStem } from './records.ts';
 
 /** One changed record: `Change` in src/sync/mod.rs. */
 export interface Change {
@@ -49,7 +49,7 @@ export function parseTodoistFiles(body: unknown): [stem: string, text: string][]
   if (!has(body, 'files') || typeof body.files !== 'object' || body.files === null || Array.isArray(body.files)) return 'the body must be {files: {stem: text}}';
   const files = Object.entries(body.files);
   for (const [stem, text] of files) {
-    if (!safeName(stem)) return 'a file stem must be a plain file name';
+    if (!todoistStem(stem)) return 'a file stem must be a plain file name';
     if (typeof text !== 'string') return 'a file must be text';
   }
   return files as [string, string][];

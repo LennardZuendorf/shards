@@ -4,10 +4,10 @@
 const NAME = '(?!\\.)[A-Za-z0-9._-]{1,200}';
 const TASK = /^tasks\/(?:open|done)\/(t-[A-Za-z0-9_-]{1,200})\.md$/;
 const CONFLICT = new RegExp(`^tasks/\\.conflicts/(?=[^/]{1,200}$)(${NAME}\\.md)$`);
-const TODOIST = new RegExp(`^\\.shards/todoist/(${NAME})\\.json$`);
+const TODOIST = new RegExp(`^\\.shards/todoist/((?:deleted/)?${NAME})\\.json$`);
 
-/** One plain file name, as `safe_name` in the core defines it. */
-export const safeName = (name: string): boolean => new RegExp(`^${NAME}$`).test(name);
+/** What follows `todoist/` in a key: a plain file name, or one in `deleted/`. */
+export const todoistStem = (stem: string): boolean => new RegExp(`^(?:deleted/)?${NAME}$`).test(stem);
 
 /** The record a vault file belongs to, or `null` for a file that does not sync. */
 export function recordKey(path: string): string | null {

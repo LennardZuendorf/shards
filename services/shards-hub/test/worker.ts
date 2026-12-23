@@ -1,17 +1,14 @@
-import type { CoreReply } from '../src/core.ts';
+import type { CoreReply, CoreRequest } from '../src/core.ts';
 import hub, { Vault } from '../src/index.ts';
-import type { HubRequest } from '../src/vault.ts';
-import { standInSync } from './stand-in-sync.ts';
 
 /** The real vault, plus switches that make one call fail and a look at what is stored. */
 export class FaultyVault extends Vault {
   private trap = false;
   private lastConfig = '';
 
-  protected override execute(request: HubRequest, config: string): CoreReply {
+  protected override execute(request: CoreRequest, config: string): CoreReply {
     this.lastConfig = config;
-    // Delete this branch, and stand-in-sync.ts, once the core has `op: sync`.
-    const reply = request.op === 'sync' ? standInSync(this.memory, request.changes) : super.execute(request, config);
+    const reply = super.execute(request, config);
     if (this.trap && request.op !== 'describe') {
       this.trap = false;
       throw new WebAssembly.RuntimeError('unreachable');

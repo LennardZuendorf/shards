@@ -1,16 +1,20 @@
-//! The Todoist REST client: token resolution, blocking GET, pagination, and 429 backoff.
+//! The Todoist REST client: token resolution, pagination, status handling and 429 backoff.
 //!
-//! The token is read once and lives only in this struct. It is never formatted into an error,
+//! The token is read once and lives only in the transport. It is never formatted into an error,
 //! a note or a file: every failure names the request path and the HTTP status, nothing else.
 
 use std::cell::Cell;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(not(target_family = "wasm"))]
+use std::path::PathBuf;
 use std::time::Duration;
 
 use serde::de::DeserializeOwned;
 use serde_json::Value as Json;
 
+#[cfg(not(target_family = "wasm"))]
 use super::secret::SecretStore;
+use super::transport::Transport;
 use crate::config::TodoistConfig;
 use crate::error::{Result, ShardsError};
 
@@ -19,6 +23,7 @@ pub const MAX_RETRIES: u32 = 3;
 /// The longest server-supplied `Retry-After` the pull will honour.
 const MAX_RETRY_AFTER_SECS: u64 = 30;
 
+#[cfg(not(target_family = "wasm"))]
 /// The `.env` files that may hold the token: one beside the config, then one in the vault root.
 pub fn dotenv_candidates(config_path: &Path, vault: &Path) -> Vec<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
@@ -32,12 +37,14 @@ pub fn dotenv_candidates(config_path: &Path, vault: &Path) -> Vec<PathBuf> {
     candidates
 }
 
+#[cfg(not(target_family = "wasm"))]
 /// The token store for this config: the configured variable, the keychain, the owner-only file,
 /// then the legacy `.env` files.
 pub fn token_store(cfg: &TodoistConfig, config_path: &Path, vault: &Path) -> SecretStore {
     SecretStore::standard(&cfg.token_env, dotenv_candidates(config_path, vault))
 }
 
+#[cfg(not(target_family = "wasm"))]
 /// Read the token through the store. An empty value counts as unset, like every other Shards
 /// environment variable. The error names the places searched, never a value.
 pub fn resolve_token(cfg: &TodoistConfig, config_path: &Path, vault: &Path) -> Result<String> {
@@ -59,6 +66,7 @@ pub fn resolve_token(cfg: &TodoistConfig, config_path: &Path, vault: &Path) -> R
     ))
 }
 
+#[cfg(not(target_family = "wasm"))]
 /// One `KEY=VALUE` line from a dotenv file, with optional `export` and matching quotes.
 pub(crate) fn read_dotenv(path: &Path, key: &str) -> Option<String> {
     let text = std::fs::read_to_string(path).ok()?;
@@ -89,6 +97,13 @@ pub(crate) fn read_dotenv(path: &Path, key: &str) -> Option<String> {
     None
 }
 
+/// The hosted hub's Worker holds the token and decides whether a run may start, so the core
+/// treats it as present and never sees it.
+#[cfg(target_family = "wasm")]
+pub fn resolve_token(_cfg: &TodoistConfig, _config_path: &Path, _vault: &Path) -> Result<String> {
+    Ok(String::new())
+}
+
 /// Percent-encode a pagination cursor so a base64 value survives the query string.
 pub fn encode_component(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
@@ -111,22 +126,14 @@ fn task_path(id: &str, suffix: &str) -> String {
 
 /// A blocking Todoist client scoped to one pull.
 pub struct Client {
-    agent: ureq::Agent,
-    base: String,
-    token: String,
+    transport: Transport,
     retries: Cell<u32>,
 }
 
 impl Client {
     pub fn new(base_url: &str, token: String) -> Client {
-        let config = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(30)))
-            .http_status_as_error(false)
-            .build();
         Client {
-            agent: config.into(),
-            base: base_url.trim_end_matches('/').to_string(),
-            token,
+            transport: Transport::new(base_url, token),
             retries: Cell::new(0),
         }
     }
@@ -218,7 +225,7 @@ impl Client {
             .ok_or_else(|| invalid_shape("POST", "/api/v1/tasks", "the response had no task id"))
     }
 
-    /// The only transport: bounded, reported retry on 429, redacted errors. `not_found_ok`
+    /// The only request path: bounded, reported retry on 429, redacted errors. `not_found_ok`
     /// turns an HTTP 404 into `Json::Null` instead of an error; an empty success body to a POST
     /// (close, reopen) also comes back as `null`.
     fn send(
@@ -228,40 +235,21 @@ impl Client {
         body: Option<&Json>,
         not_found_ok: bool,
     ) -> Result<Json> {
-        let url = format!("{}{}", self.base, path);
         let payload = body.map(Json::to_string);
-        let auth = format!("Bearer {}", self.token);
         let mut attempt: u32 = 0;
         loop {
-            let response = match &payload {
-                Some(text) => self
-                    .agent
-                    .post(&url)
-                    .header("Authorization", &auth)
-                    .header("Accept", "application/json")
-                    .header("Content-Type", "application/json")
-                    .send(text.as_str()),
-                None => self
-                    .agent
-                    .get(&url)
-                    .header("Authorization", &auth)
-                    .header("Accept", "application/json")
-                    .call(),
-            };
-            let mut response = match response {
-                Ok(response) => response,
-                Err(error) => {
-                    return Err(ShardsError::Validation(format!(
-                        "todoist: {method} {path} failed: {error}"
-                    )))
-                }
-            };
-            let status = response.status().as_u16();
+            let response = self
+                .transport
+                .exchange(path, payload.as_deref())
+                .map_err(|error| {
+                    ShardsError::Validation(format!("todoist: {method} {path} failed: {error}"))
+                })?;
+            let status = response.status();
             if status == 429 {
-                if attempt >= MAX_RETRIES {
+                if attempt == Transport::RETRIES {
                     return Err(http_error(method, path, status));
                 }
-                let wait = retry_after(response.headers(), attempt);
+                let wait = retry_after(response.retry_after_secs(), attempt);
                 self.retries.set(self.retries.get() + 1);
                 attempt += 1;
                 if !wait.is_zero() {
@@ -276,9 +264,8 @@ impl Client {
                 return Err(http_error(method, path, status));
             }
             let text = response
-                .body_mut()
-                .read_to_string()
-                .map_err(|_| invalid_shape(method, path, "the body was not readable"))?;
+                .text()
+                .ok_or_else(|| invalid_shape(method, path, "the body was not readable"))?;
             if payload.is_some() && text.trim().is_empty() {
                 return Ok(Json::Null);
             }
@@ -289,12 +276,8 @@ impl Client {
 }
 
 /// Honour `Retry-After` seconds, else back off 250 ms, 500 ms, 1 s.
-fn retry_after(headers: &ureq::http::HeaderMap, attempt: u32) -> Duration {
-    if let Some(seconds) = headers
-        .get("retry-after")
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.trim().parse::<u64>().ok())
-    {
+fn retry_after(seconds: Option<u64>, attempt: u32) -> Duration {
+    if let Some(seconds) = seconds {
         return Duration::from_secs(seconds.min(MAX_RETRY_AFTER_SECS));
     }
     Duration::from_millis(250u64 << attempt.min(3))

@@ -10,7 +10,8 @@ pub enum Key {
     Task(String),
     /// `conflict/<name>.md`: a kept version in `<tasks>/.conflicts/`.
     Conflict(String),
-    /// `todoist/<stem>`: a file in `.shards/todoist/`. The hub writes these, laptops mirror them.
+    /// `todoist/<stem>` or `todoist/deleted/<stem>`: a file in `.shards/todoist/`. The hub writes
+    /// these, laptops mirror them.
     Todoist(String),
 }
 
@@ -20,7 +21,8 @@ impl Key {
             return (safe_name(name) && name.ends_with(".md")).then(|| Key::Conflict(name.into()));
         }
         if let Some(stem) = key.strip_prefix("todoist/") {
-            return safe_name(stem).then(|| Key::Todoist(stem.into()));
+            let name = stem.strip_prefix("deleted/").unwrap_or(stem);
+            return safe_name(name).then(|| Key::Todoist(stem.into()));
         }
         let body = key.strip_prefix("t-")?;
         (safe_name(body) && !body.contains('.')).then(|| Key::Task(key.into()))
@@ -70,6 +72,10 @@ mod tests {
             Key::parse("todoist/status"),
             Some(Key::Todoist("status".into()))
         );
+        assert_eq!(
+            Key::parse("todoist/deleted/123"),
+            Some(Key::Todoist("deleted/123".into()))
+        );
         for bad in [
             "",
             "t-",
@@ -83,6 +89,9 @@ mod tests {
             "todoist/../../x",
             "todoist/",
             "todoist/.x",
+            "todoist/deleted/",
+            "todoist/deleted/../x",
+            "todoist/other/x",
         ] {
             assert_eq!(Key::parse(bad), None, "{bad}");
         }
