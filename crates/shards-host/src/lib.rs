@@ -16,6 +16,7 @@ pub mod desktop_bridge;
 pub mod members;
 pub mod network;
 mod schedule;
+pub mod sync_loop;
 mod tools;
 pub mod uds;
 pub mod ui_session;

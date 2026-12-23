@@ -67,6 +67,12 @@ describe("todoistDisplay", () => {
     expect(todoistDisplay(ok({ state: "no_token" }), false)).toBe("idle");
   });
 
+  it("does not ask for a local token on a linked vault", () => {
+    const none = { present: false, source: "none" } as const;
+    expect(todoistDisplay(ok({ source: "hub", token: none }), false)).toBe("idle");
+    expect(todoistDisplay(ok({ source: "hub", state: "no_token", token: none }), false)).toBe("no_token");
+  });
+
   it.each(["idle", "running", "error", "off"] as const)("passes the %s state through", (state) => {
     expect(todoistDisplay(ok({ state }), false)).toBe(state);
   });

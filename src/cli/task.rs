@@ -320,19 +320,22 @@ fn claim(
         strict || cfg.tasks.strict
     };
     let claimer = identity(ctx)?;
-    let (task, unsatisfied) =
-        tasks::claim_session_with(cfg, id, &claimer, strict, takeover, session)?;
+    let (task, unsatisfied, tentative) =
+        tasks::claim_session_confirmed(cfg, id, &claimer, strict, takeover, session)?;
     if !unsatisfied.is_empty() {
         out::notice(
             ctx,
             &format!("task {id} is blocked by {}", unsatisfied.join(", ")),
         );
     }
-    let extra: Vec<(&str, Json)> = if unsatisfied.is_empty() {
+    let mut extra: Vec<(&str, Json)> = if unsatisfied.is_empty() {
         Vec::new()
     } else {
         vec![("blocked_by_unsatisfied", strings(&unsatisfied))]
     };
+    if tentative {
+        extra.push(("claim", Json::String("tentative".into())));
+    }
     report(ctx, &task, "claimed", &extra);
     Ok(())
 }
@@ -736,6 +739,10 @@ fn report(ctx: &Ctx, task: &Task, verb: &str, extra: &[(&str, Json)]) {
     let updated = task.updated.unwrap_or_else(crate::timefmt::now_utc);
     out::mutation(ctx, &task.id, verb, &fields, updated);
 }
+
+/// Said beside a claim the hub has not confirmed.
+pub(super) const TENTATIVE_NOTICE: &str =
+    "claim is tentative: the hub did not answer; the next sync settles it";
 
 /// Who is acting: the global `--owner`, else `[core].agent`.
 pub fn identity(ctx: &Ctx) -> Result<String> {

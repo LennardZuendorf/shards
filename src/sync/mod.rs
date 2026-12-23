@@ -5,6 +5,8 @@
 //! what the hub answers. See `docs/superpowers/specs/2026-12-22-shards-hub-design.md`, "Sync".
 
 #[cfg(not(target_family = "wasm"))]
+pub(crate) mod claim;
+#[cfg(not(target_family = "wasm"))]
 pub mod client;
 pub mod hub;
 #[cfg(not(target_family = "wasm"))]
