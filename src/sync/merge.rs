@@ -73,11 +73,28 @@ pub fn normalize(text: &str, edited: DateTime<Utc>, zone: Zone) -> Option<Doc> {
     Some(ordered(&TASK_FIELDS, &doc))
 }
 
+/// A text without the stamps that follow from it, so that two can be compared for what they say.
+fn content(doc: &Doc) -> String {
+    let mut doc = doc.clone();
+    doc.meta.shift_remove("updated");
+    doc.meta.shift_remove("line_digest");
+    dump_doc(&doc)
+}
+
 /// [`normalize`] for a text a device sent: its `updated` is never later than the edit, which
-/// the hub has already limited to its own time.
-pub fn incoming_doc(text: &str, edited: DateTime<Utc>, zone: Zone) -> Option<Doc> {
+/// the hub has already limited to its own time. A text that differs from `before` in content is
+/// dated by the edit: an editor saves without touching `updated`, and the next merge must still
+/// see which of two edits was later.
+pub fn incoming_doc(
+    text: &str,
+    before: Option<&Doc>,
+    edited: DateTime<Utc>,
+    zone: Zone,
+) -> Option<Doc> {
     let mut doc = normalize(text, edited, zone)?;
-    if meta_time(&doc.meta, "updated").is_some_and(|at| at > edited) {
+    let updated = meta_time(&doc.meta, "updated");
+    let changed = before.is_none_or(|before| content(before) != content(&doc));
+    if updated.is_some_and(|at| at > edited || (at < edited && changed)) {
         doc.meta.insert("updated".into(), ts_value(&edited));
     }
     Some(doc)
@@ -94,7 +111,8 @@ pub fn merge(
 ) -> Option<Merged> {
     let base = base.and_then(|text| normalize(text, edited, zone));
     let ours = normalize(hub, edited, zone)?;
-    let theirs = incoming_doc(incoming, edited, zone)?;
+    // Without a base, a text that says what the hub says is no edit of it.
+    let theirs = incoming_doc(incoming, base.as_ref().or(Some(&ours)), edited, zone)?;
     let unchanged = |side: &Doc| base.as_ref().is_some_and(|b| dump_doc(b) == dump_doc(side));
 
     let (doc, keep, claim_lost) = if dump_doc(&ours) == dump_doc(&theirs) || unchanged(&theirs) {
@@ -109,7 +127,13 @@ pub fn merge(
     let (doc, keep, claim_lost) = if validated(&doc.meta, id).is_ok() {
         (doc, keep, claim_lost)
     } else {
-        (ours, Some(Side::Incoming), None)
+        (ours.clone(), Some(Side::Incoming), None)
+    };
+    // Nothing taken in: the hub's stamp stays, however often the change is sent.
+    let doc = if content(&doc) == content(&ours) {
+        ours
+    } else {
+        doc
     };
     Some(Merged {
         combined: dump_doc(&doc) != dump_doc(&theirs),
@@ -187,6 +211,11 @@ fn combine(
         }
     }
 
+    // A refused takeover leaves the holder's stamp, so that sending it again is refused again.
+    if claim.lost.is_some() {
+        copy(&mut meta, &hub.meta, "updated_by");
+    }
+
     if meta_time(&incoming.meta, "updated") > hub_updated {
         copy(&mut meta, &incoming.meta, "updated");
     }
@@ -200,12 +229,22 @@ fn combine(
     let (incoming_extra, incoming_rest) = split(incoming);
     let base_parts = base.map(split);
     let base_extra = base_parts.as_ref().map(|p| p.0.as_str());
-    let extra = if Some(hub_extra.as_str()) == base_extra
-        || (incoming_wins && Some(incoming_extra.as_str()) != base_extra)
+    // The part of the line Shards does not own, by the rules of a field: without a base an
+    // empty one says nothing.
+    let extra = if hub_extra == incoming_extra
+        || Some(incoming_extra.as_str()) == base_extra
+        || (base.is_none() && incoming_extra.is_empty())
     {
+        hub_extra
+    } else if Some(hub_extra.as_str()) == base_extra || (base.is_none() && hub_extra.is_empty()) {
         incoming_extra
     } else {
-        hub_extra
+        lost_something = true;
+        if incoming_wins {
+            incoming_extra
+        } else {
+            hub_extra
+        }
     };
     let base_rest = base_parts.as_ref().map(|p| p.1.as_str());
     let rest = merge_body(base_rest, &hub_rest, &incoming_rest).unwrap_or_else(|| {
@@ -290,22 +329,6 @@ fn merge_claim(base: Option<&Meta>, hub: &Meta, incoming: &Meta, later: Side) ->
         conflict: false,
     };
 
-    if unit(hub) == unit(incoming) {
-        return take(Side::Hub);
-    }
-    if let Some(base) = base {
-        if unit(incoming) == unit(base) {
-            return take(Side::Hub);
-        }
-        if unit(hub) == unit(base) {
-            // The hub's text did change (or merge would not be here), so a holder who is still
-            // on the task has been working on it and a takeover is refused.
-            return match (holder(base), holder(incoming)) {
-                (Some(x), Some(y)) if x != y => refuse(Some(x)),
-                _ => take(Side::Incoming),
-            };
-        }
-    }
     // A recurring finish leaves the task open, so a new `completed` is what marks it.
     let finished = |m: &Meta| {
         is_terminal(&status(m))
@@ -314,16 +337,36 @@ fn merge_claim(base: Option<&Meta>, hub: &Meta, incoming: &Meta, later: Side) ->
                     && present(m, "completed") != present(b, "completed")
             })
     };
+    if unit(hub) == unit(incoming) {
+        return take(Side::Hub);
+    }
+    if let Some(base) = base {
+        if unit(incoming) == unit(base) {
+            return take(Side::Hub);
+        }
+        if unit(hub) == unit(base) {
+            // A takeover is refused when the holder has written since the base: they are still
+            // on the task. An ending is not a takeover.
+            let wrote = |who: &str| meta_str(hub, "updated_by") == Some(who);
+            return match (holder(base), holder(incoming)) {
+                (Some(x), Some(y)) if x != y && !finished(incoming) && wrote(&x) => refuse(Some(x)),
+                _ => take(Side::Incoming),
+            };
+        }
+    }
+    // Against a task that had already ended, the other side reopened it: that is no claim for an
+    // ending to beat, but the same field changed on both sides.
+    let had_ended = base.is_some_and(|b| is_terminal(&status(b)));
     match (finished(hub), finished(incoming)) {
         // Both finished: one of the two endings stands, so a series never advances twice.
-        (true, true) => Claim {
+        (h, i) if (h && i) || (had_ended && (h || i)) => Claim {
             side: later,
             lost: None,
             conflict: status(hub) != status(incoming),
         },
         (true, false) => refuse(holder(hub).filter(|h| holder(incoming).is_some_and(|i| i != *h))),
         (false, true) => take(Side::Incoming),
-        (false, false) => match (holder(hub), holder(incoming)) {
+        _ => match (holder(hub), holder(incoming)) {
             (Some(h), Some(i)) => {
                 let session = |m: &Meta| meta_str(m, "claim_session").map(str::to_string);
                 let other_session =
@@ -365,15 +408,45 @@ fn merge_lines(base: Option<&str>, hub: &str, incoming: &str) -> Option<String> 
             .map(str::to_string)
     };
     if let (Some(ours), Some(theirs)) = (tail(hub), tail(incoming)) {
-        // The hub already holds this addition when the request is a retry.
-        if format!("{ours}\n").contains(&format!("{theirs}\n")) {
+        // Additions that start alike (a heading, or what an earlier request already stored)
+        // keep that start once. The hub already holding the rest is a retry.
+        let rest = after_shared_start(&ours, &theirs);
+        if has_lines(&ours, rest) {
             return Some(hub.to_string());
         }
-        let gap = if theirs.starts_with('\n') { "" } else { "\n\n" };
-        return Some(format!("{hub}{gap}{theirs}"));
+        let gap = if rest.starts_with('\n') { "" } else { "\n\n" };
+        return Some(format!("{hub}{gap}{rest}"));
     }
     let lines = |s: &str| format!("{s}\n");
     let merged = diffy::merge(&lines(base), &lines(hub), &lines(incoming)).ok()?;
     // Trailing space is not stored, so it must not differ between a result and its re-read.
     Some(merged.trim_end().to_string())
+}
+
+/// What `theirs` says after the whole lines it starts with in common with `ours`; all of it when
+/// they share no line with text.
+fn after_shared_start<'a>(ours: &str, theirs: &'a str) -> &'a str {
+    let text = theirs.trim_start_matches('\n');
+    let mut ours = ours.trim_start_matches('\n').split('\n');
+    let (mut at, mut shared) = (0, 0);
+    for line in text.split('\n') {
+        if ours.next() != Some(line) {
+            break;
+        }
+        at += line.len();
+        if !line.is_empty() {
+            shared = at;
+        }
+        at += 1;
+    }
+    match text.get(shared..) {
+        Some(rest) if shared > 0 => rest,
+        _ => theirs,
+    }
+}
+
+/// Whether `block` stands in `text` as whole lines.
+fn has_lines(text: &str, block: &str) -> bool {
+    let block = block.trim_matches('\n');
+    block.is_empty() || format!("\n{text}\n").contains(&format!("\n{block}\n"))
 }
