@@ -181,8 +181,9 @@ takes `members`, the identities the laptop's tasks already use.
   unlinking it leaves Todoist running. A laptop that imported the same Todoist items under other ids
   cannot be linked: setup stops before it uploads anything and names the tasks.
 - A linked task that was deleted on one side and edited on the other comes back, by the merge rules or
-  by `shards sync restore`. It comes back without its Todoist link, as a normal task: its item is
-  closed or deleted, and the mark keeps the item from being imported again.
+  by `shards sync restore`. It comes back without its Todoist link, as a normal task, and the mark
+  keeps its item from being imported again. The item is closed or deleted, or left open in a pull-only
+  project.
 - A Durable Object alarm starts each run. The engine is the laptop's, unchanged. Its blocking HTTP
   call reads a special file, and the WASM instance pauses there while the Worker fetches
   (JavaScript Promise Integration). Other calls run during the pause, as other processes do
