@@ -73,6 +73,16 @@ describe("todoistDisplay", () => {
     expect(todoistDisplay(ok({ source: "hub", state: "no_token", token: none }), false)).toBe("no_token");
   });
 
+  it("shows the hub's own state on a linked vault that has no [todoist] section", () => {
+    const config = { configured: false, interval_secs: 300, background: true, allow_list: [] };
+    const none = { present: false, source: "none" } as const;
+    const linked = { source: "hub", config, token: none } as const;
+    expect(todoistDisplay(ok({ ...linked, hub_reported: false }), false)).toBe("not_configured");
+    expect(todoistDisplay(ok({ ...linked, hub_reported: true, state: "error" }), false)).toBe("error");
+    // A local run from before the link says nothing about the hub's token.
+    expect(todoistDisplay(ok({ source: "hub", hub_reported: false, state: "no_token" }), false)).toBe("idle");
+  });
+
   it.each(["idle", "running", "error", "off"] as const)("passes the %s state through", (state) => {
     expect(todoistDisplay(ok({ state }), false)).toBe(state);
   });
@@ -166,6 +176,12 @@ describe("syncOutcomeMessage", () => {
   });
   it("is a warning, not a success, when failures happened", () => {
     expect(syncOutcomeMessage({ busy: false, report: { pulled: 1, pushed: 0, conflicts: 0, failed: 2 } }).tone).toBe("warning");
+  });
+  it("says a linked vault only asked the hub, and reads no counts from the missing report", () => {
+    expect(syncOutcomeMessage({ busy: false, report: null })).toEqual({
+      tone: "info",
+      text: "Asked the hub to sync with Todoist. Results arrive shortly.",
+    });
   });
   it("names the other sync when the lock is held", () => {
     expect(syncOutcomeMessage({ busy: true, report: null })).toEqual({

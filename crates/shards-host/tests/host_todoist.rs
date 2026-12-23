@@ -325,6 +325,24 @@ fn status_reads_the_status_file_counts_and_source() {
 }
 
 #[test]
+fn a_linked_status_says_whether_the_hub_has_reported_a_todoist_run() {
+    let fx = fixture(None);
+    assert_eq!(fx.status()["hub_reported"], Value::Null, "not linked");
+    let cfg = fx._dir.path().join("config.toml");
+    let text = read(&cfg) + "\n[sync]\nhub = \"http://127.0.0.1:9\"\ndevice = \"air\"\n";
+    std::fs::write(&cfg, text).unwrap();
+    std::fs::create_dir_all(fx.status_file().parent().unwrap()).unwrap();
+    // A run of this laptop's own, from before the link, is not the hub's.
+    for (source, reported) in [("watch", false), ("hub", true)] {
+        let file = json!({"state": "idle", "source": source}).to_string();
+        std::fs::write(fx.status_file(), file).unwrap();
+        let status = fx.status();
+        assert_eq!(status["source"], "hub", "{source}");
+        assert_eq!(status["hub_reported"], reported, "{source}");
+    }
+}
+
+#[test]
 fn a_running_status_with_no_live_lock_reads_as_error() {
     let fx = fixture(Some("projects = []"));
     std::fs::create_dir_all(fx.status_file().parent().unwrap()).unwrap();

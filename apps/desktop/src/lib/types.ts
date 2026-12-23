@@ -345,6 +345,8 @@ export interface TodoistStatus {
   last_report: TodoistReport | null;
   /** `hub`: the vault is linked, and its hub holds the token and syncs. */
   source: "watch" | "cli" | "host" | "connect" | "hub" | null;
+  /** Linked vaults only: the hub has mirrored a Todoist run, so it does sync Todoist. */
+  hub_reported?: boolean;
   /** Never the value. */
   token: { present: boolean; source: TodoistTokenSource };
   config: { configured: boolean; interval_secs: number; background: boolean; allow_list: string[] };
