@@ -544,6 +544,14 @@ pub fn effective_config(cfg: &Config, cfg_path: &Path) -> Json {
         root.insert("todoist".to_string(), Json::Object(table));
     }
 
+    // Only when linked or named, so an unlinked vault shows what it always did.
+    if cfg.sync.hub.is_some() || cfg.sync.device.is_some() {
+        let mut table = Map::new();
+        table.insert("hub".to_string(), Json::from(cfg.sync.hub.clone()));
+        table.insert("device".to_string(), Json::from(cfg.sync.device.clone()));
+        root.insert("sync".to_string(), Json::Object(table));
+    }
+
     Json::Object(root)
 }
 
@@ -740,6 +748,19 @@ pub fn write_config_setting(
         vault,
         None,
     )
+}
+
+/// Remove one whole table (`[sync]` on unlink), keeping the rest of the file as it is.
+pub fn remove_config_table(cfg_path: &Path, table: &str) -> Result<()> {
+    let _guard = lock_config(cfg_path)?;
+    let text = std::fs::read_to_string(cfg_path)?;
+    let mut doc = text.parse::<toml_edit::DocumentMut>().map_err(|e| {
+        ShardsError::Validation(format!("invalid config at {}: {e}", cfg_path.display()))
+    })?;
+    if doc.remove(table).is_some() {
+        crate::storage::atomic_write(cfg_path, &doc.to_string())?;
+    }
+    Ok(())
 }
 
 fn lock_config(path: &Path) -> Result<crate::storage::lock::LockGuard> {

@@ -1088,7 +1088,8 @@ pub(crate) fn create_imported(
     let task = {
         // The allocator lock spans id allocation AND the write.
         let _guard = hold(&create_lock(root(cfg)?))?;
-        let id = generate_id("t-", &iso_z(&now), title, &|c| id_taken(cfg, c));
+        let device = cfg.sync.device.as_deref();
+        let id = generate_id("t-", &iso_z(&now), title, device, &|c| id_taken(cfg, c));
 
         // A new node plus its proposed edges must not close a cycle.
         deps::check_acyclic(

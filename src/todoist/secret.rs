@@ -67,22 +67,21 @@ impl Keychain for NoKeychain {
 }
 
 /// A directory standing in for the keychain (tests only, chosen by `SHARDS_KEYCHAIN_FAKE_DIR`).
-struct DirKeychain(PathBuf);
+struct DirKeychain(PathBuf, String);
 
 impl Keychain for DirKeychain {
     fn get(&self) -> Result<Option<String>> {
-        Ok(std::fs::read_to_string(self.0.join(KEYCHAIN_SERVICE))
+        Ok(std::fs::read_to_string(self.0.join(&self.1))
             .ok()
             .map(|v| v.trim().to_string())
             .filter(|v| !v.is_empty()))
     }
     fn set(&self, token: &str) -> Result<()> {
         std::fs::create_dir_all(&self.0).map_err(|_| keychain_error("write failed"))?;
-        std::fs::write(self.0.join(KEYCHAIN_SERVICE), token)
-            .map_err(|_| keychain_error("write failed"))
+        std::fs::write(self.0.join(&self.1), token).map_err(|_| keychain_error("write failed"))
     }
     fn clear(&self) -> Result<()> {
-        match std::fs::remove_file(self.0.join(KEYCHAIN_SERVICE)) {
+        match std::fs::remove_file(self.0.join(&self.1)) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(_) => Err(keychain_error("delete failed")),
@@ -101,10 +100,6 @@ struct MacKeychain {
 #[cfg(target_os = "macos")]
 impl MacKeychain {
     const TOOL: &'static str = "/usr/bin/security";
-
-    fn new() -> MacKeychain {
-        MacKeychain::with_service(KEYCHAIN_SERVICE)
-    }
 
     fn with_service(service: &str) -> MacKeychain {
         let account = std::env::var("USER")
@@ -185,16 +180,16 @@ impl Keychain for MacKeychain {
 }
 
 /// The keychain this process uses: the test directory, none, or the platform's own.
-pub fn default_keychain() -> Box<dyn Keychain> {
+pub fn default_keychain(service: &str) -> Box<dyn Keychain> {
     if let Some(dir) = std::env::var_os(KEYCHAIN_FAKE_DIR_ENV).filter(|d| !d.is_empty()) {
-        return Box::new(DirKeychain(PathBuf::from(dir)));
+        return Box::new(DirKeychain(PathBuf::from(dir), service.to_string()));
     }
     if std::env::var(KEYCHAIN_ENV).is_ok_and(|v| v.eq_ignore_ascii_case("none")) {
         return Box::new(NoKeychain);
     }
     #[cfg(target_os = "macos")]
     {
-        Box::new(MacKeychain::new())
+        Box::new(MacKeychain::with_service(service))
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -204,6 +199,7 @@ pub fn default_keychain() -> Box<dyn Keychain> {
 
 /// The store: lookup order env > keychain > file > dotenv.
 pub struct SecretStore {
+    service: String,
     env_name: String,
     keychain: Box<dyn Keychain>,
     file: PathBuf,
@@ -218,6 +214,7 @@ impl SecretStore {
         dotenv: Vec<PathBuf>,
     ) -> SecretStore {
         SecretStore {
+            service: KEYCHAIN_SERVICE.to_string(),
             env_name: env_name.to_string(),
             keychain,
             file,
@@ -227,12 +224,23 @@ impl SecretStore {
 
     /// The store for this machine: the platform keychain and `~/.shards/secrets/todoist`.
     pub fn standard(env_name: &str, dotenv: Vec<PathBuf>) -> SecretStore {
-        SecretStore::new(
-            env_name,
-            default_keychain(),
-            crate::config::home_path("secrets/todoist"),
-            dotenv,
-        )
+        SecretStore::named(env_name, KEYCHAIN_SERVICE, "secrets/todoist", dotenv)
+    }
+
+    /// A store for another secret: its own keychain `service` and file under `~/.shards/`.
+    pub fn named(env_name: &str, service: &str, file: &str, dotenv: Vec<PathBuf>) -> SecretStore {
+        let keychain = default_keychain(service);
+        let file = crate::config::home_path(file);
+        let mut store = SecretStore::new(env_name, keychain, file, dotenv);
+        store.service = service.to_string();
+        store
+    }
+
+    /// What the messages call this secret: `shards-todoist` is `todoist`.
+    fn label(&self) -> &str {
+        self.service
+            .strip_prefix("shards-")
+            .unwrap_or(&self.service)
     }
 
     fn lookup(&self) -> (Option<String>, Source) {
@@ -270,9 +278,10 @@ impl SecretStore {
     pub fn set(&self, token: &str) -> Result<Source> {
         let token = token.trim();
         if token.is_empty() || token.len() > MAX_TOKEN_LEN || token.chars().any(char::is_control) {
-            return Err(ShardsError::Validation(
-                "todoist: the token is empty, too long or has control characters".to_string(),
-            ));
+            return Err(ShardsError::Validation(format!(
+                "{}: the token is empty, too long or has control characters",
+                self.label()
+            )));
         }
         if self.keychain.set(token).is_ok() {
             // A stale file must not outlive the move into the keychain.
@@ -282,11 +291,12 @@ impl SecretStore {
         // The file ranks below the keychain: an older keychain token would keep winning.
         let _ = self.keychain.clear();
         if matches!(self.keychain.get(), Ok(Some(_))) {
-            return Err(ShardsError::Validation(
-                "todoist: the keychain holds an older token it cannot replace or remove; \
-                 clear it in Keychain Access (service shards-todoist) and retry"
-                    .to_string(),
-            ));
+            return Err(ShardsError::Validation(format!(
+                "{}: the keychain holds an older token it cannot replace or remove; \
+                 clear it in Keychain Access (service {}) and retry",
+                self.label(),
+                self.service
+            )));
         }
         write_secret_file(&self.file, token)?;
         Ok(Source::File)
