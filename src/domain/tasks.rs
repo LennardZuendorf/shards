@@ -880,6 +880,11 @@ fn free_archive_path(dir: &Path, base: &str) -> PathBuf {
     dir.join(format!("{base}-{ARCHIVE_SLOTS}.md"))
 }
 
+/// `<tasks-root>/.conflicts/`, where every losing version is kept.
+pub(crate) fn conflicts_dir(cfg: &Config) -> Result<PathBuf> {
+    Ok(root(cfg)?.join(".conflicts"))
+}
+
 /// Keep the draft this write was refused for, as the file it would have landed as.
 ///
 /// `<tasks>/.conflicts/` is dot-prefixed, so the walk never sees it and it is never an entity:
@@ -892,7 +897,7 @@ fn keep_refused_draft(
     body: &str,
     actor: Option<&str>,
 ) -> Result<PathBuf> {
-    let dir = root(cfg)?.join(".conflicts");
+    let dir = conflicts_dir(cfg)?;
     std::fs::create_dir_all(&dir)?;
     let stamp = iso_z(&now_utc()).replace(':', "-");
     let dest = free_archive_path(&dir, &format!("{id}.{stamp}"));
@@ -933,8 +938,7 @@ fn keep_editor_version(cfg: &Config, path: &Path, doc: &Doc) -> Result<()> {
 
 /// Copy `content` to `<tasks-root>/.conflicts/<id>.<stamp>.md` and return the new path.
 fn copy_to_conflicts(cfg: &Config, id: &str, content: &str) -> Result<PathBuf> {
-    let base = root(cfg)?;
-    let dir = base.join(".conflicts");
+    let dir = conflicts_dir(cfg)?;
     std::fs::create_dir_all(&dir)?;
     let stamp = iso_z(&now_utc()).replace(':', "-");
     let dest = free_archive_path(&dir, &format!("{id}.{stamp}"));
@@ -964,33 +968,42 @@ pub(crate) fn keep_conflict_copy(cfg: &Config, path: &Path, id: &str) -> Result<
 /// line names another task keeps its frontmatter untouched — identity is the frontmatter id.
 pub(crate) fn read_task_doc(cfg: &Config, path: &Path) -> Option<Doc> {
     let mut doc = crate::mcp::remote::read_doc(cfg, path)?;
-    let id = meta_str(&doc.meta, "id")?.to_string();
-    let first = doc.body.lines().next().unwrap_or_default().to_string();
-    let Some(line) = taskline::managed(&doc.body, &id) else {
-        return Some(doc);
+    meta_str(&doc.meta, "id")?;
+    fold_editor_line(&mut doc, None, today_local(cfg.zone()));
+    Some(doc)
+}
+
+/// Fold an editor's rewrite of the managed line into the frontmatter, in memory.
+///
+/// `done_on` dates a tick that carries no `✅`; `None` means now. A sync merge passes the edit's
+/// own date, so that merging the same change twice gives the same text.
+pub(crate) fn fold_editor_line(doc: &mut Doc, done_on: Option<NaiveDate>, today: NaiveDate) {
+    let Some(id) = meta_str(&doc.meta, "id") else {
+        return;
+    };
+    let first = doc.body.lines().next().unwrap_or_default();
+    let Some(mut line) = taskline::managed(&doc.body, id) else {
+        return;
     };
     let stale = meta_str(&doc.meta, "line_digest")
-        .is_some_and(|known| known != taskline::digest(&first).as_str());
+        .is_some_and(|known| known != taskline::digest(first).as_str());
     if !stale {
-        return Some(doc);
+        return;
     }
+    line.done_on = line.done_on.or(done_on);
     let had_completed = doc.meta.get("completed").is_some();
     taskline::reconcile(&mut doc.meta, &line);
     if line.checked && !line.cancelled && !had_completed {
-        doc.pending = taskline::advance_on_tick(
-            &mut doc.meta,
-            taskline::tick_instant(line.done_on),
-            today_local(cfg.zone()),
-        );
+        doc.pending =
+            taskline::advance_on_tick(&mut doc.meta, taskline::tick_instant(line.done_on), today);
     }
-    Some(doc)
 }
 
 /// Move a terminal file into `done/` when it is not already there, creating the folder.
 ///
 /// `finish`/`cancel` write in place and then move, so a crash between the two strands a
 /// terminal file in `open/`; the idempotent branch calls this and heals it.
-fn move_if_needed(src: &Path, dest: &Path) -> Result<()> {
+pub(crate) fn move_if_needed(src: &Path, dest: &Path) -> Result<()> {
     if src == dest {
         return Ok(());
     }

@@ -14,6 +14,7 @@ use serde_json::{json, Value};
 use shards::config::load_config;
 use shards::ctx::CallCtx;
 use shards::mcp::{errors, remote::Principal, tools::Server, ToolProfile};
+use shards::sync::{hub, Change};
 use shards::Result;
 
 /// How an agent works with tasks, for clients that have the connection but not the plugin.
@@ -34,6 +35,9 @@ enum Request {
         tool: String,
         args: Value,
     },
+    /// A linked laptop's changes. The Worker admits only the device token here, which is the
+    /// owner's own machine, so there is no principal to narrow it.
+    Sync { changes: Vec<Change> },
 }
 
 /// The principal is valid only if every member also passes the vault's own identity rules.
@@ -70,6 +74,10 @@ fn answer(request: Request) -> Result<Value> {
                 Ok(outcome) => errors::success(&outcome.value, outcome.list),
                 Err(error) => errors::failure(&error),
             })
+        }
+        Request::Sync { changes } => {
+            let cfg = load_config(None, None)?;
+            Ok(json!({ "results": hub::apply(&cfg, &changes)? }))
         }
     }
 }
