@@ -4,6 +4,8 @@
 //! and does every merge ([`hub`]); a laptop only sends what changed since its base and writes
 //! what the hub answers. See `docs/superpowers/specs/2026-12-22-shards-hub-design.md`, "Sync".
 
+pub mod hub;
+pub mod merge;
 pub mod record;
 
 use serde::{Deserialize, Serialize};

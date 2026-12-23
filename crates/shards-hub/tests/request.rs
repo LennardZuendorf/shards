@@ -84,3 +84,23 @@ fn an_undeclared_actor_or_malformed_request_never_reaches_a_tool() {
         .unwrap()
         .contains("invalid hub request"));
 }
+
+#[test]
+fn a_device_syncs_changes_that_an_agent_then_sees() {
+    let hub = Hub::new();
+    let text =
+        "---\nid: t-ABCD1234\ntype: task\ntitle: From the laptop\ncreated: 2026-01-01T00:00:00Z\n\
+                updated: 2026-01-01T00:00:00Z\nstatus: open\n---\n\nbody\n";
+    let reply = hub.send(&json!({"op":"sync","changes":[
+        {"key":"t-ABCD1234","base":null,"text":text,"edited":"2026-01-01T00:00:00Z"},
+        {"key":"todoist/x","base":null,"text":"{}","edited":"2026-01-01T00:00:00Z"},
+    ]}));
+    let results = &reply["ok"]["results"];
+    assert_eq!(results[0], json!({"key":"t-ABCD1234","status":"accepted"}));
+    assert_eq!(results[1]["status"], "invalid");
+    let got = hub.call("claude", "shards_task_get", json!({"id":"t-ABCD1234"}));
+    assert!(
+        got["ok"].to_string().contains("From the laptop") && got["ok"].get("isError").is_none(),
+        "{got}"
+    );
+}
