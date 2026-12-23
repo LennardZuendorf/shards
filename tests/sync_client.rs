@@ -1575,6 +1575,34 @@ fn next_claim_goes_past_renamed_files_and_names_one_when_nothing_else_is_ready()
     );
 }
 
+/// Exit 3 tells an agent that the queue is drained, so a conflict it can retry comes first.
+#[test]
+fn next_claim_reports_a_conflict_even_when_a_renamed_file_follows() {
+    let laptop = Laptop::new();
+    laptop.new_task("One");
+    let two = laptop.new_task("Two");
+    laptop.once();
+    let first = laptop.json(&["task", "next"])["id"].clone();
+    let first = first.as_str().expect("id").to_string();
+    let second = if first == two {
+        laptop
+            .task_files()
+            .iter()
+            .find(|f| !f.contains(&two))
+            .map(|f| laptop.f.vault.join(f))
+            .expect("file")
+    } else {
+        laptop.path("open", &two)
+    };
+    std::fs::rename(second, laptop.path("open", "renamed")).expect("rename");
+    laptop.f.write(
+        &format!("tasks/.locks/{first}.lock"),
+        &std::process::id().to_string(),
+    );
+    let run = laptop.run(&["--owner", "lennard", "task", "next", "--claim"]);
+    assert_eq!(run.code, 4, "{}", run.stderr);
+}
+
 #[test]
 fn a_claim_the_hub_left_without_a_holder_fails() {
     let laptop = Laptop::new();
