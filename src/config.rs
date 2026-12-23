@@ -14,6 +14,13 @@ pub const ENV_AGENT: &str = "SHARDS_AGENT";
 pub const ENV_VAULT: &str = "SHARDS_VAULT";
 /// `$SHARDS_INDEXED_BIN`.
 pub const ENV_INDEXED_BIN: &str = "SHARDS_INDEXED_BIN";
+/// `$SHARDS_CORE_BIND`: overrides `[core.network].bind` and, unless the file says
+/// `expose = "off"`, switches the tailnet listener on.
+pub const ENV_CORE_BIND: &str = "SHARDS_CORE_BIND";
+/// `$SHARDS_CORE_EXPOSE`: overrides `[core.network].expose`.
+pub const ENV_CORE_EXPOSE: &str = "SHARDS_CORE_EXPOSE";
+/// The default `[core.network].port`.
+pub const DEFAULT_NETWORK_PORT: u16 = 7878;
 
 /// Read a `SHARDS_*` variable, falling back to its pre-rename `MESH_*` spelling.
 ///
@@ -51,6 +58,37 @@ pub struct CoreConfig {
     pub idle_timeout_s: u64,
     /// `[core].timezone`: the zone "today" and timed due dates are read in.
     pub timezone: Zone,
+    pub network: NetworkConfig,
+}
+
+/// `[core.network]`: the resident core's opt-in tailnet listener. Off by default.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NetworkConfig {
+    /// `expose = "tailnet"`, after the environment overlay.
+    pub tailnet: bool,
+    /// `tailscale`, or an address literal; the core's bind rule decides what it accepts.
+    pub bind: String,
+    /// `0` asks the OS for an ephemeral port.
+    pub port: u16,
+    /// An explicit token file, which must already exist. `None` means `<state-dir>/core.token`.
+    pub token_file: Option<PathBuf>,
+    /// Whether `scopes` lists `"write"`; `"read"` is always granted.
+    pub write: bool,
+    /// The principal every network call acts as. The listener does not start without one.
+    pub actor: Option<String>,
+}
+
+impl Default for NetworkConfig {
+    fn default() -> Self {
+        NetworkConfig {
+            tailnet: false,
+            bind: "tailscale".to_string(),
+            port: DEFAULT_NETWORK_PORT,
+            token_file: None,
+            write: false,
+            actor: None,
+        }
+    }
 }
 
 /// `[search]`.
@@ -248,6 +286,12 @@ pub fn value_kind(key: &str) -> Option<ValueKind> {
         "search.spaces" | "tasks.collections" | "todoist.projects" => ValueKind::Strings,
         "todoist.token_env" | "todoist.base_url" => ValueKind::Str,
         "core.idle_timeout_s" | "todoist.interval_secs" => ValueKind::UInt,
+        "core.network.expose"
+        | "core.network.bind"
+        | "core.network.token_file"
+        | "core.network.actor" => ValueKind::Str,
+        "core.network.scopes" => ValueKind::Strings,
+        "core.network.port" => ValueKind::UInt,
         "todoist.background" => ValueKind::Bool,
         _ => return None,
     })
@@ -293,6 +337,118 @@ fn todoist_background(raw: &toml::Table) -> Result<Option<bool>> {
     };
     value.as_bool().map(Some).ok_or_else(|| {
         ShardsError::Validation("[todoist].background must be true or false".to_string())
+    })
+}
+
+fn network_invalid(message: String) -> ShardsError {
+    ShardsError::Validation(message)
+}
+
+fn parse_expose(value: &str, source: &str) -> Result<bool> {
+    match value.trim() {
+        "off" => Ok(false),
+        "tailnet" => Ok(true),
+        other => Err(network_invalid(format!(
+            "{source} must be \"off\" or \"tailnet\", got \"{other}\""
+        ))),
+    }
+}
+
+/// `[core.network]` with the `$SHARDS_CORE_EXPOSE` / `$SHARDS_CORE_BIND` overlay. A wrong
+/// type or an unknown value is an error, never a silent default, so a typo cannot change what
+/// the core exposes.
+fn network_config(core: &toml::Table) -> Result<NetworkConfig> {
+    let empty = toml::Table::new();
+    let raw = match core.get("network") {
+        None => &empty,
+        Some(value) => value
+            .as_table()
+            .ok_or_else(|| network_invalid("[core.network] must be a table".to_string()))?,
+    };
+    let text = |key: &str| -> Result<Option<String>> {
+        raw.get(key)
+            .map(|v| {
+                v.as_str().map(|s| s.trim().to_string()).ok_or_else(|| {
+                    network_invalid(format!("[core.network].{key} must be a string"))
+                })
+            })
+            .transpose()
+    };
+    let defaults = NetworkConfig::default();
+    let file_expose = text("expose")?
+        .map(|v| parse_expose(&v, "[core.network].expose"))
+        .transpose()?;
+    let env_expose = env_var(ENV_CORE_EXPOSE)
+        .map(|v| parse_expose(&v, ENV_CORE_EXPOSE))
+        .transpose()?;
+    let env_bind = env_var(ENV_CORE_BIND)
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty());
+    let tailnet = env_expose.or(file_expose).unwrap_or(env_bind.is_some());
+    let bind = match env_bind {
+        Some(bind) => bind,
+        None => text("bind")?
+            .filter(|b| !b.is_empty())
+            .unwrap_or(defaults.bind),
+    };
+    let port = match raw.get("port") {
+        None => defaults.port,
+        Some(value) => value
+            .as_integer()
+            .and_then(|n| u16::try_from(n).ok())
+            .ok_or_else(|| {
+                network_invalid(
+                    "[core.network].port must be an integer from 0 to 65535".to_string(),
+                )
+            })?,
+    };
+    let token_file = match text("token_file")?.filter(|p| !p.is_empty()) {
+        None => None,
+        Some(raw_path) => {
+            let path = expand_user(&raw_path);
+            if !path.is_absolute() {
+                return Err(network_invalid(format!(
+                    "[core.network].token_file must be an absolute path, got \"{raw_path}\""
+                )));
+            }
+            Some(path)
+        }
+    };
+    let write = match raw.get("scopes") {
+        None => false,
+        Some(value) => {
+            let scopes = value
+                .as_array()
+                .and_then(|items| {
+                    items
+                        .iter()
+                        .map(toml::Value::as_str)
+                        .collect::<Option<Vec<_>>>()
+                })
+                .ok_or_else(|| {
+                    network_invalid("[core.network].scopes must be an array of strings".to_string())
+                })?;
+            if let Some(unknown) = scopes.iter().find(|s| !matches!(**s, "read" | "write")) {
+                return Err(network_invalid(format!(
+                    "[core.network].scopes accepts \"read\" and \"write\", got \"{unknown}\""
+                )));
+            }
+            if !scopes.contains(&"read") {
+                return Err(network_invalid(
+                    "[core.network].scopes must list \"read\"".to_string(),
+                ));
+            }
+            scopes.contains(&"write")
+        }
+    };
+    let actor = text("actor")?.filter(|a| !a.is_empty());
+    Ok(NetworkConfig {
+        tailnet,
+        bind,
+        port,
+        token_file,
+        write,
+        actor,
     })
 }
 
@@ -375,6 +531,7 @@ pub fn from_table(table: &toml::Table, vault_flag: Option<&Path>) -> Result<Conf
         })?)?,
         None => Zone::System,
     };
+    let network = network_config(core)?;
     let search = SearchConfig {
         collection: table_str(search_raw, "collection"),
         hybrid: search_raw
@@ -443,6 +600,7 @@ pub fn from_table(table: &toml::Table, vault_flag: Option<&Path>) -> Result<Conf
             me,
             idle_timeout_s,
             timezone,
+            network,
         },
         search,
         tasks,
@@ -547,6 +705,7 @@ pub mod test_support {
                 me: None,
                 idle_timeout_s: 300,
                 timezone: Zone::System,
+                network: NetworkConfig::default(),
             },
             search: SearchConfig::default(),
             tasks: TasksConfig::default(),
@@ -644,6 +803,70 @@ mod tests {
             assert_eq!(err.code(), 2, "{raw}");
             assert!(err.to_string().contains("idle_timeout_s"), "{raw}: {err}");
         }
+    }
+
+    #[test]
+    fn the_network_table_defaults_to_off_and_rejects_bad_values() {
+        // The environment overlay is exercised by the host's service_network tests, which
+        // control the daemon's environment; these cases read the file alone.
+        if std::env::var_os(ENV_CORE_BIND).is_some() || std::env::var_os(ENV_CORE_EXPOSE).is_some()
+        {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let v = dir.path().display();
+        let cfg = parse(&format!("[core]\nvault_path = \"{v}\"\n")).unwrap();
+        assert_eq!(cfg.core.network, NetworkConfig::default());
+        assert!(!cfg.core.network.tailnet);
+        assert_eq!(cfg.core.network.bind, "tailscale");
+        assert_eq!(cfg.core.network.port, 7878);
+
+        let cfg = parse(&format!(
+            "[core]\nvault_path = \"{v}\"\n[core.network]\nexpose = \"tailnet\"\n\
+             bind = \"100.101.102.103\"\nport = 0\ntoken_file = \"/etc/shards/core.token\"\n\
+             scopes = [\"read\", \"write\"]\nactor = \"lennard\"\n"
+        ))
+        .unwrap();
+        assert_eq!(
+            cfg.core.network,
+            NetworkConfig {
+                tailnet: true,
+                bind: "100.101.102.103".into(),
+                port: 0,
+                token_file: Some(PathBuf::from("/etc/shards/core.token")),
+                write: true,
+                actor: Some("lennard".into()),
+            }
+        );
+        let cfg = parse(&format!(
+            "[core]\nvault_path = \"{v}\"\n[core.network]\ntoken_file = \"\"\nactor = \"\"\n"
+        ))
+        .unwrap();
+        assert_eq!(cfg.core.network.token_file, None, "empty means the default");
+        assert_eq!(cfg.core.network.actor, None);
+
+        for (raw, needle) in [
+            ("expose = \"on\"", "expose"),
+            ("expose = true", "expose"),
+            ("port = 70000", "port"),
+            ("port = -1", "port"),
+            ("port = \"7878\"", "port"),
+            ("scopes = [\"admin\"]", "scopes"),
+            ("scopes = [\"write\"]", "scopes"),
+            ("scopes = \"read\"", "scopes"),
+            ("token_file = \"relative.token\"", "token_file"),
+            ("actor = 7", "actor"),
+        ] {
+            let err = parse(&format!(
+                "[core]\nvault_path = \"{v}\"\n[core.network]\n{raw}\n"
+            ))
+            .unwrap_err();
+            assert_eq!(err.code(), 2, "{raw}");
+            assert!(err.to_string().contains(needle), "{raw}: {err}");
+        }
+        assert_eq!(value_kind("core.network.expose"), Some(ValueKind::Str));
+        assert_eq!(value_kind("core.network.scopes"), Some(ValueKind::Strings));
+        assert_eq!(value_kind("core.network.port"), Some(ValueKind::UInt));
     }
 
     #[test]

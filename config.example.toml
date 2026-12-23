@@ -49,6 +49,40 @@ agent = "my-agent"
 # the system zone. Set it when more than one machine works on the same vault.
 # timezone = "Europe/Berlin"
 
+[core.network]
+# The resident core's opt-in tailnet listener: a second HTTP listener for agents
+# on other machines of your tailnet. Off by default; the Unix socket and the
+# loopback listener are unaffected either way.
+#
+# Only POST /api/call/{tool}, GET /api/health and GET /api/capabilities exist on
+# it. Every request needs `Authorization: Bearer <token>` (or x-shards-token) and
+# `x-shards-vault: <vault key>`. host_* tools, /api/events and /api/shutdown
+# answer 404 there, and any Origin header is refused.
+#
+# "off" or "tailnet". $SHARDS_CORE_EXPOSE overrides it; $SHARDS_CORE_BIND also
+# switches it on unless this key says "off" explicitly.
+expose = "off"
+# "tailscale" binds the first address `tailscale ip -4` prints. A literal must
+# be loopback (127.0.0.0/8, ::1) or a Tailscale address (100.64.0.0/10,
+# fd7a:115c:a1e0::/48). 0.0.0.0, ::, LAN, public addresses and hostnames are
+# refused at start-up, nothing is bound, and the bind never falls back to
+# another address. $SHARDS_CORE_BIND overrides this key.
+bind = "tailscale"
+# TCP port of the listener; 0 picks an ephemeral one. Default: 7878.
+port = 7878
+# The bearer token file, `v1.<vault key>.<64 lowercase hex>`, mode 0600. Empty
+# means <state-dir>/core.token, which the core mints on its first tailnet start.
+# An explicit path must already exist with mode 0600 and this vault's key, or
+# the core refuses to start. Delete the default file and restart to rotate it.
+token_file = ""
+# ["read"] (the default) or ["read", "write"]. Read covers list, get, search and
+# health; "write" must be listed for any mutating tool.
+scopes = ["read"]
+# The principal every network call acts as; owner, claimed_by, claimer and agent
+# arguments must be absent or equal it. Required with expose = "tailnet": without
+# it the core refuses to start.
+actor = ""
+
 [spaces]
 # The five spaces. This whole table is optional, and so is every key in it:
 # omitting it reproduces the pre-rewrite layout exactly, so a shards 0.1.0 config
