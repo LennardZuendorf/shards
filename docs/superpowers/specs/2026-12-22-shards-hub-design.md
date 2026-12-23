@@ -141,7 +141,7 @@ All routes take a device token. Agent tokens and the admin secret are refused.
 | `GET /sync/stream` | WebSocket. Text `ping` gets `pong` |
 | `POST /sync/restore` | `{key}` stores a deleted record's last text again. 404 when there is none |
 | `PUT /sync/todoist/files` | `{files: {stem: text}}` stores bases from the laptop. Refused while Todoist is enabled |
-| `PUT /sync/todoist` | `{enabled, projects, interval_secs}`. Never accepts a URL. 409 when another device turned it on |
+| `PUT /sync/todoist` | `{enabled, projects, interval_secs}`. Never accepts a URL. 409 when another device turned it on and still has a working token; after `shards sync token revoke`, setup on another laptop takes it over |
 | `POST /sync/todoist/run` | Starts a run now, 202 |
 
 `POST /admin/tokens` with `{"device": "laptop"}` creates a device token. `PUT /admin/vault` also

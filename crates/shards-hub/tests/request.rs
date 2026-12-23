@@ -96,7 +96,8 @@ fn a_device_syncs_changes_that_an_agent_then_sees() {
         {"key":"todoist/x","base":null,"text":"{}","edited":"2026-01-01T00:00:00Z"},
     ]}));
     let results = &reply["ok"]["results"];
-    assert_eq!(results[0], json!({"key":"t-ABCD1234","status":"accepted"}));
+    // The hub adds the managed line, so what it keeps is not what was sent.
+    assert_eq!(results[0], json!({"key":"t-ABCD1234","status":"merged"}));
     assert_eq!(results[1]["status"], "invalid");
     let got = hub.call("claude", "shards_task_get", json!({"id":"t-ABCD1234"}));
     assert!(
