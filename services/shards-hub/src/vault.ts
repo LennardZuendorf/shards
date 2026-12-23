@@ -273,8 +273,11 @@ export class Vault extends DurableObject<Env> {
   override async alarm(): Promise<void> {
     // Set before anything is awaited, so switching Todoist off always finds the run to wait for.
     this.todoistRun = this.scheduledRun();
-    await this.todoistRun;
-    this.todoistRun = null;
+    try {
+      await this.todoistRun;
+    } finally {
+      this.todoistRun = null;
+    }
   }
 
   private async scheduledRun(): Promise<void> {
