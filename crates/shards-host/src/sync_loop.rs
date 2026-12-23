@@ -81,11 +81,11 @@ impl SyncSignal {
 /// Start the loop on the current runtime. `linked` follows the config, and is already right
 /// when this returns: a linked daemon must not idle out.
 pub fn start(host: Host, linked: Arc<AtomicBool>) -> SyncSignal {
-    linked.store(hub_of(&host).flatten().is_some(), Ordering::SeqCst);
     let (events, inbox) = mpsc::unbounded_channel();
     if Timing::from_env().debounce.is_zero() {
         return SyncSignal(events);
     }
+    linked.store(hub_of(&host).flatten().is_some(), Ordering::SeqCst);
     tokio::spawn(run(host, events.clone(), inbox, linked));
     SyncSignal(events)
 }
@@ -110,11 +110,16 @@ async fn run(
     // Zero while the last pass succeeded.
     let mut retry = Duration::ZERO;
     let mut last_error = None;
+    let mut config_seen = Instant::now();
     loop {
         if let Some(seen) = hub_of(&host) {
             hub = seen;
+            config_seen = Instant::now();
         }
-        linked.store(hub.is_some(), Ordering::SeqCst);
+        // An editor may be saving the config. One that stays unreadable is gone, perhaps with its
+        // vault, and a daemon for it must idle out like any other.
+        let gone = config_seen.elapsed() > timing.dead;
+        linked.store(hub.is_some() && !gone, Ordering::SeqCst);
         if stream.as_ref().map(|(hub, _)| hub) != hub.as_ref() {
             if let Some((_, task)) = stream.take() {
                 task.abort();
