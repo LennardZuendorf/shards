@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
+use super::client::SyncRequest;
 use super::record::Key;
 use crate::error::{Result, ShardsError};
 use crate::storage::atomic::atomic_write;
@@ -20,6 +21,10 @@ pub struct Base {
     /// The hub revision this text was agreed at.
     pub rev: u64,
     pub text: String,
+    /// The task's file name here, so that a file which can no longer be read as the task is not
+    /// taken for a deleted one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
 }
 
 /// How far this laptop has read the hub's records, and which hub that was.
@@ -27,6 +32,9 @@ pub struct Base {
 pub struct Cursor {
     pub hub: String,
     pub rev: u64,
+    /// The hub's storage, as it named itself. Another one means the bases describe nothing.
+    #[serde(default)]
+    pub epoch: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -174,6 +182,19 @@ pub fn save_cursor(vault: &Path, cursor: &Cursor) -> Result<()> {
     save(&dir(vault).join("cursor.json"), cursor)
 }
 
+/// The request that may have reached the hub without its reply reaching us.
+pub(super) fn request(vault: &Path) -> Result<Option<SyncRequest>> {
+    load(&dir(vault).join("request.json"))
+}
+
+pub(super) fn save_request(vault: &Path, request: &SyncRequest) -> Result<()> {
+    save(&dir(vault).join("request.json"), request)
+}
+
+pub(super) fn remove_request(vault: &Path) -> Result<()> {
+    remove_if_present(&dir(vault).join("request.json"))
+}
+
 /// A missing or damaged status is the default one: it only reports, nothing depends on it.
 pub fn status(vault: &Path) -> Status {
     load(&dir(vault).join("status.json"))
@@ -186,10 +207,11 @@ pub fn save_status(vault: &Path, status: &Status) -> Result<()> {
     save(&dir(vault).join("status.json"), status)
 }
 
-/// Forget every base and the cursor, so the next pass uploads the whole vault. For a new or
-/// emptied hub only.
+/// Forget every base, the cursor and the saved request, so the next pass uploads the whole vault.
+/// For a new or emptied hub only.
 pub fn reset(vault: &Path) -> Result<()> {
     remove_if_present(&dir(vault).join("cursor.json"))?;
+    remove_request(vault)?;
     match std::fs::remove_dir_all(dir(vault).join("base")) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),

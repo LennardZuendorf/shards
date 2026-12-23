@@ -92,7 +92,8 @@ impl Hub {
                 records.sort_by_key(|r| r["rev"].as_u64());
                 (
                     200,
-                    json!({ "rev": self.rev, "results": results, "records": records }),
+                    json!({ "rev": self.rev, "epoch": "e1", "results": results,
+                            "records": records }),
                 )
             }
             _ => (404, json!({})),

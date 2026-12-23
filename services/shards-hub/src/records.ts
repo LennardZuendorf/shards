@@ -26,7 +26,8 @@ export function recordPaths(key: string): string[] {
   return [`tasks/open/${key}.md`, `tasks/done/${key}.md`];
 }
 
-const KEPT_MS = 30 * 86_400_000;
+/** How long a deleted record's text and a request's verdicts are kept. */
+export const KEPT_MS = 30 * 86_400_000;
 const PAGE_RECORDS = 500;
 const PAGE_BYTES = 2 * 1024 * 1024;
 
@@ -79,6 +80,20 @@ export class Records {
     }
     this.sql.exec('UPDATE records SET last = NULL WHERE last IS NOT NULL AND deleted_at <= ?', Date.now() - KEPT_MS);
     return changed.size > 0;
+  }
+
+  /**
+   * Give a record a new revision when the hub holds another text than the one a laptop sent and
+   * the change did not already revise it, so that the laptop hears what the hub kept. Call it
+   * after the files are stored. `before` is the head before the change.
+   */
+  restate(key: string, sent: string | null, before: number): boolean {
+    const row = this.sql
+      .exec<{ rev: number; body: ArrayBuffer | null }>('SELECT r.rev, f.body FROM records r LEFT JOIN files f ON f.path = r.path AND r.deleted_at IS NULL WHERE r.key = ?', key)
+      .toArray()[0];
+    if (!row || row.rev > before || (row.body === null ? null : new TextDecoder().decode(row.body)) === sent) return false;
+    this.sql.exec('UPDATE records SET rev = ? WHERE key = ?', this.head() + 1, key);
+    return true;
   }
 
   /** A deleted record whose last text is still kept. */

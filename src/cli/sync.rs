@@ -163,10 +163,11 @@ pub fn run(ctx: &mut Ctx, args: SyncArgs) -> Result<()> {
         }
         SyncSub::Unlink { out: flags } => {
             let (path, cfg) = load(ctx, &flags)?;
-            let report = link::unlink(&cfg, &path)?;
-            let mut lines = report_lines(&report);
+            let done = link::unlink(&cfg, &path)?;
+            let mut lines = report_lines(&done.pass);
             lines.push("unlinked: this vault no longer syncs with a hub".to_string());
-            emit(ctx, &to_json(&report)?, &lines);
+            lines.extend(done.notice.clone());
+            emit(ctx, &to_json(&done)?, &lines);
             Ok(())
         }
         SyncSub::Token { sub } => token(ctx, sub),

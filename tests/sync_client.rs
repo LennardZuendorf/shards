@@ -26,11 +26,21 @@ struct Hub {
     /// `METHOD path` of every request, and the body of every `/sync`.
     requests: Vec<String>,
     batches: Vec<usize>,
+    bodies: Vec<Json>,
+    /// Names this hub's storage; a new one is another hub.
+    epoch: u64,
+    /// The last request id and verdicts per device.
+    seen: BTreeMap<String, (String, Json)>,
+    /// Answer every change with `renamed` to this id and apply nothing: a hostile hub.
+    rename_to: Option<String>,
     todoist_enabled: bool,
+    todoist_owner: String,
     todoist_files: BTreeMap<String, String>,
     page: usize,
     /// Apply the next `/sync`, then close without replying.
     drop_reply: bool,
+    /// Out of storage: takes deletes only.
+    full: bool,
     /// Runs after the hub has merged and before it replies.
     during_sync: Option<Hook>,
     refuse: BTreeMap<String, String>,
@@ -59,11 +69,70 @@ impl Hub {
             .collect()
     }
 
+    /// Data lost: the records are gone and the storage is new. The tokens are kept.
+    fn lose_data(&mut self) {
+        self.records.clear();
+        self.seen.clear();
+        self.rev = 0;
+        self.epoch += 1;
+    }
+
+    fn sync(&mut self, device: &str, body: &Json) -> (u16, Json) {
+        let epoch = format!("epoch-{}", self.epoch);
+        let since = body["since"].as_u64().unwrap_or(0);
+        if body["epoch"].as_str().is_some_and(|e| e != epoch) {
+            return (409, json!({ "kind": "other_hub" }));
+        }
+        if since > self.rev {
+            return (409, json!({ "kind": "cursor_ahead" }));
+        }
+        let changes = body["changes"].as_array().cloned().unwrap_or_default();
+        self.batches.push(changes.len());
+        let request = body["request"].as_str().map(str::to_string);
+        assert_eq!(request.is_some(), !changes.is_empty(), "{body}");
+        let results = match self.seen.get(device) {
+            Some((id, results)) if Some(id) == request.as_ref() => results.clone(),
+            _ => {
+                let results = json!(changes.iter().map(|c| self.merge(c)).collect::<Vec<_>>());
+                if let Some(id) = request {
+                    self.seen.insert(device.to_string(), (id, results.clone()));
+                }
+                results
+            }
+        };
+        let mut newer: Vec<(u64, String, Option<String>)> = self
+            .records
+            .iter()
+            .filter(|(_, (rev, _))| *rev > since)
+            .map(|(key, (rev, text))| (*rev, key.clone(), text.clone()))
+            .collect();
+        newer.sort();
+        let page = if self.page == 0 { 500 } else { self.page };
+        let more = newer.len() > page;
+        newer.truncate(page);
+        let rev = match newer.last() {
+            Some(last) if more => last.0,
+            _ => self.rev,
+        };
+        let records: Vec<Json> = newer
+            .into_iter()
+            .map(|(rev, key, text)| json!({ "key": key, "rev": rev, "text": text }))
+            .collect();
+        (
+            200,
+            json!({ "rev": rev, "epoch": epoch, "results": results, "records": records,
+                    "more": more }),
+        )
+    }
+
     fn merge(&mut self, change: &Json) -> Json {
         let key = change["key"].as_str().unwrap_or_default().to_string();
         let text = change["text"].as_str().map(str::to_string);
         if let Some(message) = self.refuse.get(&key) {
             return json!({ "key": key, "status": "invalid", "message": message });
+        }
+        if let Some(id) = &self.rename_to {
+            return json!({ "key": key, "status": "renamed", "id": id });
         }
         let current = self.text(&key);
         let created = |t: &str| {
@@ -125,28 +194,16 @@ impl Hub {
             }
             ("DELETE", _) => (204, Json::Null),
             ("POST", "/sync") => {
-                let changes = body["changes"].as_array().cloned().unwrap_or_default();
-                self.batches.push(changes.len());
-                let results: Vec<Json> = changes.iter().map(|c| self.merge(c)).collect();
-                let since = body["since"].as_u64().unwrap_or(0);
-                let mut newer: Vec<(u64, String, Option<String>)> = self
-                    .records
-                    .iter()
-                    .filter(|(_, (rev, _))| *rev > since)
-                    .map(|(key, (rev, text))| (*rev, key.clone(), text.clone()))
-                    .collect();
-                newer.sort();
-                let page = if self.page == 0 { 500 } else { self.page };
-                let more = newer.len() > page;
-                let records: Vec<Json> = newer
-                    .into_iter()
-                    .take(page)
-                    .map(|(rev, key, text)| json!({ "key": key, "rev": rev, "text": text }))
-                    .collect();
-                (
-                    200,
-                    json!({ "rev": self.rev, "results": results, "records": records, "more": more }),
-                )
+                self.bodies.push(body.clone());
+                let grows = |c: &Json| !c["text"].is_null();
+                if self.full
+                    && body["changes"]
+                        .as_array()
+                        .is_some_and(|c| c.iter().any(grows))
+                {
+                    return (507, json!({}));
+                }
+                self.sync(auth, body)
             }
             ("POST", "/sync/restore") => {
                 let key = body["key"].as_str().unwrap_or_default().to_string();
@@ -169,6 +226,10 @@ impl Hub {
                 (200, json!({}))
             }
             ("PUT", "/sync/todoist") => {
+                if self.todoist_enabled && self.todoist_owner != auth {
+                    return (409, json!({}));
+                }
+                self.todoist_owner = auth.to_string();
                 self.todoist_enabled = body["enabled"].as_bool().unwrap_or(false);
                 (200, json!({}))
             }
@@ -178,6 +239,7 @@ impl Hub {
     }
 }
 
+#[derive(Clone)]
 struct FakeHub {
     addr: SocketAddr,
     state: Arc<Mutex<Hub>>,
@@ -282,6 +344,14 @@ impl Laptop {
     fn unlinked(config: &str) -> Laptop {
         Laptop {
             hub: FakeHub::new(),
+            f: VaultFixture::with(config),
+        }
+    }
+
+    /// A second laptop of the same person, linked to `hub`.
+    fn joined(hub: &FakeHub, config: &str) -> Laptop {
+        Laptop {
+            hub: hub.clone(),
             f: VaultFixture::with(config),
         }
     }
@@ -404,7 +474,34 @@ fn setup_links_uploads_and_running_it_again_creates_no_second_token() {
 }
 
 #[test]
-fn a_hub_that_lost_everything_is_uploaded_again() {
+fn a_hub_that_lost_everything_is_uploaded_again_by_every_laptop() {
+    let zero = Laptop::new();
+    let one = Laptop::joined(&zero.hub, CONFIG);
+    one.setup();
+    let a = zero.new_task("From zero");
+    zero.once();
+    let b = one.new_task("From one");
+    one.once();
+    zero.once();
+
+    zero.hub.state().lose_data();
+    // The hub's new records must not be mistaken for ones already read.
+    for i in 0..5 {
+        zero.new_task(&format!("Later {i}"));
+    }
+    zero.once();
+    one.once();
+    zero.once();
+
+    let keys = zero.hub.state().keys();
+    assert_eq!(keys.len(), 7, "{keys:?}");
+    assert!(keys.contains(&a) && keys.contains(&b));
+    assert_eq!(zero.task_files(), one.task_files());
+    assert_eq!(zero.task_files().len(), 7);
+}
+
+#[test]
+fn a_cursor_ahead_of_the_hub_starts_again_without_a_command() {
     let laptop = Laptop::new();
     let id = laptop.new_task("Survives");
     laptop.once();
@@ -412,13 +509,9 @@ fn a_hub_that_lost_everything_is_uploaded_again() {
         let mut hub = laptop.hub.state();
         hub.records.clear();
         hub.rev = 0;
-        hub.vault = None;
     }
-    let run = laptop.run(&["sync", "--once"]);
-    assert_ne!(run.code, 0);
-    assert!(run.stderr.contains("behind this laptop"), "{}", run.stderr);
-    laptop.setup();
-    assert!(laptop.hub.state().text(&id).is_some());
+    laptop.once();
+    assert_eq!(laptop.hub.state().keys(), std::slice::from_ref(&id));
 }
 
 #[test]
@@ -951,4 +1044,263 @@ fn setup_needs_an_owner_and_a_safe_address() {
     let run = laptop.run(&["sync", "setup", "--hub", "http://hub.example.com"]);
     assert!(run.stderr.contains("https://"), "{}", run.stderr);
     assert!(laptop.hub.state().requests.is_empty());
+}
+
+/// The `/sync` bodies that carried changes.
+fn sent_bodies(laptop: &Laptop) -> Vec<Json> {
+    let hub = laptop.hub.state();
+    let with_changes = |b: &&Json| b["changes"].as_array().is_some_and(|c| !c.is_empty());
+    hub.bodies.iter().filter(with_changes).cloned().collect()
+}
+
+#[test]
+fn a_lost_reply_is_asked_again_unchanged_before_new_edits_are_sent() {
+    let laptop = Laptop::new();
+    let id = laptop.new_task("Draft");
+    laptop.once();
+    let path = laptop.path("open", &id);
+    retitle(&path, "Draft", "First");
+    laptop.hub.state().bodies.clear();
+    laptop.hub.state().drop_reply = true;
+    assert_ne!(laptop.run(&["sync", "--once"]).code, 0);
+    let saved = laptop.f.vault.join(".shards/sync/request.json");
+    assert!(saved.is_file());
+
+    retitle(&path, "First", "Second");
+    laptop.once();
+    let bodies = sent_bodies(&laptop);
+    assert_eq!(bodies[0], bodies[1], "resent as it was");
+    assert_ne!(bodies[2]["request"], bodies[1]["request"]);
+    // The verdict of the first made it the base of the second.
+    let base = bodies[2]["changes"][0]["base"].as_str().expect("base");
+    assert!(base.contains("First"), "{base}");
+    assert!(laptop
+        .hub
+        .state()
+        .text(&id)
+        .expect("hub")
+        .contains("Second"));
+    assert!(laptop.read("open", &id).contains("Second"));
+    assert!(!saved.exists());
+}
+
+#[test]
+fn undoing_a_delete_whose_reply_was_lost_brings_the_task_back() {
+    let laptop = Laptop::new();
+    let id = laptop.new_task("Undo me");
+    laptop.once();
+    let path = laptop.path("open", &id);
+    let bytes = std::fs::read(&path).expect("read");
+    std::fs::remove_file(&path).expect("delete");
+    laptop.hub.state().drop_reply = true;
+    assert_ne!(laptop.run(&["sync", "--once"]).code, 0);
+    std::fs::write(&path, bytes).expect("undo");
+
+    laptop.hub.state().bodies.clear();
+    laptop.once();
+    laptop.once();
+    assert!(path.is_file(), "the undone task was trashed again");
+    assert!(laptop.hub.state().text(&id).is_some());
+    let bodies = sent_bodies(&laptop);
+    assert_eq!(bodies[1]["changes"][0]["base"], Json::Null, "a new task");
+}
+
+#[test]
+fn a_task_retitled_after_the_reply_to_its_rename_was_lost_is_not_duplicated() {
+    let laptop = Laptop::new();
+    let id = collide(&laptop);
+    laptop.hub.state().drop_reply = true;
+    assert_ne!(laptop.run(&["sync", "--once"]).code, 0);
+    retitle(&laptop.path("open", &id), "Mine", "Better");
+    laptop.once();
+    laptop.once();
+    assert_both(&laptop, &id, "Better");
+}
+
+#[test]
+fn a_hub_that_renames_everything_removes_nothing() {
+    let laptop = Laptop::new();
+    let ids: Vec<String> = (0..3).map(|i| laptop.new_task(&format!("T{i}"))).collect();
+    laptop.once();
+    for id in &ids {
+        retitle(&laptop.path("open", id), "title: T", "title: Edited ");
+    }
+    let before: Vec<String> = ids.iter().map(|id| laptop.read("open", id)).collect();
+    laptop.hub.state().rename_to = Some(ids[0].clone());
+    let report = laptop.once();
+    assert_eq!(laptop.task_files().len(), 3, "{report}");
+    for (id, text) in ids.iter().zip(before) {
+        assert_eq!(laptop.read("open", id), text);
+    }
+    assert_eq!(report["renamed"], json!([]), "{report}");
+    assert!(report["skipped"].to_string().contains("another file here"));
+}
+
+#[test]
+fn new_tasks_follow_a_renamed_task_and_synced_ones_do_not() {
+    let laptop = Laptop::new();
+    let old = laptop.new_task("Mine");
+    let synced = format!("{}[[{old}]]\n", task("t-SYNCED", "Knows the hub's", "open"));
+    laptop.hub.state().put("t-SYNCED", Some(synced));
+    laptop.once();
+    laptop.hub.state().records.remove(&old);
+    std::fs::remove_dir_all(laptop.f.vault.join(".shards/sync/base/task")).expect("unsync");
+    std::fs::create_dir_all(laptop.f.vault.join(".shards/sync/base/task")).expect("mkdir");
+    let base = json!({ "rev": 1, "text": laptop.read("open", "t-SYNCED") });
+    let at = laptop.f.vault.join(".shards/sync/base/task/t-SYNCED.json");
+    std::fs::write(at, base.to_string()).expect("base");
+    let other = task(&old, "The hub's other task", "open");
+    laptop.hub.state().put(&old, Some(other));
+    let needs = task("t-NEEDS", "Needs mine", "open").replace(
+        "related: []",
+        &format!("related: []\nparent: {old}\nblocked_by: [{old}]"),
+    );
+    std::fs::write(
+        laptop.path("open", "t-NEEDS"),
+        needs + &format!("[[{old}]]\n"),
+    )
+    .expect("write");
+
+    laptop.once();
+    laptop.once();
+    let new = format!("{old}NEW");
+    let followed = laptop.read("open", "t-NEEDS");
+    assert!(followed.contains(&format!("parent: {new}")), "{followed}");
+    assert!(followed.contains(&format!("[[{new}]]")), "{followed}");
+    assert!(!followed.contains(&format!("{old}\n")), "{followed}");
+    assert!(laptop
+        .read("open", "t-SYNCED")
+        .contains(&format!("[[{old}]]")));
+    let hub = laptop.hub.state().text("t-NEEDS").expect("hub");
+    assert!(hub.contains(&format!("parent: {new}")), "{hub}");
+}
+
+#[test]
+fn moving_between_folders_never_replaces_another_file() {
+    let laptop = Laptop::new();
+    let text = task("t-AAAA", "Moves", "open");
+    laptop.hub.state().put("t-AAAA", Some(text));
+    laptop.once();
+    let weekly = laptop.path("open", "Weekly");
+    std::fs::rename(laptop.path("open", "t-AAAA"), &weekly).expect("rename");
+    let precious = task("t-BBBB", "Precious", "done");
+    std::fs::create_dir_all(laptop.path("done", "x").parent().expect("parent")).expect("mkdir");
+    std::fs::write(laptop.path("done", "Weekly"), &precious).expect("other");
+    laptop.once();
+
+    let done = task("t-AAAA", "Moves", "done");
+    laptop.hub.state().put("t-AAAA", Some(done.clone()));
+    laptop.once();
+    assert_eq!(laptop.read("done", "Weekly"), precious);
+    assert_eq!(laptop.read("done", "t-AAAA"), done);
+    assert!(!weekly.exists());
+}
+
+#[test]
+fn a_file_that_cannot_be_read_is_not_a_delete() {
+    let laptop = Laptop::new();
+    let ids: Vec<String> = (0..3).map(|i| laptop.new_task(&format!("T{i}"))).collect();
+    laptop.once();
+    let mine = laptop.path("open", "My task");
+    std::fs::rename(laptop.path("open", &ids[0]), &mine).expect("rename");
+    laptop.once();
+
+    // Latin-1, empty and over the size limit, all under the name the base remembers.
+    let good = std::fs::read(&mine).expect("read");
+    let mut latin = good.clone();
+    latin.extend_from_slice(b"caf\xe9\n");
+    for bytes in [latin, Vec::new(), vec![b'x'; 5 * 1024 * 1024]] {
+        std::fs::write(&mine, bytes).expect("break");
+        let report = laptop.once();
+        assert_eq!(report["sent"], 0, "{report}");
+        assert_eq!(laptop.hub.state().keys().len(), 3, "{report}");
+    }
+
+    // Nothing says whose this is, so no delete goes out while it is there.
+    std::fs::write(&mine, good).expect("repair");
+    let unknown = laptop.path("open", "Untitled");
+    std::fs::write(&unknown, "").expect("empty");
+    std::fs::remove_file(laptop.path("open", &ids[1])).expect("delete");
+    let report = laptop.once();
+    assert_eq!(report["held_deletes"], json!([ids[1]]), "{report}");
+    assert!(report["skipped"].to_string().contains("cannot tell"));
+    assert_eq!(laptop.hub.state().keys().len(), 3);
+
+    std::fs::remove_file(unknown).expect("remove");
+    laptop.once();
+    assert_eq!(laptop.hub.state().keys().len(), 2);
+}
+
+const TODOIST: &str = "[todoist]\nprojects = [\"Work\"]\n";
+
+#[test]
+fn a_second_laptop_leaves_the_hubs_todoist_to_the_one_that_turned_it_on() {
+    let config = format!("{CONFIG}{TODOIST}");
+    let first = Laptop::unlinked(&config);
+    first.setup();
+    let second = Laptop::joined(&first.hub, &config);
+    second.setup();
+    assert!(first.hub.state().todoist_enabled);
+
+    let done = second.json(&["sync", "unlink"]);
+    assert!(done["notice"]
+        .as_str()
+        .expect("notice")
+        .contains("background"));
+    assert!(first.hub.state().todoist_enabled, "left running");
+    let text = std::fs::read_to_string(&second.f.config).expect("config");
+    assert!(text.contains("background = false"), "{text}");
+
+    let done = first.json(&["sync", "unlink"]);
+    assert_eq!(done["notice"], Json::Null);
+    assert!(!first.hub.state().todoist_enabled);
+    let text = std::fs::read_to_string(&first.f.config).expect("config");
+    assert!(!text.contains("background = false"), "{text}");
+}
+
+#[test]
+fn setup_stops_before_uploading_items_the_hub_holds_under_other_ids() {
+    let laptop = Laptop::unlinked(CONFIG);
+    let imported = |id: &str, item: usize| {
+        task(id, "Imported", "open")
+            .replace("related: []", &format!("related: []\ntodoist_id: '{item}'"))
+    };
+    std::fs::create_dir_all(laptop.path("open", "x").parent().expect("parent")).expect("mkdir");
+    for i in 0..7 {
+        laptop.hub.state().put(
+            &format!("t-HUB{i}"),
+            Some(imported(&format!("t-HUB{i}"), i)),
+        );
+        let id = format!("t-MINE{i}");
+        std::fs::write(laptop.path("open", &id), imported(&id, i)).expect("write");
+    }
+    let url = laptop.hub.url();
+    let run = laptop.run(&["sync", "setup", "--hub", &url, "--device", "air"]);
+    assert_eq!(run.code, 2, "{}", run.stderr);
+    assert!(run.stderr.contains("7 tasks"), "{}", run.stderr);
+    assert!(run.stderr.contains("t-MINE4") && !run.stderr.contains("t-MINE5"));
+    assert_eq!(laptop.hub.state().keys().len(), 7, "nothing uploaded");
+    let config = std::fs::read_to_string(&laptop.f.config).expect("config");
+    assert!(!config.contains("[sync]"), "{config}");
+}
+
+/// The refused request must not be asked again first, or the delete that makes room never goes out.
+#[test]
+fn a_full_hub_still_takes_a_delete() {
+    let laptop = Laptop::new();
+    let old = laptop.new_task("Old");
+    laptop.once();
+    laptop.hub.state().full = true;
+    let new = laptop.new_task("No room");
+    let refused = laptop.run(&["sync", "--once"]);
+    assert_ne!(refused.code, 0);
+    assert!(
+        refused.stderr.contains("storage is full"),
+        "{}",
+        refused.stderr
+    );
+    std::fs::remove_file(laptop.path("open", &new)).expect("give up on the new one");
+    std::fs::remove_file(laptop.path("open", &old)).expect("make room");
+    assert_eq!(laptop.once()["sent"], 1);
+    assert_eq!(laptop.hub.state().text(&old), None);
 }

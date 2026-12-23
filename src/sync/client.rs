@@ -16,20 +16,31 @@ use crate::error::{Result, ShardsError};
 pub const KIND_UNREACHABLE: &str = "hub_unreachable";
 /// The envelope `kind` when the hub answered with a failure.
 pub const KIND_HUB: &str = "hub_error";
+/// The envelope `kind` when the hub is not the one the bases describe, or has lost data. The pass
+/// forgets them and starts again.
+pub const KIND_RESET: &str = "hub_reset";
+/// The envelope `kind` when the hub refused a request for what is in it, so it applied nothing and
+/// would refuse the same request again.
+pub const KIND_REFUSED: &str = "hub_refused";
 /// The default time one call may take.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_REPLY_BYTES: u64 = 64 * 1024 * 1024;
 
-/// The body of `POST /sync`.
-#[derive(Debug, Serialize)]
-pub struct SyncRequest<'a> {
+/// The body of `POST /sync`. Saved while it is in flight, so that a lost reply is asked again.
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct SyncRequest {
     pub since: u64,
-    pub changes: &'a [Change],
+    /// `None` on the first request to a hub.
+    pub epoch: Option<String>,
+    /// `None` without changes. The hub answers a repeated id without applying anything.
+    pub request: Option<String>,
+    pub changes: Vec<Change>,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct SyncReply {
     pub rev: u64,
+    pub epoch: String,
     #[serde(default)]
     pub results: Vec<Outcome>,
     #[serde(default)]
@@ -116,6 +127,26 @@ impl Client {
         let body = serde_json::to_string(request)
             .map_err(|e| ShardsError::validation(format!("sync: cannot encode changes: {e}")))?;
         let (status, text) = self.send("POST", "/sync", Some(&body))?;
+        let kind = || {
+            let body: Json = serde_json::from_str(&text).ok()?;
+            Some(body.get("kind")?.as_str()?.to_string())
+        };
+        if status == 409 && matches!(kind().as_deref(), Some("other_hub" | "cursor_ahead")) {
+            return Err(ShardsError::kinded(
+                KIND_RESET,
+                "sync: the hub is not the one this laptop synced with",
+            ));
+        }
+        if status == 507 {
+            return Err(ShardsError::kinded(
+                KIND_REFUSED,
+                "sync: the hub's storage is full; delete tasks you no longer need",
+            ));
+        }
+        if matches!(status, 400 | 413) {
+            let error = failed("POST", "/sync", status);
+            return Err(ShardsError::kinded(KIND_REFUSED, error.to_string()));
+        }
         if !(200..300).contains(&status) {
             return Err(failed("POST", "/sync", status));
         }
@@ -123,8 +154,9 @@ impl Client {
     }
 
     /// Whether the hub accepts this device token. An unreachable hub is an error, not a "no".
-    pub fn token_works(&self, since: u64) -> Result<bool> {
-        let body = json!({ "since": since, "changes": [] }).to_string();
+    pub fn token_works(&self) -> Result<bool> {
+        let body = serde_json::to_string(&SyncRequest::default())
+            .map_err(|e| ShardsError::validation(format!("sync: cannot encode a request: {e}")))?;
         match self.send("POST", "/sync", Some(&body))?.0 {
             200..=299 => Ok(true),
             401 | 403 => Ok(false),
@@ -152,9 +184,17 @@ impl Client {
         }
     }
 
-    pub fn put_todoist(&self, enabled: bool, projects: &[String], interval: u64) -> Result<()> {
+    /// `false` when another device turned Todoist on, so only that one may change it.
+    pub fn put_todoist(&self, enabled: bool, projects: &[String], interval: u64) -> Result<bool> {
         let body = json!({ "enabled": enabled, "projects": projects, "interval_secs": interval });
-        self.call("PUT", "/sync/todoist", Some(&body)).map(drop)
+        match self
+            .send("PUT", "/sync/todoist", Some(&body.to_string()))?
+            .0
+        {
+            200..=299 => Ok(true),
+            409 => Ok(false),
+            status => Err(failed("PUT", "/sync/todoist", status)),
+        }
     }
 
     pub fn run_todoist(&self) -> Result<()> {

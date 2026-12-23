@@ -4,13 +4,13 @@
 //! the Todoist handover the laptop stops syncing before the hub starts, so a crash in between
 //! leaves neither side running, never both.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use serde_json::json;
 
-use super::client::{Client, DEFAULT_TIMEOUT};
+use super::client::{Client, SyncRequest, DEFAULT_TIMEOUT};
 use super::pass::{self, not_linked, Options, Report};
 use super::record::{self, Key};
 use super::state;
@@ -130,6 +130,62 @@ fn todoist_files(vault: &Path) -> Result<BTreeMap<String, String>> {
     Ok(out)
 }
 
+/// The task id and Todoist id of an imported task.
+fn import_of(text: &str) -> Option<(String, String)> {
+    let task = Task::from_meta(&record::parse(text)?.meta)?;
+    Some((task.id, task.todoist_id?))
+}
+
+/// The same Todoist item under two ids would become two tasks that both sync with it, so a laptop
+/// that imported on its own is not linked. Reads the hub before anything is uploaded.
+fn refuse_double_import(cfg: &Config, hub: &Client) -> Result<()> {
+    let mine: Vec<(String, String)> = tasks::task_files(cfg)
+        .iter()
+        .filter_map(|path| import_of(&std::fs::read_to_string(path).ok()?))
+        .collect();
+    if mine.is_empty() {
+        return Ok(());
+    }
+    let mut theirs: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut since = 0;
+    loop {
+        let reply = hub.sync(&SyncRequest {
+            since,
+            ..SyncRequest::default()
+        })?;
+        for record in &reply.records {
+            if let Some((id, todoist_id)) = record.text.as_deref().and_then(import_of) {
+                theirs.entry(todoist_id).or_default().insert(id);
+            }
+        }
+        match reply.records.last() {
+            Some(last) if reply.more && last.rev > since => since = last.rev,
+            _ => break,
+        }
+    }
+    let twice: Vec<&str> = mine
+        .iter()
+        .filter(|(id, todoist_id)| theirs.get(todoist_id).is_some_and(|ids| !ids.contains(id)))
+        .map(|(id, _)| id.as_str())
+        .collect();
+    if twice.is_empty() {
+        return Ok(());
+    }
+    let named: Vec<&str> = twice.iter().take(5).copied().collect();
+    Err(ShardsError::Validation(format!(
+        "sync setup: {} tasks here are Todoist items that the hub already holds under other ids \
+         ({}{}); nothing was uploaded. Delete them here, or unlink their `todoist_id`, and run \
+         setup again",
+        twice.len(),
+        named.join(", "),
+        if twice.len() > named.len() {
+            ", ..."
+        } else {
+            ""
+        },
+    )))
+}
+
 #[derive(Debug, Serialize)]
 pub struct Setup {
     pub hub: String,
@@ -167,9 +223,8 @@ pub fn setup(
     admin.put_vault(owner, &zone, &cfg.tasks.collections)?;
 
     let store = token_store(&hub);
-    let since = state::cursor(vault)?.rev;
     let works = match store.get() {
-        Some(token) => Client::new(&hub, &token, DEFAULT_TIMEOUT).token_works(since)?,
+        Some(token) => Client::new(&hub, &token, DEFAULT_TIMEOUT).token_works()?,
         None => false,
     };
     if !works {
@@ -180,6 +235,10 @@ pub fn setup(
             .ok_or_else(|| ShardsError::validation("sync setup: the hub sent no device token"))?;
         store.set(token)?;
     }
+    let token = store
+        .get()
+        .ok_or_else(|| ShardsError::validation("sync setup: the device token was not stored"))?;
+    refuse_double_import(cfg, &Client::new(&hub, &token, DEFAULT_TIMEOUT))?;
 
     let mut linked = cfg.clone();
     linked.sync = SyncConfig {
@@ -226,7 +285,7 @@ pub fn setup(
             bytes += stem.len() + text.len() + 16;
             batch.insert(stem, text);
         }
-        // A refusal means an earlier setup got as far as switching the hub on.
+        // A refusal means the hub is already on, from an earlier setup or another laptop.
         if !batch.is_empty() {
             client.put_todoist_files(&batch)?;
         }
@@ -235,6 +294,7 @@ pub fn setup(
         } else {
             0
         };
+        // Refused when another laptop turned it on; its settings stay.
         client.put_todoist(true, &todoist.projects, interval)?;
     }
     drop(lock);
@@ -247,16 +307,41 @@ pub fn setup(
     })
 }
 
+#[derive(Debug, Serialize)]
+pub struct Unlinked {
+    #[serde(flatten)]
+    pub pass: Report,
+    /// What the person must know about Todoist, when it was not handed back.
+    pub notice: Option<String>,
+}
+
 /// Stop the hub's Todoist sync, take its last records, then remove `[sync]`. The laptop then
-/// syncs with Todoist again from the mirrored bases.
-pub fn unlink(cfg: &Config, config_path: &Path) -> Result<Report> {
+/// syncs with Todoist again from the mirrored bases. A hub whose Todoist another laptop turned
+/// on keeps running it, so this laptop's background sync is switched off.
+pub fn unlink(cfg: &Config, config_path: &Path) -> Result<Unlinked> {
     let client = client(cfg)?;
-    if let Some(todoist) = &cfg.todoist {
-        client.put_todoist(false, &todoist.projects, todoist.interval_secs)?;
-    }
+    let handed_back = match &cfg.todoist {
+        Some(todoist) => client.put_todoist(false, &todoist.projects, todoist.interval_secs)?,
+        None => true,
+    };
     let report = pass::run(cfg, &client, Options::default())?;
+    let notice = if handed_back {
+        None
+    } else {
+        let off = ("todoist.background", "false");
+        write_config_setting(config_path, off.0, off.1, None, Some(cfg.vault()))?;
+        Some(
+            "the hub keeps syncing with Todoist, because another laptop turned it on. Todoist \
+             background sync is now off here. Once that laptop has run `shards sync unlink`, set \
+             `background = true` under [todoist] to turn it on"
+                .to_string(),
+        )
+    };
     remove_config_table(config_path, "sync")?;
-    Ok(report)
+    Ok(Unlinked {
+        pass: report,
+        notice,
+    })
 }
 
 /// Bring back a task the hub deleted, then fetch it.

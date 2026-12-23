@@ -82,9 +82,9 @@ the file, keeps its cursor before that record, and the next pass sends the newer
 **Lost replies.** A reply can be lost after the hub stored the change. Before the laptop sends
 changes, it saves the exact request with a random `request` id. If it finds such a saved request at
 the start of a pass, it sends that one again first, unchanged, and records its verdicts. Only then
-does it look for local changes. The hub stores each device's last request id and verdicts in the
-same transaction as the changes, and answers a repeated id with the stored verdicts without
-applying anything. Kept copies are still named by their content, and the new id of a colliding task
+does it look for local changes. The hub stores the request id and verdicts in the same
+transaction as the changes, for 30 days and by device name, and answers a repeated id with the
+stored verdicts without applying anything. Kept copies are still named by their content, and the new id of a colliding task
 is derived from its old id and `created`.
 
 **The answer always settles the record.** When the hub keeps a text that differs from the one sent,
