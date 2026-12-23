@@ -127,12 +127,29 @@ pub struct Tombstone {
     /// Todoist's `updated_at` for the task when it was deleted here. A pull that sees the task
     /// active with this same value has nothing new to say; a different one is a Todoist change.
     pub remote_updated: Option<String>,
+    /// The task came back here as a local task, so the item is never imported again.
+    pub returned: bool,
 }
 
-/// Record that a linked task was deleted locally, so a pull that still sees it in Todoist (in
-/// the completed window, or active in a pull-only project) does not bring it back. Atomic;
+/// Record that a linked task was deleted on either side, so a pull that still sees it in Todoist
+/// (in the completed window, or active in a pull-only project) does not bring it back. Atomic;
 /// refuses a symlink.
 pub fn tombstone(vault: &Path, todoist_id: &str, remote_updated: Option<&str>) -> Result<()> {
+    write_mark(vault, todoist_id, remote_updated, false)
+}
+
+/// Make the mark of a task that came back permanent: a later Todoist change to the old item must
+/// not import a second copy of it.
+pub fn mark_returned(vault: &Path, todoist_id: &str) -> Result<()> {
+    write_mark(vault, todoist_id, None, true)
+}
+
+fn write_mark(
+    vault: &Path,
+    todoist_id: &str,
+    remote_updated: Option<&str>,
+    returned: bool,
+) -> Result<()> {
     let path = tombstone_path(vault, todoist_id)?;
     if let Ok(meta) = std::fs::symlink_metadata(&path) {
         if meta.file_type().is_symlink() {
@@ -146,6 +163,7 @@ pub fn tombstone(vault: &Path, todoist_id: &str, remote_updated: Option<&str>) -
         "todoist_id": todoist_id,
         "deleted_at": crate::timefmt::iso_seconds_z(&crate::timefmt::now_utc()),
         "remote_updated": remote_updated,
+        "returned": returned,
     })
     .to_string();
     atomic_write(&path, &text)
@@ -160,16 +178,16 @@ pub fn tombstone_of(vault: &Path, todoist_id: &str) -> Result<Option<Tombstone>>
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e.into()),
     }
-    let remote_updated = std::fs::read_to_string(&path)
+    let value = std::fs::read_to_string(&path)
         .ok()
-        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-        .and_then(|value| {
-            value
-                .get("remote_updated")
-                .and_then(|v| v.as_str())
-                .map(str::to_string)
-        });
-    Ok(Some(Tombstone { remote_updated }))
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+    let field = |name: &str| value.as_ref().and_then(|v| v.get(name));
+    Ok(Some(Tombstone {
+        remote_updated: field("remote_updated")
+            .and_then(|v| v.as_str())
+            .map(str::to_string),
+        returned: field("returned").and_then(|v| v.as_bool()) == Some(true),
+    }))
 }
 
 /// Delete a tombstone. A missing file is fine.
@@ -293,7 +311,8 @@ mod tests {
         assert_eq!(
             tombstone_of(dir.path(), "8").unwrap(),
             Some(Tombstone {
-                remote_updated: Some("2026-11-29T09:00:00Z".into())
+                remote_updated: Some("2026-11-29T09:00:00Z".into()),
+                returned: false
             })
         );
         assert!(ids(dir.path()).unwrap().is_empty());

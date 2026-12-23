@@ -209,6 +209,20 @@ fn non_empty(raw: &str) -> Option<String> {
     (!raw.is_empty()).then(|| raw.to_string())
 }
 
+/// Take the Todoist link off a task, under its entity lock; every other field stays.
+pub fn unlink(cfg: &Config, id: &str) -> Result<()> {
+    let _guard = tasks::lock_entity(cfg, id)?;
+    let (path, mut doc, current) = load_current(cfg, id)?;
+    for key in ["todoist_id", "todoist_project", "todoist_digest"] {
+        doc.meta.shift_remove(key);
+    }
+    doc.meta.insert("updated".into(), ts_value(&now_utc()));
+    let meta = TASK_FIELDS.reorder(&doc.meta);
+    tasks::validated(&meta, &current.id)?;
+    doc.meta = meta;
+    tasks::persist(cfg, &path, &doc, cfg.agent())
+}
+
 /// Apply the Todoist-owned fields onto an existing task.
 ///
 /// The digest is checked again under the entity lock, so an edit that landed between the scan
