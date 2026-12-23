@@ -13,6 +13,7 @@ function noSymlinks(input:string):string {
 function regular(input:string):Buffer {
  const file=noSymlinks(input);if(!fs.lstatSync(file).isFile())throw Error('package input must be a regular file: '+file);return fs.readFileSync(file);
 }
+function shellQuote(value:string):string {return "'"+value.replace(/'/g,"'\\''")+"'";}
 function nativeTarget(data:Buffer):{os:string;arch:string} {
  // Accept only executable native formats and known CPU identities, never scripts.
  if(data.length>=32 && (data.readUInt32LE(0)===0xfeedfacf || data.readUInt32BE(0)===0xfeedfacf)) {
@@ -78,6 +79,20 @@ export function packagePlugin(options:Options):string[] {
    if(config!==undefined)server.env={...server.env,SHARDS_CONFIG_PATH:config,SHARDS_AGENT:options.agent,SHARDS_VAULT:vault};
    // Codex 0.177.4 does not expand PLUGIN_ROOT for this legacy native command.
    if(options.marketplace && host==='codex')server.command=path.join(output,'plugins/shards/bin/shards-harness');
+   inputs.set(relative,Buffer.from(JSON.stringify(parsed,null,2)+'\n'));
+  } else if(config!==undefined && relative.startsWith('hooks/')) {
+   if(!parsed?.hooks || typeof parsed.hooks!=='object' || Array.isArray(parsed.hooks))throw Error('invalid hooks');
+   for(const groups of Object.values(parsed.hooks)) {
+    if(!Array.isArray(groups))throw Error('invalid hook groups');
+    for(const group of groups) {
+     if(!Array.isArray(group?.hooks))throw Error('invalid hook group');
+     for(const hook of group.hooks) {
+      if(hook?.type!=='command'||typeof hook.command!=='string'||!hook.command.trim())throw Error('invalid hook command');
+      if(hook.args!==undefined || (hook.shell!==undefined && hook.shell!=='sh' && hook.shell!=='bash'))throw Error('unsupported bound hook execution');
+      hook.command=`SHARDS_CONFIG_PATH=${shellQuote(config)} SHARDS_AGENT=${shellQuote(options.agent!)} SHARDS_VAULT=${shellQuote(vault!)} ${hook.command}`;
+     }
+    }
+   }
    inputs.set(relative,Buffer.from(JSON.stringify(parsed,null,2)+'\n'));
   } else inputs.set(relative,data);
  }

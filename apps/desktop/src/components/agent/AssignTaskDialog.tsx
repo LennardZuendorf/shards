@@ -34,7 +34,23 @@ export function AssignTaskDialog({ member, open, onOpenChange, onSetup }: { memb
         .sort((a, b) => Number(!!a.owner) - Number(!!b.owner) || priorityRank(a.priority) - priorityRank(b.priority)),
     [tasks.data, member?.id],
   );
-  if (!member) return assigned ? <Dialog open onOpenChange={(o) => !o && setAssigned(null)}><DialogContent><DialogTitle>Assigned to {assigned.member.name} in this vault</DialogTitle><DialogDescription>Open your AI app to start.</DialogDescription><div className="flex gap-2"><Button size="sm" disabled={!assigned.vault} onClick={() => void navigator.clipboard.writeText(taskHandoff(assigned.member.id, assigned.id, assigned.vault)).then(() => toast.success("Copied"), () => toast.error("Couldn’t copy"))}>Copy handoff</Button><Button size="sm" variant="outline" onClick={() => { onSetup(assigned.member); setAssigned(null); }}>Set up agent</Button></div></DialogContent></Dialog> : null;
+  if (!member) return assigned ? (
+    <Dialog open onOpenChange={(o) => !o && setAssigned(null)}>
+      <DialogContent>
+        <DialogTitle>Assigned to {assigned.member.name}</DialogTitle>
+        {assigned.vault ? <>
+          <DialogDescription>Assigned in this vault. Open your AI app to start.</DialogDescription>
+          <div className="flex gap-2">
+            <Button size="sm" onClick={() => void navigator.clipboard.writeText(taskHandoff(assigned.member.id, assigned.id, assigned.vault)).then(() => toast.success("Copied"), () => toast.error("Couldn’t copy"))}>Copy handoff</Button>
+            {vault === assigned.vault && <Button size="sm" variant="outline" onClick={() => { onSetup(assigned.member); setAssigned(null); }}>Set up agent</Button>}
+          </div>
+        </> : <>
+          <DialogDescription>The assignment was saved, but its vault could not be identified. Open the agent’s queue in the original vault to continue.</DialogDescription>
+          <Button size="sm" variant="outline" onClick={() => setAssigned(null)}>Close</Button>
+        </>}
+      </DialogContent>
+    </Dialog>
+  ) : null;
   const projectTitle = (id: string | null) => (id ? (projects.find((p) => p.id === id)?.title ?? id) : null);
   return (
     <CommandDialog open={open} onOpenChange={onOpenChange} title={`Assign a task to ${member.name}`} description="Pick an open task to hand over.">
@@ -59,7 +75,7 @@ export function AssignTaskDialog({ member, open, onOpenChange, onSetup }: { memb
               key={t.id}
               value={`${t.title} ${t.id} ${projectTitle(t.project) ?? ""}`}
               onSelect={() => {
-                update.mutate({ task: t, args: { owner: member.id } }, { onSuccess: (result) => { if (result.owner === member.id) setAssigned({ member, id: t.id, vault }); } });
+                update.mutate({ task: t, args: { owner: member.id } }, { onSuccess: (result) => { if (result.owner === member.id && member.kind === "agent") setAssigned({ member, id: t.id, vault }); } });
                 onOpenChange(false);
               }}
             >

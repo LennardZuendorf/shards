@@ -134,3 +134,26 @@ test('bound packages reject malformed MCP stdio servers before output creation',
   }
  }
 });
+test('bound hooks override inherited environment with literal values for both hosts',t=>{
+ const {root,binary}=setup(t);const vault=path.join(root,"vault '$()"),config=path.join(root,"config '$().toml"),agent="agent'$(touch sentinel)";
+ fs.mkdirSync(vault);fs.writeFileSync(config,'');
+ for(const host of ['claude','codex'] as const) {
+  const output=path.join(root,host);packagePlugin({source,output,host,binary,marketplace:true,config,vault,agent});
+  const shim=path.join(root,`plugin root '${host}`);fs.mkdirSync(path.join(shim,'bin'),{recursive:true});
+  fs.writeFileSync(path.join(shim,'bin/shards-harness'),'#!/bin/sh\n/usr/bin/env\nprintf "HOOK_ARGS=%s %s\\n" "$1" "$2"\n',{mode:0o755});
+  const hook=JSON.parse(fs.readFileSync(path.join(output,'plugins/shards/hooks',host==='claude'?'hooks.json':'codex.json'),'utf8')).hooks;
+  for(const groups of Object.values(hook) as any[])for(const group of groups)for(const entry of group.hooks) {
+   const result=spawnSync('/bin/sh',['-c',entry.command],{cwd:root,env:{...process.env,PLUGIN_ROOT:shim,CLAUDE_PLUGIN_ROOT:shim,SHARDS_AGENT:'wrong',SHARDS_VAULT:'wrong',SHARDS_CONFIG_PATH:'wrong'},encoding:'utf8'});
+   assert.ok(result.stdout.includes(`HOOK_ARGS=--host ${host}\n`));
+   assert.equal(result.status,0,result.stderr);assert.ok(result.stdout.includes(`SHARDS_AGENT=${agent}\n`));assert.ok(result.stdout.includes(`SHARDS_VAULT=${fs.realpathSync(vault)}\n`));assert.ok(result.stdout.includes(`SHARDS_CONFIG_PATH=${fs.realpathSync(config)}\n`));assert.ok(!fs.existsSync(path.join(root,'sentinel')));
+  }
+ }
+});
+test('bound hooks reject unsupported execution fields',t=>{
+ const {root,binary}=setup(t),config=path.join(root,'config');fs.writeFileSync(config,'');
+ const copy=path.join(root,'source');fs.cpSync(source,copy,{recursive:true});
+ for(const field of [{args:['x']},{shell:'powershell'}]) {
+  const file=path.join(copy,'hooks/hooks.json');const hooks=JSON.parse(fs.readFileSync(path.join(source,'hooks/hooks.json'),'utf8'));Object.assign(hooks.hooks.SessionStart[0].hooks[0],field);fs.writeFileSync(file,JSON.stringify(hooks));
+  const output=path.join(root,'bad');assert.throws(()=>packagePlugin({source:copy,output,host:'claude',binary,marketplace:true,config,vault:root,agent:'test'}),/unsupported bound hook execution/);assert.ok(!fs.existsSync(output));
+ }
+});
