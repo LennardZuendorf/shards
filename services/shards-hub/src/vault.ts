@@ -4,7 +4,7 @@ import { runCore, runCorePaused, type CoreReply, type CoreRequest, type Principa
 import { HttpFile, todoistSend } from './http-file.ts';
 import { MemoryVault } from './memory-vault.ts';
 import { Records } from './records.ts';
-import { parseRestore, parseSync, parseTodoist, parseTodoistFiles, type TodoistSettings } from './sync-body.ts';
+import { parseRestore, parseSync, parseTodoist, parseTodoistFiles, type Change, type TodoistSettings } from './sync-body.ts';
 import { bearer, hash, newSecret, parseNewToken, type NewToken } from './tokens.ts';
 
 const CALLS_PER_MINUTE = 300;
@@ -29,6 +29,8 @@ interface Grant {
 export class Vault extends DurableObject<Env> {
   private readonly sql: SqlStorage;
   private readonly records: Records;
+  /** Names this storage, so a laptop notices when the hub is not the one it synced with. */
+  private readonly epoch: string;
   protected memory: MemoryVault;
   private readonly calls = new Map<string, { minute: number; count: number }>();
 
@@ -42,7 +44,10 @@ export class Vault extends DurableObject<Env> {
         id TEXT PRIMARY KEY, hash TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, agent TEXT NOT NULL, scopes TEXT NOT NULL,
         created INTEGER NOT NULL, expires INTEGER, revoked INTEGER
       ) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS requests (device TEXT PRIMARY KEY, id TEXT NOT NULL, results TEXT NOT NULL) WITHOUT ROWID;
     `);
+    this.sql.exec("INSERT OR IGNORE INTO settings (name, value) VALUES ('epoch', ?)", crypto.randomUUID());
+    this.epoch = this.sql.exec<{ value: string }>("SELECT value FROM settings WHERE name = 'epoch'").one().value;
     this.records = new Records(this.sql);
     this.memory = this.load();
     // Answers a keepalive without waking the object.
@@ -118,16 +123,17 @@ export class Vault extends DurableObject<Env> {
     return runCore(this.memory.root, config, request);
   }
 
-  private run(request: CoreRequest): CoreReply {
-    return this.apply(request.op, () => this.execute(request, this.config()));
+  /** `alongside` is stored in the same transaction as the changes. It returns whether it revised. */
+  private run(request: CoreRequest, alongside?: (ok: any) => boolean): CoreReply {
+    return this.apply(request.op, () => this.execute(request, this.config()), alongside);
   }
 
   /** Make one change to the vault in memory and store it, or store nothing at all. */
-  private apply(what: string, change: () => CoreReply): CoreReply {
+  private apply(what: string, change: () => CoreReply, alongside?: (ok: any) => boolean): CoreReply {
     try {
       const reply = change();
       if ('error' in reply) this.memory = this.load();
-      else this.commit();
+      else this.commit(alongside && (() => alongside(reply.ok)));
       return reply;
     } catch (error) {
       // Memory may hold half a change. SQLite is the truth.
@@ -141,15 +147,16 @@ export class Vault extends DurableObject<Env> {
    * Store what changed in memory, with a revision for every changed record, in one transaction.
    * When it throws, nothing was stored and the caller must reload memory.
    */
-  protected commit(): void {
+  protected commit(alongside?: () => boolean): void {
     const changes = this.memory.changes();
-    if (!changes.written.length && !changes.removed.length) return;
+    if (!changes.written.length && !changes.removed.length && !alongside) return;
     let revised = false;
     this.ctx.storage.transactionSync(() => {
       // First, while the files table still holds the text of what is being deleted.
       revised = this.records.revise(changes.written.map(([path]) => path), changes.removed, (path) => this.memory.has(path));
       for (const [path, body] of changes.written) this.sql.exec('INSERT OR REPLACE INTO files (path, body) VALUES (?, ?)', path, body);
       for (const path of changes.removed) this.sql.exec('DELETE FROM files WHERE path = ?', path);
+      revised = (alongside?.() ?? false) || revised;
     });
     changes.commit();
     if (revised) this.announce();
@@ -184,13 +191,13 @@ export class Vault extends DurableObject<Env> {
       case 'GET /sync/stream':
         return this.stream(request, device.id);
       case 'POST /sync':
-        return this.sync(await request.arrayBuffer());
+        return this.sync(await request.arrayBuffer(), device.agent);
       case 'POST /sync/restore':
         return this.restore(await json(request));
       case 'PUT /sync/todoist/files':
         return this.uploadTodoist(await json(request));
       case 'PUT /sync/todoist':
-        return this.setTodoist(await json(request));
+        return this.setTodoist(await json(request), device.agent);
       case 'POST /sync/todoist/run':
         await this.startTodoist();
         return new Response(null, { status: 202 });
@@ -199,26 +206,45 @@ export class Vault extends DurableObject<Env> {
     }
   }
 
-  private sync(raw: ArrayBuffer): Response {
+  private sync(raw: ArrayBuffer, device: string): Response {
     if (raw.byteLength > MAX_SYNC_BODY) return problem(413, 'a sync request is at most 2 MiB');
     const body = parseSync(parseJson(new TextDecoder().decode(raw)));
     if (typeof body === 'string') return problem(400, body);
-    const { since, changes } = body;
-    if (since > this.records.head()) {
-      return Response.json({ error: 'the hub is behind this cursor, so it has lost data; link this vault again', kind: 'cursor_ahead' }, { status: 409 });
-    }
+    const { since, epoch, request, changes } = body;
+    if (epoch !== null && epoch !== this.epoch) return lost('other_hub', 'this is not the hub this laptop synced with');
+    if (since > this.records.head()) return lost('cursor_ahead', 'the hub is behind this cursor, so it has lost data');
     let results: unknown[] = [];
-    if (changes.length) {
-      for (const change of changes) {
-        const gone = this.records.tombstone(change.key);
-        if (gone) change.deleted = new TextDecoder().decode(gone.last);
+    if (request !== null) {
+      const last = this.sql.exec<{ id: string; results: string }>('SELECT id, results FROM requests WHERE device = ?', device).toArray()[0];
+      // A repeat of a request whose reply was lost is answered, never applied again.
+      if (last?.id === request) results = JSON.parse(last.results);
+      else {
+        const reply = this.merge(device, request, changes);
+        if ('error' in reply) return problem(500, reply.error);
+        results = reply.ok.results;
       }
-      const reply = this.run({ op: 'sync', changes });
-      if ('error' in reply) return problem(500, reply.error);
-      results = reply.ok.results;
     }
     const { rev, records, more } = this.records.page(since);
-    return Response.json({ rev, results, records, more });
+    return Response.json({ rev, epoch: this.epoch, results, records, more });
+  }
+
+  private merge(device: string, request: string, changes: Change[]): CoreReply {
+    for (const change of changes) {
+      const gone = this.records.tombstone(change.key);
+      if (gone) change.deleted = new TextDecoder().decode(gone.last);
+    }
+    const before = this.records.head();
+    return this.run({ op: 'sync', changes }, ({ results }: { results: { key: string; status: string }[] }) => {
+      let revised = false;
+      for (const { key, status } of results) {
+        // `accepted` too: the core stores its own form, such as a removed task line put back.
+        if (status === 'invalid' || status === 'renamed') continue;
+        const sent = changes.find((change) => change.key === key);
+        if (sent) revised = this.records.restate(key, sent.text, before) || revised;
+      }
+      this.sql.exec('INSERT OR REPLACE INTO requests (device, id, results) VALUES (?, ?, ?)', device, request, JSON.stringify(results));
+      return revised;
+    });
   }
 
   private restore(input: unknown): Response {
@@ -245,15 +271,18 @@ export class Vault extends DurableObject<Env> {
     return 'error' in reply ? problem(500, reply.error) : Response.json({ rev: this.records.head() });
   }
 
-  protected todoist(): TodoistSettings | null {
+  /** `device` is the one that turned it on; only that one may change it while it is on. */
+  protected todoist(): (TodoistSettings & { device?: string }) | null {
     const row = this.sql.exec<{ value: string }>("SELECT value FROM settings WHERE name = 'todoist'").toArray()[0];
     return row ? JSON.parse(row.value) : null;
   }
 
-  private async setTodoist(input: unknown): Promise<Response> {
+  private async setTodoist(input: unknown, device: string): Promise<Response> {
     const settings = parseTodoist(input);
     if (typeof settings === 'string') return problem(400, settings);
-    this.sql.exec("INSERT OR REPLACE INTO settings (name, value) VALUES ('todoist', ?)", JSON.stringify(settings));
+    const now = this.todoist();
+    if (now?.enabled && now.device !== device) return problem(409, 'another device turned Todoist on; only it can change it');
+    this.sql.exec("INSERT OR REPLACE INTO settings (name, value) VALUES ('todoist', ?)", JSON.stringify({ ...settings, device }));
     if (settings.enabled) await this.startTodoist();
     else {
       await this.ctx.storage.deleteAlarm();
@@ -440,6 +469,11 @@ function unauthorized(): Response {
 
 function tooMany(): Response {
   return new Response('Too many requests', { status: 429, headers: { 'retry-after': '60' } });
+}
+
+/** The laptop answers either kind by forgetting its bases and uploading everything again. */
+function lost(kind: 'other_hub' | 'cursor_ahead', message: string): Response {
+  return Response.json({ error: message, kind }, { status: 409 });
 }
 
 export function problem(status: number, message: string): Response {

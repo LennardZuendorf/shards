@@ -28,17 +28,26 @@ function has(value: unknown, ...fields: string[]): value is Record<string, unkno
 
 const textOrNull = (value: unknown): boolean => value === null || typeof value === 'string';
 
-export function parseSync(body: unknown): { since: number; changes: Change[] } | string {
-  if (!has(body, 'since', 'changes')) return 'the body must be {since, changes}';
-  const { since, changes } = body;
+export interface SyncBody {
+  since: number;
+  epoch: string | null;
+  request: string | null;
+  changes: Change[];
+}
+
+export function parseSync(body: unknown): SyncBody | string {
+  if (!has(body, 'since', 'epoch', 'request', 'changes')) return 'the body must be {since, epoch, request, changes}';
+  const { since, epoch, request, changes } = body;
+  if (!textOrNull(epoch) || !textOrNull(request)) return 'epoch and request must be text or null';
   if (!Number.isSafeInteger(since) || (since as number) < 0) return 'since must be a revision number';
   if (!Array.isArray(changes) || changes.length > MAX_CHANGES) return `changes must be a list of at most ${MAX_CHANGES}`;
+  if (changes.length ? typeof request !== 'string' || !/^[\w-]{1,100}$/.test(request) : request !== null) return 'request must be an id when there are changes, else null';
   for (const change of changes) {
     if (!has(change, 'key', 'base', 'text', 'edited')) return 'a change must be {key, base, text, edited}';
     if (typeof change.key !== 'string' || !textOrNull(change.base) || !textOrNull(change.text)) return 'key must be text, base and text must be text or null';
     if (typeof change.edited !== 'string' || !RFC3339.test(change.edited) || Number.isNaN(Date.parse(change.edited))) return 'edited must be an RFC 3339 time';
   }
-  return { since: since as number, changes: changes as Change[] };
+  return { since: since as number, epoch: epoch as string | null, request: request as string | null, changes: changes as Change[] };
 }
 
 export function parseRestore(body: unknown): { key: string } | string {

@@ -81,6 +81,20 @@ export class Records {
     return changed.size > 0;
   }
 
+  /**
+   * Give a record a new revision when the hub holds another text than the one a laptop sent and
+   * the change did not already revise it, so that the laptop hears what the hub kept. Call it
+   * after the files are stored. `before` is the head before the change.
+   */
+  restate(key: string, sent: string | null, before: number): boolean {
+    const row = this.sql
+      .exec<{ rev: number; body: ArrayBuffer | null }>('SELECT r.rev, f.body FROM records r LEFT JOIN files f ON f.path = r.path AND r.deleted_at IS NULL WHERE r.key = ?', key)
+      .toArray()[0];
+    if (!row || row.rev > before || (row.body === null ? null : new TextDecoder().decode(row.body)) === sent) return false;
+    this.sql.exec('UPDATE records SET rev = ? WHERE key = ?', this.head() + 1, key);
+    return true;
+  }
+
   /** A deleted record whose last text is still kept. */
   tombstone(key: string): { path: string; last: Uint8Array } | null {
     const row = this.sql

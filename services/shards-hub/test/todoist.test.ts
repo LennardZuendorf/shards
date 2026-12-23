@@ -40,7 +40,7 @@ async function fresh(vars: Record<string, string> = { TODOIST_TOKEN: TOKEN }) {
     return response.status === 202 ? null : response.json();
   };
   const settings = (enabled: boolean, interval_secs = 0) => reply('PUT', '/sync/todoist', { enabled, projects: ['Work'], interval_secs });
-  const sync = (since: number, changes: object[] = []) => reply('POST', '/sync', { since, changes });
+  const sync = (since: number, changes: object[] = []) => reply('POST', '/sync', { since, epoch: null, request: changes.length ? crypto.randomUUID() : null, changes });
   /** Every record, by key. */
   const records = async (): Promise<Map<string, string | null>> => {
     const all = new Map<string, string | null>();
