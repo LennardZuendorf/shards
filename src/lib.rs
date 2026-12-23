@@ -36,6 +36,7 @@ pub mod search;
 pub mod spaces;
 pub mod storage;
 pub mod style;
+pub mod sync;
 pub mod text;
 pub mod timefmt;
 #[cfg(not(target_family = "wasm"))]

@@ -54,20 +54,25 @@ does not, decide between an environment variable and OAuth before hub/4. **Needs
 
 ## hub/4 — Task sync
 
-- File revisions and tombstones in the hub's SQLite.
-- `src/sync/`: bases, scan, apply and the pure merge. The same merge runs in the hub.
-- The daemon schedules passes. `shards sync` adds `setup`, `--once`, `status`, `conflicts`,
-  `resolve`, `restore` and `token create|list|revoke`.
-- Longer ids, hub-first claims, tentative claims and the mass-delete stop.
+- `src/sync/hub.rs` and `merge.rs`: the pure merge, run on the hub through `op: sync`.
+- Hub service: records with revisions, device tokens, the sync API and the stream.
+- `src/sync/{client,state,pass}.rs`: bases, scan and apply.
+- `shards sync setup|--once|status|conflicts|resolve|restore|unlink` and
+  `shards sync token create|list|revoke`.
+- The daemon: stream, periodic pass, hub-checked claims, no idle exit while linked.
 
-**Done when:** a seeded simulator with two devices, random edits, disconnects and crashes ends
-with identical vaults, no duplicate ids and no lost version. Both sides' claim races have one winner.
+**Done when:** a seeded simulator with two devices against the real hub, random edits, lost
+replies and crashes ends with identical vaults, no duplicate ids and no lost version. Both sides'
+claim races have one winner.
 
 ## hub/5 — Todoist on the hub
 
-Record-and-replay HTTP, alarm schedule, base handover, and a refusal on linked laptops.
-**Done when:** existing Todoist tests pass through replay, handover creates no duplicate, and a
-crash after a Todoist write but before the commit recovers.
+The WASM engine pauses during HTTP (tested in the local Workers runtime on 2026-12-23; Cloudflare's
+docs do not mention support, so hub/3 must also prove it in production). Alarm schedule, base handover, and a
+refusal on linked laptops.
+**Done when:** the engine runs against a fake Todoist in the Workers runtime, handover creates no
+duplicate, a crash after a Todoist write recovers, and a Todoist change reaches a linked laptop
+through the stream.
 
 ## hub/6 — `shards setup`
 
