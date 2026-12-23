@@ -30,29 +30,51 @@ export class MemoryVault {
   private stored = new Map<string, File>();
 
   constructor(files: Iterable<[path: string, body: Uint8Array]>) {
-    for (const [path, body] of files) {
-      const parts = path.split('/');
-      const name = parts.pop() as string;
-      let dir = this.root;
-      for (const part of parts) {
-        let next = dir.contents.get(part);
-        if (!(next instanceof Directory)) {
-          next = new Directory(new Map());
-          dir.contents.set(part, next);
-        }
-        dir = next as Directory;
-      }
-      dir.contents.set(name, new File(body, { readonly: true }));
-    }
+    for (const [path, body] of files) this.write(path, body);
     this.stored = this.files();
   }
 
+  private folder(parts: string[]): Directory {
+    let dir = this.root;
+    for (const part of parts) {
+      let next = dir.contents.get(part);
+      if (!(next instanceof Directory)) {
+        next = new Directory(new Map());
+        dir.contents.set(part, next);
+      }
+      dir = next as Directory;
+    }
+    return dir;
+  }
+
+  write(path: string, body: Uint8Array): void {
+    const parts = path.split('/');
+    const name = parts.pop() as string;
+    this.folder(parts).contents.set(name, new File(body, { readonly: true }));
+  }
+
+  remove(path: string): void {
+    const parts = path.split('/');
+    const name = parts.pop() as string;
+    this.folder(parts).contents.delete(name);
+  }
+
+  has(path: string): boolean {
+    let entry: Inode | undefined = this.root;
+    for (const part of path.split('/')) entry = entry instanceof Directory ? entry.contents.get(part) : undefined;
+    return entry instanceof File;
+  }
+
+  /** Every file the hub keeps. The vault trash and lock files are dropped from memory here: a
+   *  hub has nobody to empty the one, and no lock outlives a call. */
   private files(): Map<string, File> {
     const found = new Map<string, File>();
     const visit = (dir: Directory, prefix: string) => {
       for (const [name, entry] of dir.contents) {
-        if (entry instanceof Directory) visit(entry, `${prefix}${name}/`);
-        else if (entry instanceof File) found.set(prefix + name, entry);
+        const path = prefix + name;
+        if (path === '.shards/trash' || name === '.locks' || (path.startsWith('.shards/') && name.endsWith('.lock'))) dir.contents.delete(name);
+        else if (entry instanceof Directory) visit(entry, `${path}/`);
+        else if (entry instanceof File) found.set(path, entry);
       }
     };
     visit(this.root, '');

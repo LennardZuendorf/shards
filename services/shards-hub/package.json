@@ -8,7 +8,7 @@
   "scripts": {
     "core": "cargo build --locked --release --target wasm32-wasip1 -p shards-hub",
     "lint": "tsc && tsc -p test",
-    "test": "pnpm core && node --test --test-timeout=60000 test/*.test.ts",
+    "test": "pnpm core && node --test --test-concurrency=1 --test-timeout=60000 test/*.test.ts",
     "deploy": "pnpm core && wrangler deploy"
   },
   "dependencies": {

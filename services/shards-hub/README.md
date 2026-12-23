@@ -3,8 +3,9 @@
 An always-on Shards MCP server for cloud agents, on Cloudflare Workers. The Worker handles HTTP,
 tokens and storage. The Rust core runs inside it as WebAssembly and applies every task rule.
 
-**State:** tested locally in the Workers runtime, never deployed. It holds its own tasks and does
-not sync with a local vault yet. Use throwaway tasks until sync exists.
+**State:** tested locally in the Workers runtime, never deployed. The hub side of task sync is built,
+but the core's merge and the laptop client are not part of this service and Todoist does not run yet.
+Use throwaway tasks until a vault can be linked.
 
 ## Deploy
 
@@ -34,10 +35,27 @@ admin -X PUT  $HUB/admin/vault  -d '{"owner":"YOUR-NAME","timezone":"Europe/Berl
 admin -X POST $HUB/admin/tokens -d '{"agent":"claude-cloud"}'   # shows the token once
 admin         $HUB/admin/tokens                                  # list
 admin -X DELETE $HUB/admin/tokens/TOKEN-ID                       # revoke
+admin -X POST $HUB/admin/tokens -d '{"device":"laptop","days":null}'
 ```
 
 A token names one agent. Optional fields are `spaces` (`tasks` by default, also `notes`, `memories`
 and `scratch`), `access` (`write` or `read`) and `days` until expiry (90, or `null` for none).
+
+`PUT /admin/vault` also takes `members`: names the laptop's tasks already use. They are accepted on
+tasks but hold no token.
+
+## Sync
+
+A device token syncs one laptop. It works only on these routes, and agent tokens never do.
+
+| Route | Use |
+|---|---|
+| `POST /sync` | `{since, changes}` returns `{rev, results, records, more}`. 200 changes and 2 MiB per request, 500 records or 2 MiB per reply. 409 `cursor_ahead` when the hub is behind `since` |
+| `GET /sync/stream` | WebSocket. Sends `{"rev":N}` on connect and after each change. `ping` gets `pong` |
+| `POST /sync/restore` | `{key}` brings back a record deleted in the last 30 days |
+| `PUT /sync/todoist/files` | `{files: {stem: text}}` stores Todoist state, only while Todoist is off |
+| `PUT /sync/todoist` | `{enabled, projects, interval_secs}` |
+| `POST /sync/todoist/run` | 202. The run itself is not built yet |
 
 ## Connect Claude Code
 
