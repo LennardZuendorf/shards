@@ -42,8 +42,8 @@ agent = "my-agent"
 # subscriber and no new call before it exits on its own. `0` means never.
 # `$SHARDS_CORE_IDLE_TIMEOUT` overrides this key and `--no-idle` (what
 # `shards watch` passes) overrides both. A negative or non-integer value is an
-# error. Default: 120.
-# idle_timeout_s = 120
+# error. Default: 300.
+# idle_timeout_s = 300
 
 [core.network]
 # The resident core's opt-in tailnet listener: a second HTTP listener for agents

@@ -1,51 +1,70 @@
-# Building and running from source
+# Development
 
-The CLI, the stdio MCP server and the desktop app all build from this checkout. The app is a
-long-running process by choice: no CLI, MCP or vault command needs it. Back to the
-[README](../README.md).
+Build and run Shards from a checkout. Before you change anything, read [AGENTS.md](../AGENTS.md) for the
+rules of the repository. Back to the [README](../README.md).
 
----
+## CLI and MCP server
+
+You need Rust 1.94+; `rustup` picks the pinned version.
+
+```bash
+cargo build -p shards -p shards-host --bins   # CLI, MCP server and daemon
+cargo test -p shards                          # core tests
+./scripts/smoke.sh                            # every command against a temporary vault
+./scripts/install.sh                          # install into ~/.cargo/bin
+```
+
+Build the daemon together with the CLI. The CLI starts the `shards-daemon` that sits beside it.
 
 ## Desktop app
 
-**Desktop app** (needs Rust 1.94+, Node 24 and pnpm). Build a demo vault first, then
-pick a mode. Each mode is a long-running process: stop it with Ctrl-C when you are done.
+You also need Node 24 and pnpm. Start with a demo vault, so you do not test on your own files:
 
 ```bash
-cargo build -p shards -p shards-host --bins    # build the demo CLI and its local daemon
-bash scripts/demo-vault.sh --force             # /tmp/shards-demo/{config.toml,vault}; --empty for first run
+bash scripts/demo-vault.sh --force            # writes /tmp/shards-demo
 pnpm -C apps/desktop install
+```
 
-# 1. Browser mode: shards-host (HTTP + SSE on 127.0.0.1) and Vite (http://localhost:5173)
-./target/debug/shards --config /tmp/shards-demo/config.toml daemon stop      # stop the socket-only demo owner
-cargo run -p shards-host --bin shards-host -- --config /tmp/shards-demo/config.toml  # port 7878
-pnpm -C apps/desktop dev                                                    # second terminal
-#    other ports: shards-host --port 7901, then (no `--` before --port, or Vite stays on 5173)
-#    SHARDS_HOST_URL=http://127.0.0.1:7901 pnpm -C apps/desktop dev --port 5201 --strictPort
+`--empty` skips the content and shows the first-run screens.
 
-# 2. Desktop window in dev mode (Vite on 5173 + the Tauri shell)
+**In a window:**
+
+```bash
 SHARDS_CONFIG_PATH=/tmp/shards-demo/config.toml pnpm -C apps/desktop tauri dev
+```
 
-# 3. A built app bundle (unsigned, debug)
+**In a browser**, which is quicker for UI work. Stop the demo's daemon first, because a vault can have only
+one:
+
+```bash
+./target/debug/shards --config /tmp/shards-demo/config.toml daemon stop
+cargo run -p shards-host --bin shards-host -- --config /tmp/shards-demo/config.toml   # port 7878
+pnpm -C apps/desktop dev                      # in a second terminal: http://localhost:5173
+```
+
+The development host accepts only local connections. Vite adds the access token for you.
+
+**As an app bundle**, on macOS:
+
+```bash
 pnpm -C apps/desktop tauri build --debug --bundles app
 SHARDS_CONFIG_PATH=/tmp/shards-demo/config.toml \
   ./target/debug/bundle/macos/Shards.app/Contents/MacOS/shards-desktop
 ```
 
-`shards-host` writes a per-launch token to `~/.shards/run/host-<port>.token` (mode 0600). The
-Vite dev proxy reads it and adds the `x-shards-token` header, so the browser never holds it.
-The host refuses non-loopback `Host` headers and foreign origins. The app acts as `[core].me`
-from the config (the demo sets `me = "lennard"`). Point either mode at your own vault with
-`--config` / `SHARDS_CONFIG_PATH`.
+The [desktop README](../apps/desktop/README.md) covers UI checks and where things live.
 
-## CLI and MCP without installing
+## Testing against `indexed`
+
+Tests use a stand-in for `indexed`. To test the real one:
 
 ```bash
-cargo build --release -p shards -p shards-host   # CLI, MCP, harness, daemon and dev host
-./scripts/smoke.sh      # verb smoke test against a throwaway vault
+SHARDS_INDEXED_BIN=/path/to/indexed cargo test --test indexed_conformance -- --nocapture
 ```
 
-The live `indexed` conformance test needs an `indexed` binary. The required CI matrix has none, so
-it prints `skipped: indexed binary not found` there; the opt-in `Indexed conformance` workflow
-(Actions -> Run workflow) runs it for real. Locally: `SHARDS_INDEXED_BIN=/path/to/indexed cargo test --test indexed_conformance -- --nocapture`.
-`scripts/record-indexed-envelope.sh` re-records its fixture.
+Without a binary the test prints `skipped`. In CI, start the **Indexed conformance** workflow by hand.
+`scripts/record-indexed-envelope.sh` records a new fixture.
+
+## Releases
+
+See [Releases](releases.md).

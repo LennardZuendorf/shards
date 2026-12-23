@@ -1,14 +1,19 @@
-# Shards research and decision brief (2026-10-15)
+# Shards research
 
-Snapshot of the research and the PM decision brief behind the Shards pivot. The specs in
-`docs/spec/` cite these files:
+The research and decisions behind Shards. These are dated notes, not documentation: where a note
+and the [specification](../spec/README.md) disagree, the specification wins. Older notes use the
+project's former name, `mesh`.
+
+The specs cite these files:
 
 - `(research: <name> §n)` → `docs/research/<name>.md`, section n.
 - `DECISIONS Dn` → [DECISIONS.md](DECISIONS.md), decision Dn.
 
+## Decision brief (2026-10-15)
+
 | File | Covers |
 |---|---|
-| [DECISIONS.md](DECISIONS.md) | Authoritative PM decisions: name, positioning, personas, delegation, pricing, task model v2, identity, architecture, principle reversals, roadmap |
+| [DECISIONS.md](DECISIONS.md) | Product decisions: name, positioning, personas, delegation, pricing, task model v2, identity, architecture, principle reversals, roadmap |
 | [BUILD.md](BUILD.md) | Build contract used for the first prototype (workspace layout, transport, host tools, frontend ownership) |
 | [market.md](market.md) | Competitors, parity matrix, human+agent task category, memory tools, pricing, name collisions |
 | [taskui.md](taskui.md) | Analysis of the obsidian-taskui reference UI: features, anatomy, what to port |
@@ -19,11 +24,12 @@ Snapshot of the research and the PM decision brief behind the Shards pivot. The 
 | [mcp-oauth.md](mcp-oauth.md) | Remote MCP over Streamable HTTP with OAuth 2.1: spec, clients, crates, identity |
 | [tauri.md](tauri.md) | Tauri 2.12 + React stack, IPC, plugins, browser mode, versions |
 
-These are point-in-time research notes, not specs. Pre-rename names (`mesh`) are kept as written.
-Where a note and a spec disagree, the spec wins.
+## Later research
 
-Additional reviews:
-
-- [Private remote access: three-agent review](private-remote-review.md) (2026-10-28): proposal
-  findings, Paseo source/history, TypeScript versus Rust and a proposed runtime spike. Research
-  recommendations only; not an approved implementation design.
+| File | Covers |
+|---|---|
+| [private-remote-review.md](private-remote-review.md) | Review of the private remote access proposal (2026-10-28) |
+| [private-remote-feasibility.md](private-remote-feasibility.md) | What is and is not proven for private remote MCP (2026-11-02) |
+| [resident-core-spec-gap-report.md](resident-core-spec-gap-report.md) | Approved versus merged daemon specs (2026-12-05) |
+| [local-agent-harness/](local-agent-harness) | Agent hook, skill and packaging tests |
+| [release-pipeline/](release-pipeline) | Release verification records |
