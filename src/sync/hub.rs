@@ -133,12 +133,14 @@ fn renamed(doc: &Doc, to: &str) -> String {
 
 fn store(cfg: &Config, id: &str, change: &Change, text: &str) -> Result<Verdict> {
     let edited = parse_since(&change.edited)?.min(now_utc());
-    let doc = incoming_doc(text, edited, cfg.zone()).ok_or_else(|| invalid("unreadable task"))?;
+    let base = change.base.as_deref();
+    let before = base.and_then(|base| normalize(base, edited, cfg.zone()));
+    let doc = incoming_doc(text, before.as_ref(), edited, cfg.zone())
+        .ok_or_else(|| invalid("unreadable task"))?;
     if meta_str(&doc.meta, "id") != Some(id) {
         return Err(invalid("the frontmatter id differs from the key"));
     }
     let task = validated(&doc.meta, id).map_err(|_| invalid("not a valid task"))?;
-    let base = change.base.as_deref();
 
     let guard = lock_entity(cfg, id)?;
     let existing = current(cfg, id)?;
@@ -149,8 +151,9 @@ fn store(cfg: &Config, id: &str, change: &Change, text: &str) -> Result<Verdict>
             drop(guard);
             return rename(cfg, change, &doc, edited);
         }
-    } else if let Some(last) = &change.deleted {
-        if record::same(text, last) || base.is_some_and(|base| record::same(text, base)) {
+    } else if let (Some(last), Some(base)) = (&change.deleted, base) {
+        // Without a base the task is new or brought back, even with the deleted bytes.
+        if record::same(text, last) || record::same(text, base) {
             return Ok(Verdict::Merged);
         }
     }
@@ -158,8 +161,7 @@ fn store(cfg: &Config, id: &str, change: &Change, text: &str) -> Result<Verdict>
     let Some((path, hub)) = existing else {
         let _create = hold(&create_lock(root(cfg)?))?;
         write(cfg, id, None, &doc)?;
-        // Nothing to combine with; a canonical form that differs arrives as the record.
-        return Ok(Verdict::Accepted);
+        return stored_as(cfg, id, text);
     };
     if record::same(&hub, text) {
         return Ok(Verdict::Accepted);
@@ -176,14 +178,23 @@ fn store(cfg: &Config, id: &str, change: &Change, text: &str) -> Result<Verdict>
     if !record::same(&hub, &dump_doc(&merged.doc)) {
         write(cfg, id, Some(&path), &merged.doc)?;
     }
-    Ok(if let Some(holder) = merged.claim_lost {
-        Verdict::ClaimLost { holder }
+    if let Some(holder) = merged.claim_lost {
+        Ok(Verdict::ClaimLost { holder })
     } else if merged.keep.is_some() {
-        Verdict::Conflict
-    } else if merged.combined {
-        Verdict::Merged
+        Ok(Verdict::Conflict)
     } else {
+        stored_as(cfg, id, text)
+    }
+}
+
+/// `Accepted` only when the file now holds what was sent. Any other verdict makes the hub send
+/// its text back, so this is read from the file and not from what the merge meant to write.
+fn stored_as(cfg: &Config, id: &str, sent: &str) -> Result<Verdict> {
+    let same = current(cfg, id)?.is_some_and(|(_, stored)| record::same(&stored, sent));
+    Ok(if same {
         Verdict::Accepted
+    } else {
+        Verdict::Merged
     })
 }
 
@@ -196,10 +207,11 @@ fn rename(cfg: &Config, change: &Change, doc: &Doc, edited: DateTime<Utc>) -> Re
         .created
         .map(|at| iso_z(&at))
         .ok_or_else(|| invalid("not a valid task"))?;
+    // Only what never changes goes in: a retry after a title edit must find the same task.
     let id = generate_id(
         "t-",
         &stamp,
-        &task.title,
+        old,
         None,
         &|candidate| match current(cfg, candidate) {
             Ok(Some((_, text))) => created(&text) != task.created,
