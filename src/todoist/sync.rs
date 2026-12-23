@@ -18,7 +18,8 @@ use super::model::{Desired, Project, Section, Snapshot, TaskIn};
 use super::status::{self, Counts, Source, SyncLock};
 use super::store::{self, Applied, VaultTask};
 use super::{
-    apply_pull, desired_for, fetch, is_pushed, todoist_cfg, Action, Remote, Report, TaskReport,
+    apply_pull, desired_for, fetch, is_pushed, release_returned, todoist_cfg, Action, Remote,
+    Report, TaskReport,
 };
 use crate::config::{Config, TodoistConfig};
 use crate::domain::tasks::{self, Terminal};
@@ -495,6 +496,19 @@ fn run(
         }
     }
 
+    // Before anything reads a link: these files no longer have one.
+    let mut returned = Vec::new();
+    let mut return_failures = Vec::new();
+    for (row, released) in release_returned(cfg, &before, dry_run) {
+        no_create.insert(row.todoist_id.clone());
+        if let Err(error) = released {
+            return_failures.push((row.todoist_id.clone(), error.to_string()));
+        } else {
+            held_notes.extend(row.note.clone());
+        }
+        returned.push(row);
+    }
+
     // Creations only: every already-linked task is merged three-way below.
     let mut pulled = apply_pull(cfg, &remote, dry_run, true, &no_create)?;
 
@@ -506,7 +520,14 @@ fn run(
         .filter(|row| row.action == Action::Created)
         .map(|row| row.todoist_id.clone())
         .collect();
-    let vault = store::index(cfg);
+    let mut vault = store::index(cfg);
+    // A dry run (or a failed unlink) leaves the link in the file; nothing below may act on it.
+    vault.retain(|file| {
+        let link = file.task.todoist_id.as_deref();
+        !returned
+            .iter()
+            .any(|row| link == Some(row.todoist_id.as_str()))
+    });
     let section_names = remote.section_names();
     let run = Run {
         cfg,
@@ -526,7 +547,7 @@ fn run(
         pulled: pulled.clone(),
         pushed: 0,
         conflicts: 0,
-        failed: Vec::new(),
+        failed: return_failures,
         notes: held_notes,
         removed: Vec::new(),
         unreadable: unreadable
@@ -581,6 +602,7 @@ fn run(
     removals(&run, &local_deleted, &mut report)?;
 
     pulled.tasks.extend(rows);
+    pulled.tasks.extend(returned);
     pulled.retries = remote.client.retries();
     report.pulled = pulled;
     Ok(report)
@@ -658,7 +680,11 @@ fn removals(run: &Run, local_deleted: &[String], report: &mut SyncReport) -> Res
         if deleted {
             removal.action = act(dry_run, "trashed");
             if !dry_run {
-                match trash_task(cfg, &local.id) {
+                // The mark lands before the file and the base go. A restore or a sync merge can
+                // bring the file back, and only the mark says the link has ended.
+                let trashed = base::tombstone(vault_dir, todoist_id, None)
+                    .and_then(|()| trash_task(cfg, &local.id));
+                match trashed {
                     Ok(location) => {
                         // The file is already in the Trash; a base that will not go is a
                         // failure for this task only, and the next run unlinks it.
