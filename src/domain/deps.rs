@@ -787,7 +787,8 @@ pub(crate) fn next_confirmed(
     };
     let mut tried: Vec<String> = Vec::new();
     let mut last: Option<ShardsError> = None;
-    for _ in 0..NEXT_MAX_ATTEMPTS {
+    let mut failures = 0;
+    while failures < NEXT_MAX_ATTEMPTS {
         let pool = candidates(cfg, f)?;
         let Some(view) = pool.into_iter().find(|v| !tried.contains(&v.item.id)) else {
             break;
@@ -796,13 +797,21 @@ pub(crate) fn next_confirmed(
         match tasks::claim_view(cfg, &view.item.id, claimer, strict, false, session) {
             Ok((view, _, tentative)) => return Ok(Some((view, tentative))),
             // A conflict means someone beat us to it: try the next candidate.
-            Err(e) if e.code() == 4 => last = Some(e),
-            // A candidate that turned out closed or deleted was never there to take: with nothing
-            // else to report, the queue is empty.
-            Err(e)
-                if matches!(e.inner(), ShardsError::TaskNotFound(_))
-                    || e.kind() == "task_closed" => {}
-            Err(e) if e.code() == 3 => last = Some(e),
+            Err(e) if e.code() == 4 => {
+                failures += 1;
+                last = Some(e);
+            }
+            // A candidate that turned out closed or deleted was never there to take: it costs no
+            // attempt, and with nothing else to report the queue is empty.
+            Err(e) if e.kind() == "task_closed" => {}
+            // Still listed, so not deleted: its file was renamed by hand and no verb finds it.
+            // It must not hide the tasks after it, but an otherwise empty queue names it.
+            Err(e) if e.code() == 3 => {
+                let id = &view.item.id;
+                if candidates(cfg, f)?.iter().any(|v| v.item.id == *id) {
+                    last = Some(e);
+                }
+            }
             // `--strict` on a candidate that turned blocked under us is exit 5, not a skip.
             Err(e) => return Err(e),
         }

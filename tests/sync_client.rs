@@ -1542,6 +1542,39 @@ fn next_claim_goes_on_past_a_task_the_hub_left_without_a_holder() {
     assert!(got.get("claim").is_none(), "{got}");
 }
 
+/// No verb finds a renamed file, but it must not make a full queue look empty.
+#[test]
+fn next_claim_goes_past_renamed_files_and_names_one_when_nothing_else_is_ready() {
+    let laptop = Laptop::new();
+    let ids: Vec<String> = (0..5).map(|n| laptop.new_task(&format!("T{n}"))).collect();
+    laptop.once();
+    let mut order = Vec::new();
+    for _ in &ids {
+        let id = laptop.json(&["task", "next"])["id"].clone();
+        let id = id.as_str().expect("id").to_string();
+        let kept = laptop.f.vault.join(format!("{id}.kept"));
+        std::fs::rename(laptop.path("open", &id), &kept).expect("hide");
+        order.push((id, kept));
+    }
+    for (n, (id, kept)) in order.iter().enumerate() {
+        let name = if n < 4 {
+            format!("renamed {n}")
+        } else {
+            id.clone()
+        };
+        std::fs::rename(kept, laptop.path("open", &name)).expect("show");
+    }
+    let got = laptop.json(&["--owner", "lennard", "task", "next", "--claim"]);
+    assert_eq!(got["id"], order[4].0.as_str());
+    let run = laptop.run(&["--owner", "lennard", "task", "next", "--claim"]);
+    assert_eq!(run.code, 3, "{}", run.stderr);
+    assert!(
+        order[..4].iter().any(|(id, _)| run.stderr.contains(id)),
+        "{}",
+        run.stderr
+    );
+}
+
 #[test]
 fn a_claim_the_hub_left_without_a_holder_fails() {
     let laptop = Laptop::new();
@@ -1650,4 +1683,9 @@ fn a_second_laptops_setup_adds_its_members_to_the_hubs() {
         third.setup();
         assert_eq!(members(), json!(["lennard", "anna", "bo"]));
     }
+    // The hub refuses two spellings of one name, so the latest one replaces it.
+    let mut fourth = Laptop::joined(&first.hub, &roster("\"Anna\""));
+    fourth.device = "book";
+    fourth.setup();
+    assert_eq!(members(), json!(["lennard", "Anna", "bo"]));
 }
