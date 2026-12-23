@@ -24,8 +24,11 @@ const task = (id: string, title: string, status = 'open', body = 'Text') =>
   `---\nid: ${id}\ntype: task\ntitle: ${title}\nstatus: ${status}\npriority: normal\ntags: []\ncreated: 2026-12-01T00:00:00Z\nupdated: 2026-12-01T00:00:00Z\n---\n\n${body}\n`;
 const change = (key: string, text: string | null, base: string | null = null) => ({ key, base, text, edited: '2026-12-23T10:00:00Z' });
 
+/** A request body as a laptop sends it: a new id whenever it carries changes. */
+const body = (since: number, changes: unknown[] = [], epoch: string | null = null) => ({ since, epoch, request: changes.length ? crypto.randomUUID() : null, changes });
+
 async function sync(since: number, changes: object[] = []): Promise<any> {
-  const reply = await request('POST', '/sync', device, { since, changes });
+  const reply = await request('POST', '/sync', device, body(since, changes));
   assert.equal(reply.status, 200, await reply.clone().text());
   return reply.json();
 }
@@ -126,8 +129,8 @@ test('paging returns every record once while writes go on', async () => {
   // A reply is also limited by size.
   const big = await head();
   const large = ['t-big1', 't-big2', 't-big3'].map((id) => change(id, task(id, id, 'open', 'x'.repeat(600_000))));
-  await request('POST', '/sync', device, { since: big, changes: large });
-  await request('POST', '/sync', device, { since: big, changes: [change('t-big4', task('t-big4', 'big', 'open', 'x'.repeat(600_000)))] });
+  await request('POST', '/sync', device, body(big, large));
+  await request('POST', '/sync', device, body(big, [change('t-big4', task('t-big4', 'big', 'open', 'x'.repeat(600_000)))]));
   const page = await sync(big);
   assert.deepEqual([page.records.length, page.more], [3, true]);
   assert.equal((await sync(page.rev)).records.length, 1);
@@ -144,12 +147,14 @@ test('a deleted task stays as a tombstone and can be restored for 30 days', asyn
   const stored = Object.keys(await files());
   assert.ok(!stored.some((path) => path.includes('t-gone')), 'no file, no trash and no lock is stored');
 
-  // The hub hands the core the deleted text, so the same text sent again stays deleted.
-  assert.deepEqual((await sync(deleted.rev, [change('t-gone', kept)])).records, []);
+  // The hub hands the core the deleted text, so a laptop that only still holds it does not bring it
+  // back, and the answer says so although no file changed.
+  const again = await sync(deleted.rev, [change('t-gone', kept, kept)]);
+  assert.deepEqual([again.results[0].status, again.records], ['merged', [{ key: 't-gone', rev: deleted.rev + 1, text: null }]]);
 
   const restored = await request('POST', '/sync/restore', device, { key: 't-gone' });
   assert.equal(restored.status, 200);
-  assert.deepEqual((await sync(deleted.rev)).records, [{ key: 't-gone', rev: deleted.rev + 1, text: kept }]);
+  assert.deepEqual((await sync(again.rev)).records, [{ key: 't-gone', rev: again.rev + 1, text: kept }]);
   assert.equal((await files())['tasks/done/t-gone.md'], kept);
   assert.equal((await request('POST', '/sync/restore', device, { key: 't-gone' })).status, 404, 'it is not deleted');
   assert.equal((await request('POST', '/sync/restore', device, { key: 't-never' })).status, 404);
@@ -164,7 +169,7 @@ test('conflict copies and Todoist files are records, and uploads stop once Todoi
   // Two titles from one base: the hub keeps the losing version, and that copy is a record.
   const [made] = (await sync(start, [change('t-both', task('t-both', 'Base'))])).records;
   const retitled = (title: string) => (made.text as string).replace('title: Base', `title: ${title}`);
-  await sync(start, [change('t-both', retitled('Hub'), made.text)]);
+  await sync(start, [{ ...change('t-both', retitled('Hub'), made.text), edited: '2026-12-01T12:00:00Z' }]);
   const merged = await sync(start, [{ ...change('t-both', retitled('Laptop'), made.text), edited: '2026-12-02T00:00:00Z' }]);
   assert.equal(merged.results[0].status, 'conflict');
   const conflicts = merged.records.filter((r: any) => r.key.startsWith('conflict/'));
@@ -209,17 +214,24 @@ test('a bad request or a cursor from the future writes nothing', async () => {
   const rev = await head();
   const good = change('t-bad', task('t-bad', 'bad'));
   const bodies: unknown[] = [
-    'not json', null, [], {}, { since: -1, changes: [] }, { since: 1.5, changes: [] }, { since: 0, changes: {} }, { since: 0, changes: [], extra: 1 },
-    { since: 0, changes: [good, { key: 't-x' }] },
-    { since: 0, changes: [{ ...good, deleted: 'x' }] },
-    { since: 0, changes: [{ ...good, text: 5 }] },
-    { since: 0, changes: [{ ...good, edited: 'yesterday' }] },
-    { since: 0, changes: Array.from({ length: 201 }, () => good) },
+    'not json', null, [], {}, body(-1), body(1.5), { ...body(0), changes: {} }, { ...body(0), extra: 1 }, { since: 0, changes: [] },
+    { ...body(0), epoch: 1 }, { ...body(0), request: 'x' }, { ...body(0, [good]), request: null }, { ...body(0, [good]), request: 'a b' },
+    body(0, [good, { key: 't-x' }]),
+    body(0, [{ ...good, deleted: 'x' }]),
+    body(0, [{ ...good, text: 5 }]),
+    body(0, [{ ...good, edited: 'yesterday' }]),
+    body(0, Array.from({ length: 201 }, () => good)),
   ];
-  for (const body of bodies) assert.equal((await request('POST', '/sync', device, body)).status, 400, JSON.stringify(body)?.slice(0, 200));
-  assert.equal((await request('POST', '/sync', device, { since: 0, changes: [change('t-bad', 'x'.repeat(2 << 20))] })).status, 413);
-  const ahead = await request('POST', '/sync', device, { since: rev + 1, changes: [good] });
-  assert.deepEqual([ahead.status, ((await ahead.json()) as any).kind], [409, 'cursor_ahead']);
+  for (const bad of bodies) assert.equal((await request('POST', '/sync', device, bad)).status, 400, JSON.stringify(bad)?.slice(0, 200));
+  assert.equal((await request('POST', '/sync', device, body(0, [change('t-bad', 'x'.repeat(2 << 20))]))).status, 413);
+  const lost = async (input: object) => {
+    const reply = await request('POST', '/sync', device, input);
+    return [reply.status, ((await reply.json()) as any).kind];
+  };
+  assert.deepEqual(await lost(body(rev + 1, [good])), [409, 'cursor_ahead']);
+  assert.deepEqual(await lost(body(0, [good], 'another-hub')), [409, 'other_hub']);
+  const { epoch } = await sync(0);
+  assert.equal((await request('POST', '/sync', device, body(0, [], epoch))).status, 200);
   assert.equal((await request('GET', '/sync/stream', device)).status, 426);
   assert.equal((await request('GET', '/sync/nothing', device)).status, 404);
   assert.deepEqual([await files(), await head()], [before, rev]);
@@ -232,7 +244,7 @@ test('a change that fails gets no revision and no message', async () => {
   const before = await files();
   const good = change('t-lost', task('t-lost', 'Lost'));
   const bad = change('t-fail', 'FAIL');
-  const post = (changes: object[]) => request('POST', '/sync', device, { since: rev, changes });
+  const post = (changes: object[]) => request('POST', '/sync', device, body(rev, changes));
 
   const refused = (await (await post([bad])).json()) as any;
   assert.deepEqual([refused.results[0].status, refused.rev, refused.records], ['invalid', rev, []], 'the merge refused');
@@ -247,18 +259,75 @@ test('a change that fails gets no revision and no message', async () => {
   assert.deepEqual([await files(), await head()], [before, rev]);
   // Next to a good change the bad one gets its own verdict and still no revision.
   const mixed = (await (await post([good, bad])).json()) as any;
-  assert.deepEqual([mixed.results.map((r: any) => r.status), mixed.rev, mixed.records.map((r: any) => r.key)], [['accepted', 'invalid'], rev + 1, ['t-lost']]);
+  assert.deepEqual([mixed.results.map((r: any) => r.status), mixed.rev, mixed.records.map((r: any) => r.key)], [['merged', 'invalid'], rev + 1, ['t-lost']]);
   assert.equal(await stream.next(), JSON.stringify({ rev: rev + 1 }));
   await stream.quiet();
   stream.close();
 });
 
+test('a repeated request is answered with the stored verdicts and applies nothing', async () => {
+  const [made] = (await sync(await head(), [change('t-once', task('t-once', 'Once'))])).records.filter((r: any) => r.key === 't-once');
+  const rev = await head();
+  const append = body(rev, [change('t-once', `${made.text}more\n`, made.text)]);
+  const send = async (token = device) => (await (await request('POST', '/sync', token, append)).json()) as any;
+
+  const first = await send();
+  await call(claude, 'shards_task_update', { task_id: 't-once', title: 'Changed since' });
+  const since = await head();
+  const repeat = await send();
+  assert.deepEqual([repeat.results, await head()], [first.results, since]);
+  assert.match(repeat.records.find((r: any) => r.key === 't-once').text, /Changed since/);
+
+  // A new token for the same device still finds it. Another device's applies it again, harmlessly.
+  await send((await issue({ device: 'laptop' })).token);
+  assert.equal(await head(), since);
+  await send((await issue({ device: 'other' })).token);
+  const text = (await files())['tasks/open/t-once.md'] as string;
+  assert.equal(text.split('more').length, 2);
+});
+
+test('a kept text that differs from the one sent gets a revision even if no file changed', async () => {
+  const [made] = (await sync(await head(), [change('t-kept', task('t-kept', 'Kept'))])).records.filter((r: any) => r.key === 't-kept');
+  await call(claude, 'shards_task_update', { task_id: 't-kept', title: 'Newer' });
+  const rev = await head();
+  // A delete of an older text loses against the edit, and writes nothing.
+  const stale = await sync(rev, [change('t-kept', null, made.text)]);
+  assert.deepEqual([stale.results[0].status, stale.rev, stale.records.map((r: any) => r.key)], ['merged', rev + 1, ['t-kept']]);
+  // Once the laptop holds what the hub kept, nothing moves.
+  const held = stale.records[0].text;
+  const same = await sync(stale.rev, [change('t-kept', held, held)]);
+  assert.deepEqual([same.results[0].status, same.rev, same.records], ['accepted', stale.rev, []]);
+  // The core puts a removed task line back. It says `accepted`, yet the laptop must hear it.
+  const without = held.split('\n').filter((line: string) => !line.startsWith('- [')).join('\n');
+  assert.notEqual(without, held);
+  const cut = await sync(same.rev, [change('t-kept', without, held)]);
+  assert.deepEqual(cut.records.map((r: any) => [r.key, r.text]), [['t-kept', held]]);
+});
+
+test('only the device that turned Todoist on changes it while it is on', async () => {
+  const other = (await issue({ device: 'desk' })).token;
+  const put = async (token: string, enabled: boolean) => (await request('PUT', '/sync/todoist', token, { enabled, projects: [], interval_secs: 0 })).status;
+  assert.equal(await put(device, true), 200);
+  assert.deepEqual([await put(other, true), await put(other, false)], [409, 409]);
+  assert.equal(await put((await issue({ device: 'laptop' })).token, true), 200, 'a new token of that device');
+  assert.equal(await put(device, false), 200);
+  // A lost laptop: once its tokens are revoked, another one can take Todoist over.
+  const lost = await issue({ device: 'lost' });
+  assert.equal(await put(lost.token, true), 200);
+  assert.equal(await put(other, false), 409);
+  assert.equal((await admin('DELETE', `tokens/${lost.id}`)).status, 204);
+  assert.equal(await put(other, true), 200);
+  assert.equal(await put(other, false), 200);
+});
+
 test('revisions survive a restart', async () => {
   const before = await pull();
+  const { epoch } = await sync(0);
   await server.stop();
   await server.start();
   claude = await connect(agentToken);
   assert.deepEqual(await pull(), before);
+  assert.equal((await sync(0)).epoch, epoch, 'the same hub');
   await call(claude, 'shards_task_new', { title: 'After' });
   assert.equal(await head(), before.rev + 1);
 });
@@ -276,6 +345,6 @@ test('revoking or expiring a device closes its stream', async () => {
   await call(claude, 'shards_task_new', { title: 'Announce' });
   assert.equal(await b.closed, 1008);
   assert.match(await stays.next(), /"rev"/);
-  assert.equal((await request('POST', '/sync', expired.token, { since: 0, changes: [] })).status, 401);
+  assert.equal((await request('POST', '/sync', expired.token, body(0))).status, 401);
   stays.close();
 });

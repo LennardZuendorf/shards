@@ -1,18 +1,20 @@
 //! One sync pass: send what differs from the bases, then write what the hub answers.
 //!
 //! The order of writes is the crash safety: a file before its base, bases before the cursor. A
-//! crash anywhere only repeats work, and the hub answers a repeated request with the same vault.
-//! A record is written only if the file still holds what this pass read. Otherwise the cursor
-//! stays before it and the next pass sends the newer edit.
+//! request with changes is saved before it is sent and asked again until its verdicts are
+//! recorded, so a lost reply never makes the hub apply a change twice. A record is written only if
+//! the file still holds what this pass read. Otherwise the cursor stays before it and the next pass
+//! sends the newer edit.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::hash::{BuildHasher, Hasher};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 
-use super::client::{Client, SyncRequest, KIND_HUB};
+use super::client::{Client, SyncReply, SyncRequest, KIND_REFUSED, KIND_RESET};
 use super::record::{self, Key};
 use super::state::{self, Base, Cursor, LostClaim, Skipped};
 use super::{Change, Outcome, Record, Verdict};
@@ -79,8 +81,14 @@ struct Scan {
     /// Record keys whose file cannot be trusted: never sent, deleted or overwritten.
     blocked: BTreeMap<String, String>,
     skipped: Vec<Skipped>,
-    /// The text of files that are not readable tasks, to recognise whose they might be.
-    unreadable: Vec<String>,
+    /// Files that are not readable tasks, to recognise whose they might be.
+    unreadable: Vec<Unreadable>,
+}
+
+struct Unreadable {
+    path: PathBuf,
+    /// As much text as could be read; empty when nothing was.
+    text: String,
 }
 
 /// The local side of one pass.
@@ -125,17 +133,17 @@ fn read_task(path: &Path, text: &str) -> std::result::Result<(String, String), &
 
 fn scan(cfg: &Config) -> Result<Scan> {
     let mut out = Scan::default();
-    for path in tasks::task_files(cfg) {
+    let files = tasks::task_files(cfg);
+    for path in &files {
         let stem = path
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or_default();
-        let parsed = std::fs::read_to_string(&path)
+        let bytes = std::fs::read(path).unwrap_or_default();
+        let parsed = std::str::from_utf8(&bytes)
             .map_err(|_| "not readable as UTF-8 text")
             .and_then(|text| {
-                read_task(&path, &text)
-                    .map(|(id, edited)| (id, edited, text.clone()))
-                    .inspect_err(|_| out.unreadable.push(text.clone()))
+                read_task(path, text).map(|(id, edited)| (id, edited, text.to_string()))
             });
         match parsed {
             Ok((id, edited, text)) => {
@@ -157,8 +165,21 @@ fn scan(cfg: &Config) -> Result<Scan> {
                 if is_task_key(stem) {
                     out.blocked.insert(stem.to_string(), reason.to_string());
                 }
+                out.unreadable.push(Unreadable {
+                    path: path.clone(),
+                    text: String::from_utf8_lossy(&bytes).into_owned(),
+                });
             }
         }
+    }
+    for path in unwalked(cfg, &files)? {
+        let reason = "over the size limit, or not a plain file";
+        out.skipped
+            .push(skipped(path.display().to_string(), reason));
+        out.unreadable.push(Unreadable {
+            path,
+            text: String::new(),
+        });
     }
     let blocked = &out.blocked;
     out.tasks.retain(|id, _| !blocked.contains_key(id));
@@ -180,17 +201,59 @@ fn scan(cfg: &Config) -> Result<Scan> {
     Ok(out)
 }
 
-/// Whether a file that is not in the scan may still be this task's.
-fn may_exist(cfg: &Config, scan: &Scan, id: &str) -> Result<bool> {
+/// Task files the vault walk passes over, which still must not be taken for deleted tasks.
+fn unwalked(cfg: &Config, walked: &[PathBuf]) -> Result<Vec<PathBuf>> {
+    let mut out = Vec::new();
+    for sub in tasks::TASK_SUBDIRS {
+        let entries = match std::fs::read_dir(tasks::folder(cfg, sub)?) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e.into()),
+        };
+        for entry in entries {
+            let entry = entry?;
+            let path = entry.path();
+            let hidden = entry.file_name().to_string_lossy().starts_with('.');
+            if !hidden
+                && path.extension().is_some_and(|e| e == "md")
+                && !entry.file_type()?.is_dir()
+                && !walked.contains(&path)
+            {
+                out.push(path);
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn file_name(path: &Path) -> Option<String> {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+}
+
+/// The ids an unreadable file still names.
+fn named_ids(file: &Unreadable) -> impl Iterator<Item = &str> {
+    let stem = file.path.file_stem().and_then(|s| s.to_str());
+    file.text
+        .lines()
+        .filter_map(|line| line.strip_prefix("id:"))
+        .map(|v| v.trim().trim_matches(['"', '\'']))
+        .chain(stem)
+        .filter(|id| is_task_key(id))
+}
+
+/// Whether a file that is not in the scan may still be this task's. `name` is the file name its
+/// base remembers.
+fn may_exist(cfg: &Config, scan: &Scan, id: &str, name: Option<&str>) -> Result<bool> {
     let root = tasks::root(cfg)?;
     let on_disk = tasks::TASK_SUBDIRS
         .iter()
         .any(|sub| std::fs::symlink_metadata(root.join(sub).join(format!("{id}.md"))).is_ok());
-    let named = |line: &str| {
-        line.strip_prefix("id:")
-            .is_some_and(|v| v.trim().trim_matches(['"', '\'']) == id)
-    };
-    Ok(on_disk || scan.unreadable.iter().any(|text| text.lines().any(named)))
+    Ok(on_disk
+        || scan.unreadable.iter().any(|file| {
+            (name.is_some() && file_name(&file.path).as_deref() == name)
+                || named_ids(file).any(|named| named == id)
+        }))
 }
 
 fn local(cfg: &Config, options: Options) -> Result<Local> {
@@ -222,14 +285,22 @@ fn local(cfg: &Config, options: Options) -> Result<Local> {
                 if scan.tasks.contains_key(&id) || scan.blocked.contains_key(&id) {
                     continue;
                 }
-                if may_exist(cfg, &scan, &id)? {
+                let name = bases.get(key).and_then(|base| base.file.as_deref());
+                if may_exist(cfg, &scan, &id, name)? {
                     let reason = "its file is there but cannot be read as this task";
                     scan.blocked.insert(id, reason.to_string());
                 } else {
                     missing_tasks.push(id);
                 }
             }
-            Some(Key::Conflict(_)) if !scan.conflicts.contains_key(key) => {
+            // A copy that is there but unreadable is not deleted.
+            Some(Key::Conflict(name))
+                if !scan.conflicts.contains_key(key)
+                    && std::fs::symlink_metadata(
+                        tasks::root(cfg)?.join(".conflicts").join(&name),
+                    )
+                    .is_err() =>
+            {
                 missing_copies.push(key.clone());
             }
             _ => {}
@@ -239,11 +310,30 @@ fn local(cfg: &Config, options: Options) -> Result<Local> {
     // An unmounted or half-synced vault must not delete everything.
     let folder_gone = task_bases > 0 && !tasks::folders_present(cfg);
     let many = missing_tasks.len() > HELD_ABOVE && missing_tasks.len() * HELD_ABOVE > task_bases;
+    // A file that names no task could be any of the missing ones.
+    let remembered: BTreeSet<&str> = bases.values().filter_map(|b| b.file.as_deref()).collect();
+    let unknown: Vec<String> = scan
+        .unreadable
+        .iter()
+        .filter(|file| {
+            named_ids(file).next().is_none()
+                && file_name(&file.path).is_none_or(|name| !remembered.contains(name.as_str()))
+        })
+        .map(|file| file.path.display().to_string())
+        .collect();
+    let missing = !missing_tasks.is_empty() || !missing_copies.is_empty();
+    let unsure = missing && !unknown.is_empty();
+    if unsure && !options.allow_deletes {
+        let reason = "cannot tell which task this is, so no delete is sent until it is fixed or \
+                      removed (or with --allow-deletes)";
+        scan.skipped
+            .extend(unknown.into_iter().map(|path| skipped(path, reason)));
+    }
     let mut held = Vec::new();
     let mut send = Vec::new();
     for (keys, hold) in [
-        (missing_tasks, folder_gone || many),
-        (missing_copies, folder_gone),
+        (missing_tasks, folder_gone || many || unsure),
+        (missing_copies, folder_gone || unsure),
     ] {
         if hold && !options.allow_deletes {
             held.extend(keys);
@@ -295,7 +385,16 @@ pub fn run(cfg: &Config, client: &Client, options: Options) -> Result<Report> {
         std::thread::sleep(Duration::from_millis(50));
     };
     let mut report = Report::default();
-    let result = exchange(cfg, client, options, hub, guard.path(), &mut report);
+    let mut result = exchange(cfg, client, options, &hub, guard.path(), &mut report);
+    // Another hub, or one that lost data: forget what the old one held and upload, once.
+    if result
+        .as_ref()
+        .is_err_and(|error| error.kind() == KIND_RESET)
+    {
+        state::reset(vault)?;
+        report = Report::default();
+        result = exchange(cfg, client, options, &hub, guard.path(), &mut report);
+    }
 
     // The status is advisory: a pass never fails because it could not be written.
     let mut status = state::status(vault);
@@ -321,11 +420,62 @@ pub fn not_linked() -> ShardsError {
     )
 }
 
+/// A random id for one request. The standard library seeds each hasher state from the system.
+fn request_id() -> String {
+    let random = || {
+        std::collections::hash_map::RandomState::new()
+            .build_hasher()
+            .finish()
+    };
+    format!("{:016x}{:016x}", random(), random())
+}
+
+/// Remember which hub answered before anything is recorded from its reply.
+fn met(vault: &Path, cursor: &mut Cursor, epoch: &str) -> Result<()> {
+    if cursor.epoch.as_deref() != Some(epoch) {
+        cursor.epoch = Some(epoch.to_string());
+        state::save_cursor(vault, cursor)?;
+    }
+    Ok(())
+}
+
+/// Send a saved request. A definite refusal forgets it: repeating it would fail every later pass,
+/// and with it the delete that makes room on a full hub.
+fn ask(vault: &Path, client: &Client, request: &SyncRequest) -> Result<SyncReply> {
+    client.sync(request).or_else(|error| {
+        if error.kind() == KIND_REFUSED {
+            state::remove_request(vault)?;
+        }
+        Err(error)
+    })
+}
+
+/// Ask again for the reply to a request that may have arrived, and record its verdicts. Its
+/// records and the cursor are left to the pass that follows.
+fn replay(cfg: &Config, client: &Client, cursor: &mut Cursor, report: &mut Report) -> Result<()> {
+    let vault = cfg.vault();
+    let Some(saved) = state::request(vault)? else {
+        return Ok(());
+    };
+    let reply = ask(vault, client, &saved)?;
+    met(vault, cursor, &reply.epoch)?;
+    let scan = scan(cfg)?;
+    let mut pass = Pass::new(cfg, scan, state::bases(vault)?, report);
+    // The pass that follows sends a refused change again, and reports it.
+    let results = reply
+        .results
+        .into_iter()
+        .filter(|o| !matches!(o.verdict, Verdict::Invalid { .. }))
+        .collect();
+    pass.settle(saved.changes, results, reply.rev)?;
+    state::remove_request(vault)
+}
+
 fn exchange(
     cfg: &Config,
     client: &Client,
     options: Options,
-    hub: String,
+    hub: &str,
     lock_file: &Path,
     report: &mut Report,
 ) -> Result<()> {
@@ -334,56 +484,54 @@ fn exchange(
     if cursor.hub != hub {
         // Bases describe what one hub holds. Against another they would hide local tasks.
         state::reset(vault)?;
-        cursor = Cursor { hub, rev: 0 };
+        cursor = Cursor {
+            hub: hub.to_string(),
+            ..Cursor::default()
+        };
         state::save_cursor(vault, &cursor)?;
     }
-    let local = local(cfg, options)?;
-    report.skipped = local.scan.skipped.clone();
-    report.held_deletes = local.held.clone();
-    let mut pass = Pass {
-        cfg,
-        snapshot: BTreeMap::new(),
-        paths: BTreeMap::new(),
-        bases: local.bases,
-        unsent: local.changes,
-        blocked: local.scan.blocked,
-        held: BTreeMap::new(),
-        folder_gone: local.folder_gone,
-        report,
-    };
-    for (key, file) in local.scan.tasks.into_iter().chain(local.scan.conflicts) {
-        pass.snapshot.insert(key.clone(), file.text);
-        pass.paths.insert(key, file.path);
+    replay(cfg, client, &mut cursor, report)?;
+
+    let mut local = local(cfg, options)?;
+    // A task renamed by hand since its base was written.
+    for (key, file) in &local.scan.tasks {
+        if let Some(base) = local.bases.get_mut(key) {
+            let name = file_name(&file.path);
+            if base.file != name {
+                base.file = name;
+                state::save_base(vault, key, base)?;
+            }
+        }
     }
+    report.skipped.append(&mut local.scan.skipped);
+    report.held_deletes = local.held;
+    let mut pass = Pass::new(cfg, local.scan, local.bases, report);
+    pass.unsent = local.changes;
+    pass.folder_gone = local.folder_gone;
 
     let mut since = cursor.rev;
     let mut first = true;
     let mut more = false;
     loop {
-        let batch = pass.next_batch()?;
-        if batch.is_empty() && !first && !more {
+        let changes = pass.next_batch()?;
+        if changes.is_empty() && !first && !more {
             return Ok(());
         }
         first = false;
         lock::touch(lock_file);
-        let reply = client.sync(&SyncRequest {
+        let request = SyncRequest {
             since,
-            changes: &batch,
-        })?;
-        if reply.rev < since {
-            return Err(ShardsError::kinded(
-                KIND_HUB,
-                "sync: the hub is behind this laptop, as if it lost data; run `shards sync setup` again",
-            ));
+            epoch: cursor.epoch.clone(),
+            request: (!changes.is_empty()).then(request_id),
+            changes,
+        };
+        if request.request.is_some() {
+            state::save_request(vault, &request)?;
         }
-        let mut sent: BTreeMap<String, Change> =
-            batch.into_iter().map(|c| (c.key.clone(), c)).collect();
-        pass.report.sent += sent.len();
-        for outcome in reply.results {
-            if let Some(change) = sent.remove(&outcome.key) {
-                pass.outcome(outcome, change, reply.rev)?;
-            }
-        }
+        let reply = ask(vault, client, &request)?;
+        met(vault, &mut cursor, &reply.epoch)?;
+        pass.settle(request.changes, reply.results, reply.rev)?;
+        state::remove_request(vault)?;
         for record in &reply.records {
             pass.apply(record)?;
         }
@@ -470,13 +618,54 @@ struct Pass<'a> {
     bases: BTreeMap<String, Base>,
     unsent: BTreeMap<String, Change>,
     blocked: BTreeMap<String, String>,
+    /// Tasks that had no base: the hub has never agreed on what their references mean.
+    fresh: BTreeSet<String>,
     /// Records not written, with their revision.
     held: BTreeMap<String, u64>,
     folder_gone: bool,
     report: &'a mut Report,
 }
 
-impl Pass<'_> {
+impl<'a> Pass<'a> {
+    fn new(
+        cfg: &'a Config,
+        scan: Scan,
+        bases: BTreeMap<String, Base>,
+        report: &'a mut Report,
+    ) -> Pass<'a> {
+        let fresh = scan.tasks.keys().filter(|id| !bases.contains_key(*id));
+        let mut pass = Pass {
+            cfg,
+            snapshot: BTreeMap::new(),
+            paths: BTreeMap::new(),
+            fresh: fresh.cloned().collect(),
+            bases,
+            unsent: BTreeMap::new(),
+            blocked: scan.blocked,
+            held: BTreeMap::new(),
+            folder_gone: false,
+            report,
+        };
+        for (key, file) in scan.tasks.into_iter().chain(scan.conflicts) {
+            pass.snapshot.insert(key.clone(), file.text);
+            pass.paths.insert(key, file.path);
+        }
+        pass
+    }
+
+    /// Record the hub's verdict on each change it was sent.
+    fn settle(&mut self, changes: Vec<Change>, results: Vec<Outcome>, rev: u64) -> Result<()> {
+        let mut sent: BTreeMap<String, Change> =
+            changes.into_iter().map(|c| (c.key.clone(), c)).collect();
+        self.report.sent += sent.len();
+        for outcome in results {
+            if let Some(change) = sent.remove(&outcome.key) {
+                self.outcome(outcome, change, rev)?;
+            }
+        }
+        Ok(())
+    }
+
     fn next_batch(&mut self) -> Result<Vec<Change>> {
         let mut batch = Vec::new();
         let mut bytes = 0usize;
@@ -505,7 +694,8 @@ impl Pass<'_> {
 
     /// Both sides now share `text`.
     fn agreed(&mut self, key: &str, text: String, rev: u64) -> Result<()> {
-        let base = Base { rev, text };
+        let file = self.paths.get(key).and_then(|path| file_name(path));
+        let base = Base { rev, text, file };
         state::save_base(self.cfg.vault(), key, &base)?;
         self.bases.insert(key.to_string(), base);
         Ok(())
@@ -549,18 +739,19 @@ impl Pass<'_> {
     }
 
     /// The hub stored the new task `old` as `new`, because `old` names another task there. Move
-    /// the local file over, so the next records give both and no copy.
+    /// the local file over, so the next records give both and no copy. The hub is not trusted
+    /// with it: no file that is not this task's is ever replaced or removed.
     fn rekey(&mut self, old: &str, new: &str, sent: Option<String>) -> Result<()> {
-        if !is_task_key(new) || new == old {
+        if !is_task_key(old) || !is_task_key(new) || new == old {
             let reason = "the hub renamed it to an unusable id";
             self.report.skipped.push(skipped(old, reason));
             self.blocked.insert(old.to_string(), reason.to_string());
             return Ok(());
         }
         let root = tasks::root(self.cfg)?.to_path_buf();
-        let _create = hold(&create_lock(&root))?;
-        let _old = tasks::lock_entity(self.cfg, old)?;
-        let _new = tasks::lock_entity(self.cfg, new)?;
+        let create = hold(&create_lock(&root))?;
+        let old_lock = tasks::lock_entity(self.cfg, old)?;
+        let new_lock = tasks::lock_entity(self.cfg, new)?;
         let Some(path) = self.paths.get(old).cloned() else {
             return self.forget(old);
         };
@@ -568,28 +759,40 @@ impl Pass<'_> {
             return self.forget(old);
         };
         let sent = sent.unwrap_or_else(|| now.clone());
-        let taken = self.paths.contains_key(new)
-            || tasks::TASK_SUBDIRS
-                .iter()
-                .any(|sub| root.join(sub).join(format!("{new}.md")).exists());
-        if taken && now != sent {
-            let reason = format!("edited while the hub moved it to {new}; merge it by hand");
-            self.report.skipped.push(skipped(old, &reason));
-            self.blocked.insert(old.to_string(), reason);
-            return Ok(());
+        let mut there: Vec<PathBuf> = tasks::TASK_SUBDIRS
+            .iter()
+            .map(|sub| root.join(sub).join(format!("{new}.md")))
+            .filter(|path| std::fs::symlink_metadata(path).is_ok())
+            .collect();
+        if let Some(path) = self.paths.get(new).filter(|path| !there.contains(path)) {
+            there.push(path.clone());
         }
-        if !taken {
+        if there.is_empty() {
             let moved = replace_id(&now, old, new);
             let ancestor = replace_id(&sent, old, new);
             let done = validate(new, &moved).unwrap_or(false);
             let dest = root.join(folder_name(done)).join(format!("{new}.md"));
             let dest = safe_resolve(&self.cfg.spaces, &dest)?;
             atomic_write(&dest, &moved)?;
+            self.paths.insert(new.to_string(), dest);
             self.agreed(new, ancestor.clone(), 0)?;
             // An edit made since the scan stays: it differs from this, so it is sent next.
             let seen = if now == sent { moved } else { ancestor };
             self.snapshot.insert(new.to_string(), seen);
-            self.paths.insert(new.to_string(), dest);
+        } else {
+            // Only what an interrupted move left behind may be finished.
+            let expected = replace_id(&sent, old, new);
+            let ours = now == sent
+                && there.len() == 1
+                && current(&there[0])?.is_some_and(|text| record::same(&text, &expected));
+            if !ours {
+                let reason = format!(
+                    "the hub moved it to {new}, which is another file here; merge them by hand"
+                );
+                self.report.skipped.push(skipped(old, &reason));
+                self.blocked.insert(old.to_string(), reason);
+                return Ok(());
+            }
         }
         match self.bases.get(old) {
             // The base is the hub's task, which this file had replaced.
@@ -598,7 +801,7 @@ impl Pass<'_> {
                 self.snapshot.insert(old.to_string(), base.text.clone());
             }
             _ => {
-                state::remove_if_present(&path)?;
+                self.cfg.trash_file(&path)?;
                 self.forget(old)?;
                 self.snapshot.remove(old);
                 self.paths.remove(old);
@@ -608,6 +811,36 @@ impl Pass<'_> {
             from: old.to_string(),
             to: new.to_string(),
         });
+        drop((create, old_lock, new_lock));
+        if self.fresh.remove(old) {
+            self.fresh.insert(new.to_string());
+        }
+        self.refer(old, new)
+    }
+
+    /// A task the hub has never agreed on meant the local task by `old`, so it follows it.
+    fn refer(&mut self, old: &str, new: &str) -> Result<()> {
+        for key in &self.fresh {
+            let Some(path) = self.paths.get(key) else {
+                continue;
+            };
+            let _guard = tasks::lock_entity(self.cfg, key)?;
+            let Some(now) = current(path)? else {
+                continue;
+            };
+            let moved = replace_id(&now, old, new);
+            if moved == now {
+                continue;
+            }
+            atomic_write(path, &moved)?;
+            // Not sent yet: send it right. One already sent differs from its base and follows.
+            if let Some(change) = self.unsent.get_mut(key) {
+                if change.text.as_ref() == Some(&now) {
+                    change.text = Some(moved.clone());
+                    self.snapshot.insert(key.clone(), moved);
+                }
+            }
+        }
         Ok(())
     }
 
@@ -700,7 +933,18 @@ impl Pass<'_> {
             .as_deref()
             .and_then(Path::file_name)
             .map_or_else(|| PathBuf::from(format!("{id}.md")), PathBuf::from);
-        let dest = safe_resolve(&self.cfg.spaces, &root.join(folder_name(done)).join(name))?;
+        let folder = root.join(folder_name(done));
+        let mut dest = safe_resolve(&self.cfg.spaces, &folder.join(name))?;
+        let taken = |dest: &Path| {
+            path.as_deref().is_some_and(|at| at != dest) && std::fs::symlink_metadata(dest).is_ok()
+        };
+        if taken(&dest) {
+            dest = safe_resolve(&self.cfg.spaces, &folder.join(format!("{id}.md")))?;
+            if taken(&dest) {
+                let reason = "cannot move it: another file has its name";
+                return Ok(Applied::Held(Some(reason.to_string())));
+            }
+        }
         // Write where the file is, then move it: at no instant are there two files.
         let at = path.unwrap_or_else(|| dest.clone());
         if !holds {

@@ -52,7 +52,7 @@ test('a huge argument is answered quickly', async () => {
 
 const stored = async () => Object.values(await files()).reduce((total, text) => total + Buffer.byteLength(text), 0);
 const limit = (bytes: number) => admin('GET', `test/limit?bytes=${bytes}`);
-const sync = (changes: object[]) => request('POST', '/sync', device, { since: 0, changes });
+const sync = (changes: object[]) => request('POST', '/sync', device, { since: 0, epoch: null, request: crypto.randomUUID(), changes });
 
 test('a full hub refuses to grow, and can still be shrunk and administered', async () => {
   const { value } = await call(claude, 'shards_task_new', { title: 'Keep', body: 'x'.repeat(5_000) });
