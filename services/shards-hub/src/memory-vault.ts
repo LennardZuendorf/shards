@@ -53,12 +53,6 @@ export class MemoryVault {
     this.folder(parts).contents.set(name, new File(body, { readonly: true }));
   }
 
-  remove(path: string): void {
-    const parts = path.split('/');
-    const name = parts.pop() as string;
-    this.folder(parts).contents.delete(name);
-  }
-
   has(path: string): boolean {
     let entry: Inode | undefined = this.root;
     for (const part of path.split('/')) entry = entry instanceof Directory ? entry.contents.get(part) : undefined;

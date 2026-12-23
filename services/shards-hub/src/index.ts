@@ -9,6 +9,10 @@ declare global {
   interface Env {
     VAULT: DurableObjectNamespace<Vault>;
     ADMIN_SECRET: string;
+    /** The Todoist API token. Without it the Todoist sync reports an error and does nothing. */
+    TODOIST_TOKEN?: string;
+    /** Only tests set this. */
+    TODOIST_URL?: string;
     /** `eu` keeps the vault in the EU. Empty where the runtime has no jurisdictions (local tests). */
     VAULT_JURISDICTION: string;
   }

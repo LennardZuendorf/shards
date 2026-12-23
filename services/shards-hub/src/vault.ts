@@ -1,16 +1,14 @@
 import { DurableObject } from 'cloudflare:workers';
 import { createMcpHandler, Server } from '@modelcontextprotocol/server';
-import { runCore, type CoreReply, type CoreRequest, type Principal } from './core.ts';
+import { runCore, runCorePaused, type CoreReply, type CoreRequest, type Principal } from './core.ts';
+import { HttpFile, todoistSend } from './http-file.ts';
 import { MemoryVault } from './memory-vault.ts';
 import { Records } from './records.ts';
-import { parseRestore, parseSync, parseTodoist, parseTodoistFiles, type Change, type TodoistSettings } from './sync-body.ts';
+import { parseRestore, parseSync, parseTodoist, parseTodoistFiles, type TodoistSettings } from './sync-body.ts';
 import { bearer, hash, newSecret, parseNewToken, type NewToken } from './tokens.ts';
 
 const CALLS_PER_MINUTE = 300;
 const MAX_SYNC_BODY = 2 * 1024 * 1024;
-
-/** The core's requests, plus the merge that only the hub asks for. */
-export type HubRequest = CoreRequest | { op: 'sync'; changes: Change[] };
 
 interface Settings {
   owner: string;
@@ -116,11 +114,11 @@ export class Vault extends DurableObject<Env> {
   // --- the core -------------------------------------------------------------------------------
 
   /** Overridden in tests to make the core fail part-way. */
-  protected execute(request: HubRequest, config: string): CoreReply {
-    return runCore(this.memory.root, config, request as CoreRequest);
+  protected execute(request: CoreRequest, config: string): CoreReply {
+    return runCore(this.memory.root, config, request);
   }
 
-  private run(request: HubRequest): CoreReply {
+  private run(request: CoreRequest): CoreReply {
     return this.apply(request.op, () => this.execute(request, this.config()));
   }
 
@@ -252,15 +250,68 @@ export class Vault extends DurableObject<Env> {
     return row ? JSON.parse(row.value) : null;
   }
 
-  private setTodoist(input: unknown): Response {
+  private async setTodoist(input: unknown): Promise<Response> {
     const settings = parseTodoist(input);
     if (typeof settings === 'string') return problem(400, settings);
     this.sql.exec("INSERT OR REPLACE INTO settings (name, value) VALUES ('todoist', ?)", JSON.stringify(settings));
+    if (settings.enabled) await this.startTodoist();
+    else {
+      await this.ctx.storage.deleteAlarm();
+      // The laptop takes over next, so nothing may still be running here.
+      await this.todoistRun;
+    }
     return Response.json(settings);
   }
 
-  /** The Todoist run itself is not built yet. */
-  protected startTodoist(): void | Promise<void> {}
+  /** An alarm outlives this request and never runs twice at once. */
+  private async startTodoist(): Promise<void> {
+    if (this.todoist()?.enabled) await this.ctx.storage.setAlarm(Date.now());
+  }
+
+  private todoistRun: Promise<void> | null = null;
+
+  override async alarm(): Promise<void> {
+    const settings = this.todoist();
+    if (!settings?.enabled) return;
+    const next = settings.interval_secs ? Date.now() + Math.max(settings.interval_secs, 60) * 1000 : null;
+    // Before the run: whatever ends it, the next one is already planned.
+    if (next) await this.ctx.storage.setAlarm(next);
+    this.todoistRun = this.runTodoist(next ? new Date(next).toISOString() : undefined);
+    await this.todoistRun;
+    this.todoistRun = null;
+  }
+
+  /** One Todoist sync. It pauses at every request, and what it finished before is stored then. */
+  private async runTodoist(next_due: string | undefined): Promise<void> {
+    const token = this.env.TODOIST_TOKEN;
+    if (!token) return this.todoistFailed('Todoist: set the TODOIST_TOKEN secret on the hub', next_due);
+    if (!WebAssembly.Suspending) return this.todoistFailed('Todoist: this Workers runtime cannot pause WebAssembly', next_due);
+    const send = todoistSend(this.env.TODOIST_URL || 'https://api.todoist.com', token);
+    const memory = this.memory;
+    const http = new HttpFile(async (request) => {
+      if (this.memory !== memory) throw new Error('the vault was reloaded');
+      this.commit();
+      // Checked only here: a request already sent always gets its reply recorded.
+      if (!this.todoist()?.enabled) throw new Error('Todoist was switched off');
+      const reply = await send(request);
+      if (this.memory !== memory) throw new Error('the vault was reloaded');
+      return reply;
+    });
+    try {
+      await runCorePaused(memory.root, this.config(), { op: 'todoist', next_due }, http);
+      if (this.memory !== memory) throw new Error('the vault was reloaded');
+      // A run that failed as a whole reports it in the status file, which is stored here too.
+      this.commit();
+    } catch (error) {
+      if (this.memory === memory) this.memory = this.load();
+      console.error('todoist run stopped', error instanceof Error ? error.name : 'unknown');
+      this.todoistFailed('Todoist: the run stopped early; the next run continues', next_due);
+    }
+  }
+
+  private todoistFailed(message: string, next_due: string | undefined): void {
+    this.run({ op: 'todoist_failed', message, next_due });
+  }
 
   private stream(request: Request, tokenId: string): Response {
     if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket') return problem(426, 'this route is a WebSocket');
@@ -291,6 +342,7 @@ export class Vault extends DurableObject<Env> {
   }
 
   private config(settings = this.settings(), agents = this.agents()): string {
+    const todoist = this.todoist();
     // A JSON string is also a valid TOML basic string.
     return `[core]
 vault_path = "/vault"
@@ -299,7 +351,7 @@ timezone = ${JSON.stringify(settings?.timezone ?? 'UTC')}
 engine = "builtin"
 [tasks]
 collections = ${JSON.stringify([...new Set([settings?.owner ?? '', ...agents, ...(settings?.members ?? [])])])}
-`;
+${todoist ? `[todoist]\nprojects = ${JSON.stringify(todoist.projects)}\n` : ''}`;
   }
 
   // --- administration, reached only with the admin secret -------------------------------------

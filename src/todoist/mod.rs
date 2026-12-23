@@ -16,13 +16,17 @@ pub mod client;
 pub mod linkstate;
 pub(crate) mod merge;
 pub mod model;
+#[cfg(not(target_family = "wasm"))]
 pub mod overview;
 pub mod schedule;
+#[cfg(not(target_family = "wasm"))]
 pub mod secret;
 pub mod status;
 pub mod store;
 pub mod sync;
+#[cfg(not(target_family = "wasm"))]
 pub mod tick;
+mod transport;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
