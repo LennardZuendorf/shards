@@ -65,7 +65,7 @@ frontmatter id, never by path. The types are in `src/sync/mod.rs`, the keys in
 |---|---|---|
 | `t-XXXX` | A task | Both |
 | `conflict/<name>.md` | A kept version in `<tasks>/.conflicts/` | Hub to laptop; laptops send only deletes |
-| `todoist/<stem>` | A file in `.shards/todoist/`. `<stem>` may start with `deleted/`, the marks of tasks deleted here, so that the hub never brings one back | Hub to laptop |
+| `todoist/<stem>` | A file in `.shards/todoist/`. `<stem>` may start with `deleted/`, the marks of linked tasks that were deleted on either side, so that no import brings one back | Hub to laptop |
 
 **Hub state.** Every commit that changes one of these files gives its record the next revision
 number. Writes by agents, by sync and by Todoist all pass that one place. A deleted record keeps its
@@ -90,6 +90,12 @@ is derived from its old id and `created`.
 **The answer always settles the record.** When the hub keeps a text that differs from the one sent,
 it gives that record a new revision, even if its own file did not change. Otherwise the laptop would
 keep a different text and believe that it is synced.
+
+**Refused requests.** When the hub stored nothing, it says so with `kind: "nothing_stored"` (500) or
+507 for full storage, and the laptop drops the saved request. It then sends that batch's changes one
+by one, deletes first, so that one bad change or a full hub never holds up the rest. A change that
+is refused alone is reported by id, stays local and is tried again on the next pass. Receiving
+records never depends on sending.
 
 **Another hub.** Each hub has a random `epoch`, made with its storage. The laptop stores it beside
 the cursor and sends it with every request. If it does not match, or the cursor is ahead of the hub,
@@ -144,7 +150,10 @@ All routes take a device token. Agent tokens and the admin secret are refused.
 | `PUT /sync/todoist` | `{enabled, projects, interval_secs}`. Never accepts a URL. 409 when another device turned it on and still has a working token; after `shards sync token revoke`, setup on another laptop takes it over |
 | `POST /sync/todoist/run` | Starts a run now, 202 |
 
-`POST /admin/tokens` with `{"device": "laptop"}` creates a device token. `PUT /admin/vault` also
+`POST /admin/tokens` with `{"device": "laptop"}` creates a device token. Setup asks for one without
+an expiry, and stops when another live token has that device name, because the name is the laptop's
+identity on the hub. When the hub refuses the token, the laptop says to run setup again.
+`shards sync unlink --force` removes the link without the hub; it says what is left behind there. `PUT /admin/vault` also
 takes `members`, the identities the laptop's tasks already use.
 
 ### Claims
@@ -154,6 +163,8 @@ takes `members`, the identities the laptop's tasks already use.
   `claim_conflict`.
 - **Offline:** the claim stays and the reply says `claim: tentative`. If another agent claimed the
   task first, the next sync replaces the claim and reports who holds it.
+- **Closed meanwhile:** when the pass shows that the task is finished, cancelled or deleted, the
+  claim fails and names that state.
 - **Merge:** when both sides changed the claim, the hub's holder wins. A finished or cancelled task
   beats a claim. A takeover from the laptop loses if the holder itself wrote since the laptop's base.
 - **Abandoned:** the existing two-day `takeover` rule applies. There is no automatic
@@ -169,6 +180,9 @@ takes `members`, the identities the laptop's tasks already use.
 - One device turns Todoist on. Linking a second laptop leaves the settings as they are, and
   unlinking it leaves Todoist running. A laptop that imported the same Todoist items under other ids
   cannot be linked: setup stops before it uploads anything and names the tasks.
+- A linked task that was deleted on one side and edited on the other comes back, by the merge rules or
+  by `shards sync restore`. It comes back without its Todoist link, as a normal task: its item is
+  closed or deleted, and the mark keeps the item from being imported again.
 - A Durable Object alarm starts each run. The engine is the laptop's, unchanged. Its blocking HTTP
   call reads a special file, and the WASM instance pauses there while the Worker fetches
   (JavaScript Promise Integration). Other calls run during the pause, as other processes do
