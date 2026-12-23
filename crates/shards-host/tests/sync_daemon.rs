@@ -31,6 +31,9 @@ struct Hub {
     syncs: usize,
     todoist_runs: usize,
     streams: usize,
+    /// The stream upgrade is answered with this HTTP status.
+    refuse_stream: Option<u16>,
+    refused: usize,
     /// Streams up to this number stay open and say nothing.
     silent: usize,
 }
@@ -185,10 +188,18 @@ fn socket(stream: TcpStream, state: &Mutex<Hub>) {
     let lock = || state.lock().unwrap_or_else(|e| e.into_inner());
     // The large error type is the library's callback signature.
     #[allow(clippy::result_large_err)]
-    let check = |request: &Request, response: Response| match request.headers().get("authorization")
-    {
-        Some(value) if value.as_bytes() == b"Bearer device-secret" => Ok(response),
-        _ => Err(ErrorResponse::new(None)),
+    let check = |request: &Request, response: Response| {
+        let mut hub = lock();
+        if let Some(status) = hub.refuse_stream {
+            hub.refused += 1;
+            let mut refusal = ErrorResponse::new(None);
+            *refusal.status_mut() = tungstenite::http::StatusCode::from_u16(status).unwrap();
+            return Err(refusal);
+        }
+        match request.headers().get("authorization") {
+            Some(value) if value.as_bytes() == b"Bearer device-secret" => Ok(response),
+            _ => Err(ErrorResponse::new(None)),
+        }
     };
     let Ok(mut socket) = tungstenite::accept_hdr(stream, check) else {
         return;
@@ -411,6 +422,34 @@ fn a_stream_that_dies_silently_is_replaced() {
     until("the task over the new stream", 2, || {
         !laptop.file("t-HUB1").is_empty()
     });
+}
+
+#[test]
+fn a_stream_failure_is_logged_once_per_reason_and_so_is_the_recovery() {
+    let laptop = Laptop::unlinked(&[]);
+    laptop.hub.state().refuse_stream = Some(426);
+    let url = laptop.hub.url.clone();
+    laptop.ok(&["sync", "setup", "--hub", &url, "--device", "air"]);
+    let log = || std::fs::read_to_string(&laptop.daemon.err).unwrap_or_default();
+    let lines = |what: &str| log().lines().filter(|l| l.contains(what)).count();
+    // Waits grow from 100 ms, so several retries fail the same way.
+    until("repeated refusals", 9, || laptop.hub.state().refused >= 3);
+    assert_eq!(lines("sync stream: HTTP 426"), 1, "{}", log());
+
+    laptop.hub.state().refuse_stream = Some(429);
+    let seen = laptop.hub.state().refused;
+    until("the new reason", 14, || {
+        laptop.hub.state().refused >= seen + 2
+    });
+    assert_eq!(lines("sync stream: HTTP 429"), 1, "{}", log());
+
+    laptop.hub.state().refuse_stream = None;
+    until("the stream", 14, || laptop.hub.state().streams > 0);
+    until("the recovery line", 3, || {
+        lines("sync stream: connected again") == 1
+    });
+    assert_eq!(lines("sync stream:"), 3, "{}", log());
+    assert!(!log().contains("device-secret"), "{}", log());
 }
 
 #[test]

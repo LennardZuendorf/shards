@@ -15,7 +15,7 @@ use tokio::time::{sleep, sleep_until, timeout, Instant};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::{header, HeaderValue};
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
-use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::{Error, Message};
 use tokio_tungstenite::{connect_async_with_config, MaybeTlsStream, WebSocketStream};
 
 use crate::{Host, VaultChange};
@@ -214,11 +214,24 @@ async fn listen(
     timing: Timing,
 ) {
     let mut delay = timing.retry_first;
+    // What the last attempt failed with, so a reason is logged once and not on every retry.
+    let mut failure = None;
     loop {
-        if let Some(socket) = connect(&hub, timing).await {
-            delay = timing.retry_first;
-            let _ = events.send(Event::Connected);
-            read(socket, &events, timing).await;
+        match connect(&hub, timing).await {
+            Ok(socket) => {
+                if failure.take().is_some() {
+                    eprintln!("sync stream: connected again");
+                }
+                delay = timing.retry_first;
+                let _ = events.send(Event::Connected);
+                read(socket, &events, timing).await;
+            }
+            Err(reason) => {
+                if failure.as_ref() != Some(&reason) {
+                    eprintln!("sync stream: {reason}; hub changes now arrive by polling");
+                    failure = Some(reason);
+                }
+            }
         }
         tokio::select! {
             () = sleep(jittered(delay)) => delay = (delay * 2).min(timing.retry_max),
@@ -228,24 +241,37 @@ async fn listen(
 }
 
 /// Like the HTTP client, this follows no redirect, so the token goes to the configured hub
-/// only. It is read on every attempt, because setup may replace it.
-async fn connect(hub: &str, timing: Timing) -> Option<Socket> {
+/// only. It is read on every attempt, because setup may replace it. A failure is one of a few
+/// fixed reasons or an HTTP status: the library's own text may carry the URL or a header.
+async fn connect(hub: &str, timing: Timing) -> Result<Socket, String> {
+    const BAD_REQUEST: &str = "the hub URL or token cannot be used";
     let owned = hub.to_string();
     let token = tokio::task::spawn_blocking(move || link::token_store(&owned).get())
         .await
         .ok()
-        .flatten()?;
+        .flatten()
+        .ok_or("no device token is stored")?;
     // `http` becomes `ws`, and `https` becomes `wss`.
-    let url = format!("ws{}/sync/stream", hub.strip_prefix("http")?);
-    let mut request = url.into_client_request().ok()?;
-    let mut bearer = HeaderValue::from_str(&format!("Bearer {token}")).ok()?;
+    let url = format!(
+        "ws{}/sync/stream",
+        hub.strip_prefix("http").ok_or(BAD_REQUEST)?
+    );
+    let mut request = url.into_client_request().map_err(|_| BAD_REQUEST)?;
+    let mut bearer = HeaderValue::from_str(&format!("Bearer {token}")).map_err(|_| BAD_REQUEST)?;
     bearer.set_sensitive(true);
     request.headers_mut().insert(header::AUTHORIZATION, bearer);
     let limits = WebSocketConfig::default()
         .max_message_size(Some(MAX_MESSAGE))
         .max_frame_size(Some(MAX_MESSAGE));
     let connecting = connect_async_with_config(request, Some(limits), false);
-    Some(timeout(timing.dead, connecting).await.ok()?.ok()?.0)
+    match timeout(timing.dead, connecting).await {
+        Ok(Ok((socket, _))) => Ok(socket),
+        Ok(Err(Error::Http(response))) => Err(format!("HTTP {}", response.status().as_u16())),
+        Ok(Err(Error::Io(_))) => Err("the connection failed".to_string()),
+        Ok(Err(Error::Tls(_))) => Err("TLS failed".to_string()),
+        Ok(Err(_)) => Err("the WebSocket handshake failed".to_string()),
+        Err(_) => Err("the connection timed out".to_string()),
+    }
 }
 
 /// Forward revisions until the socket closes, fails or goes silent.

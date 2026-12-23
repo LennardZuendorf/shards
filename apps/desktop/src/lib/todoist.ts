@@ -27,10 +27,12 @@ export function todoistDisplay(result: TodoistStatusResult | undefined, syncing:
   if (!result) return "loading";
   if (!result.ok) return result.unsupported ? "unsupported" : "unreachable";
   const { status } = result;
-  if (!status.config.configured) return "not_configured";
+  // On a linked vault the hub can run Todoist with no local [todoist] section.
+  if (!status.config.configured && !status.hub_reported) return "not_configured";
   if (syncing || status.state === "running") return "running";
-  // A linked vault's token is the hub's: only the hub can say it is missing.
-  if (status.source === "hub" ? status.state === "no_token" : !status.token.present) return "no_token";
+  // A linked vault's token is the hub's: only the hub can say it is missing, not a local run from
+  // before the link.
+  if (status.source === "hub" ? status.state === "no_token" && status.hub_reported !== false : !status.token.present) return "no_token";
   if (status.state === "error") return "error";
   if (status.state === "off") return "off";
   return "idle";
@@ -64,7 +66,7 @@ export function todoistLabel(display: TodoistDisplay, status: TodoistStatus | nu
     case "off":
       return "Sync off";
     case "not_configured":
-      return "Not set up";
+      return status?.source === "hub" ? "Managed on the hub" : "Not set up";
     case "unreachable":
       return "Status unavailable";
     case "unsupported":
