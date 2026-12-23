@@ -1,4 +1,5 @@
 //! Immutable authority for private remote calls. Local calls carry no principal.
+use std::cell::OnceCell;
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -271,6 +272,12 @@ impl Principal {
             let mut targets = Vec::new();
             for key in ["blocks", "blocked_by", "on"] {
                 if let Some(values) = args.get(key).and_then(Json::as_array) {
+                    // Every entry is read from the vault, repeats included.
+                    if values.len() > MAX_EDGES {
+                        return Err(ShardsError::Validation(format!(
+                            "{key} names over {MAX_EDGES} tasks"
+                        )));
+                    }
                     targets.extend(values.iter().filter_map(Json::as_str).map(str::to_string));
                 }
             }
@@ -386,6 +393,8 @@ impl Principal {
         Ok(())
     }
 }
+/// The most tasks one remote call may name in a dependency list.
+const MAX_EDGES: usize = 1000;
 #[derive(Clone, Copy)]
 enum Policy {
     Space(Space, bool),
@@ -484,22 +493,23 @@ pub(crate) fn read_doc(cfg: &Config, path: &Path) -> Option<crate::fm::Doc> {
 }
 /// Generated response metadata is redacted structurally. User bodies are never scanned.
 pub(crate) fn redact(cfg: &Config, name: &str, value: &mut Json) {
+    let known = OnceCell::new();
     match name {
         "shards_graph" => {
             if let Some(Json::Array(nodes)) = value.get_mut("nodes") {
                 for node in nodes {
-                    redact_entry(cfg, node, true);
+                    redact_entry(cfg, &known, node, true);
                 }
             }
         }
         "shards_project" => {
             if let Some(project) = value.get_mut("project") {
-                redact_entry(cfg, project, true);
+                redact_entry(cfg, &known, project, true);
             }
             for key in ["tasks", "notes", "memories"] {
                 if let Some(Json::Array(entries)) = value.get_mut(key) {
                     for entry in entries {
-                        redact_entry(cfg, entry, true);
+                        redact_entry(cfg, &known, entry, true);
                     }
                 }
             }
@@ -516,16 +526,21 @@ pub(crate) fn redact(cfg: &Config, name: &str, value: &mut Json) {
         | "shards_session_start" => {
             if let Json::Array(entries) = value {
                 for entry in entries {
-                    redact_entry(cfg, entry, true);
+                    redact_entry(cfg, &known, entry, true);
                 }
             }
         }
         "shards_note_get" | "shards_task_get" | "shards_memory_get" | "shards_scratch_get"
-        | "shards_asset_get" | "shards_task_next" => redact_entry(cfg, value, true),
-        _ => redact_entry(cfg, value, false),
+        | "shards_asset_get" | "shards_task_next" => redact_entry(cfg, &known, value, true),
+        _ => redact_entry(cfg, &known, value, false),
     }
 }
-fn redact_entry(cfg: &Config, value: &mut Json, generated_path: bool) {
+fn redact_entry(
+    cfg: &Config,
+    known: &OnceCell<HashSet<String>>,
+    value: &mut Json,
+    generated_path: bool,
+) {
     let Some(map) = value.as_object_mut() else {
         return;
     };
@@ -580,7 +595,10 @@ fn redact_entry(cfg: &Config, value: &mut Json, generated_path: bool) {
     };
     for key in list_keys {
         if let Some(Json::Array(ids)) = map.get_mut(*key) {
-            ids.retain(|id| id.as_str().is_some_and(|id| reference_visible(cfg, id)));
+            ids.retain(|id| {
+                id.as_str()
+                    .is_some_and(|id| reference_visible(cfg, known, id))
+            });
         }
     }
     let scalar_keys: &[&str] = match kind {
@@ -592,13 +610,19 @@ fn redact_entry(cfg: &Config, value: &mut Json, generated_path: bool) {
         if map
             .get(*key)
             .and_then(Json::as_str)
-            .is_some_and(|id| !reference_visible(cfg, id))
+            .is_some_and(|id| !reference_visible(cfg, known, id))
         {
             map.remove(*key);
         }
     }
 }
-fn reference_visible(cfg: &Config, id: &str) -> bool {
+fn reference_visible(cfg: &Config, known: &OnceCell<HashSet<String>>, id: &str) -> bool {
+    if !known
+        .get_or_init(|| crate::domain::context::known_ids(cfg))
+        .contains(id)
+    {
+        return false;
+    }
     // Resolve through existing domain readers, never infer access from an id's presence.
     if id.starts_with("n-") {
         crate::domain::notes::get(cfg, id).is_ok()

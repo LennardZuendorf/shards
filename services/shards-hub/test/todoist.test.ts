@@ -279,3 +279,15 @@ test('the next run is planned from the interval, at least 60 s away, also when a
     }
   }
 });
+
+test('a run that hits the storage limit says so in its status', async () => {
+  two();
+  const vault = await fresh();
+  await call(vault.agent, 'shards_task_new', { title: 'Mine' });
+  await vault.server.admin('GET', 'test/limit?bytes=100');
+  await vault.enable();
+  const status = await vault.status();
+  assert.equal(status.state, 'error');
+  assert.match(status.last_error, /storage limit of 40 MiB is reached/);
+  assert.equal(tasksIn(await vault.records()).length, 1, 'nothing from Todoist was stored');
+});

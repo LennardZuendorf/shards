@@ -43,6 +43,9 @@ pub fn parse_meta(yaml: &str) -> Option<Meta> {
     let mut sink = Loader::default();
     let mut parser = Parser::new_from_str(yaml);
     parser.load(&mut sink, false).ok()?;
+    if sink.overflowed {
+        return None;
+    }
     match sink.docs.into_iter().next() {
         Some(Value::Map(m)) => Some(m),
         Some(Value::Null) | None => Some(Meta::new()),
@@ -85,6 +88,34 @@ struct Loader {
     docs: Vec<Value>,
     stack: Vec<Node>,
     anchors: HashMap<usize, Value>,
+    /// What anchors and aliases have copied so far, against [`MAX_COPIED`].
+    copied: usize,
+    /// The document asked for more than that and is unreadable.
+    overflowed: bool,
+}
+
+/// The most values a document may copy through anchors and aliases. Without a bound, a few
+/// hundred bytes of nested aliases expand to more than any machine holds.
+const MAX_COPIED: usize = 10_000;
+
+/// Count `value` and everything in it, stopping as soon as the budget is spent. Long text
+/// counts for more, or one large scalar could be repeated without limit.
+fn charge(copied: &mut usize, value: &Value) -> bool {
+    *copied = copied.saturating_add(match value {
+        Value::Str(s) => 1 + s.len() / 100,
+        _ => 1,
+    });
+    if *copied > MAX_COPIED {
+        return false;
+    }
+    match value {
+        Value::List(items) => items.iter().all(|item| charge(copied, item)),
+        Value::Map(entries) => entries.iter().all(|(key, item)| {
+            *copied = copied.saturating_add(key.len() / 100);
+            charge(copied, item)
+        }),
+        _ => true,
+    }
 }
 
 enum Node {
@@ -96,7 +127,12 @@ enum Node {
 impl Loader {
     fn push(&mut self, value: Value, anchor: usize) {
         if anchor > 0 {
-            self.anchors.insert(anchor, value.clone());
+            // Nested anchors copy their contents once per level, so these count too.
+            if charge(&mut self.copied, &value) {
+                self.anchors.insert(anchor, value.clone());
+            } else {
+                self.overflowed = true;
+            }
         }
         match self.stack.last_mut() {
             None => self.docs.push(value),
@@ -144,7 +180,14 @@ impl MarkedEventReceiver for Loader {
                 }
             }
             Event::Alias(anchor) => {
-                let value = self.anchors.get(&anchor).cloned().unwrap_or(Value::Null);
+                let value = match self.anchors.get(&anchor) {
+                    Some(value) if charge(&mut self.copied, value) => value.clone(),
+                    Some(_) => {
+                        self.overflowed = true;
+                        Value::Null
+                    }
+                    None => Value::Null,
+                };
                 self.push(value, 0);
             }
             _ => {}
@@ -235,6 +278,32 @@ mod tests {
         let meta =
             parse_meta("created: &id001 2026-01-02 03:04:05+00:00\nupdated: *id001\n").unwrap();
         assert_eq!(meta["created"], meta["updated"]);
+    }
+
+    #[test]
+    fn a_document_that_copies_too_much_is_unreadable() {
+        // Each line is ten of the line before: 10^9 values from a few hundred bytes.
+        let mut bomb = String::from("a0: &a0 [x,x,x,x,x,x,x,x,x,x]\n");
+        for i in 1..9 {
+            let ten = vec![format!("*a{}", i - 1); 10].join(",");
+            bomb.push_str(&format!("a{i}: &a{i} [{ten}]\n"));
+        }
+        assert!(parse_meta(&bomb).is_none());
+        let long = format!(
+            "a: &a {}\nb: [{}]\n",
+            "x".repeat(100_000),
+            vec!["*a"; 20].join(",")
+        );
+        assert!(parse_meta(&long).is_none());
+        let nested = format!(
+            "a: {}{}{}\n",
+            "&n [".repeat(50),
+            "x,".repeat(1000),
+            "]".repeat(50)
+        );
+        assert!(parse_meta(&nested).is_none());
+        let ordinary = format!("a: &a [p, q]\nb: [{}]\n", vec!["*a"; 100].join(","));
+        assert_eq!(parse_meta(&ordinary).unwrap().len(), 2);
     }
 
     #[test]

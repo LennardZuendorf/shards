@@ -9,6 +9,8 @@
 //! ("how should I compare fares") ranks on its content words. Both are ranking aids only: the
 //! literal-substring tiers never see a stemmed or filtered token.
 
+use std::collections::HashSet;
+
 /// Every token in `text`, in order, with repeats.
 pub fn tokenize(text: &str) -> Vec<String> {
     text.to_lowercase()
@@ -105,14 +107,11 @@ pub fn token_set(text: &str) -> Vec<String> {
     } else {
         content
     };
-    let mut out: Vec<String> = Vec::new();
-    for token in kept {
-        let term = stem(token);
-        if !out.contains(&term) {
-            out.push(term);
-        }
-    }
-    out
+    let mut seen = HashSet::new();
+    kept.into_iter()
+        .map(|token| stem(token))
+        .filter(|term| seen.insert(term.clone()))
+        .collect()
 }
 
 /// How often `token` occurs in `tokens`.

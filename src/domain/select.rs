@@ -1,6 +1,7 @@
 //! The one filter/sort/limit engine. Every listing in every space routes through `select`.
 
 use std::cmp::{Ordering, Reverse};
+use std::collections::HashSet;
 
 use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
 
@@ -184,17 +185,13 @@ pub fn matches_tags(have: &[String], want: &[String], any_tag: bool) -> bool {
 
 /// Split a comma-separated value: trimmed, empties dropped, order-preserving dedupe.
 pub fn parse_csv(value: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for token in value.split(',') {
-        let t = token.trim();
-        if t.is_empty() {
-            continue;
-        }
-        if !out.iter().any(|x| x == t) {
-            out.push(t.to_string());
-        }
-    }
-    out
+    let mut seen = HashSet::new();
+    value
+        .split(',')
+        .map(str::trim)
+        .filter(|t| !t.is_empty() && seen.insert(*t))
+        .map(str::to_string)
+        .collect()
 }
 
 /// Whether a row's frontmatter passes every filter predicate.
