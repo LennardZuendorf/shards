@@ -45,6 +45,10 @@ agent = "my-agent"
 # error. Default: 300.
 # idle_timeout_s = 300
 
+# The IANA time zone "today", overdue and recurring dates are read in. Unset means
+# the system zone. Set it when more than one machine works on the same vault.
+# timezone = "Europe/Berlin"
+
 [core.network]
 # The resident core's opt-in tailnet listener: a second HTTP listener for agents
 # on other machines of your tailnet. Off by default; the Unix socket and the
@@ -78,10 +82,6 @@ scopes = ["read"]
 # arguments must be absent or equal it. Required with expose = "tailnet": without
 # it the core refuses to start.
 actor = ""
-
-# The IANA time zone "today", overdue and recurring dates are read in. Unset means
-# the system zone. Set it when more than one machine works on the same vault.
-# timezone = "Europe/Berlin"
 
 [spaces]
 # The five spaces. This whole table is optional, and so is every key in it:
