@@ -79,8 +79,22 @@ current text, then returns one verdict per change and every record newer than th
 The laptop writes a record only if its file still holds what this pass read. Otherwise it leaves
 the file, keeps its cursor before that record, and the next pass sends the newer edit.
 
-Repeating a request must give the same vault: a reply can be lost after the hub stored the change.
-So kept copies are named by their content, and new ids for colliding tasks are derived from it.
+**Lost replies.** A reply can be lost after the hub stored the change. Before the laptop sends
+changes, it saves the exact request with a random `request` id. If it finds such a saved request at
+the start of a pass, it sends that one again first, unchanged, and records its verdicts. Only then
+does it look for local changes. The hub stores each device's last request id and verdicts in the
+same transaction as the changes, and answers a repeated id with the stored verdicts without
+applying anything. Kept copies are still named by their content, and the new id of a colliding task
+is derived from its old id and `created`.
+
+**The answer always settles the record.** When the hub keeps a text that differs from the one sent,
+it gives that record a new revision, even if its own file did not change. Otherwise the laptop would
+keep a different text and believe that it is synced.
+
+**Another hub.** Each hub has a random `epoch`, made with its storage. The laptop stores it beside
+the cursor and sends it with every request. If it does not match, or the cursor is ahead of the hub,
+the hub answers 409 and applies nothing. The laptop then forgets its bases, cursor and saved request
+and uploads everything again. So a hub that lost its data is refilled from every laptop.
 
 | Case | Result |
 |---|---|
@@ -90,13 +104,18 @@ So kept copies are named by their content, and new ids for colliding tasks are d
 | Both sides only added text at the end | Both additions are kept, the hub's first |
 | Different body lines changed | Three-way line merge |
 | Same body lines changed | The later edit wins and the other version is kept |
-| Edit against delete | The edit wins, unless it is the text that was deleted |
+| Edit against delete | The edit wins, unless it is the text that was deleted. A task sent without a base is new or brought back, and always wins |
 | Same id, different `created` | The incoming task gets a new id |
 | The merge is not a valid task | The hub's version stays and the incoming one is kept |
 
 Edit time is the later of `updated` and the file's modification time, limited to hub time.
 `updated` becomes the later of the two. `line_digest` is recomputed, never merged.
 `status`, `claimed_by`, `completed` and the claim session fields change together as one unit.
+
+A laptop counts a task as deleted only if its file is gone from the path the base remembers and no
+unreadable file could be it. It never overwrites or removes a file that is not the record's own, and
+what it removes goes to the Trash. When a task gets a new id, tasks here that were never synced
+before are changed to refer to the new id.
 
 A kept version is a file in `.conflicts/`, the folder the app already shows. `shards sync resolve`
 puts it back or drops it.
@@ -118,11 +137,11 @@ All routes take a device token. Agent tokens and the admin secret are refused.
 
 | Route | Body and reply |
 |---|---|
-| `POST /sync` | `{since, changes: [Change]}` gives `{rev, results: [Outcome], records: [Record], more}`. At most 200 changes and 2 MiB. Records are in revision order |
+| `POST /sync` | `{since, epoch, request, changes: [Change]}` gives `{rev, epoch, results: [Outcome], records: [Record], more}`. `epoch` is null on the first request, `request` is null without changes. At most 200 changes and 2 MiB. Records are in revision order |
 | `GET /sync/stream` | WebSocket. Text `ping` gets `pong` |
 | `POST /sync/restore` | `{key}` stores a deleted record's last text again. 404 when there is none |
 | `PUT /sync/todoist/files` | `{files: {stem: text}}` stores bases from the laptop. Refused while Todoist is enabled |
-| `PUT /sync/todoist` | `{enabled, projects, interval_secs}`. Never accepts a URL |
+| `PUT /sync/todoist` | `{enabled, projects, interval_secs}`. Never accepts a URL. 409 when another device turned it on |
 | `POST /sync/todoist/run` | Starts a run now, 202 |
 
 `POST /admin/tokens` with `{"device": "laptop"}` creates a device token. `PUT /admin/vault` also
@@ -136,7 +155,7 @@ takes `members`, the identities the laptop's tasks already use.
 - **Offline:** the claim stays and the reply says `claim: tentative`. If another agent claimed the
   task first, the next sync replaces the claim and reports who holds it.
 - **Merge:** when both sides changed the claim, the hub's holder wins. A finished or cancelled task
-  beats a claim. A takeover from the laptop loses if the holder wrote since the laptop's base.
+  beats a claim. A takeover from the laptop loses if the holder itself wrote since the laptop's base.
 - **Abandoned:** the existing two-day `takeover` rule applies. There is no automatic
   expiry in this release, because an agent can work for an hour without writing to its task.
 
@@ -147,6 +166,9 @@ takes `members`, the identities the laptop's tasks already use.
 - Linking first stops the laptop's sync, then uploads the existing Todoist bases, then enables the
   hub. A crash between the steps leaves neither side running. Without the bases the hub could
   duplicate or overwrite linked tasks.
+- One device turns Todoist on. Linking a second laptop leaves the settings as they are, and
+  unlinking it leaves Todoist running. A laptop that imported the same Todoist items under other ids
+  cannot be linked: setup stops before it uploads anything and names the tasks.
 - A Durable Object alarm starts each run. The engine is the laptop's, unchanged. Its blocking HTTP
   call reads a special file, and the WASM instance pauses there while the Worker fetches
   (JavaScript Promise Integration). Other calls run during the pause, as other processes do
