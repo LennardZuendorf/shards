@@ -19,8 +19,8 @@ pub const KIND_HUB: &str = "hub_error";
 /// The envelope `kind` when the hub is not the one the bases describe, or has lost data. The pass
 /// forgets them and starts again.
 pub const KIND_RESET: &str = "hub_reset";
-/// The envelope `kind` when the hub refused a request for what is in it, so it applied nothing and
-/// would refuse the same request again.
+/// The envelope `kind` when the hub says it stored nothing of a request: it is wrong, too large,
+/// the storage is full, or the hub failed before it stored anything.
 pub const KIND_REFUSED: &str = "hub_refused";
 /// The default time one call may take.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -143,7 +143,9 @@ impl Client {
                 "sync: the hub's storage is full; delete tasks you no longer need",
             ));
         }
-        if matches!(status, 400 | 413) {
+        // A failure without this mark may have stored the change, so the request is kept.
+        let nothing_stored = status >= 500 && kind().as_deref() == Some("nothing_stored");
+        if matches!(status, 400 | 413) || nothing_stored {
             let error = failed("POST", "/sync", status);
             return Err(ShardsError::kinded(KIND_REFUSED, error.to_string()));
         }
@@ -233,8 +235,13 @@ impl Client {
 }
 
 fn failed(method: &str, path: &str, status: u16) -> ShardsError {
+    let hint = if status == 401 && path.starts_with("/sync") {
+        ": the hub no longer accepts this device token; run `shards sync setup --hub URL` again"
+    } else {
+        ""
+    };
     ShardsError::kinded(
         KIND_HUB,
-        format!("sync: {method} {path} returned HTTP {status}"),
+        format!("sync: {method} {path} returned HTTP {status}{hint}"),
     )
 }

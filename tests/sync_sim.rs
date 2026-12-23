@@ -385,7 +385,8 @@ impl Rng {
 struct Book {
     next: usize,
     live: BTreeSet<String>,
-    gone: BTreeSet<String>,
+    /// Removals per token not yet undone: an undo takes back only its own.
+    gone: BTreeMap<String, usize>,
     bin: Vec<(usize, String, String)>,
     log: Vec<String>,
 }
@@ -560,7 +561,7 @@ fn act(cfg: &Config, who: usize, rng: &mut Rng, book: &Mutex<Book>, features: &s
             name = "delete";
             std::fs::remove_file(&full).unwrap();
             for t in tokens(&text) {
-                b.gone.insert(t);
+                *b.gone.entry(t).or_default() += 1;
             }
             b.bin.push((who, path.clone(), text.clone()));
         }
@@ -576,7 +577,7 @@ fn act(cfg: &Config, who: usize, rng: &mut Rng, book: &Mutex<Book>, features: &s
             if lines.len() > start {
                 let at = start + rng.below(lines.len() - start);
                 for t in tokens(&lines[at]) {
-                    b.gone.insert(t);
+                    *b.gone.entry(t).or_default() += 1;
                 }
                 b.live.insert(tok.clone());
                 lines[at] = format!("edited {tok}");
@@ -599,7 +600,9 @@ fn act(cfg: &Config, who: usize, rng: &mut Rng, book: &Mutex<Book>, features: &s
                 if !task_files.iter().any(|(q, _)| key_of(q) == key_of(&p)) {
                     std::fs::write(dir.join(&p), &t).unwrap();
                     for k in tokens(&t) {
-                        b.gone.remove(&k);
+                        if let Some(n) = b.gone.get_mut(&k) {
+                            *n = n.saturating_sub(1);
+                        }
                     }
                 }
             }
@@ -659,7 +662,8 @@ fn simulate(seed: u64, steps: usize, features: &str) -> Result<(), String> {
     let mut bad = w.differences();
     let b = book.lock().unwrap();
     let hub = w.hub_files();
-    for t in b.live.difference(&b.gone) {
+    let removed = |t: &String| b.gone.get(t).is_some_and(|n| *n > 0);
+    for t in b.live.iter().filter(|t| !removed(t)) {
         if !hub.values().any(|text| tokens(text).contains(t)) {
             bad.push(format!("LOST {t}"));
         }

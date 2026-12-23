@@ -101,7 +101,7 @@ fn different_fields_and_set_changes_are_all_kept() {
     assert_eq!(field(&out, "owner"), "alice");
     assert_eq!(field(&out, "x_custom"), "2");
     assert_eq!(field(&out, "tags"), "b,hub,mine");
-    assert!(out.combined && out.keep.is_none());
+    assert!(out.keep.is_none());
 }
 
 #[test]

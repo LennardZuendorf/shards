@@ -5,7 +5,7 @@
 //! leaves neither side running, never both.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde::Serialize;
 use serde_json::json;
@@ -22,7 +22,7 @@ use crate::model::common::meta_str;
 use crate::model::task::{is_terminal, Task};
 use crate::storage::walk::iter_md;
 use crate::storage::{atomic_write, safe_resolve};
-use crate::timefmt::Zone;
+use crate::timefmt::{now_utc, Zone};
 use crate::todoist::secret::SecretStore;
 use crate::todoist::status::SyncLock;
 
@@ -196,6 +196,31 @@ pub struct Setup {
     pub pass: Report,
 }
 
+/// A hub tells laptops apart by device name alone, for Todoist and for stored verdicts, so a second
+/// live token under one name would make two laptops one.
+fn refuse_taken_name(cfg: &Config, hub: &str, admin: &Client, device: &str) -> Result<()> {
+    let now = now_utc().timestamp_millis();
+    let live = admin.list_tokens()?.into_iter().find(|token| {
+        token["device"] == device
+            && token["revoked"].is_null()
+            && token["expires"].as_i64().is_none_or(|at| at > now)
+    });
+    let Some(token) = live else {
+        return Ok(());
+    };
+    let id = token["id"].as_str().unwrap_or("ID");
+    let revoke = if cfg.sync.hub.is_some() {
+        format!("`shards sync token revoke {id}`")
+    } else {
+        format!("`DELETE {hub}/admin/tokens/{id}` with the admin secret")
+    };
+    Err(ShardsError::Validation(format!(
+        "sync setup: the hub already has a working token for a device named {device}, and this \
+         laptop has none; nothing was changed. Run setup with another name (`--device NAME`), or, \
+         if it is this laptop's old token, remove it first: {revoke}"
+    )))
+}
+
 /// Link this vault to `hub` and upload it.
 pub fn setup(
     cfg: &Config,
@@ -216,19 +241,23 @@ pub fn setup(
     let zone = timezone(cfg)?;
     let vault = cfg.vault();
     let admin = Client::new(&hub, admin_secret, DEFAULT_TIMEOUT);
-    // A hub that was never set up holds nothing, whatever the bases say.
-    if admin.get_vault()?.is_null() {
-        state::reset(vault)?;
-    }
-    admin.put_vault(owner, &zone, &cfg.tasks.collections)?;
-
     let store = token_store(&hub);
     let works = match store.get() {
         Some(token) => Client::new(&hub, &token, DEFAULT_TIMEOUT).token_works()?,
         None => false,
     };
     if !works {
-        let reply = admin.create_token(&json!({ "device": device }))?;
+        refuse_taken_name(cfg, &hub, &admin, device)?;
+    }
+    // A hub that was never set up holds nothing, whatever the bases say.
+    if admin.get_vault()?.is_null() {
+        state::reset(vault)?;
+    }
+    admin.put_vault(owner, &zone, &cfg.tasks.collections)?;
+
+    if !works {
+        // No expiry: a laptop that stops syncing after some months would do so unnoticed.
+        let reply = admin.create_token(&json!({ "device": device, "days": null }))?;
         let token = reply
             .get("token")
             .and_then(|t| t.as_str())
@@ -318,7 +347,50 @@ pub struct Unlinked {
 /// Stop the hub's Todoist sync, take its last records, then remove `[sync]`. The laptop then
 /// syncs with Todoist again from the mirrored bases. A hub whose Todoist another laptop turned
 /// on keeps running it, so this laptop's background sync is switched off.
-pub fn unlink(cfg: &Config, config_path: &Path) -> Result<Unlinked> {
+pub fn unlink(cfg: &Config, config_path: &Path, force: bool) -> Result<Unlinked> {
+    let hub = cfg.sync.hub.as_deref().ok_or_else(not_linked)?;
+    if force {
+        return forget(cfg, config_path, hub);
+    }
+    hand_back(cfg, config_path).map_err(|error| {
+        error.partial("`shards sync unlink --force` removes the link without the hub")
+    })
+}
+
+fn todoist_background_off(cfg: &Config, config_path: &Path) -> Result<()> {
+    let off = ("todoist.background", "false");
+    write_config_setting(config_path, off.0, off.1, None, Some(cfg.vault()))?;
+    Ok(())
+}
+
+/// Remove `[sync]` without the hub: it is gone or cannot be reached. Local files stay as they are.
+fn forget(cfg: &Config, config_path: &Path, hub: &str) -> Result<Unlinked> {
+    let unsynced = pass::unsynced(cfg)?;
+    let mut notice = format!(
+        "the hub at {hub} was not contacted. It keeps the tasks it has, and {unsynced} local \
+         changes it never got stay here only. This laptop's device token stays valid until you \
+         revoke it: find its id with `GET {hub}/admin/tokens` and the admin secret, then \
+         `DELETE {hub}/admin/tokens/ID`"
+    );
+    if cfg.todoist.is_some() {
+        todoist_background_off(cfg, config_path)?;
+        notice.push_str(
+            ". The hub may still sync with Todoist, so Todoist background sync is now off here. \
+             Only once the hub no longer syncs with Todoist, set `background = true` under \
+             [todoist]; two syncs would duplicate tasks",
+        );
+    }
+    remove_config_table(config_path, "sync")?;
+    Ok(Unlinked {
+        pass: Report {
+            unsynced,
+            ..Report::default()
+        },
+        notice: Some(notice),
+    })
+}
+
+fn hand_back(cfg: &Config, config_path: &Path) -> Result<Unlinked> {
     let client = client(cfg)?;
     let handed_back = match &cfg.todoist {
         Some(todoist) => client.put_todoist(false, &todoist.projects, todoist.interval_secs)?,
@@ -328,8 +400,7 @@ pub fn unlink(cfg: &Config, config_path: &Path) -> Result<Unlinked> {
     let notice = if handed_back {
         None
     } else {
-        let off = ("todoist.background", "false");
-        write_config_setting(config_path, off.0, off.1, None, Some(cfg.vault()))?;
+        todoist_background_off(cfg, config_path)?;
         Some(
             "the hub keeps syncing with Todoist, because another laptop turned it on. Todoist \
              background sync is now off here. Once that laptop has run `shards sync unlink`, set \
@@ -363,14 +434,10 @@ pub struct Kept {
     pub title: String,
 }
 
-fn conflicts_dir(cfg: &Config) -> Result<PathBuf> {
-    Ok(tasks::root(cfg)?.join(".conflicts"))
-}
-
 /// Every kept version in `<tasks>/.conflicts/`.
 pub fn conflicts(cfg: &Config) -> Result<Vec<Kept>> {
     let mut out = Vec::new();
-    for path in iter_md(&conflicts_dir(cfg)?, false, &[]) {
+    for path in iter_md(&tasks::conflicts_dir(cfg)?, false, &[]) {
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
@@ -400,7 +467,7 @@ pub fn resolve(cfg: &Config, name: &str, keep_other: bool) -> Result<Option<Stri
             "sync resolve: not the name of a kept version",
         ));
     }
-    let path = safe_resolve(&cfg.spaces, &conflicts_dir(cfg)?.join(name))?;
+    let path = safe_resolve(&cfg.spaces, &tasks::conflicts_dir(cfg)?.join(name))?;
     let text = std::fs::read_to_string(&path).map_err(|_| {
         ShardsError::Validation(format!("sync resolve: no kept version named {name}"))
     })?;

@@ -1835,6 +1835,9 @@ pub enum SyncSub {
         about = "Stop syncing; this vault syncs with Todoist itself again."
     )]
     Unlink {
+        /// Remove the link without contacting the hub, which may keep running Todoist.
+        #[arg(long)]
+        force: bool,
         #[command(flatten)]
         out: OutFlags,
     },
@@ -2196,7 +2199,7 @@ pub fn dispatch(ctx: &mut Ctx, command: Command) -> Result<i32> {
             Some(sub) => todoist::run(ctx, sub).map(|()| 0),
         },
         Command::Sync(args) if args.sub.is_none() && !args.once => bare_group(ctx, "sync"),
-        Command::Sync(args) => sync::run(ctx, args).map(|()| 0),
+        Command::Sync(args) => sync::run(ctx, args),
         Command::Config(args) => match args.sub {
             None => bare_group(ctx, "config"),
             Some(sub) => admin::config(ctx, sub).map(|()| 0),

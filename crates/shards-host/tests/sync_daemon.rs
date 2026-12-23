@@ -54,6 +54,7 @@ impl Hub {
                 self.vault = Some(body.clone());
                 (200, body.clone())
             }
+            ("GET", "/admin/tokens") => (200, json!([])),
             ("POST", "/admin/tokens") => (201, json!({ "id": "1", "token": "device-secret" })),
             ("PUT", "/sync/todoist") => (200, json!({})),
             ("POST", "/sync/todoist/run") => {

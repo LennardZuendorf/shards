@@ -6,7 +6,7 @@
 //! the file still holds what this pass read. Otherwise the cursor stays before it and the next pass
 //! sends the newer edit.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::hash::{BuildHasher, Hasher};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -63,6 +63,8 @@ pub struct Report {
     pub renamed: Vec<Renamed>,
     pub lost_claims: Vec<LostClaim>,
     pub skipped: Vec<Skipped>,
+    /// Changes the hub would not store, each asked alone. They stay here and are tried again.
+    pub refused: Vec<Skipped>,
     pub held_deletes: Vec<String>,
     /// Local changes the hub does not have yet.
     pub unsynced: usize,
@@ -184,7 +186,7 @@ fn scan(cfg: &Config) -> Result<Scan> {
     let blocked = &out.blocked;
     out.tasks.retain(|id, _| !blocked.contains_key(id));
 
-    let dir = tasks::root(cfg)?.join(".conflicts");
+    let dir = tasks::conflicts_dir(cfg)?;
     for path in iter_md(&dir, false, &[]) {
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
@@ -296,10 +298,8 @@ fn local(cfg: &Config, options: Options) -> Result<Local> {
             // A copy that is there but unreadable is not deleted.
             Some(Key::Conflict(name))
                 if !scan.conflicts.contains_key(key)
-                    && std::fs::symlink_metadata(
-                        tasks::root(cfg)?.join(".conflicts").join(&name),
-                    )
-                    .is_err() =>
+                    && std::fs::symlink_metadata(tasks::conflicts_dir(cfg)?.join(&name))
+                        .is_err() =>
             {
                 missing_copies.push(key.clone());
             }
@@ -408,6 +408,7 @@ pub fn run(cfg: &Config, client: &Client, options: Options) -> Result<Report> {
     report.unsynced = unsynced(cfg).unwrap_or(status.unsynced);
     status.unsynced = report.unsynced;
     status.skipped = report.skipped.clone();
+    status.refused = report.refused.clone();
     status.held_deletes = report.held_deletes.clone();
     status.add_lost_claims(&report.lost_claims);
     let _ = state::save_status(vault, &status);
@@ -439,8 +440,8 @@ fn met(vault: &Path, cursor: &mut Cursor, epoch: &str) -> Result<()> {
     Ok(())
 }
 
-/// Send a saved request. A definite refusal forgets it: repeating it would fail every later pass,
-/// and with it the delete that makes room on a full hub.
+/// Send a saved request. A refusal forgets it: the hub stored nothing, and repeating it would fail
+/// every later pass, and with it the delete that makes room on a full hub.
 fn ask(vault: &Path, client: &Client, request: &SyncRequest) -> Result<SyncReply> {
     client.sync(request).or_else(|error| {
         if error.kind() == KIND_REFUSED {
@@ -457,7 +458,11 @@ fn replay(cfg: &Config, client: &Client, cursor: &mut Cursor, report: &mut Repor
     let Some(saved) = state::request(vault)? else {
         return Ok(());
     };
-    let reply = ask(vault, client, &saved)?;
+    let reply = match ask(vault, client, &saved) {
+        // Nothing was stored, so the pass finds these changes again and splits them up.
+        Err(error) if error.kind() == KIND_REFUSED => return Ok(()),
+        reply => reply?,
+    };
     met(vault, cursor, &reply.epoch)?;
     let scan = scan(cfg)?;
     let mut pass = Pass::new(cfg, scan, state::bases(vault)?, report);
@@ -506,17 +511,24 @@ fn exchange(
     report.skipped.append(&mut local.scan.skipped);
     report.held_deletes = local.held;
     let mut pass = Pass::new(cfg, local.scan, local.bases, report);
-    pass.unsent = local.changes;
+    pass.send_all(local.changes);
     pass.folder_gone = local.folder_gone;
 
     let mut since = cursor.rev;
     let mut first = true;
     let mut more = false;
+    // Records arrive whatever the hub refuses: a refusal is followed by a request with no changes.
+    let mut listen = false;
     loop {
-        let changes = pass.next_batch()?;
-        if changes.is_empty() && !first && !more {
-            return Ok(());
-        }
+        let changes = if std::mem::take(&mut listen) {
+            Vec::new()
+        } else {
+            let batch = pass.next_batch()?;
+            if batch.is_empty() && !first && !more {
+                return Ok(());
+            }
+            batch
+        };
         first = false;
         lock::touch(lock_file);
         let request = SyncRequest {
@@ -528,7 +540,16 @@ fn exchange(
         if request.request.is_some() {
             state::save_request(vault, &request)?;
         }
-        let reply = ask(vault, client, &request)?;
+        let reply = match ask(vault, client, &request) {
+            Err(error) if error.kind() == KIND_REFUSED && !request.changes.is_empty() => {
+                // Not after every change of a split batch, which would double the requests.
+                let split = request.changes.len() > 1;
+                pass.refused(request.changes, &error);
+                listen = split || pass.queue.is_empty();
+                continue;
+            }
+            reply => reply?,
+        };
         met(vault, &mut cursor, &reply.epoch)?;
         pass.settle(request.changes, reply.results, reply.rev)?;
         state::remove_request(vault)?;
@@ -617,6 +638,10 @@ struct Pass<'a> {
     paths: BTreeMap<String, PathBuf>,
     bases: BTreeMap<String, Base>,
     unsent: BTreeMap<String, Change>,
+    /// The order the unsent changes go in.
+    queue: VecDeque<String>,
+    /// How many of the next changes are sent one at a time, after a refusal.
+    alone: usize,
     blocked: BTreeMap<String, String>,
     /// Tasks that had no base: the hub has never agreed on what their references mean.
     fresh: BTreeSet<String>,
@@ -641,6 +666,8 @@ impl<'a> Pass<'a> {
             fresh: fresh.cloned().collect(),
             bases,
             unsent: BTreeMap::new(),
+            queue: VecDeque::new(),
+            alone: 0,
             blocked: scan.blocked,
             held: BTreeMap::new(),
             folder_gone: false,
@@ -666,12 +693,48 @@ impl<'a> Pass<'a> {
         Ok(())
     }
 
+    /// Deletes go first: they are what makes room on a full hub.
+    fn send_all(&mut self, changes: BTreeMap<String, Change>) {
+        let (deletes, edits): (Vec<_>, Vec<_>) = changes
+            .iter()
+            .partition(|(_, change)| change.text.is_none());
+        let order = deletes.into_iter().chain(edits);
+        self.queue = order.map(|(key, _)| key.clone()).collect();
+        self.unsent = changes;
+    }
+
+    /// The hub stored nothing of a request. One of many is at fault, or the hub is full: send
+    /// each alone, so it holds up no other. One refused alone stays here.
+    fn refused(&mut self, changes: Vec<Change>, error: &ShardsError) {
+        if let [change] = changes.as_slice() {
+            let reason = error.to_string();
+            let reason = reason.strip_prefix("sync: ").unwrap_or(&reason);
+            self.report.refused.push(skipped(&change.key, reason));
+            self.blocked.insert(change.key.clone(), reason.to_string());
+            return;
+        }
+        self.alone += changes.len();
+        for change in changes.into_iter().rev() {
+            self.queue.push_front(change.key.clone());
+            self.unsent.insert(change.key.clone(), change);
+        }
+    }
+
     fn next_batch(&mut self) -> Result<Vec<Change>> {
         let mut batch = Vec::new();
         let mut bytes = 0usize;
-        while batch.len() < MAX_CHANGES {
-            let Some((key, change)) = self.unsent.pop_first() else {
+        let limit = if self.alone > 0 {
+            self.alone -= 1;
+            1
+        } else {
+            MAX_CHANGES
+        };
+        while batch.len() < limit {
+            let Some(key) = self.queue.pop_front() else {
                 break;
+            };
+            let Some(change) = self.unsent.remove(&key) else {
+                continue;
             };
             let size = serde_json::to_vec(&change)
                 .map_err(|e| ShardsError::validation(format!("sync: cannot encode {key}: {e}")))?
@@ -683,6 +746,7 @@ impl<'a> Pass<'a> {
                 continue;
             }
             if bytes + size > MAX_BATCH_BYTES {
+                self.queue.push_front(key.clone());
                 self.unsent.insert(key, change);
                 break;
             }
@@ -970,7 +1034,7 @@ impl<'a> Pass<'a> {
         if self.folder_gone {
             return Ok(Applied::Held(None));
         }
-        let path = tasks::root(self.cfg)?.join(".conflicts").join(name);
+        let path = tasks::conflicts_dir(self.cfg)?.join(name);
         let path = safe_resolve(&self.cfg.spaces, &path)?;
         let now = current(&path)?;
         let base = self.bases.get(key).map(|base| base.text.clone());
