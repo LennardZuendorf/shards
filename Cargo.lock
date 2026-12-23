@@ -4054,6 +4054,7 @@ name = "shards-hub"
 version = "0.1.0"
 dependencies = [
  "assert_cmd",
+ "chrono",
  "serde",
  "serde_json",
  "shards",

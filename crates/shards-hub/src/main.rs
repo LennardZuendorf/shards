@@ -7,14 +7,19 @@
 #![forbid(unsafe_code)]
 
 use std::io::Read;
+use std::path::Path;
 use std::sync::Arc;
+
+use chrono::{DateTime, Utc};
 
 use serde::Deserialize;
 use serde_json::{json, Value};
 use shards::config::load_config;
 use shards::ctx::CallCtx;
 use shards::mcp::{errors, remote::Principal, tools::Server, ToolProfile};
-use shards::Result;
+use shards::todoist::status::{self, Source};
+use shards::todoist::{sync, SyncOptions, SyncOutcome};
+use shards::{Result, ShardsError};
 
 /// How an agent works with tasks, for clients that have the connection but not the plugin.
 const WORKFLOW: &str = "Shards is the shared task list for this person and all of their agents. \
@@ -34,6 +39,8 @@ enum Request {
         tool: String,
         args: Value,
     },
+    /// One Todoist sync. The host has already decided that a run may start.
+    Todoist { next_due: Option<String> },
 }
 
 /// The principal is valid only if every member also passes the vault's own identity rules.
@@ -47,8 +54,36 @@ fn context(principal: &Value) -> Result<CallCtx> {
     })
 }
 
+/// The laptop's sync, with its HTTP done by the host. `next_due` is the host's next alarm,
+/// published together with the outcome.
+fn todoist(next_due: Option<&str>) -> Result<Value> {
+    let next_due = next_due
+        .map(|raw| {
+            DateTime::parse_from_rfc3339(raw)
+                .map(|at| at.with_timezone(&Utc))
+                .map_err(|_| ShardsError::validation("next_due must be an RFC 3339 time"))
+        })
+        .transpose()?;
+    let cfg = load_config(None, None)?;
+    let options = SyncOptions::new(Source::Hub, false).deferring_outcome();
+    match sync(&cfg, Path::new(""), options) {
+        Ok(SyncOutcome::Done(report)) => {
+            let counts = report.counts();
+            status::record_ok(cfg.vault(), Source::Hub, counts.clone(), next_due)?;
+            Ok(json!(counts))
+        }
+        // Unreachable here: the host starts one run at a time and there is no lock file.
+        Ok(SyncOutcome::Busy) => Err(ShardsError::validation("todoist: a sync is running")),
+        Err(error) => {
+            status::record_error(cfg.vault(), Source::Hub, &error.to_string(), next_due)?;
+            Err(error)
+        }
+    }
+}
+
 fn answer(request: Request) -> Result<Value> {
     match request {
+        Request::Todoist { next_due } => todoist(next_due.as_deref()),
         Request::Describe { principal } => {
             let ctx = context(&principal)?;
             Ok(ctx.principal.map_or(Value::Null, |p| {
