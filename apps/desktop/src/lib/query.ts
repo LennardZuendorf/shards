@@ -207,8 +207,14 @@ interface UndoEntry {
 }
 let lastUndo: UndoEntry | null = null;
 
+export interface UndoToastOptions {
+  description?: string;
+  /** A second button beside Undo. Only one toast is visible, so two toasts would hide each other. */
+  secondary?: { label: string; onClick: () => void };
+}
+
 /** Show a toast with an Undo action. The latest undo is also reachable via ⌘Z (`runLastUndo`). */
-export function toastWithUndo(message: string, undo?: UndoFn, opts: { description?: string } = {}) {
+export function toastWithUndo(message: string, undo?: UndoFn, opts: UndoToastOptions = {}) {
   if (!undo) {
     toast.success(message, { description: opts.description });
     return;
@@ -217,11 +223,12 @@ export function toastWithUndo(message: string, undo?: UndoFn, opts: { descriptio
   lastUndo = entry;
   entry.toastId = toast(message, {
     description: opts.description,
-    duration: 7000,
+    duration: opts.secondary ? 10_000 : 7000,
     action: {
       label: "Undo",
       onClick: () => void runUndo(entry),
     },
+    cancel: opts.secondary,
   });
 }
 
@@ -231,12 +238,12 @@ async function runUndo(entry: UndoEntry) {
   if (lastUndo === entry) lastUndo = null;
   // Replace the original toast (and its Undo button) in place, so it cannot run twice.
   const id = entry.toastId;
-  toast.loading("Undoing…", { id, action: undefined, description: undefined });
+  toast.loading("Undoing…", { id, action: undefined, cancel: undefined, description: undefined });
   try {
     await entry.fn();
-    toast.success("Undone", { id, duration: 2000, action: undefined, description: undefined });
+    toast.success("Undone", { id, duration: 2000, action: undefined, cancel: undefined, description: undefined });
   } catch (e) {
-    toast.error(`Undo failed: ${e instanceof Error ? e.message : String(e)}`, { id, action: undefined });
+    toast.error(`Undo failed: ${e instanceof Error ? e.message : String(e)}`, { id, action: undefined, cancel: undefined });
   } finally {
     invalidateSpaces([]);
   }

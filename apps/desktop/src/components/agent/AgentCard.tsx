@@ -1,4 +1,6 @@
 /** One identity on the delegation board: state, claimed work, waiting items, queue, activity. */
+import { toast } from "sonner";
+import { queueHandoff } from "./handoff";
 import { ArrowRightLeftIcon, CircleDotIcon, MoreHorizontalIcon, UserPlusIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import type { ReactNode } from "react";
@@ -24,7 +26,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { relativeTime } from "@/lib/dates";
-import { useMembers } from "@/lib/hooks";
+import { useHostStatus, useMembers } from "@/lib/hooks";
 import { useClaimTask, useUpdateTask } from "@/lib/query";
 import { navigate, paths } from "@/lib/router";
 import type { ActivityRow, Member, Task } from "@/lib/types";
@@ -184,10 +186,12 @@ export interface AgentCardProps {
   expanded?: boolean;
   isMe?: boolean;
   onAssign: (m: Member) => void;
+  onSetup?: (m: Member) => void;
 }
 
-export function AgentCard({ card, now, readyIds, projectTitle, expanded, isMe, onAssign }: AgentCardProps) {
+export function AgentCard({ card, now, readyIds, projectTitle, expanded, isMe, onAssign, onSetup }: AgentCardProps) {
   const m = card.member;
+  const vault = useHostStatus().data?.vault;
   const agent = m.kind === "agent";
   const queueLimit = expanded ? 50 : 3;
   const working = card.claimed.filter((t) => !card.awaiting.includes(t));
@@ -302,6 +306,7 @@ export function AgentCard({ card, now, readyIds, projectTitle, expanded, isMe, o
         )}
       </div>
 
+      {expanded && agent && <div className="flex flex-wrap gap-2 px-4 pb-3"><Button size="sm" variant="outline" disabled={!vault} onClick={() => void navigator.clipboard.writeText(queueHandoff(m.id, vault)).then(() => toast.success("Copied"), () => toast.error("Couldn’t copy"))}>Copy queue instructions</Button>{onSetup && <Button size="sm" variant="outline" onClick={() => onSetup(m)}>Set up agent</Button>}</div>}
       <footer className="mt-auto flex items-center gap-3 border-t px-4 py-2.5 text-xs text-muted-foreground">
         <Link to={`${paths.memories()}?owner=${encodeURIComponent(m.id)}`} className="inline-flex items-center gap-1 hover:text-foreground">
           <ShardsGlyph.memory className="size-3.5" /> <span className="tabular-nums">{card.memories}</span> memories
