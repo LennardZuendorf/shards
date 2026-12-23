@@ -200,6 +200,7 @@ fn rename(cfg: &Config, change: &Change, doc: &Doc, edited: DateTime<Utc>) -> Re
         "t-",
         &stamp,
         &task.title,
+        None,
         &|candidate| match current(cfg, candidate) {
             Ok(Some((_, text))) => created(&text) != task.created,
             Ok(None) => false,
