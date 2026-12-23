@@ -187,15 +187,21 @@ fn report_token(ctx: &Ctx, present: bool, source: Source) {
 /// The token from stdin when piped, or a no-echo prompt on a terminal. `verb` names the command
 /// in every message; the value itself is never echoed.
 pub(super) fn read_token_input(verb: &str) -> Result<String> {
-    read_secret_input(verb, "Todoist API token", "token")
+    read_secret_input(verb, "todoist token", "Todoist API token", "token")
 }
 
-/// [`read_token_input`] for any secret: `label` names it in the prompt, `noun` in errors.
-pub(super) fn read_secret_input(verb: &str, label: &str, noun: &str) -> Result<String> {
+/// [`read_token_input`] for any secret: `label` names it in the prompt, `noun` in errors, and
+/// `terminal` starts the errors of the hidden prompt.
+pub(super) fn read_secret_input(
+    verb: &str,
+    terminal: &str,
+    label: &str,
+    noun: &str,
+) -> Result<String> {
     use std::io::{IsTerminal, Read};
     let stdin = std::io::stdin();
     let raw = if stdin.is_terminal() {
-        prompt_hidden(&format!("{verb}: {label} (input hidden): "))?
+        prompt_hidden(&format!("{verb}: {label} (input hidden): "), terminal)?
     } else {
         let mut buf = String::new();
         stdin
@@ -215,37 +221,46 @@ pub(super) fn read_secret_input(verb: &str, label: &str, noun: &str) -> Result<S
 }
 
 /// Read one line from the terminal without echoing it.
-fn prompt_hidden(prompt: &str) -> Result<String> {
-    use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+fn prompt_hidden(prompt: &str, who: &str) -> Result<String> {
     use std::io::Write;
-    let fail = || ShardsError::Validation("todoist token: could not read the terminal".into());
     eprint!("{prompt}");
     let _ = std::io::stderr().flush();
-    crossterm::terminal::enable_raw_mode().map_err(|_| fail())?;
+    crossterm::terminal::enable_raw_mode().map_err(|_| terminal_error(who))?;
+    let result = read_hidden_line(who, crossterm::event::read);
+    let _ = crossterm::terminal::disable_raw_mode();
+    eprintln!();
+    result
+}
+
+fn terminal_error(who: &str) -> ShardsError {
+    ShardsError::Validation(format!("{who}: could not read the terminal"))
+}
+
+/// The keys of [`prompt_hidden`], from `next` so that the failures can be tested.
+fn read_hidden_line(
+    who: &str,
+    mut next: impl FnMut() -> std::io::Result<crossterm::event::Event>,
+) -> Result<String> {
+    use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
     let mut line = String::new();
-    let result = loop {
-        match event::read() {
+    loop {
+        match next() {
             Ok(Event::Key(key)) if key.kind != KeyEventKind::Release => match key.code {
-                KeyCode::Enter => break Ok(()),
+                KeyCode::Enter => return Ok(line),
                 KeyCode::Backspace => {
                     line.pop();
                 }
                 KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                    break Err(ShardsError::Validation(
-                        "todoist token: cancelled".to_string(),
-                    ));
+                    return Err(ShardsError::Validation(format!("{who}: cancelled")));
                 }
                 KeyCode::Char(c) => line.push(c),
                 _ => {}
             },
             Ok(Event::Paste(text)) => line.push_str(&text),
             Ok(_) => {}
-            Err(_) => break Err(fail()),
+            Err(_) => return Err(terminal_error(who)),
         }
-    };
-    let _ = crossterm::terminal::disable_raw_mode();
-    eprintln!();
-    result.map(|()| line)
+    }
 }
 
 /// Apply the output flags, then locate the config file and load the config.
@@ -422,6 +437,27 @@ fn render(report: &Report, quiet: bool, tail: &str) {
                 task.title,
                 task.unsupported.join(", ")
             ));
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+
+    #[test]
+    fn the_hidden_prompt_names_the_caller_when_it_fails() {
+        for who in ["todoist token", "sync"] {
+            let cancel = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+            let error = read_hidden_line(who, || Ok(Event::Key(cancel))).unwrap_err();
+            assert_eq!(error.to_string(), format!("{who}: cancelled"));
+            let error = read_hidden_line(who, || Err(std::io::Error::other("gone"))).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                format!("{who}: could not read the terminal")
+            );
         }
     }
 }

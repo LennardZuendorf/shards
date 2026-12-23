@@ -1766,6 +1766,7 @@ pub enum TodoistTokenSub {
 /// `shards sync`.
 #[derive(Args, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "snake_case")]
+#[command(args_conflicts_with_subcommands = true)]
 pub struct SyncArgs {
     #[arg(long, help = "Run one sync pass with the hub now.")]
     pub once: bool,

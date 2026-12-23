@@ -27,7 +27,7 @@ pub(super) fn read_admin_secret() -> Result<String> {
     {
         return Ok(secret);
     }
-    super::todoist::read_secret_input("sync", "hub admin secret", "admin secret")
+    super::todoist::read_secret_input("sync", "sync", "hub admin secret", "admin secret")
 }
 
 /// The field the client fills, on the commands that need it.
@@ -111,7 +111,7 @@ fn emit_report(ctx: &Ctx, report: &Report) -> Result<()> {
 /// 0. The report still prints.
 pub fn run(ctx: &mut Ctx, args: SyncArgs) -> Result<i32> {
     if let Some(sub) = args.sub {
-        return subcommand(ctx, sub).map(|()| 0);
+        return subcommand(ctx, sub);
     }
     let (_, cfg) = load(ctx, &args.out)?;
     let options = Options {
@@ -140,8 +140,8 @@ pub fn run(ctx: &mut Ctx, args: SyncArgs) -> Result<i32> {
     Ok(error.code())
 }
 
-fn subcommand(ctx: &mut Ctx, sub: SyncSub) -> Result<()> {
-    match sub {
+fn subcommand(ctx: &mut Ctx, sub: SyncSub) -> Result<i32> {
+    let done: Result<()> = match sub {
         SyncSub::Setup {
             hub,
             device,
@@ -199,8 +199,9 @@ fn subcommand(ctx: &mut Ctx, sub: SyncSub) -> Result<()> {
             emit(ctx, &to_json(&done)?, &lines);
             Ok(())
         }
-        SyncSub::Token { sub } => token(ctx, sub),
-    }
+        SyncSub::Token { sub } => return token(ctx, sub),
+    };
+    done.map(|()| 0)
 }
 
 fn status(ctx: &mut Ctx, flags: &OutFlags) -> Result<()> {
@@ -248,7 +249,7 @@ fn status(ctx: &mut Ctx, flags: &OutFlags) -> Result<()> {
     Ok(())
 }
 
-fn token(ctx: &mut Ctx, sub: SyncTokenSub) -> Result<()> {
+fn token(ctx: &mut Ctx, sub: SyncTokenSub) -> Result<i32> {
     match sub {
         SyncTokenSub::Create {
             agent,
@@ -277,7 +278,9 @@ fn token(ctx: &mut Ctx, sub: SyncTokenSub) -> Result<()> {
                 .get("token")
                 .and_then(Json::as_str)
                 .ok_or_else(|| ShardsError::validation("sync: the hub sent no token"))?;
-            let (added, rebind) = allow_agent(&cfg, &path, &agent)?;
+            // The hub shows a token once: it is printed even when the roster cannot be written.
+            let roster = allow_agent(&cfg, &path, &agent);
+            let (added, rebind) = *roster.as_ref().unwrap_or(&(false, false));
             let hub = cfg.sync.hub.as_deref().unwrap_or_default();
             let mcp = json!({ "mcpServers": { "shards": {
                 "type": "http",
@@ -307,7 +310,18 @@ fn token(ctx: &mut Ctx, sub: SyncTokenSub) -> Result<()> {
                 "rebind_required": rebind,
             });
             emit(ctx, &value, &lines);
-            Ok(())
+            let Err(error) = roster else {
+                return Ok(0);
+            };
+            let error = error.partial(format!(
+                "the token was created and is printed above, but {agent} is not in \
+                 [tasks].collections, so its claims are refused; add it to that list in {}",
+                path.display()
+            ));
+            // Returned as a status, not an error: a forwarded command that fails drops what it
+            // printed, and the token with it.
+            out::render_error(ctx, &error);
+            Ok(error.code())
         }
         SyncTokenSub::List {
             admin_secret,
@@ -318,7 +332,7 @@ fn token(ctx: &mut Ctx, sub: SyncTokenSub) -> Result<()> {
             let tokens = admin.list_tokens()?;
             let lines: Vec<String> = tokens.iter().map(token_line).collect();
             emit(ctx, &json!({ "tokens": tokens }), &lines);
-            Ok(())
+            Ok(0)
         }
         SyncTokenSub::Revoke {
             id,
@@ -329,7 +343,7 @@ fn token(ctx: &mut Ctx, sub: SyncTokenSub) -> Result<()> {
             let admin = link::admin_client(&cfg, &given_or_read(admin_secret)?)?;
             admin.revoke_token(&id)?;
             emit(ctx, &json!({ "revoked": id }), &[format!("revoked {id}")]);
-            Ok(())
+            Ok(0)
         }
     }
 }

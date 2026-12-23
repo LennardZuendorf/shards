@@ -76,6 +76,9 @@ impl VaultFixture {
             .env_remove("SHARDS_VAULT")
             .env_remove("SHARDS_INDEXED_BIN")
             .env_remove("SHARDS_TRASH")
+            // Either would take the place of what a test's hub issued.
+            .env_remove("SHARDS_SYNC_TOKEN")
+            .env_remove("SHARDS_HUB_ADMIN_SECRET")
             .env("XDG_DATA_HOME", self.dir.path().join("xdg"))
             // No test reads or writes the developer's keychain or `~/.shards/secrets`.
             .env("SHARDS_KEYCHAIN", "none")
