@@ -231,7 +231,10 @@ OAuth uses Cloudflare's `workers-oauth-provider`. It follows static tokens.
 
 ## Limits
 
-- A Worker isolate has 128 MB of memory.
+- A Worker isolate has 128 MB of memory, and the hub holds the whole vault in it. It refuses changes
+  that grow the vault past 40 MiB. Deletes and the admin routes still work then.
+- One vault runs one call at a time. So a search query has at most 1,000 characters on every
+  surface, and a remote call names at most 1,000 dependencies.
 - The free plan allows 10 ms of CPU per request. The spike needed more, so the hub needs the
   paid plan.
 - Every call scans all tasks. At 5,000 tasks, the slowest measured tool took about 0.7 seconds.
