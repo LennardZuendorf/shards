@@ -484,14 +484,16 @@ fn status(src: &Sources) -> Result<Json> {
 
 /// `{state, last_started, last_ok, last_error, consecutive_failures, next_due, last_report,
 /// source, token: {present, source}, config: {configured, interval_secs, background,
-/// allow_list}}`.
+/// allow_list}}`, and `hub_reported` on a linked vault.
 fn todoist_status(src: &Sources) -> Result<Json> {
     let cfg = src.cfg()?;
     let mut view = shards::todoist::overview::view(&cfg, &src.config_path())?;
     // On a linked vault the status file mirrors the hub's, which holds the token. Say so even
-    // before its first run arrives.
+    // before its first run arrives. Only a mirrored run shows that the hub syncs Todoist at all.
     if cfg.sync.hub.is_some() {
         if let Some(map) = view.as_object_mut() {
+            let reported = map.get("source") == Some(&json!("hub"));
+            map.insert("hub_reported".into(), json!(reported));
             map.insert("source".into(), json!("hub"));
         }
     }
