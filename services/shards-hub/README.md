@@ -98,3 +98,6 @@ seconds locally. Memory at that size is near what Cloudflare allows and is not y
 ## Develop
 
 `pnpm test` builds the core and runs the hub in the local Workers runtime. `pnpm lint` type-checks.
+
+End to end, with two laptops on the real binaries: `cargo build -p shards -p shards-host --bins` at the
+repository root, then `pnpm test:e2e`. `SHARDS_E2E_SEED=7` picks the seed of its random run.
