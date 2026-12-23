@@ -8,8 +8,8 @@ use serde_json::{json, Value};
 use super::globals::GlobalOpts;
 use super::style::Caps;
 use super::{
-    memory, note, scratch, todoist, AssetSub, Command, MemorySub, NoteSub, ScratchSub, TaskSub,
-    TodoistSub,
+    memory, note, scratch, sync, todoist, AssetSub, Command, MemorySub, NoteSub, ScratchSub,
+    SyncSub, SyncTokenSub, TaskSub, TodoistSub,
 };
 use crate::config::Config;
 use crate::ctx::Ctx;
@@ -53,6 +53,7 @@ pub fn local(command: &Command) -> bool {
         Command::Asset(a) => a.sub.is_none(),
         Command::Todoist(a) => matches!(a.sub, None | Some(TodoistSub::Token { .. })),
         Command::Watch(a) => !a.once,
+        Command::Sync(a) => a.sub.is_none() && !a.once,
         _ => false,
     }
 }
@@ -110,6 +111,13 @@ impl Invocation {
                     }
                 }
             }
+            Command::Sync(a) => {
+                if let Some(secret) = a.sub.as_mut().and_then(sync::admin_secret) {
+                    if secret.is_none() {
+                        *secret = Some(sync::read_admin_secret()?);
+                    }
+                }
+            }
             _ => {}
         }
         let may_remove = match &command {
@@ -121,6 +129,16 @@ impl Invocation {
                 a.sub,
                 Some(TodoistSub::Sync { dry_run: false, .. } | TodoistSub::Connect { .. })
             ),
+            Command::Sync(a) => match &a.sub {
+                None => a.once,
+                Some(sub) => matches!(
+                    sub,
+                    SyncSub::Setup { .. }
+                        | SyncSub::Resolve { .. }
+                        | SyncSub::Restore { .. }
+                        | SyncSub::Unlink { .. }
+                ),
+            },
             _ => false,
         };
         let trash_policy = may_remove
@@ -180,6 +198,16 @@ impl Invocation {
             Command::Todoist(a) => !matches!(
                 a.sub,
                 Some(TodoistSub::Status { .. } | TodoistSub::Projects { .. })
+            ),
+            Command::Sync(a) => !matches!(
+                a.sub,
+                Some(
+                    SyncSub::Status { .. }
+                        | SyncSub::Conflicts { .. }
+                        | SyncSub::Token {
+                            sub: SyncTokenSub::List { .. }
+                        }
+                )
             ),
             Command::Config(_) | Command::Reindex(_) | Command::Watch(_) => true,
             _ => false,
@@ -242,6 +270,7 @@ impl Invocation {
                     | Command::Reindex(_)
                     | Command::Watch(_)
                     | Command::Todoist(_)
+                    | Command::Sync(_)
                     | Command::Asset(super::AssetArgs {
                         sub: Some(AssetSub::Add { .. })
                     })
@@ -286,6 +315,19 @@ impl Invocation {
             Command::Asset(super::AssetArgs {
                 sub: Some(AssetSub::Add { path, .. }),
             }) => path.is_absolute(),
+            Command::Sync(super::SyncArgs {
+                sub:
+                    Some(
+                        SyncSub::Setup { admin_secret, .. }
+                        | SyncSub::Token {
+                            sub:
+                                SyncTokenSub::Create { admin_secret, .. }
+                                | SyncTokenSub::List { admin_secret, .. }
+                                | SyncTokenSub::Revoke { admin_secret, .. },
+                        },
+                    ),
+                ..
+            }) => admin_secret.is_some(),
             _ => true,
         };
         if matches!(&self.command, Command::Config(_)) && self.config_revision.is_none() {

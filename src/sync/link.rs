@@ -1,0 +1,348 @@
+//! Linking a vault to its hub and back, and the commands a person runs against kept versions.
+//!
+//! Setup is safe to run again: every step either finds its work done or does it again. During
+//! the Todoist handover the laptop stops syncing before the hub starts, so a crash in between
+//! leaves neither side running, never both.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+use serde_json::json;
+
+use super::client::{Client, DEFAULT_TIMEOUT};
+use super::pass::{self, not_linked, Options, Report};
+use super::record::{self, Key};
+use super::state;
+use crate::cli::admin::{remove_config_table, write_config_setting};
+use crate::config::{hub_url, Config, SyncConfig};
+use crate::domain::{tasks, FromMeta};
+use crate::error::{Result, ShardsError};
+use crate::model::common::meta_str;
+use crate::model::task::{is_terminal, Task};
+use crate::storage::walk::iter_md;
+use crate::storage::{atomic_write, safe_resolve};
+use crate::timefmt::Zone;
+use crate::todoist::secret::SecretStore;
+use crate::todoist::status::SyncLock;
+
+/// Overrides the stored device token.
+pub const TOKEN_ENV: &str = "SHARDS_SYNC_TOKEN";
+/// The most passes setup runs to upload a vault.
+const MAX_SETUP_PASSES: usize = 5;
+
+/// The device token for one hub. Named after the hub, so two vaults on one laptop keep theirs.
+pub fn token_store(hub: &str) -> SecretStore {
+    let hash: String = crate::ids::sha256_hex(hub.as_bytes())
+        .chars()
+        .take(8)
+        .collect();
+    SecretStore::named(
+        TOKEN_ENV,
+        &format!("shards-sync-{hash}"),
+        &format!("secrets/sync-{hash}"),
+        Vec::new(),
+    )
+}
+
+/// The client for a linked vault's `/sync` routes.
+pub fn client(cfg: &Config) -> Result<Client> {
+    let hub = cfg.sync.hub.as_deref().ok_or_else(not_linked)?;
+    let token = token_store(hub).get().ok_or_else(|| {
+        ShardsError::validation(
+            "sync: no device token is stored (run `shards sync setup --hub URL` again)",
+        )
+    })?;
+    Ok(Client::new(hub, &token, DEFAULT_TIMEOUT))
+}
+
+/// The client for the admin routes. The secret is never stored.
+pub fn admin_client(cfg: &Config, secret: &str) -> Result<Client> {
+    let hub = cfg.sync.hub.as_deref().ok_or_else(not_linked)?;
+    Ok(Client::new(hub, secret, DEFAULT_TIMEOUT))
+}
+
+/// `[core].timezone`, else the system's IANA zone. The hub has no local time of its own.
+fn timezone(cfg: &Config) -> Result<String> {
+    if let Zone::Named(zone) = cfg.zone() {
+        return Ok(zone.name().to_string());
+    }
+    let from_link = || {
+        let target = std::fs::read_link("/etc/localtime").ok()?;
+        let name = target.to_str()?.split_once("zoneinfo/")?.1;
+        Some(name.to_string())
+    };
+    std::env::var("TZ")
+        .ok()
+        .map(|tz| tz.trim_start_matches(':').to_string())
+        .into_iter()
+        .chain(from_link())
+        .chain(std::fs::read_to_string("/etc/timezone").ok())
+        .find_map(|name| match Zone::parse(&name) {
+            Ok(Zone::Named(zone)) => Some(zone.name().to_string()),
+            _ => None,
+        })
+        .ok_or_else(|| {
+            ShardsError::validation(
+                "sync setup: the system time zone is unknown; set [core].timezone to an IANA name \
+                 such as Europe/Berlin",
+            )
+        })
+}
+
+/// This laptop's name: what was configured, else the host name.
+pub fn default_device(cfg: &Config) -> String {
+    cfg.sync.device.clone().unwrap_or_else(|| {
+        rustix::system::uname()
+            .nodename()
+            .to_string_lossy()
+            .into_owned()
+    })
+}
+
+/// The Todoist bases to hand over, by file stem. The status file is the laptop's own.
+fn todoist_files(vault: &Path) -> Result<BTreeMap<String, String>> {
+    let dir = vault.join(".shards").join("todoist");
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(e) => return Err(e.into()),
+    };
+    let mut out = BTreeMap::new();
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(stem) = name.strip_suffix(".json") else {
+            continue;
+        };
+        if stem == "status"
+            || !entry.file_type()?.is_file()
+            || Key::parse(&format!("todoist/{stem}")).is_none()
+        {
+            continue;
+        }
+        out.insert(stem.to_string(), std::fs::read_to_string(entry.path())?);
+    }
+    Ok(out)
+}
+
+#[derive(Debug, Serialize)]
+pub struct Setup {
+    pub hub: String,
+    pub device: String,
+    pub token_created: bool,
+    /// Whether the hub now syncs with Todoist.
+    pub todoist: bool,
+    pub pass: Report,
+}
+
+/// Link this vault to `hub` and upload it.
+pub fn setup(
+    cfg: &Config,
+    config_path: &Path,
+    hub: &str,
+    admin_secret: &str,
+    device: &str,
+) -> Result<Setup> {
+    let hub = hub_url(hub)?;
+    if let Some(linked) = cfg.sync.hub.as_deref().filter(|linked| *linked != hub) {
+        return Err(ShardsError::Validation(format!(
+            "sync setup: this vault is linked to {linked}; run `shards sync unlink` first"
+        )));
+    }
+    let owner = cfg.core.me.as_deref().ok_or_else(|| {
+        ShardsError::validation("sync setup: set [core].me to your name first; the hub's owner")
+    })?;
+    let zone = timezone(cfg)?;
+    let vault = cfg.vault();
+    let admin = Client::new(&hub, admin_secret, DEFAULT_TIMEOUT);
+    // A hub that was never set up holds nothing, whatever the bases say.
+    if admin.get_vault()?.is_null() {
+        state::reset(vault)?;
+    }
+    admin.put_vault(owner, &zone, &cfg.tasks.collections)?;
+
+    let store = token_store(&hub);
+    let since = state::cursor(vault)?.rev;
+    let works = match store.get() {
+        Some(token) => Client::new(&hub, &token, DEFAULT_TIMEOUT).token_works(since)?,
+        None => false,
+    };
+    if !works {
+        let reply = admin.create_token(&json!({ "device": device }))?;
+        let token = reply
+            .get("token")
+            .and_then(|t| t.as_str())
+            .ok_or_else(|| ShardsError::validation("sync setup: the hub sent no device token"))?;
+        store.set(token)?;
+    }
+
+    let mut linked = cfg.clone();
+    linked.sync = SyncConfig {
+        hub: Some(hub.clone()),
+        device: Some(device.to_string()),
+    };
+    // Held until the bases are on the hub: a local Todoist sync in between would move them.
+    let lock = match cfg.todoist {
+        Some(_) => Some(SyncLock::acquire(vault)?.ok_or_else(|| {
+            ShardsError::Lock("sync setup: a Todoist sync is running; try again".to_string())
+        })?),
+        None => None,
+    };
+    for (key, value) in [("sync.device", device), ("sync.hub", hub.as_str())] {
+        write_config_setting(config_path, key, value, None, Some(vault))?;
+    }
+
+    let client = client(&linked)?;
+    let mut report = pass::run(&linked, &client, Options::default())?;
+    for _ in 1..MAX_SETUP_PASSES {
+        if report.unsynced == 0 {
+            break;
+        }
+        let before = report.unsynced;
+        if let Some(lock) = &lock {
+            lock.refresh();
+        }
+        report = pass::run(&linked, &client, Options::default())?;
+        if report.unsynced >= before {
+            break;
+        }
+    }
+
+    if let Some(todoist) = &cfg.todoist {
+        let files = todoist_files(vault)?;
+        if !files.is_empty() {
+            // A refusal means an earlier setup got as far as switching the hub on.
+            client.put_todoist_files(&files)?;
+        }
+        let interval = if todoist.background {
+            todoist.interval_secs
+        } else {
+            0
+        };
+        client.put_todoist(true, &todoist.projects, interval)?;
+    }
+    drop(lock);
+    Ok(Setup {
+        hub,
+        device: device.to_string(),
+        token_created: !works,
+        todoist: cfg.todoist.is_some(),
+        pass: report,
+    })
+}
+
+/// Stop the hub's Todoist sync, take its last records, then remove `[sync]`. The laptop then
+/// syncs with Todoist again from the mirrored bases.
+pub fn unlink(cfg: &Config, config_path: &Path) -> Result<Report> {
+    let client = client(cfg)?;
+    if let Some(todoist) = &cfg.todoist {
+        client.put_todoist(false, &todoist.projects, todoist.interval_secs)?;
+    }
+    let report = pass::run(cfg, &client, Options::default())?;
+    remove_config_table(config_path, "sync")?;
+    Ok(report)
+}
+
+/// Bring back a task the hub deleted, then fetch it.
+pub fn restore(cfg: &Config, id: &str) -> Result<Report> {
+    if !matches!(Key::parse(id), Some(Key::Task(_))) {
+        return Err(ShardsError::validation("sync restore: not a task id"));
+    }
+    let client = client(cfg)?;
+    if !client.restore(id)? {
+        return Err(ShardsError::TaskNotFound(id.to_string()));
+    }
+    pass::run(cfg, &client, Options::default())
+}
+
+#[derive(Debug, Serialize)]
+pub struct Kept {
+    pub name: String,
+    pub id: String,
+    pub title: String,
+}
+
+fn conflicts_dir(cfg: &Config) -> Result<PathBuf> {
+    Ok(tasks::root(cfg)?.join(".conflicts"))
+}
+
+/// Every kept version in `<tasks>/.conflicts/`.
+pub fn conflicts(cfg: &Config) -> Result<Vec<Kept>> {
+    let mut out = Vec::new();
+    for path in iter_md(&conflicts_dir(cfg)?, false, &[]) {
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let doc = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|text| record::parse(&text));
+        let field = |key: &str| {
+            doc.as_ref()
+                .and_then(|doc| meta_str(&doc.meta, key))
+                .unwrap_or_default()
+                .to_string()
+        };
+        out.push(Kept {
+            name: name.to_string(),
+            id: field("id"),
+            title: field("title"),
+        });
+    }
+    Ok(out)
+}
+
+/// Drop a kept version (`keep_other == false`), or write it as the task first. Returns the id of
+/// the task that was written.
+pub fn resolve(cfg: &Config, name: &str, keep_other: bool) -> Result<Option<String>> {
+    if Key::parse(&format!("conflict/{name}")).is_none() {
+        return Err(ShardsError::validation(
+            "sync resolve: not the name of a kept version",
+        ));
+    }
+    let path = safe_resolve(&cfg.spaces, &conflicts_dir(cfg)?.join(name))?;
+    let text = std::fs::read_to_string(&path).map_err(|_| {
+        ShardsError::Validation(format!("sync resolve: no kept version named {name}"))
+    })?;
+    let written = if keep_other {
+        Some(write_task(cfg, &text)?)
+    } else {
+        None
+    };
+    cfg.trash_file(&path)?;
+    Ok(written)
+}
+
+fn write_task(cfg: &Config, text: &str) -> Result<String> {
+    let invalid = || {
+        ShardsError::validation(
+            "sync resolve: this version is not a valid task; fix the file or use --keep current",
+        )
+    };
+    let doc = record::parse(text).ok_or_else(invalid)?;
+    let task = Task::from_meta(&doc.meta).ok_or_else(invalid)?;
+    if !matches!(Key::parse(&task.id), Some(Key::Task(_))) {
+        return Err(invalid());
+    }
+    let _guard = tasks::lock_entity(cfg, &task.id)?;
+    let root = tasks::root(cfg)?;
+    let name = format!("{}.md", task.id);
+    let folder = if is_terminal(&task.status) {
+        "done"
+    } else {
+        "open"
+    };
+    let dest = safe_resolve(&cfg.spaces, &root.join(folder).join(&name))?;
+    let old = tasks::task_files(cfg)
+        .into_iter()
+        .find(|p| p.file_stem().and_then(|s| s.to_str()) == Some(task.id.as_str()));
+    let at = old.unwrap_or_else(|| dest.clone());
+    atomic_write(&at, text)?;
+    if at != dest {
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::rename(&at, &dest)?;
+    }
+    Ok(task.id)
+}

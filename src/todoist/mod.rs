@@ -309,8 +309,20 @@ pub(crate) fn fetch(cfg: &Config, config_path: &Path) -> Result<Remote> {
     })
 }
 
+/// A linked vault leaves Todoist to its hub: two syncs from two copies would fight.
+pub(crate) fn refuse_linked(cfg: &Config) -> Result<()> {
+    match cfg.sync.hub {
+        Some(_) => Err(ShardsError::validation(
+            "todoist: this vault is linked to a hub, which syncs with Todoist; \
+             run `shards todoist sync` to ask it, or `shards sync unlink`",
+        )),
+        None => Ok(()),
+    }
+}
+
 /// Pull every Todoist project into the vault; the allow-list only governs push. `dry_run` reads and reports only.
 pub fn pull(cfg: &Config, config_path: &Path, dry_run: bool) -> Result<Report> {
+    refuse_linked(cfg)?;
     let remote = fetch(cfg, config_path)?;
     apply_pull(cfg, &remote, dry_run, false, &HashSet::new())
 }

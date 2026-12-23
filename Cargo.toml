@@ -63,7 +63,7 @@ crossterm = "0.29"
 notify = "8"
 notify-debouncer-full = "0.6"
 ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
-rustix = { version = "1", features = ["fs", "process"] }
+rustix = { version = "1", features = ["fs", "process", "system"] }
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 which = "7"
 

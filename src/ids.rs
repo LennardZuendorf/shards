@@ -10,6 +10,8 @@ pub const CROCKFORD: [char; 32] = [
 
 /// The shortest id body an entity gets.
 pub const MIN_LENGTH: usize = 4;
+/// The shortest id body in a synced vault.
+pub const SYNCED_LENGTH: usize = 8;
 
 /// Whether every char of `body` is one this module can mint, and there are at least
 /// [`MIN_LENGTH`] of them. The inverse of the namer, for callers that must decide whether a
@@ -38,10 +40,10 @@ fn crockford(bytes: &[u8]) -> String {
     digits.into_iter().collect()
 }
 
-fn extend(prefix: &str, full: &str, exists: &dyn Fn(&str) -> bool) -> String {
+fn extend(prefix: &str, full: &str, shortest: usize, exists: &dyn Fn(&str) -> bool) -> String {
     let chars: Vec<char> = full.chars().collect();
     let max_length = chars.len().max(1);
-    let mut length = MIN_LENGTH.min(max_length);
+    let mut length = shortest.min(max_length);
     loop {
         let body: String = chars.iter().take(length).collect();
         let candidate = format!("{prefix}{body}");
@@ -55,24 +57,34 @@ fn extend(prefix: &str, full: &str, exists: &dyn Fn(&str) -> bool) -> String {
 /// `SHA-256(created_iso + "\0" + title)` rendered in Crockford base-32 behind `prefix`.
 ///
 /// `created_iso` is the `iso_z` form of the creation instant (overrides.md O2).
+///
+/// A synced vault passes its `device`: other devices create ids this one cannot see, so the
+/// device joins the hash and the id is longer ([`SYNCED_LENGTH`]).
 pub fn generate_id(
     prefix: &str,
     created_iso: &str,
     title: &str,
+    device: Option<&str>,
     exists: &dyn Fn(&str) -> bool,
 ) -> String {
     let mut hasher = Sha256::new();
     hasher.update(created_iso.as_bytes());
     hasher.update([0u8]);
     hasher.update(title.as_bytes());
-    extend(prefix, &crockford(&hasher.finalize()), exists)
+    let mut length = MIN_LENGTH;
+    if let Some(device) = device {
+        hasher.update([0u8]);
+        hasher.update(device.as_bytes());
+        length = SYNCED_LENGTH;
+    }
+    extend(prefix, &crockford(&hasher.finalize()), length, exists)
 }
 
 /// `"a-" + Crockford(sha256(bytes))` — an asset id is its content address.
 pub fn content_id(bytes: &[u8], exists: &dyn Fn(&str) -> bool) -> String {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
-    extend("a-", &crockford(&hasher.finalize()), exists)
+    extend("a-", &crockford(&hasher.finalize()), MIN_LENGTH, exists)
 }
 
 /// The full lowercase hex digest of `bytes` (the asset sidecar's `sha256`).
@@ -102,7 +114,7 @@ mod tests {
 
     #[test]
     fn default_length_is_prefix_plus_four() {
-        let id = generate_id("n-", "2026-09-05T07:27:02.307028Z", "Alpha", &never);
+        let id = generate_id("n-", "2026-09-05T07:27:02.307028Z", "Alpha", None, &never);
         assert_eq!(id.chars().count(), 6);
         assert!(id.starts_with("n-"));
         assert!(id.chars().skip(2).all(|c| CROCKFORD.contains(&c)));
@@ -110,24 +122,34 @@ mod tests {
 
     #[test]
     fn collision_extension_appends_exactly_one_char() {
-        let base = generate_id("n-", "2026-09-05T07:27:02Z", "Alpha", &never);
+        let base = generate_id("n-", "2026-09-05T07:27:02Z", "Alpha", None, &never);
         let taken = base.clone();
-        let extended = generate_id("n-", "2026-09-05T07:27:02Z", "Alpha", &|c| c == taken);
+        let extended = generate_id("n-", "2026-09-05T07:27:02Z", "Alpha", None, &|c| c == taken);
         assert_eq!(extended.chars().count(), base.chars().count() + 1);
         assert!(extended.starts_with(&base));
     }
 
     #[test]
+    fn a_device_lengthens_the_id_and_changes_it() {
+        let plain = generate_id("t-", "2026-09-05T07:27:02Z", "A", None, &never);
+        let one = generate_id("t-", "2026-09-05T07:27:02Z", "A", Some("laptop"), &never);
+        let two = generate_id("t-", "2026-09-05T07:27:02Z", "A", Some("desk"), &never);
+        assert_eq!(one.chars().count(), 2 + SYNCED_LENGTH);
+        assert_ne!(one, two);
+        assert!(!one.starts_with(&plain));
+    }
+
+    #[test]
     fn ids_are_not_sequential() {
-        let a = generate_id("n-", "2026-09-05T07:27:02Z", "A", &never);
-        let b = generate_id("n-", "2026-09-05T07:27:02Z", "B", &never);
+        let a = generate_id("n-", "2026-09-05T07:27:02Z", "A", None, &never);
+        let b = generate_id("n-", "2026-09-05T07:27:02Z", "B", None, &never);
         assert_ne!(a, b);
     }
 
     #[test]
     fn the_digest_input_includes_a_nul_separator() {
-        let a = generate_id("n-", "2026-01-01T00:00:00Z", "b", &never);
-        let b = generate_id("n-", "2026-01-01T00:00:00Zb", "", &never);
+        let a = generate_id("n-", "2026-01-01T00:00:00Z", "b", None, &never);
+        let b = generate_id("n-", "2026-01-01T00:00:00Zb", "", None, &never);
         assert_ne!(a, b);
     }
 

@@ -1,0 +1,200 @@
+//! Blocking calls to the hub: the sync routes (device token) and the admin routes.
+//!
+//! An error names the method, path and status only. Response bodies are never printed, so a hub
+//! that echoes a credential cannot leak it.
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde_json::{json, Value as Json};
+
+use super::{Change, Outcome, Record};
+use crate::error::{Result, ShardsError};
+
+/// The envelope `kind` when no reply came: offline, asleep or refused.
+pub const KIND_UNREACHABLE: &str = "hub_unreachable";
+/// The envelope `kind` when the hub answered with a failure.
+pub const KIND_HUB: &str = "hub_error";
+/// The default time one call may take.
+pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
+const MAX_REPLY_BYTES: u64 = 64 * 1024 * 1024;
+
+/// The body of `POST /sync`.
+#[derive(Debug, Serialize)]
+pub struct SyncRequest<'a> {
+    pub since: u64,
+    pub changes: &'a [Change],
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SyncReply {
+    pub rev: u64,
+    #[serde(default)]
+    pub results: Vec<Outcome>,
+    #[serde(default)]
+    pub records: Vec<Record>,
+    #[serde(default)]
+    pub more: bool,
+}
+
+/// One hub, one credential: a device token for `/sync`, the admin secret for `/admin`.
+pub struct Client {
+    agent: ureq::Agent,
+    base: String,
+    bearer: String,
+}
+
+impl Client {
+    pub fn new(hub: &str, secret: &str, timeout: Duration) -> Client {
+        let config = ureq::Agent::config_builder()
+            .timeout_global(Some(timeout))
+            .http_status_as_error(false)
+            // The credential is for the configured hub and nowhere it points to.
+            .max_redirects(0)
+            .build();
+        Client {
+            agent: config.into(),
+            base: hub.trim_end_matches('/').to_string(),
+            bearer: format!("Bearer {secret}"),
+        }
+    }
+
+    /// One request. `Ok` carries any HTTP status; the caller decides which ones it accepts.
+    fn send(&self, method: &str, path: &str, body: Option<&str>) -> Result<(u16, String)> {
+        let url = format!("{}{path}", self.base);
+        let auth = self.bearer.as_str();
+        let response = match (method, body) {
+            ("GET", _) => self.agent.get(&url).header("Authorization", auth).call(),
+            ("DELETE", _) => self.agent.delete(&url).header("Authorization", auth).call(),
+            ("PUT", body) => self
+                .agent
+                .put(&url)
+                .header("Authorization", auth)
+                .header("Content-Type", "application/json")
+                .send(body.unwrap_or_default()),
+            (_, body) => self
+                .agent
+                .post(&url)
+                .header("Authorization", auth)
+                .header("Content-Type", "application/json")
+                .send(body.unwrap_or_default()),
+        };
+        let unreachable = || {
+            ShardsError::kinded(
+                KIND_UNREACHABLE,
+                format!("sync: {method} {path} failed: no reply from the hub"),
+            )
+        };
+        let mut response = response.map_err(|_| unreachable())?;
+        let status = response.status().as_u16();
+        let text = response
+            .body_mut()
+            .with_config()
+            .limit(MAX_REPLY_BYTES)
+            .read_to_string()
+            .map_err(|_| unreachable())?;
+        Ok((status, text))
+    }
+
+    fn call(&self, method: &str, path: &str, body: Option<&Json>) -> Result<String> {
+        let body = body.map(Json::to_string);
+        let (status, text) = self.send(method, path, body.as_deref())?;
+        if !(200..300).contains(&status) {
+            return Err(failed(method, path, status));
+        }
+        Ok(text)
+    }
+
+    fn read<T: DeserializeOwned>(method: &str, path: &str, text: &str) -> Result<T> {
+        serde_json::from_str(text).map_err(|_| {
+            ShardsError::kinded(KIND_HUB, format!("sync: {method} {path} returned bad data"))
+        })
+    }
+
+    pub fn sync(&self, request: &SyncRequest) -> Result<SyncReply> {
+        let body = serde_json::to_string(request)
+            .map_err(|e| ShardsError::validation(format!("sync: cannot encode changes: {e}")))?;
+        let (status, text) = self.send("POST", "/sync", Some(&body))?;
+        if !(200..300).contains(&status) {
+            return Err(failed("POST", "/sync", status));
+        }
+        Self::read("POST", "/sync", &text)
+    }
+
+    /// Whether the hub accepts this device token. An unreachable hub is an error, not a "no".
+    pub fn token_works(&self, since: u64) -> Result<bool> {
+        let body = json!({ "since": since, "changes": [] }).to_string();
+        match self.send("POST", "/sync", Some(&body))?.0 {
+            200..=299 => Ok(true),
+            401 | 403 => Ok(false),
+            status => Err(failed("POST", "/sync", status)),
+        }
+    }
+
+    /// Store a deleted record's last text again. `false` when the hub has none.
+    pub fn restore(&self, key: &str) -> Result<bool> {
+        let body = json!({ "key": key }).to_string();
+        match self.send("POST", "/sync/restore", Some(&body))?.0 {
+            200..=299 => Ok(true),
+            404 => Ok(false),
+            status => Err(failed("POST", "/sync/restore", status)),
+        }
+    }
+
+    /// Upload the Todoist bases. `false` when the hub refuses because Todoist is already on.
+    pub fn put_todoist_files(&self, files: &BTreeMap<String, String>) -> Result<bool> {
+        let body = json!({ "files": files }).to_string();
+        match self.send("PUT", "/sync/todoist/files", Some(&body))?.0 {
+            200..=299 => Ok(true),
+            409 => Ok(false),
+            status => Err(failed("PUT", "/sync/todoist/files", status)),
+        }
+    }
+
+    pub fn put_todoist(&self, enabled: bool, projects: &[String], interval: u64) -> Result<()> {
+        let body = json!({ "enabled": enabled, "projects": projects, "interval_secs": interval });
+        self.call("PUT", "/sync/todoist", Some(&body)).map(drop)
+    }
+
+    pub fn run_todoist(&self) -> Result<()> {
+        self.call("POST", "/sync/todoist/run", None).map(drop)
+    }
+
+    /// The vault's settings, or `null` on a hub that was never set up.
+    pub fn get_vault(&self) -> Result<Json> {
+        let text = self.call("GET", "/admin/vault", None)?;
+        Self::read("GET", "/admin/vault", &text)
+    }
+
+    pub fn put_vault(&self, owner: &str, timezone: &str, members: &[String]) -> Result<()> {
+        let body = json!({ "owner": owner, "timezone": timezone, "members": members });
+        self.call("PUT", "/admin/vault", Some(&body)).map(drop)
+    }
+
+    /// Create a token. The reply carries the secret once, in `token`.
+    pub fn create_token(&self, request: &Json) -> Result<Json> {
+        let text = self.call("POST", "/admin/tokens", Some(request))?;
+        Self::read("POST", "/admin/tokens", &text)
+    }
+
+    pub fn list_tokens(&self) -> Result<Vec<Json>> {
+        let text = self.call("GET", "/admin/tokens", None)?;
+        Self::read("GET", "/admin/tokens", &text)
+    }
+
+    pub fn revoke_token(&self, id: &str) -> Result<()> {
+        if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+            return Err(ShardsError::validation("sync: not a token id"));
+        }
+        self.call("DELETE", &format!("/admin/tokens/{id}"), None)
+            .map(drop)
+    }
+}
+
+fn failed(method: &str, path: &str, status: u16) -> ShardsError {
+    ShardsError::kinded(
+        KIND_HUB,
+        format!("sync: {method} {path} returned HTTP {status}"),
+    )
+}
