@@ -329,8 +329,8 @@ fn a_linked_status_says_whether_the_hub_has_reported_a_todoist_run() {
     let fx = fixture(None);
     assert_eq!(fx.status()["hub_reported"], Value::Null, "not linked");
     let cfg = fx._dir.path().join("config.toml");
-    let text = read(&cfg) + "\n[sync]\nhub = \"http://127.0.0.1:9\"\ndevice = \"air\"\n";
-    std::fs::write(&cfg, text).unwrap();
+    let linked = read(&cfg) + "\n[sync]\nhub = \"http://127.0.0.1:9\"\ndevice = \"air\"\n";
+    std::fs::write(&cfg, &linked).unwrap();
     std::fs::create_dir_all(fx.status_file().parent().unwrap()).unwrap();
     // A run of this laptop's own, from before the link, is not the hub's.
     for (source, reported) in [("watch", false), ("hub", true)] {
@@ -340,6 +340,12 @@ fn a_linked_status_says_whether_the_hub_has_reported_a_todoist_run() {
         assert_eq!(status["source"], "hub", "{source}");
         assert_eq!(status["hub_reported"], reported, "{source}");
     }
+
+    // Unlinked: the mirrored file is still there, and the settings must offer the token field.
+    std::fs::write(&cfg, linked.replace("hub = ", "# hub = ")).unwrap();
+    let status = fx.status();
+    assert_eq!(status["source"], Value::Null);
+    assert_eq!(status["hub_reported"], Value::Null);
 }
 
 #[test]

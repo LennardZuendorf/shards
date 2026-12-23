@@ -22,6 +22,7 @@ use crate::model::common::meta_str;
 use crate::model::task::{is_terminal, Task};
 use crate::storage::walk::iter_md;
 use crate::storage::{atomic_write, safe_resolve};
+use crate::text::slugify;
 use crate::timefmt::{now_utc, Zone};
 use crate::todoist::secret::SecretStore;
 use crate::todoist::status::SyncLock;
@@ -254,18 +255,21 @@ pub fn setup(
     if stored.is_null() {
         state::reset(vault)?;
     }
-    // The hub replaces its list, so another laptop's names are sent back with this one's.
+    // The hub replaces its list, so another laptop's names are sent back with this one's. It
+    // refuses two spellings of one name, so this laptop's spelling replaces a stored one.
     let mut members: Vec<String> = stored["members"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|name| name.as_str().map(str::to_string))
         .collect();
-    for name in &cfg.tasks.collections {
-        if !members.contains(name) {
-            members.push(name.clone());
+    for name in cfg.tasks.collections.iter().map(String::as_str) {
+        match members.iter_mut().find(|m| slugify(m) == slugify(name)) {
+            Some(stored) => *stored = name.to_string(),
+            None => members.push(name.to_string()),
         }
     }
+    members.retain(|m| m == owner || slugify(m) != slugify(owner));
     admin.put_vault(owner, &zone, &members)?;
 
     if !works {
