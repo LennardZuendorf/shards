@@ -53,7 +53,7 @@ test('a token of one kind opens nothing else', async () => {
   assert.equal((await request('POST', '/mcp', device, '{}')).status, 401);
   assert.equal((await admin('GET', 'tokens', undefined, device)).status, 401);
 
-  for (const body of [{ device: 'laptop', agent: 'x' }, { device: 'laptop', spaces: ['tasks'] }, { device: 'laptop', access: 'read' }, { device: '' }, { device: 'x', days: 0 }])
+  for (const body of [{ device: 'laptop', agent: 'x' }, { device: 'laptop', spaces: ['tasks'] }, { device: 'laptop', access: 'read' }, { device: '' }, { device: 'shards-hub' }, { device: 'Shards-Hub' }, { device: 'x', days: 0 }])
     assert.equal((await admin('POST', 'tokens', body)).status, 400, JSON.stringify(body));
   const listed = (await (await admin('GET', 'tokens')).json()) as any[];
   assert.deepEqual(listed.map((t) => [t.agent, t.device]), [['claude', undefined], [undefined, 'laptop']]);

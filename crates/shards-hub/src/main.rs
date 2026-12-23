@@ -44,6 +44,8 @@ enum Request {
     Sync { changes: Vec<Change> },
     /// One Todoist sync. The host has already decided that a run may start.
     Todoist { next_due: Option<String> },
+    /// The laptop switched the hub's Todoist sync off.
+    TodoistOff,
     /// Record that a run could not start or ended without its own report.
     TodoistFailed {
         message: String,
@@ -71,12 +73,23 @@ fn time(raw: Option<&str>) -> Result<Option<DateTime<Utc>>> {
     .transpose()
 }
 
+/// The hub always knows its schedule, so no next run clears the published one. The core's
+/// recorders leave it alone then, which suits a one-shot sync on a laptop.
+fn publish_no_repeat(vault: &Path, next_due: Option<DateTime<Utc>>) -> Result<()> {
+    match next_due {
+        Some(_) => Ok(()),
+        None => status::record_next_due(vault, None),
+    }
+}
+
 /// The laptop's sync, with its HTTP done by the host. `next_due` is the host's next alarm,
 /// published together with the outcome.
 fn todoist(next_due: Option<DateTime<Utc>>) -> Result<Value> {
     let cfg = load_config(None, None)?;
     let options = SyncOptions::new(Source::Hub, false).deferring_outcome();
-    match sync(&cfg, Path::new(""), options) {
+    let outcome = sync(&cfg, Path::new(""), options);
+    publish_no_repeat(cfg.vault(), next_due)?;
+    match outcome {
         Ok(SyncOutcome::Done(report)) => {
             let counts = report.counts();
             status::record_ok(cfg.vault(), Source::Hub, counts.clone(), next_due)?;
@@ -98,6 +111,11 @@ fn answer(request: Request) -> Result<Value> {
             let cfg = load_config(None, None)?;
             let next_due = time(next_due.as_deref())?;
             status::record_error(cfg.vault(), Source::Hub, &message, next_due)?;
+            publish_no_repeat(cfg.vault(), next_due)?;
+            Ok(Value::Null)
+        }
+        Request::TodoistOff => {
+            status::record_off(load_config(None, None)?.vault(), Source::Hub)?;
             Ok(Value::Null)
         }
         Request::Describe { principal } => {
