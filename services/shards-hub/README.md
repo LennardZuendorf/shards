@@ -96,7 +96,10 @@ the laptop's Todoist files before turning it on, or linked tasks can be duplicat
 
 Each run records its state in the `todoist/status` record, which `POST /sync` returns:
 `state`, `last_ok`, `last_error`, `consecutive_failures`, `next_due` and the counts in
-`last_report`. A missing token shows there as an error.
+`last_report`. A missing token shows there as an error. Turning it off sets `off`. A run the hub
+stopped names the reason, such as a timeout or a reply over 8 MiB.
+
+The hub's own device name is `shards-hub`, so no laptop can take it.
 
 ## Connect Claude Code
 
@@ -118,7 +121,7 @@ A cloud environment must also allow the hub's host name.
 
 ## Limits
 
-300 requests per minute per token, 4 MiB per request. A search query has at most 1,000 characters.
+300 requests per minute per token, 4 MiB per request (HTTP 413, with or without a length header). A search query has at most 1,000 characters.
 The vault holds at most 40 MiB. At the limit, a change that would grow it is refused (HTTP 507 on
 sync) and one that shrinks it still works. With 5,000 tasks a call takes 0.2 to 0.7
 seconds locally. Memory at that size is near what Cloudflare allows and is not yet measured there.

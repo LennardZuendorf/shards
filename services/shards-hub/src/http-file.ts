@@ -24,6 +24,9 @@ const MAX_RETRIES = 3; // As in src/todoist/client.rs.
 const MAX_RETRY_AFTER_SECS = 30;
 const TIMEOUT_MS = 30_000;
 
+/** Why this service ended a run. The message is a fixed string, so it is safe to log and store. */
+export class Stopped extends Error {}
+
 export class HttpFile extends Inode {
   private readonly send: Send;
 
@@ -61,7 +64,7 @@ class HttpFd extends Fd {
     const request = JSON.parse(await new Blob(this.written).text()) as HttpRequest;
     const reply = await this.send(request);
     const bytes = new TextEncoder().encode(JSON.stringify({ status: reply.status, body: reply.body }));
-    if (bytes.length > MAX_REPLY_BYTES) throw new Error('the reply is over 8 MiB');
+    if (bytes.length > MAX_REPLY_BYTES) throw new Stopped('the reply is over 8 MiB');
     this.reply = bytes;
   }
 
@@ -107,7 +110,7 @@ export function pausingImports(shim: WASI): WebAssembly.ModuleImports {
 export function todoistSend(base: string, token: string): Send {
   const root = base.replace(/\/+$/, '');
   return async ({ method, path, body }) => {
-    if (!path.startsWith('/api/')) throw new Error('refused a request outside /api/');
+    if (!path.startsWith('/api/')) throw new Stopped('refused a request outside /api/');
     for (let attempt = 0; ; attempt++) {
       const reply = await fetch(root + path, {
         method,

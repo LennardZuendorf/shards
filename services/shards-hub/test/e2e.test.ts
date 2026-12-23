@@ -372,11 +372,24 @@ scenario('background sync carries agent, CLI and hand edits within seconds', asy
 scenario('a laptop and an agent claiming one task at once: one winner, and both name it', async (w) => {
   const { a, agent } = await trio(w, 1000);
   const winners: string[] = [];
-  // How long the agent waits after the CLI was started, so that either side can be first.
-  for (const [round, delay] of [0, 150, 5, 120, 10, 90, 20, 60, 30, 45].entries()) {
+  const byLaptop = (id: string) => a.cli('task', 'claim', id, '--json');
+  const byAgent = (id: string) => call(agent, 'shards_task_claim', { task_id: id });
+  /** Two forced orders prove that either side can win; then both race, after these delays. */
+  const orders = [
+    async (id: string) => {
+      const mine = await byLaptop(id);
+      return [mine, await byAgent(id)] as const;
+    },
+    async (id: string) => {
+      const theirs = await byAgent(id);
+      return [await byLaptop(id), theirs] as const;
+    },
+    ...[0, 150, 5, 120, 10, 90, 20, 60, 30, 45].map((delay) => (id: string) => Promise.all([byLaptop(id), sleep(delay).then(() => byAgent(id))])),
+  ];
+  for (const [round, claim] of orders.entries()) {
     const id = await a.newTask(`Contested ${round}`);
     await until(`round ${round}: the task on the hub`, 5000, async () => (await w.state()).tasks.has(id));
-    const [mine, theirs] = await Promise.all([a.cli('task', 'claim', id, '--json'), sleep(delay).then(() => call(agent, 'shards_task_claim', { task_id: id }))]);
+    const [mine, theirs] = await claim(id);
     const said = `round ${round}: laptop ${mine.code} ${mine.out}${mine.err}, agent ${JSON.stringify(theirs.value)}`;
     const laptopWon = mine.code === 0;
     assert.notEqual(laptopWon, !theirs.failed, `not exactly one winner. ${said}`);
@@ -392,7 +405,7 @@ scenario('a laptop and an agent claiming one task at once: one winner, and both 
     });
   }
   console.log(`claim winners: ${winners.join(' ')}`);
-  assert.equal(new Set(winners).size, 2, `only one side ever won, so nothing raced: ${winners}`);
+  assert.deepEqual(winners.slice(0, 2), ['mac-a', 'claude'], 'the first claim wins');
   await converged(w, [a]);
 });
 
@@ -459,6 +472,11 @@ scenario(
     const kept = only('Still open');
     const open = inTodoist();
     await a.ok('sync', 'unlink');
+    const localStatus = async () => {
+      const { state, source, last_error } = await a.json('todoist', 'status');
+      return { state, source, last_error };
+    };
+    assert.deepEqual(await localStatus(), { state: 'off', source: 'hub', last_error: null });
 
     const hubRuns = (await get('runs')) as number;
     assert.ok((await w.server.request('POST', '/sync/todoist/run', device)).ok);
@@ -467,6 +485,7 @@ scenario(
     todoist.log = [];
     await a.ok('todoist', 'sync');
     await a.ok('todoist', 'sync');
+    assert.deepEqual(await localStatus(), { state: 'idle', source: 'cli', last_error: null }, "the hub's `off` does not stay");
     assert.deepEqual(inTodoist(), [...open.filter((title) => title !== 'Still open'), 'Retitled after unlink', 'After unlink'].sort(), 'Todoist after unlink');
     assert.deepEqual(todoist.posts(), ['POST /api/v1/tasks/102'], 'only the retitle is sent');
     const titles = [...a.tasks().values()].map((task) => field(task.text, 'title')).sort();

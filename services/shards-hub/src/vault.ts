@@ -1,11 +1,11 @@
 import { DurableObject } from 'cloudflare:workers';
 import { createMcpHandler, Server } from '@modelcontextprotocol/server';
 import { runCore, runCorePaused, type CoreReply, type CoreRequest, type Principal } from './core.ts';
-import { HttpFile, todoistSend } from './http-file.ts';
+import { HttpFile, Stopped, todoistSend } from './http-file.ts';
 import { MemoryVault } from './memory-vault.ts';
 import { KEPT_MS, Records } from './records.ts';
 import { parseRestore, parseSync, parseTodoist, parseTodoistFiles, type Change, type TodoistSettings } from './sync-body.ts';
-import { bearer, hash, newSecret, parseNewToken, type NewToken } from './tokens.ts';
+import { bearer, hash, HUB_DEVICE, newSecret, parseNewToken, type NewToken } from './tokens.ts';
 
 const CALLS_PER_MINUTE = 300;
 const MAX_SYNC_BODY = 2 * 1024 * 1024;
@@ -318,6 +318,8 @@ export class Vault extends DurableObject<Env> {
       await this.ctx.storage.deleteAlarm();
       // The laptop takes over next, so nothing may still be running here.
       await this.todoistRun;
+      // After the run, which records its own outcome. Another request may have turned it on again.
+      if (!this.todoist()?.enabled) this.run({ op: 'todoist_off' });
     }
     return Response.json(settings);
   }
@@ -355,24 +357,30 @@ export class Vault extends DurableObject<Env> {
     if (!WebAssembly.Suspending) return this.todoistFailed('Todoist: this Workers runtime cannot pause WebAssembly', next_due);
     const send = todoistSend(this.env.TODOIST_URL || 'https://api.todoist.com', token);
     const memory = this.memory;
+    const unchanged = () => {
+      if (this.memory !== memory) throw new Stopped('the vault was reloaded');
+    };
     const http = new HttpFile(async (request) => {
-      if (this.memory !== memory) throw new Error('the vault was reloaded');
+      unchanged();
       this.commit();
       // Checked only here: a request already sent always gets its reply recorded.
-      if (!this.todoist()?.enabled) throw new Error('Todoist was switched off');
+      if (!this.todoist()?.enabled) throw new Stopped('Todoist was switched off');
       const reply = await send(request);
-      if (this.memory !== memory) throw new Error('the vault was reloaded');
+      unchanged();
       return reply;
     });
     try {
       await runCorePaused(memory.root, this.config(), { op: 'todoist', next_due }, http);
-      if (this.memory !== memory) throw new Error('the vault was reloaded');
+      unchanged();
       // A run that failed as a whole reports it in the status file, which is stored here too.
       this.commit();
     } catch (error) {
       if (this.memory === memory) this.memory = this.load();
-      console.error('todoist run stopped', error instanceof Error ? error.name : 'unknown');
-      this.todoistFailed(error instanceof StorageFull ? `Todoist: ${STORAGE_FULL}` : 'Todoist: the run stopped early; the next run continues', next_due);
+      // Switched off is not a failure, and whoever switched it off records that.
+      if (!this.todoist()?.enabled) return;
+      const reason = stopReason(error);
+      console.error('todoist run stopped', reason);
+      this.todoistFailed(error instanceof StorageFull ? `Todoist: ${STORAGE_FULL}` : `Todoist: the run stopped early (${reason}); the next run continues`, next_due);
     }
   }
 
@@ -416,6 +424,9 @@ vault_path = "/vault"
 timezone = ${JSON.stringify(settings?.timezone ?? 'UTC')}
 [search]
 engine = "builtin"
+# A device and no hub: ids are as long as in any synced vault, and this is not a linked one.
+[sync]
+device = "${HUB_DEVICE}"
 [tasks]
 collections = ${JSON.stringify([...new Set([settings?.owner ?? '', ...agents, ...(settings?.members ?? [])])])}
 ${todoist ? `[todoist]\nprojects = ${JSON.stringify(todoist.projects)}\n` : ''}`;
@@ -487,6 +498,13 @@ ${todoist ? `[todoist]\nprojects = ${JSON.stringify(todoist.projects)}\n` : ''}`
     const reply = runCore(this.memory.root, config, { op: 'describe', principal });
     return 'error' in reply ? reply.error : null;
   }
+}
+
+/** An unknown error keeps only its name: its message could quote a request or a task. */
+function stopReason(error: unknown): string {
+  if (error instanceof Stopped) return error.message;
+  if (!(error instanceof Error)) return 'unknown';
+  return error.name === 'TimeoutError' ? 'a request timed out' : error.name;
 }
 
 function failure(kind: string, message: string) {

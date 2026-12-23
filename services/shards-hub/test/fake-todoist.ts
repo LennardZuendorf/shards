@@ -91,6 +91,7 @@ export class FakeTodoist {
     if (!found) return send(404);
     if (request.method === 'GET') return send(200, found);
     if (verb === 'close') Object.assign(found, { checked: true, completed_at: '2026-12-02T00:00:00Z' });
+    else if (verb === 'reopen') Object.assign(found, { checked: false, completed_at: null });
     else Object.assign(found, body);
     found.updated_at = new Date().toISOString();
     return send(204);

@@ -16,6 +16,7 @@ export type CoreRequest =
   /** Only through `runCorePaused`: it does HTTP. */
   | { op: 'todoist'; next_due?: string }
   | { op: 'todoist_failed'; message: string; next_due?: string }
+  | { op: 'todoist_off' }
   | { op: 'sync'; changes: Change[] };
 
 export type CoreReply = { ok: any } | { error: string };
