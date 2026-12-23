@@ -606,7 +606,10 @@ fn a_linked_daemon_whose_config_is_gone_idles_out() {
     ]);
     laptop.link();
     std::fs::remove_file(&laptop.env.config).unwrap();
-    std::fs::remove_dir_all(&laptop.env.vault).unwrap();
+    // A pass that is still running can write into the folder while it is being deleted.
+    until("the vault to be deleted", 10, || {
+        std::fs::remove_dir_all(&laptop.env.vault).is_ok() || !laptop.env.vault.exists()
+    });
     until("the daemon to exit", 10, || {
         laptop.daemon.child.try_wait().unwrap().is_some()
     });
