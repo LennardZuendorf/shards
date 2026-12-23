@@ -63,11 +63,11 @@ A device token syncs one laptop. It works only on these routes, and agent tokens
 
 | Route | Use |
 |---|---|
-| `POST /sync` | `{since, changes}` returns `{rev, results, records, more}`. 200 changes and 2 MiB per request, 500 records or 2 MiB per reply. 409 `cursor_ahead` when the hub is behind `since` |
+| `POST /sync` | `{since, epoch, request, changes}` returns `{rev, epoch, results, records, more}`. 200 changes and 2 MiB per request, 500 records or 2 MiB per reply. `request` is a random id, or null without changes; a repeated id returns its stored verdicts and applies nothing. 409 `cursor_ahead` when the hub is behind `since`, 409 `other_hub` when `epoch` is not this hub's, 507 when storage is full |
 | `GET /sync/stream` | WebSocket. Sends `{"rev":N}` on connect and after each change. `ping` gets `pong` |
 | `POST /sync/restore` | `{key}` brings back a record deleted in the last 30 days |
 | `PUT /sync/todoist/files` | `{files: {stem: text}}` stores Todoist state, only while Todoist is off |
-| `PUT /sync/todoist` | `{enabled, projects, interval_secs}` |
+| `PUT /sync/todoist` | `{enabled, projects, interval_secs}`. While Todoist is on, 409 for every device but the one that turned it on, unless that one has no working token left |
 | `POST /sync/todoist/run` | 202, and a run starts at once. It does nothing while Todoist is off |
 
 ## Todoist

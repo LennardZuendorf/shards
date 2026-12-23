@@ -52,7 +52,7 @@ and Cloudflare allows 128 MB per isolate.
 **Done when:** the run is recorded, including whether a network secret reaches MCP requests. If it
 does not, decide between an environment variable and OAuth before hub/4. **Needs owner access.**
 
-## hub/4 — Task sync
+## hub/4 — Task sync (built)
 
 - `src/sync/hub.rs` and `merge.rs`: the pure merge, run on the hub through `op: sync`.
 - Hub service: records with revisions, device tokens, the sync API and the stream.
@@ -65,11 +65,15 @@ does not, decide between an environment variable and OAuth before hub/4. **Needs
 replies and crashes ends with identical vaults, no duplicate ids and no lost version. Both sides'
 claim races have one winner.
 
-## hub/5 — Todoist on the hub
+`tests/sync_sim.rs` is the simulator, with the hub's rules in memory. `test/e2e.test.ts` runs the real
+CLI, daemon and hub. **Open:** a CI step for `pnpm test:e2e` after `cargo build -p shards -p
+shards-host --bins`.
+
+## hub/5 — Todoist on the hub (built)
 
 The WASM engine pauses during HTTP (tested in the local Workers runtime on 2026-12-23; Cloudflare's
-docs do not mention support, so hub/3 must also prove it in production). Alarm schedule, base handover, and a
-refusal on linked laptops.
+docs do not mention support, so hub/3 must also prove it in
+production). Alarm schedule, base handover, and a refusal on linked laptops.
 **Done when:** the engine runs against a fake Todoist in the Workers runtime, handover creates no
 duplicate, a crash after a Todoist write recovers, and a Todoist change reaches a linked laptop
 through the stream.
