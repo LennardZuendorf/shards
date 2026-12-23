@@ -514,6 +514,24 @@ fn a_hand_edit_is_dated_by_its_file_so_the_later_one_wins_in_either_order() {
 }
 
 #[test]
+fn a_file_saved_just_after_its_stamp_is_accepted_as_it_is() {
+    let v = Vault::new();
+    let base = task(&[], "line");
+    v.one(&sent("t-ABCD1234", None, &base));
+    let text = base.replace("\nline\n", "\nedited\n");
+    let stamp = base
+        .lines()
+        .find_map(|line| line.strip_prefix("updated: "))
+        .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+        .expect("stamp");
+    let saved = Change {
+        edited: (stamp + chrono::TimeDelta::milliseconds(40)).to_rfc3339(),
+        ..change("t-ABCD1234", Some(&base), Some(&text))
+    };
+    assert_eq!(v.one(&saved), Verdict::Accepted);
+}
+
+#[test]
 fn a_record_whose_content_did_not_change_is_not_restamped() {
     let v = Vault::new();
     let base = task(&[], "text");

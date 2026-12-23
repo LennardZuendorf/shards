@@ -491,9 +491,9 @@ scenario('offline edits on both laptops converge, and the losing text is kept', 
   assert.ok([...there.conflicts.values()].some((text) => text.includes(lost)), `"${lost}" is gone: ${[...there.conflicts.keys()]}`);
 });
 
-// Known bug, so `todo`: a hand edit leaves `updated` alone and the hub stores it that way, so the
-// hub dates its copy by the old `updated`. An earlier edit that arrives afterwards then wins.
-test('of two hand edits of one line the later wins, whichever syncs first', { todo: 'the hub does not move `updated` to the edit time', timeout: 60_000 }, async () => {
+// A hand edit leaves `updated` alone, so the hub must date its copy by the file's time. Otherwise an
+// earlier edit that arrives afterwards wins.
+test('of two hand edits of one line the later wins, whichever syncs first', { timeout: 60_000 }, async () => {
   const w = await world();
   try {
     const { a, b } = await trio(w, 0);
