@@ -12,14 +12,16 @@ use crate::error::{Result, ShardsError};
 use crate::model::common::meta_str;
 use crate::model::task::is_terminal;
 
-/// The envelope `kind` when the task was finished or cancelled before the claim reached the hub.
+/// The envelope `kind` when the claim reached the hub too late to be taken: the task was finished,
+/// cancelled or released.
 pub(crate) const KIND_CLOSED: &str = "task_closed";
 /// The longest a claim waits for the hub.
 const LIMIT: Duration = Duration::from_secs(3);
 
 /// Run one pass for the claim of `id` that was just written. `Ok(false)`: the hub has it.
 /// `Ok(true)`: no answer in time, so the claim stands for now. A claim the hub gave to someone
-/// else is the same conflict a local loss is, and a task the pass shows as closed or gone fails.
+/// else is the same conflict a local loss is, and a task the pass shows as closed, gone or held
+/// by nobody fails.
 ///
 /// The caller must not hold the task's entity lock: the pass takes it.
 pub(crate) fn confirm(cfg: &Config, id: &str, claimer: &str) -> Result<bool> {
@@ -72,6 +74,17 @@ pub(crate) fn confirm(cfg: &Config, id: &str, claimer: &str) -> Result<bool> {
             task_id: id.to_string(),
             existing_owner,
         });
+    }
+    // The hub answered and left the task with no holder: a recurring finish there leaves it open,
+    // or it was released meanwhile. Either way this claim was not taken.
+    if passed && holder_in(&text).is_none() {
+        return Err(ShardsError::kinded(
+            KIND_CLOSED,
+            format!(
+                "task {id} was finished or released before the hub recorded the claim; \
+                 it was not claimed"
+            ),
+        ));
     }
     let agreed = state::load_base(vault, id)
         .ok()

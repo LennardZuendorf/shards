@@ -5,7 +5,7 @@
 //! leaves neither side running, never both.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use serde_json::json;
@@ -250,10 +250,23 @@ pub fn setup(
         refuse_taken_name(cfg, &hub, &admin, device)?;
     }
     // A hub that was never set up holds nothing, whatever the bases say.
-    if admin.get_vault()?.is_null() {
+    let stored = admin.get_vault()?;
+    if stored.is_null() {
         state::reset(vault)?;
     }
-    admin.put_vault(owner, &zone, &cfg.tasks.collections)?;
+    // The hub replaces its list, so another laptop's names are sent back with this one's.
+    let mut members: Vec<String> = stored["members"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|name| name.as_str().map(str::to_string))
+        .collect();
+    for name in &cfg.tasks.collections {
+        if !members.contains(name) {
+            members.push(name.clone());
+        }
+    }
+    admin.put_vault(owner, &zone, &members)?;
 
     if !works {
         // No expiry: a laptop that stops syncing after some months would do so unnoticed.
@@ -493,16 +506,30 @@ fn write_task(cfg: &Config, text: &str) -> Result<String> {
     }
     let _guard = tasks::lock_entity(cfg, &task.id)?;
     let root = tasks::root(cfg)?;
-    let name = format!("{}.md", task.id);
-    let folder = if is_terminal(&task.status) {
+    let folder = root.join(if is_terminal(&task.status) {
         "done"
     } else {
         "open"
+    });
+    let id_name = format!("{}.md", task.id);
+    // A file renamed by hand keeps its name, as it does in a pass.
+    let old = pass::task_file(cfg, &task.id)?;
+    let name = old
+        .as_deref()
+        .and_then(Path::file_name)
+        .map_or_else(|| PathBuf::from(&id_name), PathBuf::from);
+    let taken = |dest: &Path| {
+        old.as_deref().is_some_and(|at| at != dest) && std::fs::symlink_metadata(dest).is_ok()
     };
-    let dest = safe_resolve(&cfg.spaces, &root.join(folder).join(&name))?;
-    let old = tasks::task_files(cfg)
-        .into_iter()
-        .find(|p| p.file_stem().and_then(|s| s.to_str()) == Some(task.id.as_str()));
+    let mut dest = safe_resolve(&cfg.spaces, &folder.join(name))?;
+    if taken(&dest) {
+        dest = safe_resolve(&cfg.spaces, &folder.join(&id_name))?;
+        if taken(&dest) {
+            return Err(ShardsError::validation(
+                "sync resolve: cannot move the task: another file has its name",
+            ));
+        }
+    }
     let at = old.unwrap_or_else(|| dest.clone());
     atomic_write(&at, text)?;
     if at != dest {

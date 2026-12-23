@@ -212,7 +212,7 @@ fn rename(cfg: &Config, change: &Change, doc: &Doc, edited: DateTime<Utc>) -> Re
         "t-",
         &stamp,
         old,
-        None,
+        cfg.sync.device.as_deref(),
         &|candidate| match current(cfg, candidate) {
             Ok(Some((_, text))) => created(&text) != task.created,
             Ok(None) => false,

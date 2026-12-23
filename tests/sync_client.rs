@@ -49,6 +49,8 @@ struct Hub {
     crash: bool,
     /// A claim arrives after the task was closed here with this status.
     closes: Option<&'static str>,
+    /// Limits `closes` to this key.
+    closes_only: Option<String>,
     /// Runs after the hub has merged and before it replies.
     during_sync: Option<Hook>,
     refuse: BTreeMap<String, String>,
@@ -137,8 +139,10 @@ impl Hub {
         let key = change["key"].as_str().unwrap_or_default().to_string();
         let text = change["text"].as_str().map(str::to_string);
         if let Some(status) = self.closes {
-            if text.as_deref().is_some_and(|t| t.contains("claimed_by: ")) {
-                self.put(&key, Some(task(&key, "Closed", status)));
+            let closing = self.closes_only.as_ref().is_none_or(|only| *only == key);
+            if closing && text.as_deref().is_some_and(|t| t.contains("claimed_by: ")) {
+                let left = (status != "deleted").then(|| task(&key, "Closed", status));
+                self.put(&key, left);
                 return json!({ "key": key, "status": "merged" });
             }
         }
@@ -337,7 +341,8 @@ fn serve(stream: TcpStream, state: &Mutex<Hub>) {
         hub.requests.push(format!("{method} {path}"));
         let (status, reply) = hub.respond(&method, &path, &auth, &body);
         let sync = path == "/sync";
-        let hook = if sync { hub.during_sync.take() } else { None };
+        let hooked = sync || (method == "POST" && path == "/admin/tokens");
+        let hook = if hooked { hub.during_sync.take() } else { None };
         let drop_reply = sync && std::mem::take(&mut hub.drop_reply);
         (status, reply, hook, drop_reply)
     };
@@ -1505,4 +1510,144 @@ fn unlink_without_a_hub_needs_force_and_says_what_stays_behind() {
         !text.contains("[sync]") && text.contains("background = false"),
         "{text}"
     );
+}
+
+/// `open` is what a recurring finish on the hub leaves: the task, with no holder.
+#[test]
+fn next_claim_finding_only_tasks_the_hub_closed_is_an_empty_queue() {
+    for state in ["done", "cancelled", "deleted", "open"] {
+        let laptop = Laptop::new();
+        laptop.new_task("First");
+        laptop.new_task("Second");
+        laptop.once();
+        laptop.hub.state().closes = Some(state);
+        let run = laptop.run(&["--owner", "lennard", "task", "next", "--claim"]);
+        assert_eq!(run.code, 3, "{state}: {}{}", run.stdout, run.stderr);
+        assert!(run.stderr.contains("no ready task"), "{}", run.stderr);
+    }
+}
+
+#[test]
+fn next_claim_goes_on_past_a_task_the_hub_left_without_a_holder() {
+    let laptop = Laptop::new();
+    laptop.new_task("One");
+    laptop.new_task("Two");
+    laptop.once();
+    let first = laptop.json(&["task", "next"])["id"].clone();
+    let first = first.as_str().expect("id").to_string();
+    laptop.hub.state().closes = Some("open");
+    laptop.hub.state().closes_only = Some(first.clone());
+    let got = laptop.json(&["--owner", "lennard", "task", "next", "--claim"]);
+    assert_ne!(got["id"], first.as_str(), "{got}");
+    assert!(got.get("claim").is_none(), "{got}");
+}
+
+#[test]
+fn a_claim_the_hub_left_without_a_holder_fails() {
+    let laptop = Laptop::new();
+    let id = laptop.new_task("Recurring");
+    laptop.once();
+    laptop.hub.state().closes = Some("open");
+    let run = laptop.run(&["--owner", "lennard", "task", "claim", &id, "--json"]);
+    assert_eq!(run.code, 2, "{}{}", run.stdout, run.stderr);
+    assert!(run.stderr.contains("task_closed"), "{}", run.stderr);
+    assert!(run.stderr.contains("pick another task"), "{}", run.stderr);
+}
+
+#[test]
+fn an_unanswered_claim_says_it_is_tentative_to_a_person() {
+    let laptop = Laptop::new();
+    let id = laptop.new_task("Offline");
+    laptop.once();
+    laptop.hub.state().crash = true;
+    let run = laptop.run(&["--owner", "lennard", "task", "claim", &id]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(run.stderr.contains("claim is tentative"), "{}", run.stderr);
+}
+
+#[test]
+fn a_created_token_is_printed_even_when_the_roster_cannot_be_written() {
+    let config = format!("{CONFIG}[tasks]\ncollections = [\"lennard\"]\n");
+    let laptop = Laptop::unlinked(&config);
+    laptop.setup();
+    let path = laptop.f.config.clone();
+    let good = std::fs::read_to_string(&path).expect("config");
+    for json_out in [true, false] {
+        std::fs::write(&path, &good).expect("config");
+        let broken = path.clone();
+        laptop.hub.state().during_sync = Some(Box::new(move || {
+            std::fs::write(broken, "not toml [").expect("break the config");
+        }));
+        let mut args = vec!["sync", "token", "create", "claude-cloud"];
+        args.extend(json_out.then_some("--json"));
+        let run = laptop.run(&args);
+        assert_ne!(run.code, 0, "{}", run.stdout);
+        let secret = laptop.hub.state().tokens.last().expect("token").1.clone();
+        assert!(run.stdout.contains(&secret), "{}{}", run.stdout, run.stderr);
+        assert!(
+            run.stderr.contains("claude-cloud") && run.stderr.contains("[tasks].collections"),
+            "{}",
+            run.stderr
+        );
+        assert!(!run.stderr.contains(&secret), "{}", run.stderr);
+        if json_out {
+            let value: Json = serde_json::from_str(run.stdout.trim()).expect("one JSON object");
+            assert_eq!(value["added_to_collections"], false);
+        }
+    }
+}
+
+#[test]
+fn keeping_the_other_version_replaces_a_file_renamed_by_hand() {
+    let laptop = Laptop::new();
+    let id = laptop.new_task("Current");
+    laptop.once();
+    let other = laptop.read("open", &id).replace("Current", "Other");
+    std::fs::rename(laptop.path("open", &id), laptop.path("open", "My title")).expect("rename");
+    let name = format!("{id}.aaaa.md");
+    let key = format!("conflict/{name}");
+    laptop.hub.state().put(&key, Some(other));
+    laptop.once();
+    laptop.json(&["sync", "resolve", &name, "--keep", "other"]);
+    assert_eq!(laptop.task_files(), ["tasks/open/My title.md"]);
+    assert!(laptop.read("open", "My title").contains("Other"));
+    assert_eq!(laptop.once()["skipped"], json!([]));
+}
+
+#[test]
+fn a_sync_flag_beside_a_subcommand_is_a_usage_error() {
+    let laptop = Laptop::new();
+    for args in [
+        &["sync", "--once", "status"][..],
+        &["sync", "--once", "--allow-deletes", "status"],
+    ] {
+        let run = laptop.run(args);
+        assert_eq!(run.code, 2, "{args:?}: {}{}", run.stdout, run.stderr);
+    }
+    for args in [
+        &["sync", "status", "--json"][..],
+        &["--json", "sync", "status"],
+        &["sync", "status", "--quiet"],
+        &["sync", "--once", "--json"],
+        &["sync", "--json", "--once"],
+    ] {
+        let run = laptop.run(args);
+        assert_eq!(run.code, 0, "{args:?}: {}", run.stderr);
+    }
+}
+
+#[test]
+fn a_second_laptops_setup_adds_its_members_to_the_hubs() {
+    let roster = |names: &str| format!("{CONFIG}[tasks]\ncollections = [{names}]\n");
+    let first = Laptop::unlinked(&roster("\"lennard\", \"anna\""));
+    first.setup();
+    let members = || first.hub.state().vault.as_ref().expect("vault")["members"].clone();
+    Laptop::joined(&first.hub, CONFIG).setup();
+    assert_eq!(members(), json!(["lennard", "anna"]));
+    let mut third = Laptop::joined(&first.hub, &roster("\"lennard\", \"bo\""));
+    third.device = "studio";
+    for _ in 0..2 {
+        third.setup();
+        assert_eq!(members(), json!(["lennard", "anna", "bo"]));
+    }
 }

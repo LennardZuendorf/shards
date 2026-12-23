@@ -989,3 +989,23 @@ fn live_config_writes_preserve_the_daemon_and_report_an_authority_change() {
     assert!(!fixture.vault.join("elsewhere").exists());
     fixture.cmd().args(["daemon", "stop"]).assert().success();
 }
+
+#[test]
+fn the_timezone_that_was_set_can_be_read_back() {
+    let fixture = VaultFixture::new();
+    let run = |args: &[&str]| {
+        let output = fixture.cmd().args(args).output().expect("run");
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    assert_eq!(
+        run(&["--json", "config", "get", "core.timezone"]).trim(),
+        "null"
+    );
+    run(&["config", "set", "core.timezone", "Europe/Berlin"]);
+    assert_eq!(
+        run(&["config", "get", "core.timezone"]).trim(),
+        "Europe/Berlin"
+    );
+    assert!(run(&["config", "show"]).contains("timezone = \"Europe/Berlin\""));
+}
