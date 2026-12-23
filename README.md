@@ -8,7 +8,7 @@
 [![CI](https://github.com/LennardZuendorf/shards/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/LennardZuendorf/shards/actions/workflows/ci.yml)
 [![license: Sustainable Use](https://img.shields.io/badge/license-Sustainable%20Use-blue)](LICENSE)
 
-[Install](#install) · [Quick start](#quick-start) · [Connect an agent](#connect-an-agent) · [Limits](#know-before-you-start) · [Docs](#documentation)
+[Install](#install) · [Quick start](#quick-start) · [Connect an agent](#connect-an-agent) · [Docs](#documentation)
 
 </div>
 
@@ -41,14 +41,9 @@ brew install LennardZuendorf/tap/shards-cli       # CLI and MCP server, macOS an
 brew install --cask LennardZuendorf/tap/shards    # desktop app, macOS 13.3+
 ```
 
-The app is not notarized yet, so macOS asks you to approve it on first launch
-([how](docs/releases.md#first-mac-launch)).
+On first launch, macOS asks you to [approve the app](docs/releases.md#first-mac-launch).
 
 To build the CLI and MCP server from source, install Rust 1.94+ and run `./scripts/install.sh`.
-
-> [!NOTE]
-> Shards is a pre-1.0 public preview. Homebrew installs the latest release; this page describes
-> `main`, which can be ahead of it.
 
 ## Quick start
 
@@ -105,9 +100,8 @@ For other clients, add this to the MCP configuration:
 }
 ```
 
-The server tells the agent who it is, where the vault is and how to claim work. To share memories
-without the rest of the vault, run `shards mcp --tools memory`. Agents that prefer a shell can use the
-CLI with `--json`. See the [MCP reference](docs/mcp-reference.md).
+The server tells the agent who it is and how to claim work. Agents that prefer a shell can use the CLI with
+`--json`. See the [MCP reference](docs/mcp-reference.md).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/readme/agents-dark.png">
@@ -126,28 +120,17 @@ The app, the CLI and the MCP server share one Rust core and one folder, the vaul
 | **Scratch** | Each agent's working state |
 | **Assets** | Files stored by content hash |
 
-Each space can be any folder, or switched off. A small local process per vault starts on demand and
-exits when idle.
-
-Search works out of the box by keyword. For search by meaning, connect
+Keyword search works out of the box. To search by meaning, connect
 [indexed](https://github.com/LennardZuendorf/indexed), a local semantic index
 ([setup](docs/configuration.md#search)).
 
-## Know before you start
+## Good to know
 
-- **Claims are cooperation, not security.** Shards does not verify which local process is calling.
-  Use it with agents you trust.
-- **It runs on one machine.** Sync between devices, a hosted MCP server and team accounts are planned,
-  not shipped.
-- **Backup is yours.** Deleted tasks, notes, memories and scratchpads go to the system Trash. Removed
-  assets are gone for good.
-- **Existing Markdown is searchable, not yet linked.** Files Shards did not create stay out of the
-  graph and project views until you run `shards note adopt`.
-- **Files over 4 MiB are skipped**, without a warning.
-- **Windows is not supported**, and the desktop app is macOS only.
+- Shards is in public preview and runs on one machine. It does not sync between devices.
+- Claims help agents you trust work together. They are not access control.
+- Shards does not back up your vault. Use git, Time Machine or whatever you already have.
 
-Planned work is in the [milestones](https://github.com/LennardZuendorf/shards/milestones) and
-[issues](https://github.com/LennardZuendorf/shards/issues).
+[Concepts](docs/concepts.md) explains how Shards treats your files.
 
 ## Documentation
 
@@ -156,7 +139,6 @@ Planned work is in the [milestones](https://github.com/LennardZuendorf/shards/mi
 - [Configuration](docs/configuration.md): spaces, search, identity and existing vaults
 - [Concepts](docs/concepts.md): how the spaces, claims and dependencies behave
 - [Development](docs/development.md): build and run everything from source
-- [Releases](docs/releases.md) and [compatibility with older vaults](docs/compatibility.md)
 
 Contributing? Start with [AGENTS.md](AGENTS.md) and the [specification](docs/spec/README.md).
 
