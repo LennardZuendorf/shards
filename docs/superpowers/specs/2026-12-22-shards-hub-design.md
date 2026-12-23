@@ -57,50 +57,105 @@ Cloudflare, so a VPS remains the fallback if a Workers limit blocks delivery.
 
 ### Sync
 
-Tasks only in the first release. Records are keyed by frontmatter id, never by path.
+Tasks only in the first release. Records travel as whole Markdown documents, keyed by
+frontmatter id, never by path. The types are in `src/sync/mod.rs`, the keys in
+`src/sync/record.rs`.
 
-- `POST /sync` carries the device id, last cursor and changed documents with the revision each
-  was based on. It returns one result per change and all later revisions.
-- The hub orders revisions and performs every merge. The laptop never merges two remote states.
-- The laptop keeps one base per task in `.shards/sync/`, following `src/todoist/base.rs`.
-  Local changes are the difference between files and bases, so there is no queue to lose.
-- Retrying a request with the same request id returns the stored result.
+| Key | Record | Direction |
+|---|---|---|
+| `t-XXXX` | A task | Both |
+| `conflict/<name>.md` | A kept version in `<tasks>/.conflicts/` | Hub to laptop; laptops send only deletes |
+| `todoist/<stem>` | A file in `.shards/todoist/` | Hub to laptop |
+
+**Hub state.** Every commit that changes one of these files gives its record the next revision
+number. Writes by agents, by sync and by Todoist all pass that one place. A deleted record keeps its
+last text for 30 days so it can be restored. The hub does not keep `.shards/trash/`.
+
+**Laptop state.** `.shards/sync/` holds one base per record: the text and revision both sides last
+agreed on. Local changes are the difference between files and bases, so there is no queue to lose.
+
+**One pass.** The laptop sends each changed record with its base text. The hub merges it into the
+current text, then returns one verdict per change and every record newer than the laptop's cursor.
+The laptop writes a record only if its file still holds what this pass read. Otherwise it leaves
+the file, keeps its cursor before that record, and the next pass sends the newer edit.
+
+Repeating a request must give the same vault: a reply can be lost after the hub stored the change.
+So kept copies are named by their content, and new ids for colliding tasks are derived from it.
 
 | Case | Result |
 |---|---|
 | Different fields changed | Both changes are kept |
 | Tags and dependency lists | Additions and removals from both sides are kept |
 | Same field changed | The later edit wins and the other version is kept |
-| Different body sections changed | Three-way line merge |
+| Both sides only added text at the end | Both additions are kept, the hub's first |
+| Different body lines changed | Three-way line merge |
 | Same body lines changed | The later edit wins and the other version is kept |
-| Edit against delete | The edit wins |
-| Same id, different task | The hub assigns the incoming task a new id |
+| Edit against delete | The edit wins, unless it is the text that was deleted |
+| Same id, different `created` | The incoming task gets a new id |
+| The merge is not a valid task | The hub's version stays and the incoming one is kept |
 
-Edit time is the later of `updated` and the file's modification time, limited to hub time. The
-losing version is listed by `shards sync conflicts` and restored by `shards sync resolve`.
-`line_digest` is recomputed after a merge and is never merged itself.
+Edit time is the later of `updated` and the file's modification time, limited to hub time.
+`updated` becomes the later of the two. `line_digest` is recomputed, never merged.
+`status`, `claimed_by`, `completed` and the claim session fields change together as one unit.
+
+A kept version is a file in `.conflicts/`, the folder the app already shows. `shards sync resolve`
+puts it back or drops it.
 
 New ids in a synced vault have at least 8 characters and include the device id in the hash.
 Existing ids do not change.
 
+### Streaming
+
+The daemon holds one WebSocket to `GET /sync/stream`. After each commit the hub sends
+`{"rev": N}`, and the daemon runs a pass at once. The app already follows the vault folder, so
+results of cloud agents and Todoist appear there without a second path. Without a connection the
+daemon runs a pass every 60 seconds and reconnects with backoff. The Durable Object can sleep
+while the socket stays open. A linked daemon does not stop when idle.
+
+### Sync API
+
+All routes take a device token. Agent tokens and the admin secret are refused.
+
+| Route | Body and reply |
+|---|---|
+| `POST /sync` | `{since, changes: [Change]}` gives `{rev, results: [Outcome], records: [Record], more}`. At most 200 changes and 2 MiB. Records are in revision order |
+| `GET /sync/stream` | WebSocket. Text `ping` gets `pong` |
+| `POST /sync/restore` | `{key}` stores a deleted record's last text again. 404 when there is none |
+| `PUT /sync/todoist/files` | `{files: {stem: text}}` stores bases from the laptop. Refused while Todoist is enabled |
+| `PUT /sync/todoist` | `{enabled, projects, interval_secs}`. Never accepts a URL |
+| `POST /sync/todoist/run` | Starts a run now, 202 |
+
+`POST /admin/tokens` with `{"device": "laptop"}` creates a device token. `PUT /admin/vault` also
+takes `members`, the identities the laptop's tasks already use.
+
 ### Claims
 
-- **Online:** a laptop claim goes to the hub first, with a 3 second limit. The hub's answer is final.
-- **Offline:** the claim is written locally and marked tentative. If another agent claimed the
+- **Online:** a laptop claim is written and synced at once, with a 3 second limit. If another agent
+  holds the task on the hub, the hub's holder replaces the claim and the command fails with
+  `claim_conflict`.
+- **Offline:** the claim stays and the reply says `claim: tentative`. If another agent claimed the
   task first, the next sync replaces the claim and reports who holds it.
+- **Merge:** when both sides changed the claim, the hub's holder wins. A finished or cancelled task
+  beats a claim. A takeover from the laptop loses if the holder wrote since the laptop's base.
 - **Abandoned:** the existing two-day `takeover` rule applies. There is no automatic
   expiry in this release, because an agent can work for an hour without writing to its task.
 
 ### Todoist
 
-- Only the hub syncs with Todoist once a vault is linked. The laptop's Todoist tick refuses to run.
-- Linking moves the existing Todoist bases to the hub before its first run. Without them, the
-  hub could duplicate or overwrite linked tasks.
-- A Durable Object alarm starts each run. The engine makes blocking HTTP calls, which WASM
-  cannot do. The hub therefore records and replays: the core runs until it needs a response,
-  the Worker fetches it, and the core runs again with the recorded responses. Vault changes are
-  committed only by the run that needs nothing more.
-- The Todoist token is a Worker secret.
+- Only the hub syncs with Todoist once a vault is linked. The laptop refuses to run it, and "sync
+  now" on the laptop asks the hub.
+- Linking first stops the laptop's sync, then uploads the existing Todoist bases, then enables the
+  hub. A crash between the steps leaves neither side running. Without the bases the hub could
+  duplicate or overwrite linked tasks.
+- A Durable Object alarm starts each run. The engine is the laptop's, unchanged. Its blocking HTTP
+  call reads a special file, and the WASM instance pauses there while the Worker fetches
+  (JavaScript Promise Integration). Other calls run during the pause, as other processes do
+  on a laptop.
+- Vault changes are committed at every pause. A crash therefore loses no more than it does on a
+  laptop, and the next run recovers from the stored bases.
+- If memory is reloaded during a pause, that run stops.
+- The Todoist token is a Worker secret. The core never sees it, and the Worker sends it only to the
+  configured Todoist address.
 
 ### Setup
 
@@ -138,8 +193,8 @@ OAuth uses Cloudflare's `workers-oauth-provider`. It follows static tokens.
 | Hub unreachable | Local work continues. Status shows the number of unsynced tasks |
 | Core call traps, or its commit fails | Nothing is stored. The object discards memory and reloads from SQLite |
 | Reply lost after a remote write | The outcome is unknown. The caller reads the task before retrying |
-| Laptop file cannot be parsed | It is skipped and reported, never treated as a delete |
-| More than 20% of tasks missing in one pass | Sync stops and asks. An unmounted vault must not delete everything |
+| Laptop file cannot be parsed, or two files share an id | It is skipped and reported, never treated as a delete |
+| More than 20% of tasks (and more than 5) missing in one pass, or the folder is gone | No delete is sent until `shards sync --once --allow-deletes`. An unmounted vault must not delete everything |
 | Hub data lost | The laptop vault is complete, and linking again uploads it |
 
 ## Security
@@ -147,6 +202,7 @@ OAuth uses Cloudflare's `workers-oauth-provider`. It follows static tokens.
 - The hub runs in the owner's Cloudflare account and every call needs a token. Cloudflare
   encrypts the data at rest and in transit, but as the host it can technically read it.
 - Agent tokens cannot call `/sync`, and the device token cannot call `/mcp`.
+- Setup uses the admin secret once and does not store it. Token commands ask for it again.
 - Tokens never appear in logs, repository files or command arguments.
 - Request bodies are limited to 4 MiB. Each token has a rate limit.
 - Task text is data. The hub never executes it.
