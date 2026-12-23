@@ -501,9 +501,10 @@ function tooMany(): Response {
   return new Response('Too many requests', { status: 429, headers: { 'retry-after': '60' } });
 }
 
-/** A change the vault could not take. */
+/** A change the vault could not take. Every such failure stored nothing, and says so: without
+ *  that a laptop keeps the request, since the change may have been applied. */
 function failed(error: string): Response {
-  return problem(error === STORAGE_FULL ? 507 : 500, error);
+  return error === STORAGE_FULL ? problem(507, error) : Response.json({ error, kind: 'nothing_stored' }, { status: 500 });
 }
 
 /** The laptop answers either kind by forgetting its bases and uploading everything again. */

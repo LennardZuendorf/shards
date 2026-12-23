@@ -301,6 +301,21 @@ async function trio(w: World, unit: number) {
 
 // --- scenarios ----------------------------------------------------------------------------------
 
+scenario('with the hub stopped, only unlink --force removes the link, and every task stays', async (w) => {
+  const a = await w.laptop('mac-a', { unit: 0 });
+  await a.setup(w.url);
+  const id = await a.newTask('Written before the hub went away');
+  await w.stop();
+
+  const refused = await a.cli('sync', 'unlink');
+  assert.notEqual(refused.code, 0);
+  assert.match(refused.err, /unlink --force/);
+  const done = await a.json('sync', 'unlink', '--force');
+  assert.match(done.notice, /token stays valid/);
+  assert.match(a.text(id) ?? '', /Written before the hub went away/);
+  assert.equal((await a.json('sync', 'status')).linked, false);
+});
+
 scenario('setup: the first laptop uploads, the second receives everything, an agent sees it', async (w) => {
   const a = await w.laptop('mac-a', { unit: 1000 });
   const ids = [await a.newTask('Write report', '--body', 'Outline first.', '--due', '2027-01-05', '--tags', 'work,q1'), await a.newTask('Book flights', '--priority', 'high'), await a.newTask('Old chore')];

@@ -38,8 +38,6 @@ pub enum Side {
 pub struct Merged {
     /// The text to store, in canonical form.
     pub doc: Doc,
-    /// The result holds something the incoming text did not.
-    pub combined: bool,
     /// The side whose whole text must be kept, because part of it lost.
     pub keep: Option<Side>,
     /// Who holds the claim the incoming side did not get.
@@ -140,7 +138,6 @@ pub fn merge(
         doc
     };
     Some(Merged {
-        combined: dump_doc(&doc) != dump_doc(&theirs),
         doc,
         keep,
         claim_lost,
@@ -387,7 +384,9 @@ fn merge_claim(base: Option<&Meta>, hub: &Meta, incoming: &Meta, later: Side) ->
 /// Merge the bodies below the managed line. `None` when the same lines changed on both sides.
 ///
 /// A line merge can repeat an addition when it is run again on its own result, where repeated
-/// lines make the alignment ambiguous. Such a result counts as a clash, so a retry is safe.
+/// lines make the alignment ambiguous. Such a result counts as a clash. A repeated request is
+/// answered from stored verdicts, but only for 30 days: a laptop away longer sends its change
+/// again, and it is merged again.
 fn merge_body(base: Option<&str>, hub: &str, incoming: &str) -> Option<String> {
     let merged = merge_lines(base, hub, incoming)?;
     let again = merge_lines(base, &merged, incoming)?;

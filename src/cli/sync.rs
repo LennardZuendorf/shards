@@ -10,6 +10,7 @@ use crate::config::{self, Config};
 use crate::ctx::Ctx;
 use crate::domain::select::parse_csv;
 use crate::error::{Result, ShardsError};
+use crate::sync::client::KIND_REFUSED;
 use crate::sync::link;
 use crate::sync::pass::{self, Options, Report};
 use crate::sync::state;
@@ -88,6 +89,9 @@ fn report_lines(report: &Report) -> Vec<String> {
     for skip in &report.skipped {
         lines.push(format!("skipped: {}: {}", skip.what, skip.reason));
     }
+    for skip in &report.refused {
+        lines.push(format!("refused: {}: {}", skip.what, skip.reason));
+    }
     if !report.held_deletes.is_empty() {
         lines.push(format!(
             "held {} deletes: {} (send them with `shards sync --once --allow-deletes`)",
@@ -103,15 +107,40 @@ fn emit_report(ctx: &Ctx, report: &Report) -> Result<()> {
     Ok(())
 }
 
-pub fn run(ctx: &mut Ctx, args: SyncArgs) -> Result<()> {
-    let Some(sub) = args.sub else {
-        let (_, cfg) = load(ctx, &args.out)?;
-        let options = Options {
-            allow_deletes: args.allow_deletes,
-        };
-        let report = pass::run(&cfg, &link::client(&cfg)?, options)?;
-        return emit_report(ctx, &report);
+/// Returns the exit status: a pass the hub partly refused has not synced everything, so it is not
+/// 0. The report still prints.
+pub fn run(ctx: &mut Ctx, args: SyncArgs) -> Result<i32> {
+    if let Some(sub) = args.sub {
+        return subcommand(ctx, sub).map(|()| 0);
+    }
+    let (_, cfg) = load(ctx, &args.out)?;
+    let options = Options {
+        allow_deletes: args.allow_deletes,
     };
+    let report = pass::run(&cfg, &link::client(&cfg)?, options)?;
+    emit_report(ctx, &report)?;
+    if report.refused.is_empty() {
+        return Ok(0);
+    }
+    let named: Vec<String> = report
+        .refused
+        .iter()
+        .take(5)
+        .map(|skip| format!("{}: {}", skip.what, skip.reason))
+        .collect();
+    let error = ShardsError::kinded(
+        KIND_REFUSED,
+        format!(
+            "sync: the hub did not store {} changes, which stay here and are tried again ({})",
+            report.refused.len(),
+            named.join("; ")
+        ),
+    );
+    out::err_line(&error.to_string());
+    Ok(error.code())
+}
+
+fn subcommand(ctx: &mut Ctx, sub: SyncSub) -> Result<()> {
     match sub {
         SyncSub::Setup {
             hub,
@@ -161,9 +190,9 @@ pub fn run(ctx: &mut Ctx, args: SyncArgs) -> Result<()> {
             let report = link::restore(&cfg, &id)?;
             emit_report(ctx, &report)
         }
-        SyncSub::Unlink { out: flags } => {
+        SyncSub::Unlink { force, out: flags } => {
             let (path, cfg) = load(ctx, &flags)?;
-            let done = link::unlink(&cfg, &path)?;
+            let done = link::unlink(&cfg, &path, force)?;
             let mut lines = report_lines(&done.pass);
             lines.push("unlinked: this vault no longer syncs with a hub".to_string());
             lines.extend(done.notice.clone());
@@ -208,6 +237,9 @@ fn status(ctx: &mut Ctx, flags: &OutFlags) -> Result<()> {
     }
     for skip in &status.skipped {
         lines.push(format!("skipped: {}: {}", skip.what, skip.reason));
+    }
+    for skip in &status.refused {
+        lines.push(format!("refused: {}: {}", skip.what, skip.reason));
     }
     if !status.held_deletes.is_empty() {
         lines.push(format!("held deletes: {}", status.held_deletes.join(", ")));

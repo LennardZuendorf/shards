@@ -797,6 +797,8 @@ pub(crate) fn next_confirmed(
             Ok((view, _, tentative)) => return Ok(Some((view, tentative))),
             // A conflict means someone beat us to it: try the next candidate.
             Err(e) if e.code() == 4 => last = Some(e),
+            // So does a hub that shows the candidate closed or deleted.
+            Err(e) if e.code() == 3 || e.kind() == "task_closed" => last = Some(e),
             // `--strict` on a candidate that turned blocked under us is exit 5, not a skip.
             Err(e) => return Err(e),
         }
