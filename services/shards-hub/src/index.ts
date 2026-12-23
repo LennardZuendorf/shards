@@ -18,7 +18,7 @@ declare global {
 async function refuse(request: Request, env: Env, pathname: string): Promise<Response | null> {
   if (Number(request.headers.get('content-length') ?? 0) > MAX_BODY) return problem(413, 'request body is over 4 MiB');
   const token = bearer(request);
-  if (pathname === '/mcp') return token?.startsWith('shards_') ? null : new Response('Unauthorized', { status: 401, headers: { 'www-authenticate': 'Bearer realm="shards"' } });
+  if (pathname === '/mcp' || pathname === '/sync' || pathname.startsWith('/sync/')) return token?.startsWith('shards_') ? null : new Response('Unauthorized', { status: 401, headers: { 'www-authenticate': 'Bearer realm="shards"' } });
   if (!pathname.startsWith('/admin/')) return problem(404, 'not found');
   if (!env.ADMIN_SECRET || env.ADMIN_SECRET.length < 32) return problem(503, 'ADMIN_SECRET must be set to at least 32 characters');
   return token && (await sameSecret(token, env.ADMIN_SECRET)) ? null : problem(401, 'the admin secret is missing or wrong');

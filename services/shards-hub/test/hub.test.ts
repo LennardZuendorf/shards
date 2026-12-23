@@ -1,42 +1,16 @@
 import assert from 'node:assert/strict';
-import { rmSync } from 'node:fs';
 import { after, before, test } from 'node:test';
-import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
-import { unstable_startWorker as startWorker } from 'wrangler';
+import type { Client } from '@modelcontextprotocol/client';
+import { ADMIN, call, hub } from './harness.ts';
 
-const ADMIN = 'test-admin-secret-test-admin-secret';
-let worker: Awaited<ReturnType<typeof startWorker>>;
-let url: URL;
-
-async function start() {
-  worker = await startWorker({ config: `${import.meta.dirname}/wrangler.jsonc`, dev: { server: { port: 0 }, inspector: false, logLevel: 'error', watch: false } });
-  await worker.ready;
-  url = await worker.url;
-}
-const admin = (method: string, path: string, body?: unknown, secret = ADMIN) =>
-  fetch(new URL(`/admin/${path}`, url), { method, headers: { authorization: `Bearer ${secret}` }, body: body === undefined ? undefined : JSON.stringify(body) });
-async function issue(body: object): Promise<any> {
-  const reply = await admin('POST', 'tokens', body);
-  assert.equal(reply.status, 201, await reply.clone().text());
-  return reply.json();
-}
-async function connect(token: string) {
-  const client = new Client({ name: 'test', version: '1' });
-  await client.connect(new StreamableHTTPClientTransport(new URL('/mcp', url), { requestInit: { headers: { authorization: `Bearer ${token}` } } }));
-  return client;
-}
-async function call(client: Client, name: string, args: object = {}) {
-  const result: any = await client.callTool({ name, arguments: { ...args } });
-  return { failed: !!result.isError, value: JSON.parse(result.content[0].text) };
-}
-const files = async (): Promise<Record<string, string>> => (await admin('GET', 'test/files')).json() as any;
+const server = hub('.wrangler/agents');
+const { admin, issue, connect, files, start } = server;
 
 let claude: Client;
 let codex: Client;
 let claudeToken: string;
 
 before(async () => {
-  rmSync(`${import.meta.dirname}/.wrangler`, { recursive: true, force: true });
   await start();
   assert.equal((await admin('POST', 'tokens', { agent: 'claude' })).status, 409, 'the vault needs an owner first');
   assert.equal((await admin('PUT', 'vault', { owner: 'me', timezone: 'Mars/Base' })).status, 400);
@@ -45,16 +19,16 @@ before(async () => {
   claude = await connect(claudeToken);
   codex = await connect((await issue({ agent: 'codex' })).token);
 });
-after(() => worker.dispose());
+after(() => server.stop());
 
 test('a caller without a valid token learns nothing', async () => {
   for (const authorization of ['', 'Bearer nope', 'Bearer shards_wrong', `Bearer ${ADMIN}`]) {
-    const reply = await fetch(new URL('/mcp', url), { method: 'POST', headers: { 'content-type': 'application/json', ...(authorization && { authorization }) }, body: '{}' });
+    const reply = await fetch(server.url('/mcp'), { method: 'POST', headers: { 'content-type': 'application/json', ...(authorization && { authorization }) }, body: '{}' });
     assert.equal(reply.status, 401, authorization);
   }
   assert.equal((await admin('GET', 'tokens', undefined, claudeToken)).status, 401, 'an agent token is not the admin secret');
   assert.equal((await admin('GET', 'tokens', undefined, '')).status, 401);
-  assert.equal((await fetch(new URL('/', url))).status, 404);
+  assert.equal((await fetch(server.url('/'))).status, 404);
 });
 
 test('an agent sees the task tools, how to use them, and nothing else', async () => {
@@ -131,9 +105,9 @@ test('a call that traps or cannot be stored leaves the vault as it was', async (
 
 test('requests over the limits are refused', async () => {
   const headers = { authorization: `Bearer ${claudeToken}`, 'content-type': 'application/json' };
-  assert.equal((await fetch(new URL('/mcp', url), { method: 'POST', headers, body: ' '.repeat(5 << 20) })).status, 413);
+  assert.equal((await fetch(server.url('/mcp'), { method: 'POST', headers, body: ' '.repeat(5 << 20) })).status, 413);
   const { token } = await issue({ agent: 'busy' });
-  const ping = () => fetch(new URL('/mcp', url), { method: 'POST', headers: { ...headers, authorization: `Bearer ${token}`, accept: 'application/json, text/event-stream' }, body: '{}' });
+  const ping = () => fetch(server.url('/mcp'), { method: 'POST', headers: { ...headers, authorization: `Bearer ${token}`, accept: 'application/json, text/event-stream' }, body: '{}' });
   const codes = await Promise.all(Array.from({ length: 620 }, async () => (await ping()).status));
   assert.ok(codes.includes(429));
 });
@@ -141,7 +115,7 @@ test('requests over the limits are refused', async () => {
 test('tasks and tokens survive a restart', async () => {
   const { value } = await call(claude, 'shards_task_new', { title: 'Durable' });
   const stored = await files();
-  await worker.dispose();
+  await server.stop();
   await start();
   claude = await connect(claudeToken);
   assert.deepEqual(await files(), stored);
