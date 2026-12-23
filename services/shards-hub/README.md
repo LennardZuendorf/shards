@@ -16,25 +16,39 @@ cd services/shards-hub
 pnpm install
 pnpm wrangler login
 pnpm run deploy
-(umask 077; openssl rand -base64 48 > ~/.shards-hub-admin)
-pnpm wrangler secret put ADMIN_SECRET < ~/.shards-hub-admin
+pnpm wrangler secret put ADMIN_SECRET   # paste a long random secret when asked
 ```
 
 `pnpm run deploy` prints the hub's address. The vault is kept in the EU. To change that, edit
 `VAULT_JURISDICTION` in `wrangler.jsonc` before the first deployment; later changes start an empty
 vault.
 
+Make the secret with a password manager (at least 32 characters) and keep it there.
+
 ## Set up the vault and add an agent
+
+On the laptop whose vault you want on the hub, with `[core].me` set to your name:
+
+```bash
+shards sync setup --hub https://shards-hub.YOUR-SUBDOMAIN.workers.dev
+shards sync token create claude-cloud   # shows the token once
+shards sync token list
+shards sync token revoke TOKEN-ID
+```
+
+Each command asks for the admin secret at a hidden prompt, or reads `SHARDS_HUB_ADMIN_SECRET`.
+`setup` names you as the owner, sends your time zone and members, creates the laptop's device token
+and uploads the tasks. `token create` takes `--spaces`, `--read-only` and `--days`.
+
+What the CLI cannot do goes through the admin API. Pass the secret on stdin, so that it is in no
+process list, file or shell history:
 
 ```bash
 HUB=https://shards-hub.YOUR-SUBDOMAIN.workers.dev
-admin() { curl -sS -H "Authorization: Bearer $(cat ~/.shards-hub-admin)" "$@"; }
-
-admin -X PUT  $HUB/admin/vault  -d '{"owner":"YOUR-NAME","timezone":"Europe/Berlin"}'
-admin -X POST $HUB/admin/tokens -d '{"agent":"claude-cloud"}'   # shows the token once
-admin         $HUB/admin/tokens                                  # list
-admin -X DELETE $HUB/admin/tokens/TOKEN-ID                       # revoke
-admin -X POST $HUB/admin/tokens -d '{"device":"laptop","days":null}'
+read -rs SECRET   # paste the admin secret
+printf 'Authorization: Bearer %s\n' "$SECRET" |
+  curl -sS -H @- -X POST $HUB/admin/tokens -d '{"agent":"claude-cloud","days":null}'   # never expires
+unset SECRET
 ```
 
 A token names one agent. Optional fields are `spaces` (`tasks` by default, also `notes`, `memories`
@@ -92,7 +106,9 @@ A cloud environment must also allow the hub's host name.
 
 ## Limits
 
-300 requests per minute per token, 4 MiB per request. With 5,000 tasks a call takes 0.2 to 0.7
+300 requests per minute per token, 4 MiB per request. A search query has at most 1,000 characters.
+The vault holds at most 40 MiB. At the limit, a change that would grow it is refused (HTTP 507 on
+sync) and one that shrinks it still works. With 5,000 tasks a call takes 0.2 to 0.7
 seconds locally. Memory at that size is near what Cloudflare allows and is not yet measured there.
 
 ## Develop

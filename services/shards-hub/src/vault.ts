@@ -9,6 +9,11 @@ import { bearer, hash, newSecret, parseNewToken, type NewToken } from './tokens.
 
 const CALLS_PER_MINUTE = 300;
 const MAX_SYNC_BODY = 2 * 1024 * 1024;
+const STORAGE_FULL = "the hub's storage limit of 40 MiB is reached";
+/** Small and replaced by each run, so a full hub can still say why its Todoist sync stopped. */
+const TODOIST_STATUS = '.shards/todoist/status.json';
+
+class StorageFull extends Error {}
 
 interface Settings {
   owner: string;
@@ -30,6 +35,11 @@ export class Vault extends DurableObject<Env> {
   private readonly sql: SqlStorage;
   private readonly records: Records;
   protected memory: MemoryVault;
+  /** Every file is loaded into the object's memory, so a vault that grows too far never starts
+   *  again. Tests lower this. */
+  protected storageLimit = 40 * 1024 * 1024;
+  /** The bytes of all stored files, counted on load and kept up to date by `commit`. */
+  private storedBytes = 0;
   private readonly calls = new Map<string, { minute: number; count: number }>();
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -50,8 +60,9 @@ export class Vault extends DurableObject<Env> {
   }
 
   private load(): MemoryVault {
-    const rows = this.sql.exec<{ path: string; body: ArrayBuffer }>('SELECT path, body FROM files');
-    return new MemoryVault(rows.toArray().map((row) => [row.path, new Uint8Array(row.body)]));
+    const rows = this.sql.exec<{ path: string; body: ArrayBuffer }>('SELECT path, body FROM files').toArray();
+    this.storedBytes = rows.reduce((total, row) => total + row.body.byteLength, 0);
+    return new MemoryVault(rows.map((row) => [row.path, new Uint8Array(row.body)]));
   }
 
   override async fetch(request: Request): Promise<Response> {
@@ -133,17 +144,25 @@ export class Vault extends DurableObject<Env> {
       // Memory may hold half a change. SQLite is the truth.
       this.memory = this.load();
       console.error('core call failed', what, error instanceof Error ? error.name : 'unknown');
-      return { error: 'The hub failed while running this call. Nothing was stored.' };
+      return { error: error instanceof StorageFull ? STORAGE_FULL : 'The hub failed while running this call. Nothing was stored.' };
     }
   }
 
   /**
    * Store what changed in memory, with a revision for every changed record, in one transaction.
-   * When it throws, nothing was stored and the caller must reload memory.
+   * When it throws, nothing was stored and the caller must reload memory. A change that would
+   * leave the vault over its storage limit throws, unless it makes the vault smaller.
    */
   protected commit(): void {
     const changes = this.memory.changes();
     if (!changes.written.length && !changes.removed.length) return;
+    let bytes = this.storedBytes;
+    for (const path of [...changes.written.map(([path]) => path), ...changes.removed]) {
+      bytes -= this.sql.exec<{ size: number }>('SELECT length(body) AS size FROM files WHERE path = ?', path).toArray()[0]?.size ?? 0;
+    }
+    for (const [, body] of changes.written) bytes += body.byteLength;
+    const statusOnly = !changes.removed.length && changes.written.every(([path]) => path === TODOIST_STATUS);
+    if (bytes > this.storageLimit && bytes >= this.storedBytes && !statusOnly) throw new StorageFull(STORAGE_FULL);
     let revised = false;
     this.ctx.storage.transactionSync(() => {
       // First, while the files table still holds the text of what is being deleted.
@@ -152,6 +171,7 @@ export class Vault extends DurableObject<Env> {
       for (const path of changes.removed) this.sql.exec('DELETE FROM files WHERE path = ?', path);
     });
     changes.commit();
+    this.storedBytes = bytes;
     if (revised) this.announce();
   }
 
@@ -214,7 +234,7 @@ export class Vault extends DurableObject<Env> {
         if (gone) change.deleted = new TextDecoder().decode(gone.last);
       }
       const reply = this.run({ op: 'sync', changes });
-      if ('error' in reply) return problem(500, reply.error);
+      if ('error' in reply) return failed(reply.error);
       results = reply.ok.results;
     }
     const { rev, records, more } = this.records.page(since);
@@ -242,7 +262,7 @@ export class Vault extends DurableObject<Env> {
       for (const [path, body] of files) this.memory.write(path, body);
       return { ok: null };
     });
-    return 'error' in reply ? problem(500, reply.error) : Response.json({ rev: this.records.head() });
+    return 'error' in reply ? failed(reply.error) : Response.json({ rev: this.records.head() });
   }
 
   protected todoist(): TodoistSettings | null {
@@ -253,6 +273,9 @@ export class Vault extends DurableObject<Env> {
   private async setTodoist(input: unknown): Promise<Response> {
     const settings = parseTodoist(input);
     if (typeof settings === 'string') return problem(400, settings);
+    const owner = this.settings()?.owner ?? '';
+    const check = this.probe(this.principal(owner, []), this.config(this.settings(), this.agents(), settings));
+    if (check) return problem(400, check);
     this.sql.exec("INSERT OR REPLACE INTO settings (name, value) VALUES ('todoist', ?)", JSON.stringify(settings));
     if (settings.enabled) await this.startTodoist();
     else {
@@ -313,7 +336,7 @@ export class Vault extends DurableObject<Env> {
     } catch (error) {
       if (this.memory === memory) this.memory = this.load();
       console.error('todoist run stopped', error instanceof Error ? error.name : 'unknown');
-      this.todoistFailed('Todoist: the run stopped early; the next run continues', next_due);
+      this.todoistFailed(error instanceof StorageFull ? `Todoist: ${STORAGE_FULL}` : 'Todoist: the run stopped early; the next run continues', next_due);
     }
   }
 
@@ -349,9 +372,9 @@ export class Vault extends DurableObject<Env> {
     };
   }
 
-  private config(settings = this.settings(), agents = this.agents()): string {
-    const todoist = this.todoist();
-    // A JSON string is also a valid TOML basic string.
+  private config(settings = this.settings(), agents = this.agents(), todoist = this.todoist()): string {
+    // A JSON string is a TOML basic string, except with U+007F or a lone surrogate. So
+    // whatever a caller sends is probed before it is saved.
     return `[core]
 vault_path = "/vault"
 timezone = ${JSON.stringify(settings?.timezone ?? 'UTC')}
@@ -440,6 +463,11 @@ function unauthorized(): Response {
 
 function tooMany(): Response {
   return new Response('Too many requests', { status: 429, headers: { 'retry-after': '60' } });
+}
+
+/** A change the vault could not take. */
+function failed(error: string): Response {
+  return problem(error === STORAGE_FULL ? 507 : 500, error);
 }
 
 export function problem(status: number, message: string): Response {
