@@ -112,6 +112,42 @@ test('requests over the limits are refused', async () => {
   assert.ok(codes.includes(429));
 });
 
+const TOO_LARGE = JSON.stringify({ error: 'request body is over 4 MiB' });
+
+/** `size` spaces sent in pieces, so the request has no Content-Length. */
+function chunked(size: number) {
+  let left = size;
+  const body = new ReadableStream({
+    pull(controller) {
+      const piece = Math.min(left, 1 << 16);
+      left -= piece;
+      if (piece) controller.enqueue(new Uint8Array(piece).fill(32));
+      else controller.close();
+    },
+  });
+  return { body, duplex: 'half' as const };
+}
+
+test('a body without a length is stopped at 4 MiB on every route', async () => {
+  const { token: device } = await issue({ device: 'chunks' });
+  const routes = [
+    ['POST', '/sync', device],
+    ['POST', '/sync/restore', device],
+    ['PUT', '/admin/vault', ADMIN],
+    ['POST', '/mcp', claudeToken],
+  ] as const;
+  for (const [method, path, token] of routes) {
+    const send = (size: number) => fetch(server.url(path), { method, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, ...chunked(size) });
+    const over = await send((4 << 20) + 1);
+    assert.deepEqual([over.status, await over.text()], [413, TOO_LARGE], path);
+    // At the limit the route itself answers.
+    assert.notEqual(await (await send(4 << 20)).text(), TOO_LARGE, path);
+  }
+  // A body under the limit arrives whole.
+  const small = await fetch(server.url('/admin/vault'), { method: 'PUT', headers: { authorization: `Bearer ${ADMIN}` }, body: new Blob([JSON.stringify({ owner: 'me', timezone: 'UTC' })]).stream(), duplex: 'half' });
+  assert.equal(small.status, 200, await small.text());
+});
+
 test('tasks and tokens survive a restart', async () => {
   const { value } = await call(claude, 'shards_task_new', { title: 'Durable' });
   const stored = await files();

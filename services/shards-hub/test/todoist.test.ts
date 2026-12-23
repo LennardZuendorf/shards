@@ -196,7 +196,9 @@ test('a vault reload during a run stops it, and the next run sends nothing twice
   paused.release();
   await vault.ended(count);
   const failed = await vault.status();
-  assert.deepEqual([failed.state, /stopped early/.test(failed.last_error)], ['error', true]);
+  assert.equal(failed.state, 'error');
+  assert.match(failed.last_error, /stopped early \(the vault was reloaded\)/);
+  assert.ok((await vault.get('logs')).includes('todoist run stopped the vault was reloaded'));
   assert.equal(todoist.posts().length, 2);
 
   todoist.log = [];
@@ -214,6 +216,7 @@ test('switching Todoist off waits for the running request and sends no other', a
   const vault = await fresh();
   await vault.enable(300);
   await retitleBoth(vault);
+  const logged = (await vault.get('logs')).length;
   const paused = todoist.hold((line) => line.startsWith('POST'));
   await vault.reply('POST', '/sync/todoist/run');
   await paused.arrived;
@@ -226,11 +229,81 @@ test('switching Todoist off waits for the running request and sends no other', a
   await off;
   const requests = todoist.log.length;
   assert.equal(todoist.posts().length, 1);
-  assert.notEqual((await vault.status()).state, 'running');
+  const status = await vault.status();
+  assert.deepEqual([status.state, status.last_error, status.consecutive_failures, status.next_due], ['off', null, 0, null]);
+  assert.equal((await vault.get('logs')).length, logged, 'nothing is logged as a stopped run');
   assert.equal(await vault.get('alarm'), null);
   await vault.reply('POST', '/sync/todoist/run');
   await sleep(200);
   assert.equal(todoist.log.length, requests);
+});
+
+test('with no repeat planned, the status names no next run', async () => {
+  two();
+  const vault = await fresh();
+  const due = async () => (await vault.status()).next_due;
+  await vault.enable(300);
+  assert.ok(await due());
+  await vault.enable(0);
+  assert.equal(await due(), null, 'a successful run');
+
+  await vault.enable(300);
+  todoist.fault = (_line, response) => (response.writeHead(500).end(), true);
+  await vault.enable(0);
+  assert.deepEqual([(await vault.status()).state, await due()], ['error', null], 'a failed run');
+  todoist.fault = () => false;
+
+  // Switched off with no run active.
+  await vault.enable(300);
+  await vault.settings(false);
+  const off = await vault.status();
+  assert.deepEqual([off.state, off.last_error, off.consecutive_failures, off.next_due], ['off', null, 0, null]);
+});
+
+test('switching off after a failed run drops the error and adds no failure', async () => {
+  two();
+  const vault = await fresh();
+  todoist.fault = (_line, response) => (response.writeHead(500).end(), true);
+  await vault.enable(300);
+  await vault.settings(false);
+  const off = await vault.status();
+  assert.deepEqual([off.state, off.last_error, off.consecutive_failures, off.next_due], ['off', null, 1, null]);
+});
+
+test('a reply that is too large is named in the status and the log', async () => {
+  two();
+  const vault = await fresh();
+  todoist.fault = (_line, response) => (response.writeHead(200).end('x'.repeat(9 << 20)), true);
+  await vault.enable();
+  assert.match((await vault.status()).last_error, /stopped early \(the reply is over 8 MiB\)/);
+  assert.ok((await vault.get('logs')).includes('todoist run stopped the reply is over 8 MiB'));
+});
+
+test('a task reopened on the hub is active again in Todoist', async () => {
+  two();
+  const vault = await fresh();
+  await vault.enable();
+  const [id] = find(await vault.records(), 'Write report');
+  assert.equal((await call(vault.agent, 'shards_task_finish', { task_id: id })).failed, false);
+  await vault.run();
+  assert.equal(todoist.tasks.get('100')?.checked, true);
+
+  assert.equal((await call(vault.agent, 'shards_task_update', { task_id: id, status: 'open' })).failed, false);
+  todoist.log = [];
+  await vault.run();
+  assert.ok(todoist.posts().includes('POST /api/v1/tasks/100/reopen'), String(todoist.posts()));
+  assert.deepEqual([todoist.tasks.get('100')?.checked, todoist.tasks.get('100')?.completed_at], [false, null]);
+});
+
+test("an agent's task and a Todoist import get the long ids of a synced vault", async () => {
+  two();
+  const vault = await fresh();
+  await vault.enable();
+  const made = (await call(vault.agent, 'shards_task_new', { title: 'From an agent' })).value.id;
+  const ids = tasksIn(await vault.records()).map(([key]) => key);
+  assert.equal(ids.length, 3);
+  assert.ok(ids.includes(made));
+  for (const id of ids) assert.match(id, /^t-[0-9A-Z]{8,}$/i);
 });
 
 test('without a token a run only says so, and the token never appears where it could be read', async () => {
@@ -274,7 +347,7 @@ test('the next run is planned from the interval, at least 60 s away, also when a
       const alarm: number = await vault.get('alarm');
       assert.ok(alarm >= from + wait * 1000 && alarm <= Date.now() + wait * 1000, `${interval}: ${alarm - from}`);
       const status = await vault.status();
-      assert.deepEqual([status.state, Date.parse(status.next_due) - alarm < 1000], [broken ? 'error' : 'idle', true]);
+      assert.deepEqual([status.state, Math.abs(Date.parse(status.next_due) - alarm) < 1000], [broken ? 'error' : 'idle', true]);
       todoist.fault = () => false;
     }
   }

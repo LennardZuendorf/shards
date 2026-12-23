@@ -284,10 +284,12 @@ pub fn record_no_token(
     })
 }
 
-/// Background sync is switched off (`interval_secs = 0` or `background = false`).
+/// Background sync is switched off (`interval_secs = 0` or `background = false`), or the hub's
+/// Todoist sync was. Nothing is failing then, so no error stays.
 pub fn record_off(vault: &Path, source: Source) -> Result<()> {
     update(vault, |s| {
         s.state = State::Off;
+        s.last_error = None;
         s.next_due = None;
         s.source = Some(source);
     })
@@ -386,8 +388,10 @@ mod tests {
         assert!(ok.last_ok.is_some());
         assert!(ok.last_error.is_none());
 
+        record_error(v, Source::Hub, "boom", None).unwrap();
         record_off(v, Source::Watch).unwrap();
         assert_eq!(read(v).unwrap().state, State::Off);
+        assert_eq!(read(v).unwrap().last_error, None, "off is not failing");
         assert!(read(v).unwrap().last_ok.is_some(), "off keeps history");
     }
 
