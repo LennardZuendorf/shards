@@ -203,6 +203,26 @@ fn scan(cfg: &Config) -> Result<Scan> {
     Ok(out)
 }
 
+/// The file that holds task `id`, found as a pass finds it: by frontmatter id, whatever the file
+/// is called. A file named for it that cannot be read is its file too.
+pub(super) fn task_file(cfg: &Config, id: &str) -> Result<Option<PathBuf>> {
+    let mut scan = scan(cfg)?;
+    if let Some(file) = scan.tasks.remove(id) {
+        return Ok(Some(file.path));
+    }
+    let Some(reason) = scan.blocked.get(id) else {
+        return Ok(None);
+    };
+    let named = scan
+        .unreadable
+        .into_iter()
+        .find(|file| file.path.file_stem().and_then(|s| s.to_str()) == Some(id));
+    match named {
+        Some(file) => Ok(Some(file.path)),
+        None => Err(ShardsError::Validation(format!("{id}: {reason}"))),
+    }
+}
+
 /// Task files the vault walk passes over, which still must not be taken for deleted tasks.
 fn unwalked(cfg: &Config, walked: &[PathBuf]) -> Result<Vec<PathBuf>> {
     let mut out = Vec::new();

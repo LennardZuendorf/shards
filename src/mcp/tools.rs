@@ -1550,7 +1550,6 @@ fn duplicate_warning(existing: Option<&str>) -> Vec<String> {
     }
 }
 
-/// Append the `warnings` array a creation tool always carries, empty or not.
 /// The claim stands, but the hub has not confirmed it.
 fn mark_tentative(payload: &mut Json) {
     if let Some(map) = payload.as_object_mut() {
@@ -1558,6 +1557,7 @@ fn mark_tentative(payload: &mut Json) {
     }
 }
 
+/// Append the `warnings` array a creation tool always carries, empty or not.
 fn with_warnings(payload: Json, warnings: Vec<String>) -> Json {
     let mut map = match payload {
         Json::Object(map) => map,

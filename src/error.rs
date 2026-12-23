@@ -173,8 +173,12 @@ pub enum ShardsError {
 
 /// Every envelope `kind` a core or the linked CLI emits, so a [`ShardsError::Remote`] can
 /// answer [`ShardsError::kind`] with a static token.
-const REMOTE_KINDS: [&str; 31] = [
+const REMOTE_KINDS: [&str; 35] = [
     "task_closed",
+    "hub_unreachable",
+    "hub_error",
+    "hub_refused",
+    "hub_reset",
     "identity_mismatch",
     "config_missing",
     "claim_conflict",
@@ -224,7 +228,12 @@ pub fn exit_code_for_kind(kind: &str) -> i32 {
         | "payload_too_large"
         | "scope_denied"
         | "unknown_tool"
-        | "bad_request" => 2,
+        | "bad_request"
+        | "task_closed"
+        | "hub_unreachable"
+        | "hub_error"
+        | "hub_refused"
+        | "hub_reset" => 2,
         "not_found" | "malformed" => 3,
         "claim_conflict" | "lock_conflict" | "conflict" => 4,
         "blocked" => 5,
@@ -412,6 +421,11 @@ impl ShardsError {
             "core_version_mismatch" | "protocol_mismatch" => {
                 "finish active work, run `shards daemon stop`, then `shards daemon start` from the intended installation"
             }
+            "task_closed" => "pick another task",
+            "hub_unreachable" => "local work is kept; try again later",
+            "hub_error" => "local work is kept; see `shards sync status` and try again later",
+            "hub_refused" => "see `shards sync status`",
+            "hub_reset" => "run `shards sync --once` again",
             _ => "fix the input and retry",
         }
     }
@@ -485,6 +499,26 @@ impl ShardsError {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hub_failures_and_a_closed_task_are_known_kinds_with_their_own_advice() {
+        for kind in [
+            "task_closed",
+            "hub_unreachable",
+            "hub_error",
+            "hub_refused",
+            "hub_reset",
+        ] {
+            let forwarded = ShardsError::Remote {
+                message: "m".into(),
+                code: 2,
+                envelope: serde_json::json!({ "kind": kind }),
+            };
+            assert_eq!(forwarded.kind(), kind);
+            assert_eq!(exit_code_for_kind(kind), 2, "{kind}");
+            assert_ne!(forwarded.next_action(), "fix the input and retry", "{kind}");
+        }
+    }
 
     #[test]
     fn display_strings_are_exact() {

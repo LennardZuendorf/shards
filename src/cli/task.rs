@@ -334,6 +334,7 @@ fn claim(
         vec![("blocked_by_unsatisfied", strings(&unsatisfied))]
     };
     if tentative {
+        out::notice(ctx, TENTATIVE_NOTICE);
         extra.push(("claim", Json::String("tentative".into())));
     }
     report(ctx, &task, "claimed", &extra);

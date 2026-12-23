@@ -1110,3 +1110,18 @@ fn random_changes_applied_to_a_vault_lose_no_line_and_settle() {
         assert_eq!(v.read(&file(&id)), stored, "{context}");
     }
 }
+
+#[test]
+fn the_new_id_of_a_clash_is_as_long_as_a_synced_one_and_stays_the_same() {
+    let mut v = Vault::new();
+    v.cfg.sync.device = Some("hub".to_string());
+    let (id, _) = v.create("Hub task");
+    let other = task(&[("id", &id), ("title", "Laptop task")], "its own work");
+    let send = change(&id, None, Some(&other));
+    let Verdict::Renamed { id: new } = v.one(&send) else {
+        panic!("expected a rename");
+    };
+    assert_eq!(new.chars().count(), "t-".len() + 8, "{new}");
+    assert_eq!(v.one(&send), Verdict::Renamed { id: new });
+    assert_eq!(v.files("open").len(), 2);
+}

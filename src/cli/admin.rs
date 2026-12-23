@@ -10,6 +10,7 @@ use crate::config::{self, Config, InitOptions};
 use crate::ctx::Ctx;
 use crate::error::{Result, ShardsError};
 use crate::spaces::{expand_user, Space};
+use crate::timefmt::Zone;
 
 /// The notice `status` prints when the config still carries a `[daemon]` table.
 pub const DAEMON_TABLE_NOTICE: &str =
@@ -458,6 +459,13 @@ pub fn effective_config(cfg: &Config, cfg_path: &Path) -> Json {
     core.insert(
         "idle_timeout_s".to_string(),
         Json::from(cfg.core.idle_timeout_s),
+    );
+    core.insert(
+        "timezone".to_string(),
+        match cfg.core.timezone {
+            Zone::System => Json::Null,
+            Zone::Named(zone) => Json::from(zone.name()),
+        },
     );
     root.insert("core".to_string(), Json::Object(core));
 
