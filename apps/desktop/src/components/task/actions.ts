@@ -5,7 +5,7 @@
 import { useMutation, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { toast } from "sonner";
-import { assignmentContext, notifyAssignment } from "@/components/agent/assignment-notice";
+import { assignmentContext, assignmentNotice } from "@/components/agent/assignment-notice";
 import { notSaved } from "@/lib/copy";
 import {
   createTask,
@@ -188,10 +188,9 @@ export function usePatchTask() {
     onSuccess: (res, { task, args, undo, handoff }) => {
       const dropped = droppedFields(toWire(args), res);
       if (dropped.length) toast.warning(notSaved(dropped));
-      notifyAssignment(res, handoff ?? null);
       if (undo) {
         const inv = inverseOf(task, args);
-        toastWithUndo(undo, () => taskUpdate(task.id, toWire(inv) as TaskUpdateArgs));
+        toastWithUndo(undo, () => taskUpdate(task.id, toWire(inv) as TaskUpdateArgs), assignmentNotice(res, handoff ?? null));
       }
     },
     onSettled: () => invalidate(client),

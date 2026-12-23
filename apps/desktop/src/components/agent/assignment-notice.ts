@@ -1,4 +1,5 @@
 import { toast } from "sonner";
+import type { UndoToastOptions } from "@/lib/query";
 import type { Member, Task } from "@/lib/types";
 import { taskHandoff } from "./handoff";
 
@@ -8,15 +9,18 @@ export function assignmentContext(owner: string | null | undefined, members: Mem
   return member && vault ? { id: member.id, name: member.name || member.id, vault } : null;
 }
 
-/** Only offer handoff when the returned task confirms the requested assignment. */
-export function notifyAssignment(task: Task, context: ReturnType<typeof assignmentContext>) {
-  if (!context || task.owner !== context.id) return;
+/**
+ * Undo-toast options offering the handoff, only when the returned task confirms the requested
+ * assignment. The handoff shares the Undo toast because the app shows one toast at a time.
+ */
+export function assignmentNotice(task: Task, context: ReturnType<typeof assignmentContext>): UndoToastOptions {
+  if (!context || task.owner !== context.id) return {};
   const text = taskHandoff(context.id, task.id, context.vault);
-  toast.success(`Assigned to ${context.name} in this vault. Open your AI app to start.`, {
-    duration: 10000,
-    action: {
+  return {
+    description: `Assigned to ${context.name} in this vault. Open your AI app to start.`,
+    secondary: {
       label: "Copy handoff",
       onClick: () => void navigator.clipboard.writeText(text).then(() => toast.success("Copied"), () => toast.error("Couldn’t copy")),
     },
-  });
+  };
 }

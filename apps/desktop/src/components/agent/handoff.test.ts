@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { queueHandoff, shellQuote, taskHandoff, verificationPrompt } from "./handoff";
+import { parseQuickAdd } from "@/lib/quickadd/parse";
+import { queueHandoff, shellQuote, taskHandoff, testTaskTitle, verificationPrompt } from "./handoff";
 
 describe("agent handoff", () => {
   it("keeps identity, vault and task explicit and asks before pickup", () => {
@@ -18,5 +19,10 @@ describe("agent handoff", () => {
   });
   it("quotes shell arguments containing apostrophes", () => {
     expect(shellQuote("/a b/c'd")).toBe("'/a b/c'\\''d'");
+  });
+  it("names test tasks uniquely and survives Quick Add parsing", () => {
+    const titles = Array.from({ length: 1000 }, testTaskTitle);
+    expect(new Set(titles).size).toBe(titles.length);
+    for (const title of titles) expect(parseQuickAdd(title)).toMatchObject({ title, due: null, tokens: [] });
   });
 });

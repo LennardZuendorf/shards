@@ -5,7 +5,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { Button } from "@/components/ui/button";
 import { useHostStatus, useTasks } from "@/lib/hooks";
 import type { Member } from "@/lib/types";
-import { shellQuote, verificationPrompt } from "./handoff";
+import { shellQuote, testTaskTitle, verificationPrompt } from "./handoff";
 
 const verificationKey = "shards-agent-setup-verified";
 let verificationMemory = "";
@@ -17,6 +17,11 @@ function writeVerification(value: string) {
   try { if (value) sessionStorage.setItem(verificationKey, value); else sessionStorage.removeItem(verificationKey); } catch { /* memory fallback */ }
 }
 
+/** The saved confirmation's fields: host, vault, config path and agent ID. */
+function parseVerification(value: string): (string | undefined)[] {
+  try { const parsed: unknown = JSON.parse(value || "[]"); return Array.isArray(parsed) ? parsed : []; } catch { return []; }
+}
+
 function copy(text: string) {
   void navigator.clipboard.writeText(text).then(() => toast.success("Copied"), () => toast.error("Couldn’t copy"));
 }
@@ -24,24 +29,30 @@ function copy(text: string) {
 export function AgentSetupDialog({ members, initialMember, open, onOpenChange }: { members: Member[]; initialMember?: Member | null; open: boolean; onOpenChange: (open: boolean) => void }) {
   const status = useHostStatus();
   const tasks = useTasks();
-  const [selected, setSelected] = useState(initialMember?.id ?? members[0]?.id ?? "");
-  const [host, setHost] = useState(() => { try { return JSON.parse(readVerification() || "[]")[0] ?? "Claude Code"; } catch { return "Claude Code"; } });
+  const [selected, setSelected] = useState(initialMember?.id ?? "");
+  const [host, setHost] = useState(() => parseVerification(readVerification())[0] ?? "Claude Code");
   const [taskId, setTaskId] = useState("");
   const [binary, setBinary] = useState("");
   const [marketplace, setMarketplace] = useState("");
   const [sessionId, setSessionId] = useState("");
   const [confirmed, setConfirmed] = useState(() => ({ context: readVerification() }));
-  const selectedId = selected || members[0]?.id || "";
+  const [, savedVault, savedConfig, savedAgent] = parseVerification(confirmed.context);
+  const selectedId = selected || members.find((m) => m.id === savedAgent)?.id || members[0]?.id || "";
   const member = members.find((m) => m.id === selectedId);
   const candidates = (tasks.data ?? []).filter((t) => t.owner === selectedId && t.status === "open" && !t.claimed_by);
+  // Claimed work stays selectable, so pickup can still be checked after the dialog was closed.
+  const claimed = (tasks.data ?? []).filter((t) => t.owner === selectedId && t.status === "claimed");
   const selectedTask = (tasks.data ?? []).find((t) => t.id === taskId);
   const task = candidates.find((t) => t.id === taskId);
   const vault = status.data?.vault;
   const config = status.data?.config_path;
   const context = JSON.stringify([host, vault, config, selectedId]);
+  // Another vault or config voids the confirmation. A failed status read (null data) says nothing
+  // about either, and opening setup for another agent leaves this agent's confirmation alone.
+  const bindingChanged = !!status.data && !!confirmed.context && (savedVault !== vault || savedConfig !== config);
   useEffect(() => {
-    if (status.isSuccess && confirmed.context && confirmed.context !== context) { writeVerification(""); }
-  }, [confirmed, context, status.isSuccess]);
+    if (bindingChanged) writeVerification("");
+  }, [bindingChanged]);
   const absoluteConfig = config?.startsWith("/") ? config : null;
   const bindingReady = !!absoluteConfig && !!vault?.startsWith("/") && !!member;
   return (
@@ -74,12 +85,12 @@ export function AgentSetupDialog({ members, initialMember, open, onOpenChange }:
         <p>Start a fresh local session or reload the plugin after installation. Basic MCP and skills pickup does not require enrollment. Guarded setup is unavailable until hook trust and enrollment are validated.</p>
         <div className="space-y-2 border-t pt-3"><h3 className="font-semibold">Verify setup</h3><p>Choose an open, unclaimed assignment. Ask the receiving session to query its own queue and compare its answer with the ID and owner below. A direct task lookup is insufficient.</p>
           <label className="grid gap-1">Assignment
-            <select className="rounded border bg-background p-2" value={selectedTask?.id ?? ""} onChange={(e) => { setTaskId(e.target.value); setSessionId(""); }}><option value="">Choose a task</option>{selectedTask && !task && <option value={selectedTask.id}>{selectedTask.title} · {selectedTask.id}</option>}{candidates.map((t) => <option key={t.id} value={t.id}>{t.title} · {t.id}</option>)}</select>
+            <select className="rounded border bg-background p-2" value={selectedTask?.id ?? ""} onChange={(e) => { setTaskId(e.target.value); setSessionId(""); }}><option value="">Choose a task</option>{selectedTask && !task && !claimed.includes(selectedTask) && <option value={selectedTask.id}>{selectedTask.title} · {selectedTask.id}</option>}{candidates.map((t) => <option key={t.id} value={t.id}>{t.title} · {t.id}</option>)}{claimed.map((t) => <option key={t.id} value={t.id}>{t.title} · {t.id} (claimed)</option>)}</select>
           </label>
           {selectedTask && !task && <p role="status">{selectedTask.owner !== selectedId ? "This task was reassigned." : selectedTask.status === "claimed" ? `Claimed by ${selectedTask.claimed_by ?? "unknown"}.` : "This task is no longer an open, unclaimed assignment."}</p>}
           {selectedTask?.status === "claimed" && selectedTask.owner === selectedId && <div><p>Recorded claim: {selectedTask.claimed_by ?? "unknown"}{selectedTask.claim_harness ? ` · ${selectedTask.claim_harness}` : ""}{selectedTask.claim_session ? ` · session ${selectedTask.claim_session}` : " · session unavailable"}.</p><label className="grid gap-1">Session ID reported by the host<input className="w-full rounded border bg-background p-2" value={sessionId} onChange={(e) => setSessionId(e.target.value)} /></label><p>{sessionId && selectedTask.claimed_by === selectedId && selectedTask.claim_harness === (host === "Claude Code" ? "claude-code" : "codex") && selectedTask.claim_session === sessionId ? "Session pickup verified against the recorded claim." : "Session pickup unverified."}</p></div>}
           {!candidates.length && <p>No open, unclaimed assignments.</p>}
-          {member && <Button size="sm" variant="outline" onClick={() => { onOpenChange(false); openQuickAdd({ owner: member.id, text: `Shards setup verification ${crypto.randomUUID()}` }); }}>Create test task</Button>}
+          {member && <Button size="sm" variant="outline" onClick={() => { onOpenChange(false); openQuickAdd({ owner: member.id, text: testTaskTitle() }); }}>Create test task</Button>}
           {task && member && vault && <><p>Expected: <code>{task.id}</code> owned by <code>{member.id}</code> in <code className="break-all">{vault}</code>.</p><Button size="sm" variant="outline" onClick={() => copy(verificationPrompt(member.id, task.id, vault))}>Copy verification prompt</Button><div><Button size="sm" variant="outline" disabled={!bindingReady} onClick={() => { writeVerification(context); setConfirmed({ context }); }}>I compared the queue result</Button></div></>}
           {confirmed.context === context && readVerification() === context && <p role="status">Setup verified for {host}, {member?.id}, and this vault by your confirmation.</p>}
         </div>

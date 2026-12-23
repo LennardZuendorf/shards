@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Member, Task } from "@/lib/types";
-import { assignmentContext, notifyAssignment } from "./assignment-notice";
+import { assignmentContext, assignmentNotice } from "./assignment-notice";
 
 const notices = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock("sonner", () => ({ toast: notices }));
@@ -17,14 +17,14 @@ describe("assignment handoff notification", () => {
   });
   it("offers a copy action only after the returned owner matches the snapshot", async () => {
     const context = assignmentContext("triage", [agent], "/vault one");
-    notifyAssignment({ ...task, owner: "human" }, context);
-    expect(notices.success).not.toHaveBeenCalled();
+    expect(assignmentNotice({ ...task, owner: "human" }, context)).toEqual({});
+    expect(assignmentNotice(task, null)).toEqual({});
     const writeText = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal("navigator", { clipboard: { writeText } });
-    notifyAssignment(task, context);
-    const options = notices.success.mock.calls[0][1];
-    expect(options.action.label).toBe("Copy handoff");
-    options.action.onClick();
+    const notice = assignmentNotice(task, context);
+    expect(notice.description).toContain("Assigned to Triage");
+    expect(notice.secondary?.label).toBe("Copy handoff");
+    notice.secondary?.onClick();
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledOnce());
     expect(writeText.mock.calls[0][0]).toContain('"/vault one"');
     expect(writeText.mock.calls[0][0]).toContain('"t-1234"');

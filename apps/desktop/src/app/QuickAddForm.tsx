@@ -1,4 +1,4 @@
-import { assignmentContext, notifyAssignment } from "@/components/agent/assignment-notice";
+import { assignmentContext, assignmentNotice } from "@/components/agent/assignment-notice";
 import type { IconComponent } from "@/components/shared/ShardsIcon";
 import { ProjectDot } from "@/components/shared/ProjectDot";
 import { addDays, nextSaturday, startOfDay } from "date-fns";
@@ -26,7 +26,8 @@ import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/compon
 import { formatDue, parseDue, startOfLocaleWeek, toDateKey } from "@/lib/dates";
 import { useHostStatus, useLabels, useMembers, useProjectCounts, useProjects } from "@/lib/hooks";
 import { PRIORITY_META } from "@/lib/priority";
-import { useCreateTask } from "@/lib/query";
+import { hostTaskDelete } from "@/lib/api";
+import { toastWithUndo, useCreateTask } from "@/lib/query";
 import { parseQuickAdd, segments, type NameKind, type Token, type TokenKind } from "@/lib/quickadd/parse";
 import { resolveOwner } from "@/lib/quickadd/resolve";
 import { TOKEN_CLS } from "@/lib/quickadd/token-tone";
@@ -190,7 +191,7 @@ export function QuickAddForm({ defaults, onDone }: { defaults: QuickAddDefaults;
   const members = useMemo(() => membersQ ?? [], [membersQ]);
   const labelInfo = useLabels();
   const projectCounts = useProjectCounts();
-  const create = useCreateTask();
+  const create = useCreateTask({ quiet: true });
   const vault = useHostStatus().data?.vault;
   const [caret, setCaret] = useState(0);
   const [active, setActive] = useState(0);
@@ -330,8 +331,8 @@ export function QuickAddForm({ defaults, onDone }: { defaults: QuickAddDefaults;
     if (!result.ok || !result.args) return;
     try {
       const context = assignmentContext(result.args.owner, members, vault);
-      const created = await create.mutateAsync(result.args);
-      notifyAssignment(created.task, context);
+      const { task } = await create.mutateAsync(result.args);
+      toastWithUndo(`Added “${task.title}”`, () => hostTaskDelete(task.id), assignmentNotice(task, context));
     } catch {
       return; // error toast comes from the mutation cache
     }

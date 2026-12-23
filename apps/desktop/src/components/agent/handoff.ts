@@ -19,3 +19,9 @@ export function verificationPrompt(agent: string, task: string, vault: string): 
 export function shellQuote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
+
+/** A unique test-task title. Letters only: Quick Add reads digit runs such as `460d` as dates. */
+export function testTaskTitle(): string {
+  const id = Array.from(crypto.getRandomValues(new Uint8Array(12)), (byte) => "bcdfghjklmnpqrst"[byte & 15]).join("");
+  return `Shards setup verification ${id}`;
+}
