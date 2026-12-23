@@ -705,6 +705,10 @@ fn a_second_task_with_the_same_id_gets_a_stable_new_one() {
     assert_ne!(new, id);
     let stored = v.read(&format!("open/{new}.md"));
     assert!(stored.contains(&format!("id: {new}")) && stored.contains(&format!("🆔 {new}")));
+    // With a stale digest the laptop's daemon would settle the file and send it back.
+    let line = stored.lines().find(|l| l.starts_with("- [")).unwrap();
+    let digest = shards::domain::taskline::digest(line);
+    assert!(stored.contains(&format!("line_digest: {digest}\n")));
     assert!(v.read(&format!("open/{id}.md")).contains("Hub task"));
     assert_eq!(v.one(&send), Verdict::Renamed { id: new.clone() });
     assert_eq!(v.files("open").len(), 2);
