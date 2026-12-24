@@ -3,7 +3,7 @@ type: feature-tech
 feature: task-model-v2
 sibling: product.md
 parent: ../../tech/architecture/README.md
-updated: 2026-12-09
+updated: 2026-12-24
 ---
 
 # Feature: Task Model v2 — Architecture
@@ -38,7 +38,7 @@ Four rules keep v1 compatibility:
 >   via `Advance::rule`), the select keys, rendering, the domain write path, reopen, the
 >   recurring finish with `expected_due` and `warnings`, `DueFilter` (applied after the readiness
 >   snapshot), and the CLI and MCP params. That includes `order` as `OptNumOrClear` and
->   `Ann::Write` on `shards_task_finish`. Evidence: `tests/task_v2_cli.rs` (18 tests),
+>   `Ann::Write` on `shards_task_finish`. Evidence: `tests/task_fields_cli.rs` (18 tests),
 >   `cargo test -p shards` passed on 2026-10-16.
 > - **Not in the code:** members in the core, the cross-field rules (`recur` without `due` and
 >   `recur_from` without `recur` are accepted today) and `pin_monthly` at write time. `--final`,
@@ -75,7 +75,7 @@ src/cli/admin.rs         # `config show` lists members                          
 src/mcp/schema.rs        # new params, enums, expected_due, finish annotation → Write        [landed; final, none]
 src/mcp/tools.rs         # task_new/task_update/task_list/terminate read new args            [landed; + final, TaskQuery]
 src/mcp/instructions.rs, plugins/shards/skills/shards/SKILL.md, README.md, docs/concepts.md  [SKILL.md + README landed 2026-10-16; instructions.rs, concepts.md todo]
-tests/task_v2_cli.rs     # NEW: binary-level scenarios for R1–R17 (CLI + MCP round trip)      [landed, 18 tests]
+tests/task_fields_cli.rs     # NEW: binary-level scenarios for R1–R17 (CLI + MCP round trip)      [landed, 18 tests]
 tests/task_cli.rs        # priority message, key-order assertion → v1 prefix + sparse v2     [todo]
 tests/mcp_cli.rs         # params, enums, finish annotation, v2 round trip over MCP          [todo]
 tests/compat_corpus.rs   # v2 reads are byte-neutral on the corpus                            [todo]
@@ -527,7 +527,7 @@ All sorts are stable compositions (`sort_unstable` is banned in `select.rs`):
 ### Testing "today"
 
 - `recur.rs` takes `today` as a parameter and has table-driven unit tests with fixed dates.
-- CLI tests in `tests/task_v2_cli.rs` run the binary with `TZ=UTC` and use one of two kinds of
+- CLI tests in `tests/task_fields_cli.rs` run the binary with `TZ=UTC` and use one of two kinds of
   date:
   - expected dates computed in the test from `chrono::Utc::now().date_naive()`;
   - fixed fixtures far in the past (`2000-01-03`) or far in the future (`2999-01-01`), so the

@@ -364,7 +364,7 @@ shards/
 │   ├── cli/                         # one file per verb family + globals, out, admin, watch, dashboard
 │   └── mcp/                         # stdio JSON-RPC server, schemas, the 43-tool table
 ├── tests/               # one integration file per verb family, plus compat_corpus, race,
-│                        #   bundle, foundation_cli, review_regressions
+│                        #   bundle, cli_contract, vault_invariants_cli
 ├── crates/              # added by desktop-app
 │   ├── shards-host/     # lib.rs (Host::call, watcher, identity), tools.rs (20 host_* names),
 │   │                    #   members.rs ([core].me, [[members]]), bin/shards-host.rs (axum
