@@ -231,18 +231,15 @@ fn failures(f: &VaultFixture) -> u64 {
         .unwrap_or(0)
 }
 
-/// The delay left until the watcher's persisted `next_due`, from the same `status.json` snapshot
-/// that reports a failure count. `next_due` is the schedule the watcher wrote (`ended + step`), so
-/// the remaining delay is the backoff step minus only the observation lag — unlike the poller's
-/// wall-clock gap between two counts, which a stall on one observation can compress below any
-/// fixed floor. Zero when nothing is scheduled or the stamp cannot be read.
-fn next_due_remaining(status: &Json) -> Duration {
+/// The watcher's persisted `next_due` timestamp, parsed from the same `status.json` snapshot that
+/// reports a failure count. This is a pure parse of the RFC 3339 stamp the watcher wrote
+/// (`ended + step`), with no wall-clock read anywhere near it.
+fn next_due(status: &Json) -> chrono::DateTime<chrono::Utc> {
     status["next_due"]
         .as_str()
         .and_then(|raw| chrono::DateTime::parse_from_rfc3339(raw).ok())
-        .map(|at| at.with_timezone(&chrono::Utc) - chrono::Utc::now())
-        .and_then(|left| left.to_std().ok())
-        .unwrap_or(Duration::ZERO)
+        .map(|at| at.with_timezone(&chrono::Utc))
+        .expect("next_due is an RFC 3339 stamp while the watcher runs")
 }
 
 // --------------------------------------------------------------------------------------------
@@ -438,35 +435,33 @@ fn a_week_offline_loses_nothing_and_reconnects_with_every_edit_delivered_once() 
     std::fs::remove_file(lock_path(f)).expect("release the lock");
 
     // A4: a short watch run keeps failing, never dies, and backs off 30, 60, 120 schedule seconds.
-    // Assert the schedule the watcher persisted (`next_due`) instead of the poller's wall-clock
-    // gaps between counts: a stall of the poll thread around one observation alone can compress a
-    // correct 1200 ms step below any fixed floor. The remaining delay to `next_due` is the
-    // schedule itself, immune to that observation lag.
+    // Assert the schedule the watcher persisted (`next_due`): each failure n cannot start before
+    // next_due(n-1), and next_due(n) = ended(n) + step(n), so the gap between two persisted stamps
+    // is at least step(n). The assertion compares persisted `next_due` stamps only, never the wall
+    // clock at read time, so a poller stall around one observation cannot compress it.
     let before_watch = failures(f);
     let mut watcher = spawn_watch(f);
-    let mut steps: Vec<Duration> = Vec::new();
+    let mut dues: Vec<chrono::DateTime<chrono::Utc>> = Vec::new();
     wait_for("four watch failures", || {
         let status = status(f);
         let count = status["consecutive_failures"].as_u64().unwrap_or(0);
-        while (steps.len() as u64) < count.saturating_sub(before_watch) {
-            steps.push(next_due_remaining(&status));
+        while (dues.len() as u64) < count.saturating_sub(before_watch) {
+            dues.push(next_due(&status));
         }
-        steps.len() >= 4
+        dues.len() >= 4
     });
-    // 30, 60, 120 schedule seconds scaled by the unit (10 ms) are 300, 600, 1200 ms. The poller
-    // observes each deadline a little late, so allow half a step and require it to grow.
-    for (i, step_ms) in [300u64, 600, 1200].iter().enumerate() {
+    // next_due(n) = ended(n) + step(n), and failure n cannot start before next_due(n-1),
+    // so next_due(n) - next_due(n-1) >= step(n): 600, 1200, 2400 ms for count advances
+    // 5->6, 6->7, 7->8 (30/60/120/240 schedule seconds at SHARDS_WATCH_TODOIST_UNIT_MS=10).
+    for (i, step_ms) in [600u64, 1200, 2400].iter().enumerate() {
+        let delta = dues[i + 1] - dues[i];
         assert!(
-            steps[i] >= Duration::from_millis(step_ms / 2),
-            "{} s backoff ({} ms scaled): {steps:?}",
-            [30, 60, 120][i],
+            delta >= chrono::Duration::milliseconds(*step_ms as i64),
+            "{} s backoff ({} ms scaled) between persisted stamps: delta {delta:?}",
+            [60, 120, 240][i],
             step_ms
         );
     }
-    assert!(
-        steps[1] > steps[0] && steps[2] > steps[1],
-        "the backoff grows from step to step: {steps:?}"
-    );
     assert!(watcher.alive(), "a failed sync never ends the loop");
     // The event follows the status write by a hair: wait for the fourth one.
     let error_events = |w: &Watcher| {
