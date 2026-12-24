@@ -29,7 +29,7 @@ pnpm -C services/shards-remote build    # compile to dist/
 To include the test against the real gateway, which is skipped otherwise:
 
 ```sh
-cargo build -p shards-gateway
+cargo build -p shards-gateway -p shards-host --bins
 SHARDS_GATEWAY_BIN="$PWD/target/debug/shards-gateway" pnpm -C services/shards-remote test
 ```
 

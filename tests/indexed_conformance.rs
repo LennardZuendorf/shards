@@ -5,7 +5,7 @@
 //! **recorded** `indexed.search/1` payload (`tests/fixtures/indexed/search-1.json`, regenerated
 //! by `scripts/record-indexed-envelope.sh`), and — when an `indexed` binary is reachable — runs
 //! the whole path against the real thing. CI has no `indexed`, so the live test prints a skip
-//! reason there; `.github/workflows/indexed-conformance.yml` runs it on demand.
+//! reason there; `.github/workflows/weekly.yml` runs it weekly and on demand.
 
 mod common;
 

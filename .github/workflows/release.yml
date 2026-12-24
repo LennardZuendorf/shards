@@ -20,7 +20,6 @@ jobs:
       matrix: ${{ steps.plan.outputs.matrix }}
       selected: ${{ steps.plan.outputs.selected }}
       desktop: ${{ steps.plan.outputs.desktop }}
-      server: ${{ steps.plan.outputs.server }}
       sha: ${{ steps.plan.outputs.sha }}
       version: ${{ steps.plan.outputs.version }}
     steps:
@@ -37,13 +36,15 @@ jobs:
           RELEASE_VARIANTS: ${{ inputs.variants || 'enabled' }}
   quality:
     needs: preflight
-    uses: ./.github/workflows/quality.yml
+    uses: ./.github/workflows/ci.yml
     with:
       ref: ${{ needs.preflight.outputs.sha }}
       desktop: ${{ needs.preflight.outputs.desktop == 'true' }}
   build:
     name: build (${{ matrix.target }})
     needs: [preflight, quality]
+    # Explicit results: the reusable quality workflow skips its own `ci` job here.
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.quality.result == 'success' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
@@ -96,17 +97,11 @@ jobs:
           path: dist/release/
           if-no-files-found: error
           compression-level: 0
-  server:
-    needs: [preflight, quality]
-    if: needs.preflight.outputs.server == 'true'
-    uses: ./.github/workflows/release-server.yml
-    with:
-      ref: ${{ needs.preflight.outputs.sha }}
   assemble:
-    needs: [preflight, quality, build, server]
+    needs: [preflight, quality, build]
     if: >-
-      always() && needs.preflight.result == 'success' && needs.quality.result == 'success' &&
-      needs.build.result == 'success' && (needs.server.result == 'success' || needs.preflight.outputs.server == 'false')
+      !cancelled() && needs.preflight.result == 'success' && needs.quality.result == 'success' &&
+      needs.build.result == 'success'
     runs-on: ubuntu-22.04
     outputs:
       manifest_hash: ${{ steps.manifest.outputs.manifest_hash }}

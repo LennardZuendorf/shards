@@ -1,15 +1,231 @@
+# The checks for a pull request and for main. `scripts/changes.ts` picks the jobs from the
+# changed files; `ci` is the one required check. `release.yml` calls this file to run everything.
 name: CI
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        required: true
+        type: string
+      desktop:
+        type: boolean
+        default: true
 permissions:
   contents: read
+# A new push to a pull request cancels the old run; runs on main are never cancelled.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  NODE_VERSION: 24.15.0
+  PNPM_VERSION: 12.6.0
+
 jobs:
-  quality:
-    uses: ./.github/workflows/quality.yml
-    with:
-      ref: ${{ github.sha }}
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      parts: ${{ steps.detect.outputs.parts }}
+      spec: ${{ steps.detect.outputs.spec }}
+      lint: ${{ steps.detect.outputs.lint }}
+      test: ${{ steps.detect.outputs.test }}
+      macos: ${{ steps.detect.outputs.macos }}
+      e2e: ${{ steps.detect.outputs.e2e }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - id: detect
+        env:
+          # Only a release passes `ref`, and a release runs everything.
+          CHANGES_ALL: ${{ inputs.ref != '' }}
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: node scripts/changes.ts
+
+  spec:
+    needs: changes
+    if: needs.changes.outputs.spec == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - name: Install the released vibe validator
+        env:
+          VIBE_VERSION: 0.9.0
+          VIBE_SHA256: 1ad53cdea70ac7afa21f6d295708b9c45e0473a5a7f4d2c63512472a4524e6c7
+        run: |
+          archive="vibe-$VIBE_VERSION-x86_64-unknown-linux-musl.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$archive" \
+            "https://github.com/LennardZuendorf/vibe/releases/download/v$VIBE_VERSION/$archive"
+          echo "$VIBE_SHA256  $RUNNER_TEMP/$archive" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/vibe"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/vibe"
+          dirname "$(find "$RUNNER_TEMP/vibe" -type f -name vibe | head -1)" >> "$GITHUB_PATH"
+      - run: vibe spec validate --strict
+
+  lint:
+    needs: changes
+    if: needs.changes.outputs.lint == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PARTS: ${{ needs.changes.outputs.parts }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      # pnpm before setup-node: `cache: pnpm` needs pnpm on PATH.
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+        with:
+          version: ${{ env.PNPM_VERSION }}
+          package_json_file: apps/desktop/package.json
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: |
+            apps/desktop/pnpm-lock.yaml
+            services/shards-remote/pnpm-lock.yaml
+      - if: contains(needs.changes.outputs.parts, 'rust')
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - name: Install pinned actionlint with its Go toolchain
+        if: contains(needs.changes.outputs.parts, 'all')
+        run: |
+          GOBIN="$RUNNER_TEMP/tools" go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+          printf '%s\n' "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
+      - run: node scripts/check.ts lint
+
+  test:
+    needs: changes
+    if: needs.changes.outputs.test == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PARTS: ${{ needs.changes.outputs.parts }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+        with:
+          version: ${{ env.PNPM_VERSION }}
+          package_json_file: apps/desktop/package.json
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: |
+            apps/desktop/pnpm-lock.yaml
+            services/shards-remote/pnpm-lock.yaml
+      - if: contains(needs.changes.outputs.parts, 'rust') || contains(needs.changes.outputs.parts, 'remote')
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - if: contains(needs.changes.outputs.parts, 'rust')
+        uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32
+        with:
+          tool: cargo-llvm-cov@0.9.1
+      - if: contains(needs.changes.outputs.parts, 'rust')
+        run: rustup component add llvm-tools-preview
+      - run: node scripts/check.ts test
+
+  test-macos:
+    name: test (macos)
+    needs: changes
+    if: needs.changes.outputs.macos == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    env:
+      PARTS: ${{ needs.changes.outputs.parts }}
+      DESKTOP: ${{ inputs.desktop != false }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+        with:
+          version: ${{ env.PNPM_VERSION }}
+          package_json_file: apps/desktop/package.json
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: apps/desktop/pnpm-lock.yaml
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - run: node scripts/check.ts macos
+
+  e2e:
+    needs: changes
+    if: needs.changes.outputs.e2e == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PARTS: ${{ needs.changes.outputs.parts }}
+      DESKTOP: ${{ inputs.desktop != false }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+        with:
+          version: ${{ env.PNPM_VERSION }}
+          package_json_file: apps/desktop/package.json
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: apps/desktop/pnpm-lock.yaml
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - if: inputs.desktop != false
+        run: |
+          pnpm -C apps/desktop install --frozen-lockfile
+          pnpm -C apps/desktop exec playwright install --with-deps chromium
+      - run: node scripts/check.ts e2e
+        env:
+          E2E_WORK_DIR: ${{ runner.temp }}/shards-e2e
+          E2E_SCREENSHOT_DIR: ${{ runner.temp }}/e2e-screenshots
+          A11Y_SCREENSHOT_DIR: ${{ runner.temp }}/a11y-screenshots
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: e2e-evidence-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/e2e-screenshots/
+            ${{ runner.temp }}/a11y-screenshots/
+            apps/desktop/a11y/zoom-findings.json
+
+  # The required check. Skipped inside a release, whose own jobs read this workflow's result.
+  ci:
+    needs: [changes, spec, lint, test, test-macos, e2e]
+    if: always() && inputs.ref == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job succeeded, or was skipped because nothing it checks changed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -e '.changes as $changes
+            | $changes.result == "success" and ([
+              to_entries[] | select(.key != "changes")
+              | .value.result == "success"
+                or (.value.result == "skipped" and $changes.outputs[.key | sub("^test-"; "")] == "false")
+            ] | all)' <<<"$NEEDS" >/dev/null || { jq 'map_values(.result)' <<<"$NEEDS"; exit 1; }

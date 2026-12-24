@@ -3,7 +3,7 @@ type: feature-tech
 feature: desktop-app
 sibling: product.md
 parent: ../../tech/architecture/README.md
-updated: 2026-12-11
+updated: 2026-12-24
 ---
 
 # Feature: Desktop App — Architecture
@@ -41,7 +41,7 @@ src/domain/{tasks,notes,memories,scratch}.rs  # + delete_raw / forget_raw / clea
 src/storage/raw.rs               # + write_new (no-clobber atomic create)
 src/cli/dashboard.rs             # snapshot() reused by host_dashboard
 src/mcp/schema.rs                # shards_scratch_list description names the default scope
-.github/workflows/ci.yml         # check (ubuntu+macOS), desktop (macOS), frontend, coverage, package
+.github/workflows/ci.yml         # changes, spec, lint, test, test (macos), e2e, ci
 crates/shards-host/
   Cargo.toml                     # shards (path), axum 0.8.9, tokio 1.53, tokio-stream, futures-util, toml 0.9, notify
   src/lib.rs                     # Host, CallError, adopt_configured_identity, VaultChange, interesting(), watch()
@@ -617,11 +617,10 @@ Aligned with root [tech.md](../../tech/architecture/README.md) § Performance Bu
 - **Frontend** (`pnpm -C apps/desktop test`, 14 files, 148 tests): quick-add parse (51) and
   suggest, dates, color, task model (ordering, tree, comments), patch/undo inverses, project
   actions, onboarding, agent/memory/scratch helpers, wikilinks, safe Markdown, render reset.
-- **CI** (`.github/workflows/ci.yml`): `check` (ubuntu + macOS: fmt, clippy and test on the
-  workspace minus `shards-desktop`, core dependency guard), `desktop` (macOS: frontend build, then
-  clippy and test `shards-desktop`), `frontend` (lint, test, build), `coverage` (core, 80 %
-  floor), `package` (release `shards` + `shards-host`, CLI and MCP smoke, host smoke: health,
-  401 without token, 200 with it). Not yet run on GitHub.
+- **CI** (`.github/workflows/ci.yml`, locally `task check`): `lint` (fmt, clippy, core dependency
+  guard, `tsc`, oxlint), `test` (Rust under coverage with the 80 % core floor, Vitest), `test
+  (macos)` (the workspace including `shards-desktop`), `e2e` (release binaries, desktop workflows,
+  the axe-core scan, host health, 401 without the token and 200 with it).
 - **Manual browser verification**: `scripts/demo-vault.sh`, `shards-host` and Vite on distinct
   ports, driven with the villain-layer browser tools.
 - **Native smoke**: `pnpm -C apps/desktop tauri build --debug --bundles app`, then an 8 s launch

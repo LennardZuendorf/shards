@@ -16,6 +16,18 @@ cargo test -p shards                          # core tests
 
 Build the daemon together with the CLI. The CLI starts the `shards-daemon` that sits beside it.
 
+## Checks
+
+CI runs only what a change can affect, and [`task`](https://taskfile.dev) runs the same locally:
+
+```bash
+task check            # what a PR runs for your changes; `task check -- --all` for everything
+task spec             # the spec tree (needs `vibe` or `vibe-spec`)
+task lint             # format, clippy, types
+task test             # Rust with the coverage floor (needs cargo-llvm-cov), frontend, remote, release
+task e2e              # release binaries, desktop workflows, accessibility (needs Playwright Chromium)
+```
+
 ## Desktop app
 
 You also need Node 24 and pnpm. Start with a demo vault, so you do not test on your own files:
@@ -62,7 +74,7 @@ Tests use a stand-in for `indexed`. To test the real one:
 SHARDS_INDEXED_BIN=/path/to/indexed cargo test --test indexed_conformance -- --nocapture
 ```
 
-Without a binary the test prints `skipped`. In CI, start the **Indexed conformance** workflow by hand.
+Without a binary the test prints `skipped`. The **Weekly** workflow runs it; you can also start it by hand.
 `scripts/record-indexed-envelope.sh` records a new fixture.
 
 ## Releases

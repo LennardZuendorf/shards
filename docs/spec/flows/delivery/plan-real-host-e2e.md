@@ -1,6 +1,6 @@
 ---
 type: flow
-updated: 2026-12-10
+updated: 2026-12-24
 ---
 
 # plan: Real-host desktop workflows (M1 evidence harness)
@@ -9,7 +9,7 @@ updated: 2026-12-10
 talked to `shards-host`. This flow is the frame M1's five workflows run in
 ([#98](https://github.com/LennardZuendorf/shards/issues/98)). Harness:
 `apps/desktop/e2e/host-workflow.mjs` (`pnpm -C apps/desktop e2e`); CI:
-`.github/workflows/quality.yml` job `e2e-real-host` (ubuntu-latest, 25 min budget).
+`.github/workflows/ci.yml` job `e2e` (ubuntu-latest, 30 min budget).
 
 ## One run
 
@@ -53,6 +53,6 @@ CI fails a step if either control *passes*, and also unless the log names the re
 ## Not covered
 
 The Tauri shell (this runs the browser build; native IPC stays with `cargo test -p shards-desktop`
-and the host's `api_contract`). The [daemon milestone](plan-resident-core-rollout.md#local-delivery-gates) adds native UI, CLI and stdio MCP sharing one verified process. Matching IDs in this browser test alone cannot establish that property. The axe-core job runs separately.
+and the host's `api_contract`). The [daemon milestone](plan-resident-core-rollout.md#local-delivery-gates) adds native UI, CLI and stdio MCP sharing one verified process. Matching IDs in this browser test alone cannot establish that property. The axe-core scan runs after it in the same `e2e` job.
 
 Parent: [Delivery plan](README.md).

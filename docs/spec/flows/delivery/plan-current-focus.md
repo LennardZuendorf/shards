@@ -1,6 +1,6 @@
 ---
 type: flow
-updated: 2026-12-10
+updated: 2026-12-24
 ---
 
 # plan: Current Focus
@@ -54,7 +54,7 @@ MCP deployment gates release, not the dogfood.
   enrollment wait on operator approval, and every check in
   [sequence 2](plan-feature-sequence-2.md#local-harness-activation-follow-up) is still open.
 - **Merge queue.** #87, #88 (v0.2.0), #89 (re-stamp) here, plus vibe#98, which unblocks
-  `fetch-depth: 0` in `quality / release-tools`: that shallow checkout
-  (`.github/workflows/quality.yml`) never runs SF29, the `updated:` rule.
+  `fetch-depth: 0` in the `spec` job: its shallow checkout
+  (`.github/workflows/ci.yml`) never runs SF29, the `updated:` rule.
 
 Parent: [Section index](README.md).

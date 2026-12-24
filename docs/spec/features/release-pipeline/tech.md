@@ -3,7 +3,7 @@ type: feature-tech
 feature: release-pipeline
 sibling: product.md
 parent: ../../tech/architecture/README.md
-updated: 2026-12-17
+updated: 2026-12-24
 ---
 
 # Release pipeline — Architecture
@@ -18,9 +18,9 @@ on both Mac architectures. **Parent:** [architecture](../../tech/architecture/RE
 
 - GitHub resolves the local `LennardZuendorf/mesh` remote to the public
   `LennardZuendorf/shards` repository. No GitHub releases exist as of 2026-10-30.
-- `.github/workflows/ci.yml` checks Linux/macOS core and host, macOS desktop,
-  frontend, fixture-based Chromium accessibility, 80% core line coverage and Linux package smoke.
-  It has no release publication or macOS bundle test.
+- `.github/workflows/ci.yml` runs `spec`, `lint`, `test` (80% core line coverage floor),
+  `test (macos)` and `e2e` for the parts a change touches (`scripts/changes.ts`); `ci` is the one
+  required check. It has no release publication or macOS bundle test.
 - Versions disagree: core/plugin 0.2.0; host/desktop/Tauri 0.1.0; frontend 0.0.0.
   `tests/bundle.rs` pins plugin equality; `tests/mcp_cli.rs` pins literal 0.2.0.
 - `apps/desktop/src-tauri/tauri.conf.json` bundles only `app`, requires macOS 13.3,
@@ -69,9 +69,9 @@ The release evidence includes artifact identities and results of the [mixed-vers
 
 ## Candidate and publication
 
-1. A reusable `quality.yml` owns the existing source gates. Preserve existing visible
-   job names until required-check configuration has been checked. Add release-tool tests,
-   spec validation and workflow validation with `actionlint`.
+1. The reusable `ci.yml` owns the source gates, including release-tool tests, spec validation
+   and workflow validation with `actionlint`. A release calls it under the job key `quality`,
+   which `publish.mjs` requires, and runs every part; a CLI-only release skips the desktop app.
 2. `release.yml` runs on pushed `v*` tags; manual dispatch builds a candidate without publishing.
    Feature merges into `main` run CI only. The tagged commit must be reachable from `main`. Tag
    `vX.Y.Z[-prerelease]` must agree with the version authority. It calls quality checks on
@@ -176,12 +176,11 @@ checking only private Cellar paths does not establish that the tools are availab
 
 ## Server handoff contract
 
-`release-server.yml` is reusable but never runs implicitly while the server is disabled.
-Preflight requires the real `shards-server` Cargo package and binary, enabled configuration,
+No server release workflow exists; the server arc adds it. Its preflight requires the real `shards-server` Cargo package and binary, enabled configuration,
 `crates/shards-server/scripts/release-smoke.sh`, and `packaging/server/Dockerfile` from the
 server implementation. Missing requirements fail with their exact names before publish jobs.
 The server arc owns its configuration, database, health/readiness endpoint, auth and migrations.
-Preflight checks the real Cargo package version against the product authority. The verified
+That preflight checks the real Cargo package version against the product authority. The verified
 server archive contains the native binary and the OCI image exported after its runtime smoke;
 registry deployment remains server activation work.
 Its smoke entrypoint must start the built artifact in disposable storage, wait with a bound,

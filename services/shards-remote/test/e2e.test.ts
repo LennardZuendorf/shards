@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, rm, realpath } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { tmpdir, userInfo } from 'node:os';
+import { basename, dirname, join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import { createServer as httpsServer } from 'node:https';
@@ -41,6 +41,14 @@ test('official SDK reaches all 39 real Rust schemas and executes canonical vault
   const receiverOrigin = `https://localhost:${tlsAddress.port}`;
   const config = join(dir, 'gateway.toml');
   await writeFile(config, `vault_id = "real-e2e"\nvault_path = ${JSON.stringify(vault)}\ncore_config = ${JSON.stringify(core)}\nexternal_origin = ${JSON.stringify(receiverOrigin)}\ngrants_file = ${JSON.stringify(registry)}\nlisten_port = ${rustPort}\n`);
+  // The gateway only forwards to the vault's resident core, so start one the way an operator does:
+  // the persistent network token in the vault's state directory, then `shards-host --service`.
+  const state = join(userInfo().homedir, '.shards', 'run', digest(vault).slice(0, 16));
+  await mkdir(state, { recursive: true, mode: 0o700 });
+  await writeFile(join(state, 'core.token'), `v1.${basename(state)}.${'cd'.repeat(32)}`, { mode: 0o600 });
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('SHARDS_')));
+  const resident = spawn(join(dirname(binary), 'shards-host'), ['--service', '--no-idle', '--port', '0', '--config', core, '--vault', vault], { stdio: 'ignore', env });
+  const residentClosed = new Promise<void>(resolve => resident.once('close', () => resolve()));
   const rust = spawn(binary, ['serve', '--config', config], { stdio: ['ignore', 'ignore', 'pipe'] });
   const rustClosed = new Promise<void>(resolve => rust.once('close', () => resolve()));
   let diagnostics = ''; rust.stderr.on('data', chunk => { diagnostics += String(chunk); });
@@ -50,6 +58,12 @@ test('official SDK reaches all 39 real Rust schemas and executes canonical vault
   const client = new Client({ name: 'real-rust-acceptance', version: '1' });
   const wire: string[] = [];
   try {
+    let listening = false;
+    for (let attempt = 0; attempt < 500 && !listening && resident.exitCode === null; attempt++) {
+      listening = await readFile(join(state, 'core.json'), 'utf8').then(text => typeof JSON.parse(text).listener === 'string', () => false);
+      if (!listening) await delay(20);
+    }
+    assert.ok(listening, 'disposable resident core failed to start');
     let ready = false;
     for (let attempt = 0; attempt < 50; attempt++) { try { await gateway.probe(); ready = true; break; } catch { if (rust.exitCode !== null) break; await delay(20); } }
     assert.ok(ready, `disposable Rust receiver failed to start: ${diagnostics}`);
@@ -103,6 +117,9 @@ test('official SDK reaches all 39 real Rust schemas and executes canonical vault
     await client.close(); await close(cloud); await close(tls);
     rust.kill('SIGTERM');
     const timer = setTimeout(() => rust.kill('SIGKILL'), 1000); await rustClosed; clearTimeout(timer);
+    resident.kill('SIGTERM');
+    const residentTimer = setTimeout(() => resident.kill('SIGKILL'), 5000); await residentClosed; clearTimeout(residentTimer);
+    await rm(state, { recursive: true, force: true });
     await rm(dir, { recursive: true, force: true });
   }
 });
