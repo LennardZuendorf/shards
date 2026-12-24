@@ -267,7 +267,6 @@ cargo clippy --workspace --exclude shards-desktop --all-targets --locked -- -D w
 cargo test -p shards                                 # the core suite
 cargo test -p shards --test note_cli                 # one integration file
 cargo llvm-cov --locked --fail-under-lines 80        # core coverage floor (ratchets up, never down)
-./scripts/smoke.sh                                   # verb smoke test against a throwaway vault
 cargo run -q --bin shards -- --help                  # CLI help (three bins, no default-run)
 ./scripts/install.sh                                 # install matching clients and daemon
 
@@ -343,7 +342,7 @@ shards/
 ├── Cargo.toml, Cargo.lock, rust-toolchain.toml, rustfmt.toml, clippy.toml
 ├── config.example.toml  # every config key, documented; loaded by tests/bundle.rs
 ├── docs/screenshots/    # desktop prototype screenshots used by the README
-├── scripts/             # smoke.sh, install.sh, demo-vault.sh and the TypeScript
+├── scripts/             # check.ts + changes.ts (CI), install.sh, demo-vault.sh and the TypeScript
 │                        #   native agent-plugin packager/tests (Node build tooling only)
 ├── docs/spec/           # layered spec, managed through the `spec` skill
 │   ├── README.md AGENTS.md product.md tech.md design.md plan.md lessons.md

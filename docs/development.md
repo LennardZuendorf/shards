@@ -10,7 +10,6 @@ You need Rust 1.94+; `rustup` picks the pinned version.
 ```bash
 cargo build -p shards -p shards-host --bins   # CLI, MCP server and daemon
 cargo test -p shards                          # core tests
-./scripts/smoke.sh                            # every command against a temporary vault
 ./scripts/install.sh                          # install into ~/.cargo/bin
 ```
 

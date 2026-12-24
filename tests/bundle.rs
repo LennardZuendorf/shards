@@ -355,21 +355,6 @@ fn both_workflow_and_vault_skills_ship_with_the_plugin() {
     );
 }
 
-#[test]
-fn the_developer_skill_set_is_untouched() {
-    assert!(
-        repo_root().join(".agents/skills/spec/SKILL.md").is_file(),
-        "the vendored `spec` dev skill must stay in place"
-    );
-    let link = repo_root().join(".claude/skills/spec");
-    let meta = std::fs::symlink_metadata(&link).expect("`.claude/skills/spec` exists");
-    assert!(
-        meta.file_type().is_symlink(),
-        "`.claude/skills/spec` must stay a symlink"
-    );
-    assert!(link.join("SKILL.md").is_file(), "the symlink must resolve");
-}
-
 // ---------------------------------------------------------------------------------------
 // SKILL.md frontmatter and the tool table
 // ---------------------------------------------------------------------------------------

@@ -35,21 +35,6 @@ talked to `shards-host`. This flow is the frame M1's five workflows run in
 The tally step fails the job unless all five rows ran and every UI id equals its CLI id: a workflow
 that silently stopped running would otherwise make the job look better, not worse.
 
-## Negative controls
-
-`--readonly-vault` locks every file and directory of the seeded vault (0555/0444) before the UI
-drives it — the root alone is not enough, because the host creates `tasks/open/` at boot. That run
-is red at `quick-add a task in the UI` with
-`422 … shards_task_new … Permission denied (os error 13)` and a failure screenshot.
-
-`--readonly-at edit` is the second control: workflow 1 runs writable, then the vault turns
-read-only and workflow 2 must fail at `the CLI shows the new due date and priority`. It exists
-because the first control only proves the *create* write is real; this one proves a later workflow
-cannot fake its outcome in the browser. `search` writes nothing, so `--readonly-at` refuses it.
-
-CI fails a step if either control *passes*, and also unless the log names the refused write
-(`FAILED STEP: …`) — a control that fails for the wrong reason proves nothing.
-
 ## Not covered
 
 The Tauri shell (this runs the browser build; native IPC stays with `cargo test -p shards-desktop`

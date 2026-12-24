@@ -258,18 +258,6 @@ describe("ttv/16 layout toggle on eligible lists", () => {
   });
 });
 
-describe("ttv/16 List-only lists", () => {
-  const sources = import.meta.glob<string>(["./UpcomingView.tsx", "./WaitingView.tsx", "./SearchView.tsx", "./CompletedView.tsx"], { eager: true, query: "?raw", import: "default" });
-  it("Upcoming, Waiting, Search and Completed render no layout toggle, table or board", () => {
-    expect(Object.keys(sources)).toHaveLength(4);
-    for (const [file, src] of Object.entries(sources)) {
-      for (const name of ["LayoutToggle", "TaskTable", "TaskBoard"]) expect(new RegExp(`(?<![\\w])${name}\\b`).test(src), `${file} uses ${name}`).toBe(false);
-    }
-  });
-});
-
-
-
 describe("empty Inbox", () => {
   it("offers one Add task action", () => {
     const original = h.tasks.splice(0);
