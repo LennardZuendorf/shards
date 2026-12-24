@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-11-19
+updated: 2026-12-24
 ---
 
 # tech-surfaces: Surfaces (2/4)
@@ -18,7 +18,7 @@ updated: 2026-11-19
   `claimed_by` only, conflict = the shared claim-conflict envelope, `--force` on release breaks a
   foreign holder. `--mine` on note list is owner-or-claimed_by. The status census carries
   per-agent `notes_owned`/`notes_claimed`, appended last. Pinned by `tests/note_cli.rs`,
-  `tests/race.rs` (8-way real-process claim race), `tests/review_regressions.rs`,
+  `tests/race.rs` (8-way real-process claim race), `tests/vault_invariants_cli.rs`,
   `tests/mcp_cli.rs`, `tests/bundle.rs`.
 - **Project envelope** — one membership rule per space, all read-time: tasks by `project`
   equality, notes by `related` containment, memories by `project` equality. The `project` lens

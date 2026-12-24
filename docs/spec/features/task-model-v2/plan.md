@@ -3,7 +3,7 @@ type: feature-plan
 feature: task-model-v2
 sibling: tech.md
 parent: ../../flows/delivery/README.md
-updated: 2026-11-30
+updated: 2026-12-24
 ---
 
 # Feature: Task Model v2 — Implementation Plan
@@ -129,7 +129,7 @@ Units are `task-model-v2/n`. They are never renumbered. Cite them in commits, fo
 ### task-model-v2/1 — Model, priorities, calendar rendering, sort keys
 
 **Status:** DONE (2026-10-16). Evidence: `cargo test -p shards` → passed,
-including `tests/task_v2_cli.rs::{priority_sorts_urgent_high_normal_low_then_unset,
+including `tests/task_fields_cli.rs::{priority_sorts_urgent_high_normal_low_then_unset,
 sort_by_due_puts_undated_last_and_sort_by_order_ranks_manually,
 a_task_without_v2_fields_keeps_the_v1_shape}`. The R19 stamps (25 keys) belong to
 task-model-v2/3.
@@ -174,7 +174,7 @@ failed.
 drift is solved at finish time by `Advance::rule` (the clamp pin), so `Rule::pin_monthly` is
 superseded. `Rule::first_on_or_after` is not built; only the task-model-v2/3 due default needs it.
 Evidence: `cargo test -p shards --lib domain::recur` (in the 1502), and
-`tests/task_v2_cli.rs::{a_monthly_repeat_on_day_31_survives_a_short_month,
+`tests/task_fields_cli.rs::{a_monthly_repeat_on_day_31_survives_a_short_month,
 a_yearly_repeat_on_feb_29_returns_in_the_next_leap_year,
 a_completion_anchored_daily_repeat_restarts_from_today}`.
 
@@ -228,7 +228,7 @@ model::task domain::recur` → 0 failed, including
 `recur_from_without_recur_is_refused_on_create_and_on_update`,
 `clearing_due_on_a_recurring_task_is_refused_but_clearing_recur_is_not` and
 `first_on_or_after_starts_the_series_on_its_schedule`; through the binary,
-`tests/task_v2_cli.rs::{cross_field_rejections_name_the_field_and_write_nothing,
+`tests/task_fields_cli.rs::{cross_field_rejections_name_the_field_and_write_nothing,
 a_rule_without_due_starts_on_its_first_occurrence, the_deadline_may_fall_before_the_due_date}`.
 
 The spec states no deadline/due ordering rule — R3 explicitly says the deadline need not fall on
@@ -283,7 +283,7 @@ in the frontmatter as history, and no `next_due`. Without it a recurring finish 
 before. Landed earlier: `terminate_with` with the recurring branch, `completed` on finish,
 `Terminated.{next_due, warnings}`, the `expected_due` precondition, the claim release, and
 `reopen`. A corrupt stored rule closes the task with a warning (product R5 scenario changed to
-match). Evidence: `tests/task_v2_cli.rs::{finishing_a_recurring_task_advances_due_and_deadline_and_keeps_it_open,
+match). Evidence: `tests/task_fields_cli.rs::{finishing_a_recurring_task_advances_due_and_deadline_and_keeps_it_open,
 finish_final_ends_a_recurring_series_and_plain_finish_still_advances,
 expected_due_makes_a_retried_recurring_finish_a_no_op,
 a_hand_edited_invalid_recur_never_blocks_a_finish, reopen_moves_a_done_task_back_and_clears_completed}`;
@@ -338,7 +338,7 @@ R14 rest rule in `Availability::Ready`
 `next_skips_a_resting_recurring_task_and_takes_the_same_task_without_recur`), and
 `deps::readiness_all` — one graph build per list, with the set verdict
 `ReadinessAll::all_ready` covering unsatisfied blockers, `needs-input` and `agent-error`.
-Evidence: `tests/task_v2_cli.rs::{list_filters_by_due_window_overdue_parent_and_section,
+Evidence: `tests/task_fields_cli.rs::{list_filters_by_due_window_overdue_parent_and_section,
 none_selects_the_absence_of_a_parent_or_section}`,
 `domain::tasks::tests::none_selects_the_absence_of_a_relation`,
 `domain::deps::tests::{readiness_all_answers_for_a_whole_set_from_one_snapshot,
@@ -380,7 +380,7 @@ src/domain/tasks.rs   # TaskQuery, Sel, list_with, rest rule, unit tests
 binary: the six sort keys, `task finish --expected-due` and `--final`, the `none` selectors on
 `--parent` and `--section`, and the `next_due` / `warnings` extras. The binary-level R19 stamp test
 is `create_and_finish_stamp_the_acting_identity_with_no_new_flag`. Evidence:
-`shards task {new,update,list,finish} --help` and `tests/task_v2_cli.rs`; `tests/foundation_cli.rs::root_help_lists_the_commands_in_the_fixed_order`
+`shards task {new,update,list,finish} --help` and `tests/task_fields_cli.rs`; `tests/cli_contract.rs::root_help_lists_the_commands_in_the_fixed_order`
 still pins the root-help order.
 
 **Goal:** Every v2 flag on `task new`, `update`, `finish` and `list`, with sort keys, report extras
@@ -395,7 +395,7 @@ and meta lines.
 ```
 src/cli/mod.rs          # TaskSub::{New,Update,Finish,List} args, help text
 src/cli/task.rs         # TASK_SORT_KEYS (6), dispatch mapping, terminate_report, next_due notice, meta_lines
-tests/task_v2_cli.rs    # NEW (TZ=UTC; relative and far-past/far-future fixtures)
+tests/task_fields_cli.rs    # NEW (TZ=UTC; relative and far-past/far-future fixtures)
 tests/task_cli.rs       # priority message, sort-key message, key-order assertion
 ```
 
@@ -410,7 +410,7 @@ tests/task_cli.rs       # priority message, sort-key message, key-order assertio
 - `SHARDS_AGENT=flights-agent shards task new "x" --owner alice --json` → `created_by` and
   `updated_by` are `flights-agent`. No flag sets a stamp.
 
-**Verification:** `cargo test -p shards --test task_v2_cli --test task_cli --test task_dep_cli` → 0
+**Verification:** `cargo test -p shards --test task_fields_cli --test task_cli --test task_dep_cli` → 0
 failed. `cargo run -q -- task list --help` lists the new flags.
 
 ---
@@ -420,7 +420,7 @@ failed. `cargo run -q -- task list --help` lists the new flags.
 **Status:** DONE (2026-11-30). `src/mcp/schema.rs` and `src/mcp/tools.rs` carry every v2 param:
 the new fields, `expected_due` and `final` on `shards_task_finish`, the `none` descriptions on
 `shards_task_list`, `order` as `OptNumOrClear` on `shards_task_update`, and `Ann::Write` on
-`shards_task_finish`. Evidence: `tests/task_v2_cli.rs::{the_mcp_schemas_carry_the_v2_parameters,
+`shards_task_finish`. Evidence: `tests/task_fields_cli.rs::{the_mcp_schemas_carry_the_v2_parameters,
 mcp_round_trips_v2_fields_filters_and_a_recurring_finish,
 mcp_and_cli_agree_on_none_selectors_and_a_final_finish}`;
 `tests/mcp_cli.rs::the_tool_list_is_forty_two_names_in_registration_order`.
@@ -613,8 +613,8 @@ Checked against the working tree on 2026-11-30 (code, `--help`, and binary probe
 
 | Unit | Status | Evidence |
 |---|---|---|
-| task-model-v2/1 | DONE | `cargo test -p shards` 1502/0; `tests/task_v2_cli.rs` sort and v1-shape tests |
-| task-model-v2/2 | DONE | `domain::recur` unit tests; monthly-31 and Feb-29 tests in `tests/task_v2_cli.rs` |
+| task-model-v2/1 | DONE | `cargo test -p shards` 1502/0; `tests/task_fields_cli.rs` sort and v1-shape tests |
+| task-model-v2/2 | DONE | `domain::recur` unit tests; monthly-31 and Feb-29 tests in `tests/task_fields_cli.rs` |
 | task-model-v2/3 | DONE | cross-field rules in `recur_rules` and the `first_on_or_after` due default; `recur_from_without_recur_is_refused_on_create_and_on_update`, `clearing_due_on_a_recurring_task_is_refused_but_clearing_recur_is_not`, `cross_field_rejections_name_the_field_and_write_nothing` |
 | task-model-v2/4 | DONE | `--final` and the plain recurring finish; `finish_final_ends_a_recurring_series_and_plain_finish_still_advances`, `final_ends_a_series_in_done_and_keeps_the_rule`, plus the landed recurring/`expected_due`/reopen tests |
 | task-model-v2/5 | DONE | `none` selectors (`none_selects_the_absence_of_a_parent_or_section`); rest rule (`resting_recurring_tasks_leave_ready_but_stay_in_every_other_list`, `next_skips_a_resting_recurring_task_…`); `readiness_all` (`readiness_all_answers_for_a_whole_set_from_one_snapshot`, `the_batch_snapshot_matches_per_task_readiness`) |

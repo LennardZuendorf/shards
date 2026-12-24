@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-12-10
+updated: 2026-12-24
 ---
 
 # tech-core: Performance
@@ -10,7 +10,7 @@ updated: 2026-12-10
 
 Measure local CLI startup, a first call that starts the daemon, and a call to a running daemon
 separately. The [performance budgets](../architecture/tech-performance-budgets.md) own the
-targets and measurement conditions. The existing `tests/foundation_cli.rs` minimum-of-ten
+targets and measurement conditions. The existing `tests/cli_contract.rs` minimum-of-ten
 warm-filesystem check is a CLI regression check. It cannot certify a cold daemon start or the
 latency of a large vault.
 
