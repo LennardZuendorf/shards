@@ -25,9 +25,8 @@ runtime compatibility on macOS 13.3. Linux desktop and Windows are not release t
 
 ## One-time activation
 
-1. Merge this pipeline through normal review and CI. Existing required-check names acquire
-   the reusable `quality` workflow prefix; compare the actual check names and update branch
-   protection before requiring them. The pipeline does not change repository protection.
+1. Merge this pipeline through normal review and CI. Require one check, `ci`, in branch
+   protection. The pipeline does not change repository protection.
 2. Create or reuse the public `LennardZuendorf/homebrew-tap` repository with default branch
    `main`. The tap is shared by several LennardZuendorf projects and is protected: only its own
    reconciler (`.github/workflows/publish.yml` in the tap) writes it, through an auto-merged PR.
@@ -342,7 +341,8 @@ The server implementation must provide:
 - `packaging/server/Dockerfile`, whose runtime image is tested before packaging.
 - Matching product version metadata and successful native/image evidence before enablement.
 
-The prepared reusable workflow builds, tests and packages a Linux x86_64 server. Its archive
+No server release workflow exists yet. The server arc adds one that builds, tests and packages a
+Linux x86_64 server. Its archive
 contains the native binary and `image.tar` exported from the already tested OCI image, so
 distribution does not rebuild the image. Registry deployment and hosted infrastructure remain
 server activation work. The existing CLI and desktop never depend on this server.

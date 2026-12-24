@@ -244,7 +244,7 @@ emitter is hand-written), `serde_json` with `preserve_order` + `indexmap` (order
 - Rust: `cargo fmt`, `cargo clippy`, `cargo test`, `assert_cmd` + `predicates` (integration
   tests drive the real binary), `tempfile`, `serial_test`, `cargo-llvm-cov` (coverage floor in
   CI).
-- `pre-commit`: local hooks that run the same commands CI runs.
+- `pre-commit`: local hooks for fmt, clippy and test. `task check` runs what CI runs.
 - Frontend: pnpm scripts in `apps/desktop`.
 
 ---
@@ -254,15 +254,19 @@ emitter is hand-written), `serde_json` with `preserve_order` + `indexmap` (order
 ### Common commands
 
 ```bash
+# what CI runs (scripts/changes.ts picks the parts; node 24)
+task check                                           # your changes; `task check -- --all` for everything
+task spec | task lint | task test | task e2e         # one kind of check, whole
+
 # core (lib + CLI + stdio MCP)
 cargo build -p shards -p shards-host --bins          # local client and daemon executables
 cargo build --release -p shards -p shards-host --bins # optimized clients and daemon
 cargo fmt --all --check                              # format gate (whole workspace)
 cargo clippy --all-targets --locked -- -D warnings   # lint gate (core; default-members = ["."])
-cargo clippy --workspace --exclude shards-desktop --all-targets --locked -- -D warnings  # CI check job
+cargo clippy --workspace --exclude shards-desktop --all-targets --locked -- -D warnings  # CI lint job
 cargo test -p shards                                 # the core suite
 cargo test -p shards --test note_cli                 # one integration file
-cargo llvm-cov --locked --fail-under-lines 80        # coverage gate (ratchets up, never down)
+cargo llvm-cov --locked --fail-under-lines 80        # core coverage floor (ratchets up, never down)
 ./scripts/smoke.sh                                   # verb smoke test against a throwaway vault
 cargo run -q --bin shards -- --help                  # CLI help (three bins, no default-run)
 ./scripts/install.sh                                 # install matching clients and daemon
