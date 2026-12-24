@@ -195,7 +195,7 @@ No live server deployment or infrastructure provisioning is part of this change.
 Use isolated HOME/config and cleared `SHARDS_*`/`MESH_*` values for tests, with explicitly
 seeded disposable vaults. Exercise the actual shipped `shards-mcp` with bounded stdio
 `initialize`, `tools/list` and a read-only call. Reject leaked `host_*` agent tools.
-Reuse `scripts/smoke.sh` through `SHARDS_BIN`, then add semantic result assertions.
+Assert semantic results there; verb coverage belongs to the CLI integration tests.
 Mount DMGs read-only and inspect/run embedded tools. Record native app launch separately;
 fixture Chromium accessibility results cannot substitute for native macOS evidence. On clean tools-only and desktop installs, cold-start each included surface with the remote service unavailable. Verify that each finds the packaged daemon and reaches the installed vault. Verify the same vault and daemon identity across clients after one client writes.
 
