@@ -305,6 +305,20 @@ node scripts/release/desktop.mjs build aarch64-apple-darwin dist/release
   ordering is a composition of stable sorts.
 - New workspace crates mirror the same clippy denies.
 
+### CI and tests
+
+CI runs only what the changed files can affect. The contract is [docs/spec/tech/ci.md](docs/spec/tech/ci.md). Keep it that way:
+
+- **One pull request workflow.** Add a step or job to `ci.yml`, never a second workflow for pull requests. Scheduled checks go in
+  `weekly.yml`. `release.yml` calls `ci.yml`, so a release runs everything.
+- **Shared names only.** Jobs are `changes`, `spec`, `lint`, `test`, `test (macos)`, `e2e` and `ci`. `ci` is the one check a ruleset requires.
+- **The rules say what to skip.** They live in `scripts/changes.ts`. When you add a top-level folder, add a
+  rule and a case in `scripts/changes.test.ts`. A path without a rule runs everything.
+- **Tests have a place.** CLI and MCP behaviour goes in `tests/<verb>_cli.rs`, crate tests in
+  `crates/<crate>/tests/`, frontend tests next to the component, browser workflows in `apps/desktop/e2e/`. Name a test after the behaviour it covers.
+- **Test the product.** Do not add tests that pin docs wording, source text or the shape of CI.
+- **Run `task check` before you push.** It picks the same checks as a pull request.
+
 ### Git commit standards
 
 Format: **`type(scope): subject`**. Write it imperative and lowercase, at most 50 chars, with no
