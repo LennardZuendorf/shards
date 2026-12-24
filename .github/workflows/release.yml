@@ -197,7 +197,7 @@ jobs:
   # failed dispatch fails this job; re-run it. Whether the tap installs is the tap's own verify.
   notify-tap:
     needs: publish
-    if: ${{ needs.publish.result == 'success' && !contains(github.ref_name, '-') }}
+    if: ${{ !cancelled() && needs.publish.result == 'success' && !contains(github.ref_name, '-') }}
     uses: LennardZuendorf/homebrew-tap/.github/workflows/notify.yml@main
     secrets:
       token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
