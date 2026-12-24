@@ -1,6 +1,17 @@
 # Desktop UI audit fixes
 
-Status: awaiting approval. Audited at `e3356fd` (v0.7.0 line), 2026-12-24.
+Status: approved 2026-12-24. Audited at `e3356fd` (v0.7.0 line), 2026-12-24.
+
+## Context
+
+**Serves:** the [desktop app contract](../../spec/features/desktop-app/product.md) (R14, R25, R27,
+R28, R48) and the [design system](../../spec/tech/design-system/README.md).
+
+**Constrained-by:** [layout](../../spec/tech/design-system/design-layout.md),
+[empty states](../../spec/tech/design-system/design-empty-states.md),
+[interaction conventions](../../spec/tech/design-system/design-interaction-conventions.md),
+[R22 read-only notes](../../spec/features/desktop-app/product.md) and `AGENTS.md` (language
+boundaries, Tauri 2, `Host::call` only).
 
 ## Intent
 
