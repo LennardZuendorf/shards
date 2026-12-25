@@ -102,9 +102,16 @@ export function CommandPalette({ trigger }: { trigger?: ReactElement }) {
   };
   const destinations = [{ id: null, title: "Inbox", key: "inbox" }, ...projects.map((p) => ({ id: p.id, title: p.title, key: p.id }))];
 
+  const assignees = [...members.values()].filter((member) => member.id !== contextTask?.owner);
+  // Only a search that starts a hand-off word or a member's name puts the hand-off above the rest.
+  const namesHandoff =
+    needle !== "" &&
+    ["hand", "handoff", "hand off", "assign", ...assignees.flatMap((m) => [m.id, m.name, ...m.name.split(/\s+/)])].some((word) =>
+      word.toLowerCase().startsWith(needle),
+    );
   const handoffGroup = contextTask && handoff.canAssign && (
     <CommandGroup heading={`Hand off · ${contextTask.title}`}>
-      {[...members.values()].filter(member => member.id !== contextTask.owner).map(member => (
+      {assignees.map(member => (
         <CommandItem key={member.id} value={`handoff:${member.id}`} keywords={["hand", "handoff", "assign", member.name, member.id]} onSelect={run(() => actions.setOwner(contextTask, member.id))} className={ITEM}>
           <MemberAvatar id={member.id} size="xs" />
           Hand off to {member.name}
@@ -143,7 +150,7 @@ export function CommandPalette({ trigger }: { trigger?: ReactElement }) {
           </CommandEmpty>
 
           {/* cmdk does not reorder groups, so a typed hand-off must sit first in the document. */}
-          {needle && handoffGroup}
+          {namesHandoff && handoffGroup}
 
           {taskHits.length > 0 && (
             <CommandGroup heading="Tasks">
@@ -236,7 +243,7 @@ export function CommandPalette({ trigger }: { trigger?: ReactElement }) {
           </CommandGroup>
 
           {/* After Actions: Enter on an empty search must never edit the selected task. */}
-          {!needle && handoffGroup}
+          {!namesHandoff && handoffGroup}
 
           {contextTask && (
             <CommandGroup heading={contextTask.title}>
