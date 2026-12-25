@@ -48,7 +48,7 @@ export function InboxView() {
         </>
       }
       below={<FilterChips filters={vo.options.filters} onChange={vo.setFilters} />}
-      subtitle={q.data ? <span>{n ? `${n} task${n > 1 ? "s" : ""}` : "Nothing waiting"}</span> : null}
+      subtitle={q.data && n ? <span>{`${n} task${n > 1 ? "s" : ""}`}</span> : null}
     >
       {q.isLoading ? (
         <TaskListSkeleton />

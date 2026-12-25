@@ -18,6 +18,7 @@
         "height": 820,
         "minWidth": 760,
         "minHeight": 520,
+        "zoomHotkeysEnabled": true,
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
         "trafficLightPosition": {

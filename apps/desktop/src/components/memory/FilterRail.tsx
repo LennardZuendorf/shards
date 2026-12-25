@@ -62,7 +62,8 @@ function FacetItem({ active, onClick, children, count }: { active: boolean; onCl
   );
 }
 
-export function FilterRail({ all, filters, className }: { all: Memory[]; filters: MemoryFilters; className?: string }) {
+/** `pending`: the memories are not read yet, so no count is a fact. */
+export function FilterRail({ all, filters, pending, className }: { all: Memory[]; filters: MemoryFilters; pending?: boolean; className?: string }) {
   const members = useMemberMap();
   const loadedProjects = useProjects().data;
   const projects = loadedProjects ?? [];
@@ -136,7 +137,7 @@ export function FilterRail({ all, filters, className }: { all: Memory[]; filters
         {MEMORY_KINDS.map((k) => {
           const M = KIND_META[k];
           return (
-            <FacetItem key={k} active={!!filters.kinds?.includes(k)} onClick={() => toggleKind(k)} count={counts.kind.get(k) ?? 0}>
+            <FacetItem key={k} active={!!filters.kinds?.includes(k)} onClick={() => toggleKind(k)} count={pending ? undefined : (counts.kind.get(k) ?? 0)}>
               <M.icon className={cn("size-3.5", M.text)} />
               {M.label}
             </FacetItem>
@@ -146,13 +147,13 @@ export function FilterRail({ all, filters, className }: { all: Memory[]; filters
 
       <Facet title="Scope">
         {(["shared", "private"] as const).map((s) => (
-          <FacetItem key={s} active={filters.scope === s} onClick={() => setRouteQuery({ scope: filters.scope === s ? null : s })} count={s === "private" ? counts.priv : counts.shared}>
+          <FacetItem key={s} active={filters.scope === s} onClick={() => setRouteQuery({ scope: filters.scope === s ? null : s })} count={pending ? undefined : s === "private" ? counts.priv : counts.shared}>
             <span className="capitalize">{s}</span>
           </FacetItem>
         ))}
       </Facet>
 
-      {counts.owner.size > 0 && (
+      {!pending && counts.owner.size > 0 && (
         <Facet title="Author">
           {[...counts.owner.entries()]
             .sort((a, b) => b[1] - a[1])
@@ -168,7 +169,7 @@ export function FilterRail({ all, filters, className }: { all: Memory[]; filters
         </Facet>
       )}
 
-      {counts.project.size > 0 && (
+      {!pending && counts.project.size > 0 && (
         <Facet title="Project">
           {[...counts.project.entries()]
             // R35: an archived project is not offered as a filter value — unless it is the value
@@ -199,13 +200,13 @@ export function FilterRail({ all, filters, className }: { all: Memory[]; filters
         <label className="flex h-7 items-center gap-2 rounded-md px-2 text-[13px] hover:bg-muted">
           <EyeOffIcon className="size-3.5 text-muted-foreground" />
           Expired
-          <span className="text-xs text-muted-foreground tabular-nums">{counts.expired}</span>
+          {!pending && <span className="text-xs text-muted-foreground tabular-nums">{counts.expired}</span>}
           <Switch size="sm" className="ml-auto" checked={!!filters.includeExpired} onCheckedChange={(v) => setRouteQuery({ expired: v ? "1" : null })} />
         </label>
         <label className="flex h-7 items-center gap-2 rounded-md px-2 text-[13px] hover:bg-muted">
           <EyeOffIcon className="size-3.5 text-muted-foreground" />
           Superseded
-          <span className="text-xs text-muted-foreground tabular-nums">{counts.superseded}</span>
+          {!pending && <span className="text-xs text-muted-foreground tabular-nums">{counts.superseded}</span>}
           <Switch size="sm" className="ml-auto" checked={!!filters.includeSuperseded} onCheckedChange={(v) => setRouteQuery({ superseded: v ? "1" : null })} />
         </label>
       </Facet>

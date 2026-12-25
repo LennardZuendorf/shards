@@ -4,6 +4,7 @@ fn main() {
             "shards_call",
             "shards_open",
             "host_pick_vault",
+            "shards_set_unsaved",
         ]),
     ))
     .unwrap_or_else(|e| panic!("tauri build: {e}"));

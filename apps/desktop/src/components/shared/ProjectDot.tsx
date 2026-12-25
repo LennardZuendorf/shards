@@ -1,4 +1,5 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
+import { useSyncExternalStore } from "react";
 import { ProjectShardIcon } from "@/components/shared/ShardsIcon";
 import { resolveProjectIcon } from "@/lib/identity";
 import { qk } from "@/lib/query";
@@ -27,6 +28,12 @@ export function ProjectDot({
 
 /** No explicit `icon`: read the project's stored one from the projects cache (never fetches). */
 function LookedUp({ id, size, className }: { id: string; size: 14 | 16; className?: string }) {
-  const cached = useQuery<Project[]>({ queryKey: qk.host.projects, enabled: false });
-  return <ProjectShardIcon name={resolveProjectIcon(id, cached.data?.find((p) => p.id === id)?.icon)} size={size} className={cn("text-muted-foreground", className)} />;
+  // Subscribes to the cache without creating a query, which would need a queryFn.
+  const client = useQueryClient();
+  const projects = useSyncExternalStore(
+    (onChange) => client.getQueryCache().subscribe(onChange),
+    () => client.getQueryData<Project[]>(qk.host.projects),
+    () => undefined,
+  );
+  return <ProjectShardIcon name={resolveProjectIcon(id, projects?.find((p) => p.id === id)?.icon)} size={size} className={cn("text-muted-foreground", className)} />;
 }

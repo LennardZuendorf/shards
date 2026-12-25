@@ -240,7 +240,7 @@ export function useRemoveTask() {
         });
       } else toast.error(`Couldn’t delete: ${errorText(e)}`);
     },
-    onSuccess: (file, t) => toastWithUndo(`Deleted “${t.title}”`, () => hostRestore(file)),
+    onSuccess: (file, t) => toastWithUndo(`Deleted “${t.title}”`, () => hostRestore(file), { deletion: true }),
     onSettled: () => invalidate(client),
   });
 }
@@ -279,7 +279,7 @@ function useRemoveFamily() {
     onSuccess: (files, { task, kids }) =>
       toastWithUndo(`Deleted “${task.title}” and ${plural(kids.length, "subtask")}`, async () => {
         for (const f of files) await hostRestore(f);
-      }),
+      }, { deletion: true }),
     onSettled: () => invalidate(client),
   });
 }

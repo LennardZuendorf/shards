@@ -2,6 +2,7 @@
  * Shared data hooks over the API + query keys. Views should prefer these so caches are shared
  * (and invalidated by vault events) across the sidebar, palette and views.
  */
+import { isUnknownToolError } from "@/lib/errors";
 import { withProjectColors } from "./color";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
@@ -49,8 +50,8 @@ export function useNotes(args: NoteListArgs = {}) {
 }
 
 /** Every Markdown file in the notes space (read-only browser). */
-export function useNoteFiles() {
-  return useQuery({ queryKey: qk.notes.files, queryFn: hostNotesBrowse, staleTime: 30_000 });
+export function useNoteFiles(opts: { enabled?: boolean } = {}) {
+  return useQuery({ queryKey: qk.notes.files, queryFn: hostNotesBrowse, staleTime: 30_000, enabled: opts.enabled });
 }
 
 /** One browsed file with its body. */
@@ -58,11 +59,14 @@ export function useNoteFile(path: string | null | undefined) {
   return useQuery({ queryKey: qk.notes.file(path ?? ""), queryFn: () => hostNoteRead(path ?? ""), enabled: !!path });
 }
 
-/** `host_status`, or `null` when the host does not implement it yet. */
+/** `host_status`, or `null` when the host does not implement it yet. Other failures are errors. */
 export function useHostStatus() {
   return useQuery<HostStatus | null>({
     queryKey: qk.host.status,
-    queryFn: () => hostStatus().catch(() => null),
+    queryFn: () => hostStatus().catch((e: unknown) => {
+      if (isUnknownToolError(e)) return null;
+      throw e;
+    }),
     staleTime: 60_000,
   });
 }

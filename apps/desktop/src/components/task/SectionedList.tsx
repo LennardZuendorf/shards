@@ -24,6 +24,7 @@ import { countTopLevel } from "./model";
 import { useSectionStore } from "./section-store";
 import { TaskList, type TaskGroupSpec } from "./TaskList";
 import { useTaskViewModel, type ViewStatePatch } from "./useTaskTable";
+import { useUnsaved } from "@/lib/unsaved";
 
 export interface SectionedListProps {
   /** `null` = Inbox. */
@@ -191,6 +192,7 @@ function SectionMenu({ onRename, onRemove, onMove, count }: { onRename: () => vo
 /** Inline name editor for sections. `onDone(null)` = cancelled. */
 export function InlineName({ initial, onDone, placeholder }: { initial: string; onDone: (v: string | null) => void; placeholder?: string }) {
   const [v, setV] = useState(initial);
+  useUnsaved("section-name", v.trim() !== initial.trim());
   const done = useRef(false);
   const finish = (val: string | null) => {
     if (done.current) return;

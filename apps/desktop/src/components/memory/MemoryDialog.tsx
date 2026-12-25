@@ -18,6 +18,7 @@ import { TagEditor } from "@/components/note/TagEditor";
 import { ImportanceDots, KIND_META } from "./badges";
 import { useCreateMemory } from "./hooks";
 import { useRenderReset } from "@/hooks/use-render-reset";
+import { useUnsaved } from "@/lib/unsaved";
 
 const EXPIRY_PRESETS = [
   { value: "never", label: "Never" },
@@ -62,6 +63,10 @@ export function MemoryDialog({
   const [owner, setOwner] = useState<string>(NONE);
   const [tags, setTags] = useState<string[]>([]);
   const [body, setBody] = useState("");
+  /** What this opening prefilled: only a difference from it is the operator's own text. */
+  const [opened, setOpened] = useState({ title: "", body: "", source: "" });
+  const typedExpiry = expiry === "custom" && customExpiry.trim() !== "";
+  useUnsaved("memory-dialog", open && (title !== opened.title || body !== opened.body || source !== opened.source || typedExpiry));
 
   useRenderReset([open, supersede, prefill, defaults?.kind, defaults?.project, defaults?.owner, me], () => {
     if (!open) return;
@@ -77,6 +82,7 @@ export function MemoryDialog({
     setOwner(s?.owner ?? defaults?.owner ?? me ?? NONE);
     setTags(s?.tags ?? []);
     setBody(s?.body?.trim() ?? "");
+    setOpened({ title: s?.title ?? "", body: s?.body?.trim() ?? "", source: s?.source ?? "" });
   });
 
   const submit = (e?: FormEvent) => {
@@ -180,7 +186,7 @@ export function MemoryDialog({
               <div>
                 <FieldLabel>Author</FieldLabel>
                 <Select value={owner} onValueChange={setOwner}>
-                  <SelectTrigger size="sm" className="w-full">
+                  <SelectTrigger aria-label="Author" size="sm" className="w-full">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -196,7 +202,7 @@ export function MemoryDialog({
               <div>
                 <FieldLabel>Project</FieldLabel>
                 <Select value={project} onValueChange={setProject}>
-                  <SelectTrigger size="sm" className="w-full">
+                  <SelectTrigger aria-label="Project" size="sm" className="w-full">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -213,7 +219,7 @@ export function MemoryDialog({
                 <FieldLabel>Expires</FieldLabel>
                 <div className="flex gap-1.5">
                   <Select value={expiry} onValueChange={setExpiry}>
-                    <SelectTrigger size="sm" className="w-full">
+                    <SelectTrigger aria-label="Expires" size="sm" className="w-full">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>

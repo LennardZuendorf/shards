@@ -8,12 +8,25 @@ import AxeBuilder from "@axe-core/playwright";
 import { runFlintRegressions } from "./flint-regressions.mjs";
 import { runFlintVisualQa } from "./flint-visual-qa.mjs";
 import { runSplitLayout } from "./split-layout.mjs";
+import { runVisibleBreakage } from "./visible-breakage.mjs";
 
 const a11yDir = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(a11yDir, "..");
 const baselinePath = path.join(root, "a11y-baseline.json");
 const fixtures = JSON.parse(await readFile(path.join(a11yDir, "fixtures.json"), "utf8"));
 const updateBaseline = process.argv.includes("--update-baseline");
+const statesOnly = process.argv.includes("--states-only");
+const partialFlag = ["--states-only", "--flint-only", "--visual-only", "--breakage-only"].find((flag) => process.argv.includes(flag));
+// A partial run sees only part of the violations, so writing it out would drop the rest of the baseline.
+if (updateBaseline && partialFlag) {
+  console.error(`--update-baseline cannot be combined with ${partialFlag}`);
+  process.exit(1);
+}
+// Audit finding 9: data the route list does not reach. fixtures.json stays as the other suites expect it.
+const auditData = structuredClone(fixtures);
+Object.assign(auditData.tasks[0], { status: "claimed", claim_harness: "other-tool", claim_session: "abcdef123456", claim_label: "session" });
+auditData.scratch = [{ type: "scratch", name: "empty-pad", agent: "codex", tags: [], created: "2026-10-01T00:00:00Z", updated: "2026-10-01T00:00:00Z", body: "" }];
+auditData.search = [...fixtures.search, { id: "m-a11y1", type: "memory", title: "Keyboard accessibility notes", score: 0.8, path: "memories/m-a11y1.md", tags: [], owner: "codex", updated: "2026-10-19T09:00:00Z", snippet: "Keyboard accessibility matters", space: "memories" }];
 const screenshotDir = process.env.A11Y_SCREENSHOT_DIR;
 if (screenshotDir) await mkdir(screenshotDir, { recursive: true });
 const rules = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
@@ -196,6 +209,12 @@ const routes = [
 ];
 const writeSeed = (seed) => { for (const [key, value] of Object.entries(seed)) localStorage.setItem(key, value); };
 const clearSeed = (keys) => { for (const key of keys) localStorage.removeItem(key); };
+// Axe does not measure placeholders. A translucent one serialises with an alpha channel.
+const placeholderProblems = (page) => page.evaluate(() => [...document.querySelectorAll("input[placeholder], textarea[placeholder]")]
+  .filter((el) => el.getClientRects().length)
+  .map((el) => [el.getAttribute("placeholder"), getComputedStyle(el, "::placeholder").color])
+  .filter(([, color]) => color.includes("/") || color.startsWith("rgba("))
+  .map(([text, color]) => `dim placeholder "${text}": ${color}`));
 const overlays = [
   {
     name: "command-palette",
@@ -209,6 +228,71 @@ const overlays = [
       await page.getByPlaceholder("e.g. Review PR #project p1 tomorrow 5pm @label +agent").waitFor({ state: "visible" });
     },
     ready: (page) => page.getByRole("dialog", { name: "Quick add task" }),
+    check: placeholderProblems,
+  },
+  { name: "search-hits", hash: "#/search?q=accessibility", data: auditData, ready: (page) => page.getByRole("heading", { name: "Notes & memories" }), check: placeholderProblems },
+  { name: "scratch-list", hash: "#/scratch", data: auditData, ready: (page) => page.getByText("empty-pad").first() },
+  { name: "harness-row", data: auditData, ready: (page) => page.getByText("self-reported").first() },
+  { name: "memory-detail", hash: "#/memories/m-a11y1", ready: (page) => page.getByRole("button", { name: "Supersede" }) },
+  { name: "recall-playground", hash: "#/memories?tab=recall", ready: (page) => page.getByPlaceholder("What would an agent recall for…") },
+  { name: "add-memory", hash: "#/memories", open: (page) => page.getByRole("button", { name: /Add memory/ }).first().click(), ready: (page) => page.getByRole("dialog", { name: "Add memory" }) },
+  {
+    name: "shortcuts",
+    open: (page) => page.keyboard.press("Shift+?"),
+    ready: (page) => page.getByRole("dialog", { name: "Keyboard shortcuts" }),
+    check: async (page) => {
+      const list = page.getByRole("region", { name: "Shortcut list" });
+      if (!(await list.count())) return ["no shortcut list region"];
+      await list.focus();
+      await page.keyboard.press("PageDown");
+      await page.waitForTimeout(300);
+      return (await list.evaluate((el) => el.scrollTop)) > 0 ? [] : ["shortcut list did not scroll by keyboard"];
+    },
+  },
+  {
+    name: "assign-menu",
+    hash: "#/agents",
+    open: (page) => page.getByRole("button", { name: "Assign to agent" }).click(),
+    ready: (page) => page.getByRole("menu"),
+    // The modal menu traps focus, so the aria-hidden page behind it is unreachable; check() proves that.
+    disableRules: ["aria-hidden-focus"],
+    check: async (page) => {
+      const problems = [];
+      for (let i = 0; i < 4; i++) {
+        await page.keyboard.press("Tab");
+        if (!(await page.evaluate(() => Boolean(document.activeElement?.closest('[role="menu"]'))))) problems.push("Tab left the assign menu");
+      }
+      await page.keyboard.press("Escape");
+      await page.getByRole("menu").waitFor({ state: "hidden" });
+      if (await page.locator("main[aria-hidden]").count()) problems.push("main stays aria-hidden after the menu closes");
+      return problems;
+    },
+  },
+  {
+    name: "reduced-motion",
+    hash: "#/settings",
+    context: { reducedMotion: "reduce" },
+    init: () => {
+      window.__scrolls = [];
+      const scroll = Element.prototype.scrollIntoView;
+      Element.prototype.scrollIntoView = function (options) { window.__scrolls.push(options?.behavior); return scroll.call(this, options); };
+    },
+    ready: (page) => page.getByRole("navigation", { name: "Settings sections" }),
+    skipAxe: true,
+    check: async (page) => {
+      await page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Keyboard" }).click();
+      return page.evaluate(() => {
+        const problems = window.__scrolls.includes("smooth") ? ["smooth scroll under reduced motion"] : [];
+        if (!window.__scrolls.length) problems.push("the section button did not scroll");
+        for (const name of ["animate-pulse", "animate-ping", "animate-spin", "animate-pulse-dot"]) {
+          const el = document.body.appendChild(document.createElement("div"));
+          el.className = name;
+          if (getComputedStyle(el).animationIterationCount !== "1") problems.push(`${name} still loops`);
+          el.remove();
+        }
+        return problems;
+      });
+    },
   },
 ];
 const collected = [];
@@ -222,9 +306,13 @@ try {
   await waitForApp();
   browser = await chromium.launch({ headless: true, ...(process.env.A11Y_CHROMIUM_PATH ? { executablePath: process.env.A11Y_CHROMIUM_PATH } : {}) });
   const suites = [];
-  if (!process.argv.includes("--visual-only")) suites.push(runFlintRegressions);
-  if (!process.argv.includes("--flint-only")) suites.push(runFlintVisualQa);
-  if (!process.argv.some(arg => arg === "--flint-only" || arg === "--visual-only")) suites.push(runSplitLayout);
+  if (!statesOnly) {
+    if (!process.argv.includes("--visual-only")) suites.push(runFlintRegressions);
+    if (!process.argv.includes("--flint-only")) suites.push(runFlintVisualQa);
+    if (!process.argv.some(arg => arg === "--flint-only" || arg === "--visual-only")) suites.push(runSplitLayout);
+    if (process.argv.includes("--breakage-only")) suites.splice(0, suites.length, runVisibleBreakage);
+    else if (!process.argv.some(arg => arg === "--flint-only" || arg === "--visual-only")) suites.push(runVisibleBreakage);
+  }
   for (const runSuite of suites) {
     try {
       await runSuite({ browser, baseUrl, fixtures, installFixtures, screenshotDir });
@@ -233,12 +321,12 @@ try {
       process.exitCode = 1;
     }
   }
-  for (const theme of process.argv.includes("--flint-only") || process.argv.includes("--visual-only") ? [] : ["light", "dark"]) {
+  for (const theme of process.argv.some(arg => ["--flint-only", "--visual-only", "--breakage-only"].includes(arg)) ? [] : ["light", "dark"]) {
     const zoomContext = await browser.newContext({ colorScheme: theme, viewport: ZOOM_VIEWPORT });
     const zoomPage = await zoomContext.newPage();
     await zoomPage.addInitScript((mode) => { localStorage.setItem("shards-theme", mode); localStorage.setItem("shards.project.n-project1.layout", '"board-section"'); }, theme);
     await installFixtures(zoomPage);
-    for (const route of routes) {
+    for (const route of statesOnly ? [] : routes) {
       console.log(`Axe scan: ${route.name}/${theme}`);
       const context = await browser.newContext({ colorScheme: theme, viewport: { width: 1440, height: 1000 } });
       const page = await context.newPage();
@@ -278,20 +366,24 @@ try {
     }
     await zoomContext.close();
     for (const overlay of overlays) {
-      const context = await browser.newContext({ colorScheme: theme, viewport: { width: 1440, height: 1000 } });
+      const context = await browser.newContext({ colorScheme: theme, viewport: { width: 1440, height: 1000 }, ...overlay.context });
       const page = await context.newPage();
       await page.addInitScript((mode) => localStorage.setItem("shards-theme", mode), theme);
-      await installFixtures(page);
-      await page.goto(`${baseUrl}/#/today`);
-      await page.getByText("Review accessibility evidence", { exact: false }).first().waitFor({ state: "visible", timeout: 15_000 });
+      if (overlay.init) await page.addInitScript(overlay.init);
+      await installFixtures(page, { data: overlay.data ?? fixtures });
+      await page.goto(`${baseUrl}/${overlay.hash ?? "#/today"}`);
+      if (!overlay.hash) await page.getByText("Review accessibility evidence", { exact: false }).first().waitFor({ state: "visible", timeout: 15_000 });
       await page.getByRole("navigation", { name: "Breadcrumb" }).waitFor({ state: "visible" });
       await settleForAxe(page);
-      await overlay.open(page);
+      await overlay.open?.(page);
       await overlay.ready(page).waitFor({ state: "visible" });
       await settleForAxe(page);
       if (screenshotDir) await page.screenshot({ path: path.join(screenshotDir, `${overlay.name}-${theme}.png`), fullPage: true });
-      const results = await new AxeBuilder({ page }).withTags(rules).analyze();
-      for (const violation of results.violations) for (const node of violation.nodes) collected.push({ view: overlay.name, theme, rule: violation.id, target: normalizeTarget(node.target), impact: violation.impact, help: violation.help, detail: node.failureSummary, html: node.html });
+      if (!overlay.skipAxe) {
+        const results = await new AxeBuilder({ page }).withTags(rules).disableRules(overlay.disableRules ?? []).analyze();
+        for (const violation of results.violations) for (const node of violation.nodes) collected.push({ view: overlay.name, theme, rule: violation.id, target: normalizeTarget(node.target), impact: violation.impact, help: violation.help, detail: node.failureSummary, html: node.html });
+      }
+      for (const problem of (await overlay.check?.(page)) ?? []) collected.push({ view: overlay.name, theme, rule: "state-check", target: problem, impact: "serious", help: problem, detail: "", html: "" });
       await context.close();
     }
   }

@@ -15,6 +15,9 @@ const rec = vi.hoisted(() => ({
   groups: [] as string[],
   navigate: vi.fn(),
   projects: [] as { id: string; title: string; archived?: boolean; open_count?: number }[],
+  type: (_v: string) => {},
+  noteOpts: [] as unknown[],
+  memoryOpts: [] as unknown[],
 }));
 
 vi.mock("@/app/ui-store", () => {
@@ -28,7 +31,10 @@ vi.mock("@/app/ui-store", () => {
 vi.mock("@/components/ui/command", () => ({
   CommandDialog: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
   Command: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
-  CommandInput: () => <input readOnly />,
+  CommandInput: ({ onValueChange }: { onValueChange: (v: string) => void }) => {
+    rec.type = onValueChange;
+    return <input readOnly />;
+  },
   CommandList: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
   CommandEmpty: () => null,
   CommandGroup: ({ heading, children }: { heading?: string; children?: ReactNode }) => {
@@ -52,6 +58,16 @@ vi.mock("@/lib/hooks", () => ({
   useProjectCounts: () => null,
   useLabels: () => [],
   useMemberMap: () => new Map(),
+  useNoteFiles: (opts?: { enabled?: boolean }) => {
+    rec.noteOpts.push(opts);
+    return { data: [{ path: "ideas/garden plan.md", title: "Garden plan", id: null, folder: "ideas", abs_path: "/v/ideas/garden plan.md" }] };
+  },
+}));
+vi.mock("@/components/memory/hooks", () => ({
+  useAllMemories: (opts?: { enabled?: boolean }) => {
+    rec.memoryOpts.push(opts);
+    return { data: [{ id: "m-1", title: "Likes short commits" }] };
+  },
 }));
 vi.mock("@/lib/router", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/router")>();
@@ -67,6 +83,7 @@ import { openManageViews, openNewView } from "@/components/views/dialog-store";
 import * as dialogStore from "@/components/views/dialog-store";
 import { savedViews } from "@/lib/saved-views";
 import { CommandPalette } from "./CommandPalette";
+import { paletteStore } from "./ui-store";
 
 let root: Root;
 let host: HTMLDivElement;
@@ -80,6 +97,7 @@ beforeEach(() => {
   localStorage.clear();
   rec.navigate.mockClear();
   rec.projects = [];
+  paletteStore.set(true);
   dialogStore.closeSavedViewsDialog();
   host = document.createElement("div");
   document.body.append(host);
@@ -163,5 +181,38 @@ describe("R35 — the palette is a picker", () => {
     expect(values).toContain("project Garden p-live");
     expect(values).not.toContain("project Old launch p-old");
     expect(rec.groups).toContain("Projects");
+  });
+});
+
+describe("palette finds notes and memories by title", () => {
+  const search = (text: string) => {
+    act(() => rec.type(text));
+  };
+  const group = (name: string) => host.querySelector(`[data-group="${name}"]`);
+
+  it("lists neither group and keeps both reads off without search text", () => {
+    rec.noteOpts.length = 0;
+    rec.memoryOpts.length = 0;
+    draw();
+    expect(group("Notes")).toBeNull();
+    expect(group("Memories")).toBeNull();
+    expect(rec.noteOpts.at(-1)).toEqual({ enabled: false });
+    expect(rec.memoryOpts.at(-1)).toEqual({ enabled: false });
+  });
+
+  it("opens a matching note by its path", () => {
+    draw();
+    search("gar");
+    expect(rec.noteOpts.at(-1)).toEqual({ enabled: true });
+    expect(group("Memories")).toBeNull();
+    rec.items.get("note Garden plan ideas/garden plan.md")?.();
+    expect(rec.navigate).toHaveBeenLastCalledWith("/notes?p=ideas%2Fgarden%20plan.md");
+  });
+
+  it("opens a matching memory by its id", () => {
+    draw();
+    search("short");
+    rec.items.get("memory Likes short commits m-1")?.();
+    expect(rec.navigate).toHaveBeenLastCalledWith("/memories/m-1");
   });
 });

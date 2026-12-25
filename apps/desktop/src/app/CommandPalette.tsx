@@ -1,22 +1,26 @@
-import { FolderPlusIcon, KeyboardIcon, MonitorIcon, MoonIcon, PanelLeftIcon, SlidersHorizontalIcon, SunIcon } from "lucide-react";
+import { CheckIcon, CopyIcon, FolderPlusIcon, InboxIcon, KeyboardIcon, MonitorIcon, MoonIcon, PanelLeftIcon, RotateCcwIcon, SlidersHorizontalIcon, SunIcon, Trash2Icon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useMemo, useState, type ReactElement } from "react";
 import { defaultFilter } from "cmdk";
 import { MemberAvatar } from "@/components/shared/Avatar";
 import { ProjectDot } from "@/components/shared/ProjectDot";
+import { useAllMemories } from "@/components/memory/hooks";
 import { useTaskActions } from "@/components/task/actions";
-import { rowTask, useSelectedId, visibleRowIds } from "@/components/task/selection";
+import { quickDates } from "@/components/task/pickers";
+import { completeAnimated, rowTask, selectNeighbourOf, useSelectedId, visibleRowIds } from "@/components/task/selection";
 import { DueChip } from "@/components/shared/DueChip";
 import { Kbd } from "@/components/shared/Kbd";
 import { PriorityFlag } from "@/components/shared/PriorityFlag";
 import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator, CommandShortcut } from "@/components/ui/command";
 import { useSidebar } from "@/components/ui/sidebar";
 import { openManageViews, openNewView } from "@/components/views/dialog-store";
+import { moveDueToDay } from "@/lib/dates";
 import { handoffContext } from "@/lib/handoff-context";
-import { useLabels, useMemberMap, useProjectCounts, useProjects, useTask, useTasks } from "@/lib/hooks";
+import { useLabels, useMemberMap, useNoteFiles, useProjectCounts, useProjects, useTask, useTasks } from "@/lib/hooks";
 import { navigate, paths } from "@/lib/router";
 import { useSavedViews } from "@/lib/saved-views";
-import { openTask, useDetail } from "./detail";
+import { PRIORITIES, type Task } from "@/lib/types";
+import { closeDetail, openTask, useDetail } from "./detail";
 import { focusModeStore } from "./focus-mode";
 import { PALETTE_ROUTES } from "./nav-lists";
 import { PALETTE_CLI, ROUTE_CLI } from "./palette-cli";
@@ -30,6 +34,9 @@ const NAV = PALETTE_ROUTES;
 
 const ITEM = "gap-2.5 [&>svg:last-child]:hidden";
 
+/** Hand-off results rank first and task actions last, so a typed destination plus Enter never edits the selected task. */
+const weight = (value: string) => (value.startsWith("handoff:") ? 1 : value.startsWith("task-action:") ? 0.25 : 0.5);
+
 /** The CLI equivalent of a command, right-aligned in mono. */
 function Cli({ cmd }: { cmd: string }) {
   return (
@@ -37,6 +44,13 @@ function Cli({ cmd }: { cmd: string }) {
       {cmd}
     </CommandShortcut>
   );
+}
+
+/** The rows whose fields hold every word of the search, capped for the list. */
+function hits<T>(rows: T[] | undefined, needle: string, fields: (row: T) => string[]): T[] {
+  if (!needle) return [];
+  const words = needle.split(/\s+/);
+  return (rows ?? []).filter((row) => words.every((w) => fields(row).some((f) => f.toLowerCase().includes(w)))).slice(0, 40);
 }
 
 /** ⌘K: navigate, create, toggle theme, jump to a task by title. */
@@ -72,11 +86,40 @@ export function CommandPalette({ trigger }: { trigger?: ReactElement }) {
   };
 
   const needle = q.trim().toLowerCase();
-  const taskHits = useMemo(() => {
-    if (!needle) return [];
-    const words = needle.split(/\s+/);
-    return (tasks.data ?? []).filter((t) => words.every((w) => t.title.toLowerCase().includes(w) || t.id.includes(w))).slice(0, 40);
-  }, [needle, tasks.data]);
+  const taskHits = useMemo(() => hits(tasks.data, needle, (t) => [t.title, t.id]), [needle, tasks.data]);
+  // Notes and memories are only read once there is something to search for.
+  const searching = open && needle !== "";
+  const noteFiles = useNoteFiles({ enabled: searching });
+  const memories = useAllMemories({ enabled: searching });
+  const noteHits = useMemo(() => hits(noteFiles.data, needle, (n) => [n.title, n.path]), [needle, noteFiles.data]);
+  const memoryHits = useMemo(() => hits(memories.data, needle, (m) => [m.title, m.id]), [needle, memories.data]);
+
+  const finished = contextTask?.status === "done" || contextTask?.status === "cancelled";
+  const remove = (task: Task) => {
+    selectNeighbourOf(task.id);
+    if (target?.kind === "task" && target.id === task.id) closeDetail();
+    actions.remove(task);
+  };
+  const destinations = [{ id: null, title: "Inbox", key: "inbox" }, ...projects.map((p) => ({ id: p.id, title: p.title, key: p.id }))];
+
+  const assignees = [...members.values()].filter((member) => member.id !== contextTask?.owner);
+  // Only a search that starts a hand-off word or a member's name puts the hand-off above the rest.
+  const namesHandoff =
+    needle !== "" &&
+    ["hand", "handoff", "hand off", "assign", ...assignees.flatMap((m) => [m.id, m.name, ...m.name.split(/\s+/)])].some((word) =>
+      word.toLowerCase().startsWith(needle),
+    );
+  const handoffGroup = contextTask && handoff.canAssign && (
+    <CommandGroup heading={`Hand off · ${contextTask.title}`}>
+      {assignees.map(member => (
+        <CommandItem key={member.id} value={`handoff:${member.id}`} keywords={["hand", "handoff", "assign", member.name, member.id]} onSelect={run(() => actions.setOwner(contextTask, member.id))} className={ITEM}>
+          <MemberAvatar id={member.id} size="xs" />
+          Hand off to {member.name}
+          <Cli cmd={PALETTE_CLI.handoff} />
+        </CommandItem>
+      ))}
+    </CommandGroup>
+  );
 
   const ThemeIcon = theme.next === "dark" ? MoonIcon : theme.next === "light" ? SunIcon : MonitorIcon;
 
@@ -92,7 +135,7 @@ export function CommandPalette({ trigger }: { trigger?: ReactElement }) {
       title="Command menu"
       description="Navigate, create and search"
     >
-      <Command loop filter={(value, search, keywords) => defaultFilter(value, search, keywords) * (value.startsWith("handoff:") ? 1 : 0.5)} className="min-h-0 **:data-[slot=command-input-wrapper]:shrink-0 **:data-[slot=command-input-wrapper]:p-2">
+      <Command data-palette="" loop filter={(value, search, keywords) => defaultFilter(value, search, keywords) * weight(value)} className="min-h-0 **:data-[slot=command-input-wrapper]:shrink-0 **:data-[slot=command-input-wrapper]:p-2">
         <CommandInput placeholder="Type a command or search tasks…" value={q} onValueChange={setQ} />
         <CommandList className="min-h-0 max-h-[min(60svh,440px)] scroll-py-1.5">
           <CommandEmpty>
@@ -100,23 +143,14 @@ export function CommandPalette({ trigger }: { trigger?: ReactElement }) {
               <span>No results.</span>
               {needle && (
                 <button className="text-xs text-foreground underline-offset-2 hover:underline" onClick={run(() => navigate(paths.search(q.trim())))}>
-                  Search everywhere for “{q.trim()}”
+                  Search for “{q.trim()}”
                 </button>
               )}
             </div>
           </CommandEmpty>
 
-          {contextTask && handoff.canAssign && (
-            <CommandGroup heading={`Hand off · ${contextTask.title}`}>
-              {[...members.values()].filter(member => member.id !== contextTask.owner).map(member => (
-                <CommandItem key={member.id} value={`handoff:${member.id}`} keywords={["hand", "handoff", "assign", member.name, member.id]} onSelect={run(() => actions.setOwner(contextTask, member.id))} className={ITEM}>
-                  <MemberAvatar id={member.id} size="xs" />
-                  Hand off to {member.name}
-                  <Cli cmd={PALETTE_CLI.handoff} />
-                </CommandItem>
-              ))}
-            </CommandGroup>
-          )}
+          {/* cmdk does not reorder groups, so a typed hand-off must sit first in the document. */}
+          {namesHandoff && handoffGroup}
 
           {taskHits.length > 0 && (
             <CommandGroup heading="Tasks">
@@ -133,14 +167,44 @@ export function CommandPalette({ trigger }: { trigger?: ReactElement }) {
             </CommandGroup>
           )}
 
+          {noteHits.length > 0 && (
+            <CommandGroup heading="Notes">
+              {noteHits.map((n) => (
+                <CommandItem key={n.path} value={`note ${n.title} ${n.path}`} onSelect={run(() => navigate(`${paths.notes()}?p=${encodeURIComponent(n.path)}`))} className={ITEM}>
+                  <ShardsGlyph.note className="text-muted-foreground" />
+                  <span className="truncate">{n.title}</span>
+                  <span className="ml-auto truncate text-xs text-muted-foreground">{n.folder}</span>
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          )}
+
+          {memoryHits.length > 0 && (
+            <CommandGroup heading="Memories">
+              {memoryHits.map((m) => (
+                <CommandItem key={m.id} value={`memory ${m.title} ${m.id}`} onSelect={run(() => navigate(paths.memories(m.id)))} className={ITEM}>
+                  <ShardsGlyph.memory className="text-muted-foreground" />
+                  <span className="truncate">{m.title}</span>
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          )}
+
           <CommandGroup heading="Actions">
-            {contextTask && handoff.canTakeBack && <CommandItem value="take back release handoff" onSelect={run(() => actions.release(contextTask))} className={ITEM}><ShardsGlyph.release />Take back<Cli cmd={PALETTE_CLI.takeBack} /></CommandItem>}
             {focusEligible && <CommandItem value="focus mode toggle" onSelect={run(() => focusModeStore.toggle())} className={ITEM}><ShardsGlyph.focus />Toggle Focus<Kbd keys={"mod+\\"} className="ml-auto" /></CommandItem>}
             <CommandItem value="add task create new" onSelect={run(() => openQuickAdd())} className={ITEM}>
               <ShardsGlyph.add />
               Add task
               <Cli cmd={PALETTE_CLI.addTask} />
               <Kbd keys="q" />
+            </CommandItem>
+            <CommandItem value="add memory create new" keywords={["new", "memory", "remember"]} onSelect={run(() => navigate(`${paths.memories()}?new=1`))} className={ITEM}>
+              <ShardsGlyph.memory />
+              Add memory
+            </CommandItem>
+            <CommandItem value="recall playground" keywords={["recall", "search", "memory"]} onSelect={run(() => navigate(`${paths.memories()}?tab=recall`))} className={ITEM}>
+              <ShardsGlyph.memory />
+              Recall playground
             </CommandItem>
             <CommandItem value="save current view as saved view" keywords={["save", "view", "filter", "query"]} onSelect={run(() => openNewView({ fromCurrent: true }))} className={ITEM}>
               <ShardsGlyph.view />
@@ -157,7 +221,7 @@ export function CommandPalette({ trigger }: { trigger?: ReactElement }) {
             {needle && (
               <CommandItem value={`search everywhere ${q}`} onSelect={run(() => navigate(paths.search(q.trim())))} className={ITEM}>
                 <ShardsGlyph.search />
-                Search everywhere for “{q.trim()}”
+                Search for “{q.trim()}”
                 <Cli cmd={PALETTE_CLI.searchEverywhere} />
               </CommandItem>
             )}
@@ -175,7 +239,46 @@ export function CommandPalette({ trigger }: { trigger?: ReactElement }) {
               Keyboard shortcuts
               <Kbd keys="shift+?" className="ml-auto" />
             </CommandItem>
+            {contextTask && handoff.canTakeBack && <CommandItem value="take back release handoff" onSelect={run(() => actions.release(contextTask))} className={ITEM}><ShardsGlyph.release />Take back<Cli cmd={PALETTE_CLI.takeBack} /></CommandItem>}
           </CommandGroup>
+
+          {/* After Actions: Enter on an empty search must never edit the selected task. */}
+          {!namesHandoff && handoffGroup}
+
+          {contextTask && (
+            <CommandGroup heading={contextTask.title}>
+              <CommandItem value="task-action:complete" keywords={finished ? ["reopen"] : ["complete", "done", "finish"]} onSelect={run(() => (finished ? actions.reopen(contextTask) : completeAnimated(contextTask, actions.complete)))} className={ITEM}>
+                {finished ? <RotateCcwIcon /> : <CheckIcon />}
+                {finished ? "Reopen" : "Complete"}
+              </CommandItem>
+              {PRIORITIES.map((p) => (
+                <CommandItem key={p} value={`task-action:priority:${p}`} keywords={["priority", p]} onSelect={run(() => actions.setPriority(contextTask, p))} className={ITEM}>
+                  <PriorityFlag priority={p} hideLow={false} />
+                  Set priority: {p}
+                </CommandItem>
+              ))}
+              {quickDates().map((d) => (
+                <CommandItem key={d.label} value={`task-action:due:${d.label}`} keywords={["due", "schedule", d.label]} onSelect={run(() => actions.schedule(contextTask, d.date ? moveDueToDay(contextTask.due, d.date) : null))} className={ITEM}>
+                  <d.icon />
+                  Due: {d.label}
+                </CommandItem>
+              ))}
+              {destinations.map((d) => (
+                <CommandItem key={d.key} value={`task-action:move:${d.key}`} keywords={["move", d.id ? d.title : "inbox"]} onSelect={run(() => actions.moveTo(contextTask, d.id, null, d.title))} className={ITEM}>
+                  {d.id ? <ProjectDot id={d.id} /> : <InboxIcon />}
+                  Move to {d.title}
+                </CommandItem>
+              ))}
+              <CommandItem value="task-action:duplicate" keywords={["duplicate", "copy"]} onSelect={run(() => void actions.duplicate(contextTask))} className={ITEM}>
+                <CopyIcon />
+                Duplicate
+              </CommandItem>
+              <CommandItem value="task-action:delete" keywords={["delete", "remove"]} onSelect={run(() => remove(contextTask))} className={ITEM}>
+                <Trash2Icon />
+                Delete
+              </CommandItem>
+            </CommandGroup>
+          )}
 
           <CommandSeparator />
           <CommandGroup heading="Go to">

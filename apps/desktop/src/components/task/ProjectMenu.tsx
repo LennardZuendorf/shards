@@ -35,6 +35,7 @@ import { resolveProjectIcon } from "@/lib/identity";
 import type { Project } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { NEEDS_HOST, useArchiveProject, useDeleteProject, useUpdateProject, type ProjectDialog } from "./project-actions";
+import { useUnsaved } from "@/lib/unsaved";
 
 /* ------------------------------------------------------------------ menus */
 
@@ -141,6 +142,7 @@ function RenameProjectDialog({ project, onClose }: { project: Project | null; on
 function RenameForm({ project, onClose }: { project: Project; onClose: () => void }) {
   const [title, setTitle] = useState(project.title);
   const update = useUpdateProject();
+  useUnsaved("rename-project", title.trim() !== project.title);
   const save = () => {
     const t = title.trim();
     if (!t) return;

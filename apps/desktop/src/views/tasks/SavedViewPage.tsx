@@ -162,7 +162,7 @@ function SavedViewBody({ view }: { view: SavedView }) {
       icon={<SavedViewIcon icon={view.icon} className="text-muted-foreground" />}
       toolbar={toolbar}
       below={below}
-      subtitle={outcome ? <span>{outcome.ok ? (n ? `${n} open task${n > 1 ? "s" : ""}` : "No open tasks") : "Query needs a fix"}</span> : null}
+      subtitle={outcome && (!outcome.ok || n) ? <span>{outcome.ok ? `${n} open task${n > 1 ? "s" : ""}` : "Query needs a fix"}</span> : null}
     >
       {q.isLoading ? (
         <TaskListSkeleton />

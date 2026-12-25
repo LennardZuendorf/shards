@@ -7,6 +7,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Task } from "@/lib/types";
+import { hasUnsaved, resetUnsaved } from "@/lib/unsaved";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -272,5 +273,30 @@ describe("ttv/13 rename, edit query and delete dialogs", () => {
     click(byText("button", "Delete"));
     expect(savedViews.snapshot().views).toHaveLength(0);
     expect(onDeleted).toHaveBeenCalledWith(id);
+  });
+});
+
+describe("unsaved query text", () => {
+  beforeEach(resetUnsaved);
+  const queryInput = () => q<HTMLInputElement>('input[placeholder^="(today"]') as HTMLInputElement;
+
+  it("New view counts a typed query", () => {
+    draw(<NewViewDialog open onOpenChange={() => {}} />);
+    expect(hasUnsaved()).toBe(false);
+    type(queryInput(), "p1");
+    expect(hasUnsaved()).toBe(true);
+  });
+
+  it("New view does not count the prefill", () => {
+    draw(<NewViewDialog open fromCurrent onOpenChange={() => {}} />);
+    expect(hasUnsaved()).toBe(false);
+  });
+
+  it("Edit query counts a changed query", () => {
+    const id = savedViews.create("Urgent", { ...DEFAULT_VIEW_STATE, query: "p1" }, null) as string;
+    draw(<ViewDialogs dialog={{ kind: "query", id, target: "saved" } as ViewDialog} onClose={() => {}} />);
+    expect(hasUnsaved()).toBe(false);
+    type(queryInput(), "p2");
+    expect(hasUnsaved()).toBe(true);
   });
 });

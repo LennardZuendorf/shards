@@ -38,6 +38,9 @@ function Switch(props: SwitchProps) {
     onChange: props.onCheckedChange,
   });
 
+  // The Radix Root takes these; a DOM button would report them as unknown.
+  const { onCheckedChange: _onChange, checked: _checked, defaultChecked: _default, ...buttonProps } = props;
+
   return (
     <SwitchProvider
       value={{ isChecked, setIsChecked, isPressed, setIsPressed }}
@@ -50,7 +53,7 @@ function Switch(props: SwitchProps) {
           onTapStart={() => setIsPressed(true)}
           onTapCancel={() => setIsPressed(false)}
           onTap={() => setIsPressed(false)}
-          {...props}
+          {...buttonProps}
         />
       </SwitchPrimitives.Root>
     </SwitchProvider>

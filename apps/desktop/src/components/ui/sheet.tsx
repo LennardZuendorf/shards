@@ -21,9 +21,15 @@ import {
 } from "@/components/animate-ui/primitives/radix/sheet"
 import { TRANSITION_BASE, TRANSITION_SLOW } from "@/components/animate-ui/motion-tokens"
 import { Button } from "@/components/ui/button"
+import { FocusOriginContext, useFocusOrigin, useFocusReturn } from "@/lib/focus-return"
 
 function Sheet(props: React.ComponentProps<typeof SheetRoot>) {
-  return <SheetRoot {...props} />
+  const origin = useFocusOrigin(props.open)
+  return (
+    <FocusOriginContext.Provider value={origin}>
+      <SheetRoot {...props} />
+    </FocusOriginContext.Provider>
+  )
 }
 
 function SheetTrigger(props: React.ComponentProps<typeof SheetTriggerPrimitive>) {
@@ -51,11 +57,13 @@ function SheetContent({
   showCloseButton = true,
   transition = TRANSITION_SLOW,
   style,
+  onCloseAutoFocus,
   ...props
 }: SheetContentPrimitiveProps & {
   side?: "top" | "right" | "bottom" | "left"
   showCloseButton?: boolean
 }) {
+  const focusReturn = useFocusReturn(onCloseAutoFocus)
   return (
     <SheetPortalPrimitive>
       <SheetOverlay />
@@ -68,6 +76,7 @@ function SheetContent({
         )}
         transition={transition}
         {...props}
+        {...focusReturn}
       >
         {children}
         {showCloseButton && (

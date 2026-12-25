@@ -1,8 +1,10 @@
 import { ScrollPane } from "@/components/shared/ScrollPane";
 /** Memory detail/editor panel: properties, body editor, supersession chain, forget. */
+import { isNotFound } from "@/lib/errors";
+import { ReadError } from "@/components/shared/ReadError";
 import { AlertTriangleIcon, ArrowRightIcon, CalendarClockIcon, CircleSlashIcon, ClockIcon, CopyIcon, FileIcon, GaugeIcon, LinkIcon, LockIcon, MoreHorizontalIcon, PencilIcon, ReplaceIcon, ShapesIcon, Trash2Icon, XIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { copied } from "@/lib/copy";
 import { Banner, PropRow, RelTime, useNow } from "@/components/agent/primitives";
@@ -27,7 +29,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { tagSpec, type MemoryUpdateArgs } from "@/lib/api";
 import { selectableProjects } from "@/lib/archive";
-import { useHotkey } from "@/lib/hotkeys";
+import { DETAIL_MODAL, useHotkey } from "@/lib/hotkeys";
 import { useMemberMap, useProjects } from "@/lib/hooks";
 import { MEMORY_KINDS, type Memory, type MemoryKind } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -37,6 +39,7 @@ import { MemoryDialog } from "./MemoryDialog";
 import { MemoryLinks } from "./MemoryLinks";
 import { expiryState, recallEligibility, supersessionChain } from "./memory-utils";
 import { useDetailDraftController, useDetailDraftState } from "@/app/detail-draft-state";
+import { clearUnsaved, setUnsaved, useUnsaved } from "@/lib/unsaved";
 
 const NONE = "__none__";
 
@@ -61,16 +64,25 @@ export function MemoryDetail({ id, all = [], onClose, onNavigate, className }: M
   const q = useMemory(id);
   // The list row is the freshest for frontmatter (optimistic); the detail fetch adds the body.
   const memory: Memory | undefined = q.data ? { ...q.data, ...(fromList ?? {}), body: q.data.body } : fromList;
+  const failed = q.error && !q.data && !isNotFound(q.error);
+  const gone = !q.data && isNotFound(q.error);
+  // A list row has no body: nothing may read or write the body until the detail read lands.
+  const loaded = !!q.data;
   const now = useNow();
   const update = useUpdateMemory();
   const forget = useForgetMemory({ onDone: onClose });
   const [supersedeOpen, setSupersedeOpen] = useState(false);
 
-  useHotkey("e", () => document.getElementById("memory-edit-body")?.click(), { description: "Edit memory body", group: "Memories", enabled: !!memory });
-  useHotkey("shift+s", () => setSupersedeOpen(true), { description: "Supersede memory", group: "Memories", enabled: !!memory });
-  useHotkey("mod+backspace", () => memory && forget.mutate(memory), { description: "Forget memory", group: "Memories", enabled: !!memory, allowInInput: false });
+  useHotkey("e", () => document.getElementById("memory-edit-body")?.click(), { description: "Edit memory body", group: "Memories", enabled: loaded, modal: DETAIL_MODAL });
+  useHotkey("shift+s", () => setSupersedeOpen(true), { description: "Supersede memory", group: "Memories", enabled: loaded, modal: DETAIL_MODAL });
+  useHotkey("mod+backspace", () => memory && forget.mutate(memory), { description: "Forget memory", group: "Memories", enabled: !!memory && !failed && !gone, allowInInput: false, modal: DETAIL_MODAL });
 
-  if (!memory) {
+  const missing = !q.isLoading && !failed && (!memory || gone);
+  useEffect(() => {
+    if (missing) clearUnsaved(`memory:${id}:`);
+  }, [missing, id]);
+
+  if (!memory || failed || gone) {
     return (
       <div className={cn("flex h-full flex-col", className)}>
         <PanelBar onClose={onClose} />
@@ -80,6 +92,8 @@ export function MemoryDetail({ id, all = [], onClose, onNavigate, className }: M
             <Skeleton className="h-4 w-1/2" />
             <Skeleton className="h-32 w-full" />
           </div>
+        ) : failed ? (
+          <ReadError compact error={q.error} what="this memory" onRetry={() => void q.refetch()} />
         ) : (
           <EmptyState compact icon={ShardsGlyph.memory} tone="muted" title="Memory not found" description={`${id} may have been forgotten or replaced.`} />
         )}
@@ -100,7 +114,7 @@ export function MemoryDetail({ id, all = [], onClose, onNavigate, className }: M
           {memory.id}
         </button>
         <div className="ml-auto flex items-center gap-1">
-          <Button variant="ghost" size="sm" onClick={() => setSupersedeOpen(true)} title="Write a corrected version (⇧S)">
+          <Button variant="ghost" size="sm" disabled={!loaded} onClick={() => setSupersedeOpen(true)} title="Write a corrected version (⇧S)">
             <ReplaceIcon /> Supersede
           </Button>
           <DropdownMenu>
@@ -135,7 +149,7 @@ export function MemoryDetail({ id, all = [], onClose, onNavigate, className }: M
 
       <ScrollPane label="Memory content" detail>
         <div className="space-y-4 px-5 py-4">
-          <EditableTitle value={memory.title} onSave={(title) => set({ title })} struck={!!memory.superseded_by} />
+          <EditableTitle unsavedKey={`memory:${memory.id}:title`} value={memory.title} onSave={(title) => set({ title })} struck={!!memory.superseded_by} />
 
           <div className="flex flex-wrap items-center gap-2">
             {elig.ok ? (
@@ -195,7 +209,7 @@ export function MemoryDetail({ id, all = [], onClose, onNavigate, className }: M
           <div className="space-y-0.5 rounded-2xl border border-border/70 bg-muted/30 px-3 py-2.5">
             <PropRow label="Kind" icon={ShapesIcon}>
               <Select value={memory.kind} onValueChange={(v) => set({ kind: v as MemoryKind })}>
-                <SelectTrigger size="sm" className="h-7 w-full max-w-48 border-transparent bg-transparent px-1.5 shadow-none hover:bg-muted dark:bg-transparent">
+                <SelectTrigger aria-label="Kind" size="sm" className="h-7 w-full max-w-48 border-transparent bg-transparent px-1.5 shadow-none hover:bg-muted dark:bg-transparent">
                   <SelectValue>
                     <span className={cn("inline-flex items-center gap-1.5", kindMeta(memory.kind).text)}>
                       {(() => {
@@ -248,7 +262,7 @@ export function MemoryDetail({ id, all = [], onClose, onNavigate, className }: M
               <ExpiryEditor memory={memory} now={now} onSet={(expires) => set({ expires })} />
             </PropRow>
             <PropRow label="Source" icon={LinkIcon}>
-              <InlineInput value={memory.source ?? ""} placeholder="Where this came from" onSave={(v) => v.trim() && v !== memory.source && set({ source: v.trim() })} />
+              <InlineInput unsavedKey={`memory:${memory.id}:field:Where this came from`} value={memory.source ?? ""} placeholder="Where this came from" onSave={(v) => v.trim() && v !== memory.source && set({ source: v.trim() })} />
             </PropRow>
             <PropRow label="Tags" icon={ShardsGlyph.label}>
               <TagEditor
@@ -266,7 +280,7 @@ export function MemoryDetail({ id, all = [], onClose, onNavigate, className }: M
             </PropRow>
           </div>
 
-          <BodySection memory={memory} loading={q.isLoading} />
+          <BodySection memory={memory} loading={!loaded} />
 
           <MemoryLinks memory={memory} all={all} onNavigate={onNavigate} />
 
@@ -289,12 +303,13 @@ function PanelBar({ children, onClose }: { children?: ReactNode; onClose: () => 
   );
 }
 
-function EditableTitle({ value, onSave, struck }: { value: string; onSave: (v: string) => void; struck?: boolean }) {
+function EditableTitle({ unsavedKey, value, onSave, struck }: { unsavedKey: string; value: string; onSave: (v: string) => void; struck?: boolean }) {
   const controller = useDetailDraftController();
   const [draft, setDraft] = useDetailDraftState<string | null>("memory-title", null);
   const [base, setBase] = useDetailDraftState("memory-title-base", value);
   const dirty = draft !== null && draft.trim() !== base;
   const conflict = dirty && value !== base;
+  useUnsaved(unsavedKey, draft !== null && draft !== base, { retained: true });
   if (draft !== null) {
     return (
       <div>
@@ -310,6 +325,7 @@ function EditableTitle({ value, onSave, struck }: { value: string; onSave: (v: s
             // An untouched editor must not write its old snapshot over a concurrent rename.
             if (value === base && draft.trim() && draft.trim() !== value) onSave(draft.trim());
             setDraft(null);
+            setUnsaved(unsavedKey, false);
           }}
           onKeyDown={(e) => {
             if (e.key === "Enter") {
@@ -328,6 +344,7 @@ function EditableTitle({ value, onSave, struck }: { value: string; onSave: (v: s
             onKeep={() => {
               if (draft.trim() && draft.trim() !== value) onSave(draft.trim());
               setDraft(null);
+              setUnsaved(unsavedKey, false);
             }}
             onReload={() => setDraft(null)}
           />
@@ -367,7 +384,7 @@ export function ProjectSelect({ value, onChange }: { value: string | null; onCha
   const title = projects.find((p) => p.id === value)?.title ?? value;
   return (
     <Select value={value ?? NONE} onValueChange={(v) => v !== NONE && onChange(v)}>
-      <SelectTrigger size="sm" className="h-7 w-full max-w-56 border-transparent bg-transparent px-1.5 shadow-none hover:bg-muted dark:bg-transparent">
+      <SelectTrigger aria-label="Project" size="sm" className="h-7 w-full max-w-56 border-transparent bg-transparent px-1.5 shadow-none hover:bg-muted dark:bg-transparent">
         <SelectValue>{value ? title : <span className="text-muted-foreground">No project</span>}</SelectValue>
       </SelectTrigger>
       <SelectContent>
@@ -385,10 +402,11 @@ export function ProjectSelect({ value, onChange }: { value: string | null; onCha
 function ExpiryEditor({ memory, now, onSet }: { memory: Memory; now: Date; onSet: (v: string) => void }) {
   const [custom, setCustom] = useState(false);
   return (
-    <div className="flex items-center gap-1.5 px-1">
+    <div className="flex flex-wrap items-center gap-1.5 px-1">
       {memory.expires ? <ExpiryBadge expires={memory.expires} now={now} /> : <span className="text-xs text-muted-foreground">Never</span>}
       {custom ? (
         <InlineInput
+          unsavedKey={`memory:${memory.id}:field:7d, 2w, 2026-12-01`}
           autoFocus
           value=""
           placeholder="7d, 2w, 2026-12-01"
@@ -422,10 +440,11 @@ function ExpiryEditor({ memory, now, onSet }: { memory: Memory; now: Date; onSet
   );
 }
 
-function InlineInput({ value, placeholder, onSave, autoFocus }: { value: string; placeholder?: string; onSave: (v: string) => void; autoFocus?: boolean }) {
+function InlineInput({ unsavedKey, value, placeholder, onSave, autoFocus }: { unsavedKey: string; value: string; placeholder?: string; onSave: (v: string) => void; autoFocus?: boolean }) {
   const controller = useDetailDraftController();
   const field = `memory-input-${placeholder ?? "value"}`;
   const [draft, setDraft] = useDetailDraftState<string | null>(field, null);
+  useUnsaved(unsavedKey, draft !== null && draft !== value, { retained: true });
   return (
     <input
       autoFocus={autoFocus}
@@ -438,6 +457,8 @@ function InlineInput({ value, placeholder, onSave, autoFocus }: { value: string;
         if (controller?.isRelocating()) return;
         if (draft !== null && draft !== value) onSave(draft);
         setDraft(null);
+        // A save can unmount this input in the same commit, before the hook sees the clean draft.
+        setUnsaved(unsavedKey, false);
       }}
       onKeyDown={(e) => {
         if (e.key === "Enter") (e.target as HTMLInputElement).blur();
@@ -447,7 +468,7 @@ function InlineInput({ value, placeholder, onSave, autoFocus }: { value: string;
           setDraft(null);
         }
       }}
-      className="h-7 w-full min-w-0 rounded-md border border-transparent bg-transparent px-1.5 text-[13px] outline-none placeholder:text-muted-foreground/70 hover:bg-muted focus:border-ring focus:bg-background"
+      className="h-7 w-full min-w-0 rounded-md border border-transparent bg-transparent px-1.5 text-[13px] outline-none placeholder:text-muted-foreground hover:bg-muted focus:border-ring focus:bg-background"
     />
   );
 }
@@ -462,6 +483,8 @@ function BodySection({ memory, loading }: { memory: Memory; loading: boolean }) 
   const [base, setBase] = useDetailDraftState("memory-body-base", "");
   const [appendOnly, setAppendOnly] = useDetailDraftState("memory-body-append-only", false);
   const body = memory.body ?? "";
+  const unsavedKey = `memory:${memory.id}:body`;
+  useUnsaved(unsavedKey, mode !== "view" && (mode === "append" ? draft.trim() !== "" : draft !== base), { retained: true });
 
   const startEdit = () => {
     setBase(body);
@@ -470,7 +493,7 @@ function BodySection({ memory, loading }: { memory: Memory; loading: boolean }) 
     if (appendOnly) setDraft("");
   };
   const save = async () => {
-    if (saving || (mode === "append" && !draft.trim())) return;
+    if (loading || saving || (mode === "append" && !draft.trim())) return;
     if (mode !== "append" && draft === body) {
       setMode("view");
       return;
@@ -479,7 +502,10 @@ function BodySection({ memory, loading }: { memory: Memory; loading: boolean }) 
     try {
       if (mode === "append") await append.mutateAsync({ memory, text: draft, timestamp: true });
       else await setBody.mutateAsync({ memory, body: draft });
-      if (!drafts || (drafts.read("memory-body-draft", draft) === draft && drafts.read("memory-body-mode", mode) === mode)) setMode("view");
+      if (!drafts || (drafts.read("memory-body-draft", draft) === draft && drafts.read("memory-body-mode", mode) === mode)) {
+        setMode("view");
+        setUnsaved(unsavedKey, false);
+      }
     } catch (e) {
       if (mode !== "append" && isUnknownTool(e)) {
         setAppendOnly(true);
@@ -501,6 +527,7 @@ function BodySection({ memory, loading }: { memory: Memory; loading: boolean }) 
               variant="ghost"
               size="xs"
               className="text-muted-foreground"
+              disabled={loading}
               onClick={() => {
                 setDraft("");
                 setMode("append");
@@ -508,7 +535,7 @@ function BodySection({ memory, loading }: { memory: Memory; loading: boolean }) 
             >
               <ShardsGlyph.add /> Append
             </Button>
-            <Button id="memory-edit-body" variant="ghost" size="xs" className="text-muted-foreground" onClick={startEdit}>
+            <Button id="memory-edit-body" variant="ghost" size="xs" className="text-muted-foreground" disabled={loading} onClick={startEdit}>
               <PencilIcon /> Edit
               <Kbd keys="e" className="ml-0.5" />
             </Button>
@@ -516,7 +543,7 @@ function BodySection({ memory, loading }: { memory: Memory; loading: boolean }) 
         )}
       </div>
       {mode === "view" ? (
-        loading && !body ? (
+        loading ? (
           <Skeleton className="h-20 w-full" />
         ) : body.trim() ? (
           <div className="rounded-2xl border border-border/70 bg-card px-4 py-3 ring-1 ring-border">
@@ -572,7 +599,7 @@ function BodySection({ memory, loading }: { memory: Memory; loading: boolean }) 
               <Button variant="ghost" size="sm" onClick={() => setMode("view")}>
                 Cancel
               </Button>
-              <Button size="sm" onClick={save} disabled={saving}>
+              <Button size="sm" onClick={save} disabled={loading || saving}>
                 {mode === "append" ? "Append" : "Save"}
               </Button>
             </div>

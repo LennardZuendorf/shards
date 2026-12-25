@@ -14,13 +14,19 @@ import {
 } from "@/components/animate-ui/primitives/radix/alert-dialog"
 import { TRANSITION_BASE } from "@/components/animate-ui/motion-tokens"
 import { Button } from "@/components/ui/button"
+import { FocusOriginContext, useFocusOrigin, useFocusReturn } from "@/lib/focus-return"
 
 // Stock shadcn (radix-nova) look and API; root, portal, overlay and content come from the
 // animate-ui primitive (desktop-app/35). Trigger, title, description, action and cancel stay the
 // stock radix parts: they only need the radix context, which the animate-ui root provides.
 
 function AlertDialog(props: React.ComponentProps<typeof AlertDialogRoot>) {
-  return <AlertDialogRoot {...props} />
+  const origin = useFocusOrigin(props.open)
+  return (
+    <FocusOriginContext.Provider value={origin}>
+      <AlertDialogRoot {...props} />
+    </FocusOriginContext.Provider>
+  )
 }
 
 function AlertDialogTrigger({
@@ -56,10 +62,12 @@ function AlertDialogContent({
   className,
   size = "default",
   transition = TRANSITION_BASE,
+  onCloseAutoFocus,
   ...props
 }: AlertDialogContentPrimitiveProps & {
   size?: "default" | "sm"
 }) {
+  const focusReturn = useFocusReturn(onCloseAutoFocus)
   return (
     <AlertDialogPortal>
       <AlertDialogOverlay />
@@ -71,6 +79,7 @@ function AlertDialogContent({
         )}
         transition={transition}
         {...props}
+        {...focusReturn}
       />
     </AlertDialogPortal>
   )

@@ -158,7 +158,7 @@ describe("ttv/13 SavedViewPage", () => {
     env.id = savedViews.create("None", { ...DEFAULT_VIEW_STATE, query: "@nothing" }) as string;
     draw();
     expect(host.textContent).toContain("Nothing matches this view");
-    expect(host.querySelector("[data-subtitle]")?.textContent).toBe("No open tasks");
+    expect(host.querySelector("[data-subtitle]")?.textContent).toBe("");
   });
 
   it("shows the chosen shard and switches to the default icon with the destination", () => {

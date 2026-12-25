@@ -1,4 +1,5 @@
 import { ArrowUpRightIcon } from "lucide-react";
+import type { Unread } from "./hooks";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { HarnessChip } from "./HarnessChip";
 import { openTask } from "@/app/detail";
@@ -63,7 +64,7 @@ function CurrentWork({ card }: { card: IdentityCard }) {
   );
 }
 
-export function AgentCrewRow({ card, isMe, onAssign }: { card: IdentityCard; isMe?: boolean; onAssign: (member: Member) => void }) {
+export function AgentCrewRow({ card, unread, isMe, onAssign }: { card: IdentityCard; unread?: Unread; isMe?: boolean; onAssign: (member: Member) => void }) {
   const m = card.member;
   return (
     <article className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-3 border-b border-border/70 px-3 py-3 last:border-b-0 xl:grid-cols-[auto_minmax(140px,0.8fr)_minmax(140px,1.3fr)_auto] xl:gap-4 xl:px-4">
@@ -82,10 +83,10 @@ export function AgentCrewRow({ card, isMe, onAssign }: { card: IdentityCard; isM
       </div>
       <div className="col-span-2 flex flex-wrap items-center gap-x-3 gap-y-2 pl-1 xl:col-span-1 xl:justify-end xl:pl-0">
         <Link to={`${paths.memories()}?owner=${encodeURIComponent(m.id)}`} className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
-          <ShardsGlyph.memory className="size-3.5" /> {card.memories} memories
+          <ShardsGlyph.memory className="size-3.5" /> {unread?.has("memories") ? "—" : card.memories} memories
         </Link>
         <Link to={paths.scratch(m.id)} className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
-          <ShardsGlyph.scratch className="size-3.5" /> {card.scratch} scratchpads
+          <ShardsGlyph.scratch className="size-3.5" /> {unread?.has("scratch") ? "—" : card.scratch} scratchpads
         </Link>
         <Button variant="ghost" size="sm" onClick={() => onAssign(m)}>Assign</Button>
       </div>
@@ -93,7 +94,7 @@ export function AgentCrewRow({ card, isMe, onAssign }: { card: IdentityCard; isM
   );
 }
 
-export function PeopleSection({ people, me }: { people: IdentityCard[]; me: string | null }) {
+export function PeopleSection({ people, unread, me }: { people: IdentityCard[]; unread?: Unread; me: string | null }) {
   if (!people.length) return null;
   return (
     <section aria-labelledby="people-heading">
@@ -107,7 +108,7 @@ export function PeopleSection({ people, me }: { people: IdentityCard[]; me: stri
             <Avatar id={card.member.id} kind="human" name={card.member.name} color={card.member.color} avatar={card.member.avatar} size="md" />
             <span className="max-w-40 truncate font-medium">{card.member.name}</span>
             {card.member.id === me && <span className="text-xs text-muted-foreground">You</span>}
-            <span className="font-mono text-xs text-muted-foreground">{card.doneToday} today</span>
+            <span className="font-mono text-xs text-muted-foreground">{unread?.has("done") ? "—" : card.doneToday} today</span>
           </Link>
         ))}
       </div>
