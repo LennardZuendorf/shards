@@ -2,6 +2,7 @@ import { ProjectDot } from "@/components/shared/ProjectDot";
 import { EllipsisIcon } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { EmptyState } from "@/components/shared/EmptyState";
+import { ReadError } from "@/components/shared/ReadError";
 import { openQuickAdd } from "@/app/quickadd-store";
 import { Button } from "@/components/ui/button";
 import { DisplayMenu } from "@/components/task/DisplayMenu";
@@ -142,7 +143,11 @@ export function ProjectView() {
         <TaskListSkeleton groups={2} rows={3} />
       ) : q.error && !q.data ? (
         <TaskQueryError error={q.error} onRetry={() => void q.refetch()} />
-      ) : !known && !projects.isLoading ? (
+      ) : !known && projects.isError && !projects.data ? (
+        <ReadError error={projects.error} what="projects" onRetry={() => void projects.refetch()} />
+      ) : !known && projects.isPending ? (
+        <TaskListSkeleton groups={2} rows={3} />
+      ) : !known ? (
         <EmptyState
           title="No such project"
           description={

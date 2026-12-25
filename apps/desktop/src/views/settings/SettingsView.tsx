@@ -9,6 +9,7 @@ import { useAllMemories } from "@/components/memory/hooks";
 import { useScratchList } from "@/components/scratch/hooks";
 import { Avatar } from "@/components/shared/Avatar";
 import { Kbd } from "@/components/shared/Kbd";
+import { ReadError } from "@/components/shared/ReadError";
 import { ShardsLogo } from "@/components/shared/ShardsLogo";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useHotkeyList } from "@/lib/hotkeys";
@@ -295,7 +296,7 @@ export function SettingsView() {
                   <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
                     <M.icon className="size-3.5 shrink-0" /> <span className="truncate">{M.label}</span>
                   </div>
-                  <div className={cn("mt-1 text-lg font-semibold tabular-nums", disabled && "text-muted-foreground")}>{disabled ? "Off" : (counts[sp] ?? "–")}</div>
+                  <div className={cn("mt-1 text-lg font-semibold tabular-nums", disabled && "text-muted-foreground")}>{status.isLoading ? <Skeleton className="h-6 w-8" /> : disabled ? "Off" : (counts[sp] ?? "–")}</div>
                   {root && <div className="truncate font-mono text-xs text-muted-foreground">{root.split("/").slice(-2).join("/")}</div>}
                 </div>
               );
@@ -304,35 +305,43 @@ export function SettingsView() {
         </Section>
 
         <Section id="identity" title="Identity" icon={ShardsGlyph.human} description="Who you act as. Set by [core].me in the config; agents use SHARDS_AGENT.">
-          <div className="flex items-center gap-3 px-4 py-4">
-            <Avatar
-              id={me ?? "you"}
-              kind="human"
-              name={allMembers.find((m) => m.id === me)?.name ?? me ?? "You"}
-              color={allMembers.find((m) => m.id === me)?.color}
-              avatar={allMembers.find((m) => m.id === me)?.avatar}
-              size="lg"
-            />
-            <div>
-              <div className="text-[14px] font-semibold">{allMembers.find((m) => m.id === me)?.name ?? me ?? "Unknown"}</div>
-              <div className="text-xs text-muted-foreground">
-                {me ? (
-                  <>
-                    <span className="font-mono">{me}</span> · human · writes you make use this id as the acting identity
-                  </>
-                ) : (
-                  "This host does not report an identity yet (host_status). Writes use the vault’s configured default."
-                )}
+          {status.isLoading ? (
+            <div className="p-4">
+              <Skeleton className="h-10 w-1/2" />
+            </div>
+          ) : (
+            <div className="flex items-center gap-3 px-4 py-4">
+              <Avatar
+                id={me ?? "you"}
+                kind="human"
+                name={allMembers.find((m) => m.id === me)?.name ?? me ?? "You"}
+                color={allMembers.find((m) => m.id === me)?.color}
+                avatar={allMembers.find((m) => m.id === me)?.avatar}
+                size="lg"
+              />
+              <div>
+                <div className="text-[14px] font-semibold">{allMembers.find((m) => m.id === me)?.name ?? me ?? "Unknown"}</div>
+                <div className="text-xs text-muted-foreground">
+                  {me ? (
+                    <>
+                      <span className="font-mono">{me}</span> · human · writes you make use this id as the acting identity
+                    </>
+                  ) : (
+                    "This host does not report an identity yet (host_status). Writes use the vault’s configured default."
+                  )}
+                </div>
               </div>
             </div>
-          </div>
+          )}
         </Section>
 
         <Section id="members" title="Members" icon={UsersIcon} description="Humans and agents seen in this vault. Configure names and kinds with [[members]] in the config.">
-          {members.isLoading ? (
+          {members.isPending && !members.isError ? (
             <div className="p-4">
               <Skeleton className="h-4 w-1/2" />
             </div>
+          ) : members.isError && !members.data ? (
+            <ReadError compact error={members.error} what="members" onRetry={() => void members.refetch()} />
           ) : allMembers.length === 0 ? (
             <p className="px-4 py-4 text-[13px] text-muted-foreground">Nobody yet.</p>
           ) : (
