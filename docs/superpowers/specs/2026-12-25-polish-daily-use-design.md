@@ -21,7 +21,8 @@ A new user can start without a terminal, and daily capture does not lose or misd
    highlighted suggestion; Tab still completes. Escape or an outside click keeps the draft
    (in memory, until the app quits); Cancel and a successful add clear it.
 2. **"every month on 1st"** parses like "every month on the 1st".
-3. **Sidebar.** Labels start collapsed, so Agent team and Library stay in view. The empty
+3. **Sidebar.** Labels start collapsed, which brings Agents and Memories into view (with four
+   projects at 1280×820, Scratchpads and Notes are still just below the fold). The empty
    project row reads "Add project", which fits.
 4. **First run.** With no config file the desktop app shows one screen: vault folder (system
    dialog, default `~/.shards/vault`) and your name. Rust core writes the config with
