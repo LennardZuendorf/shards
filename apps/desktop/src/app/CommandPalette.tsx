@@ -1,4 +1,4 @@
-import { FolderPlusIcon, KeyboardIcon, MonitorIcon, MoonIcon, PanelLeftIcon, SlidersHorizontalIcon, SunIcon } from "lucide-react";
+import { CheckIcon, CopyIcon, FolderPlusIcon, InboxIcon, KeyboardIcon, MonitorIcon, MoonIcon, PanelLeftIcon, RotateCcwIcon, SlidersHorizontalIcon, SunIcon, Trash2Icon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useMemo, useState, type ReactElement } from "react";
 import { defaultFilter } from "cmdk";
@@ -6,18 +6,21 @@ import { MemberAvatar } from "@/components/shared/Avatar";
 import { ProjectDot } from "@/components/shared/ProjectDot";
 import { useAllMemories } from "@/components/memory/hooks";
 import { useTaskActions } from "@/components/task/actions";
-import { rowTask, useSelectedId, visibleRowIds } from "@/components/task/selection";
+import { quickDates } from "@/components/task/pickers";
+import { completeAnimated, rowTask, selectNeighbourOf, useSelectedId, visibleRowIds } from "@/components/task/selection";
 import { DueChip } from "@/components/shared/DueChip";
 import { Kbd } from "@/components/shared/Kbd";
 import { PriorityFlag } from "@/components/shared/PriorityFlag";
 import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator, CommandShortcut } from "@/components/ui/command";
 import { useSidebar } from "@/components/ui/sidebar";
 import { openManageViews, openNewView } from "@/components/views/dialog-store";
+import { moveDueToDay } from "@/lib/dates";
 import { handoffContext } from "@/lib/handoff-context";
 import { useLabels, useMemberMap, useNoteFiles, useProjectCounts, useProjects, useTask, useTasks } from "@/lib/hooks";
 import { navigate, paths } from "@/lib/router";
 import { useSavedViews } from "@/lib/saved-views";
-import { openTask, useDetail } from "./detail";
+import { PRIORITIES, type Task } from "@/lib/types";
+import { closeDetail, openTask, useDetail } from "./detail";
 import { focusModeStore } from "./focus-mode";
 import { PALETTE_ROUTES } from "./nav-lists";
 import { PALETTE_CLI, ROUTE_CLI } from "./palette-cli";
@@ -30,6 +33,9 @@ import { openShortcuts, paletteStore } from "./ui-store";
 const NAV = PALETTE_ROUTES;
 
 const ITEM = "gap-2.5 [&>svg:last-child]:hidden";
+
+/** Hand-off results rank first and task actions last, so a typed destination plus Enter never edits the selected task. */
+const weight = (value: string) => (value.startsWith("handoff:") ? 1 : value.startsWith("task-action:") ? 0.25 : 0.5);
 
 /** The CLI equivalent of a command, right-aligned in mono. */
 function Cli({ cmd }: { cmd: string }) {
@@ -88,6 +94,14 @@ export function CommandPalette({ trigger }: { trigger?: ReactElement }) {
   const noteHits = useMemo(() => hits(noteFiles.data, needle, (n) => [n.title, n.path]), [needle, noteFiles.data]);
   const memoryHits = useMemo(() => hits(memories.data, needle, (m) => [m.title, m.id]), [needle, memories.data]);
 
+  const finished = contextTask?.status === "done" || contextTask?.status === "cancelled";
+  const remove = (task: Task) => {
+    selectNeighbourOf(task.id);
+    if (target?.kind === "task" && target.id === task.id) closeDetail();
+    actions.remove(task);
+  };
+  const destinations = [{ id: null, title: "Inbox", key: "inbox" }, ...projects.map((p) => ({ id: p.id, title: p.title, key: p.id }))];
+
   const ThemeIcon = theme.next === "dark" ? MoonIcon : theme.next === "light" ? SunIcon : MonitorIcon;
 
   return (
@@ -102,7 +116,7 @@ export function CommandPalette({ trigger }: { trigger?: ReactElement }) {
       title="Command menu"
       description="Navigate, create and search"
     >
-      <Command data-palette="" loop filter={(value, search, keywords) => defaultFilter(value, search, keywords) * (value.startsWith("handoff:") ? 1 : 0.5)} className="min-h-0 **:data-[slot=command-input-wrapper]:shrink-0 **:data-[slot=command-input-wrapper]:p-2">
+      <Command data-palette="" loop filter={(value, search, keywords) => defaultFilter(value, search, keywords) * weight(value)} className="min-h-0 **:data-[slot=command-input-wrapper]:shrink-0 **:data-[slot=command-input-wrapper]:p-2">
         <CommandInput placeholder="Type a command or search tasks…" value={q} onValueChange={setQ} />
         <CommandList className="min-h-0 max-h-[min(60svh,440px)] scroll-py-1.5">
           <CommandEmpty>
@@ -125,6 +139,41 @@ export function CommandPalette({ trigger }: { trigger?: ReactElement }) {
                   <Cli cmd={PALETTE_CLI.handoff} />
                 </CommandItem>
               ))}
+            </CommandGroup>
+          )}
+
+          {contextTask && (
+            <CommandGroup heading={contextTask.title}>
+              <CommandItem value="task-action:complete" keywords={finished ? ["reopen"] : ["complete", "done", "finish"]} onSelect={run(() => (finished ? actions.reopen(contextTask) : completeAnimated(contextTask, actions.complete)))} className={ITEM}>
+                {finished ? <RotateCcwIcon /> : <CheckIcon />}
+                {finished ? "Reopen" : "Complete"}
+              </CommandItem>
+              {PRIORITIES.map((p) => (
+                <CommandItem key={p} value={`task-action:priority:${p}`} keywords={["priority", p]} onSelect={run(() => actions.setPriority(contextTask, p))} className={ITEM}>
+                  <PriorityFlag priority={p} hideLow={false} />
+                  Set priority: {p}
+                </CommandItem>
+              ))}
+              {quickDates().map((d) => (
+                <CommandItem key={d.label} value={`task-action:due:${d.label}`} keywords={["due", "schedule", d.label]} onSelect={run(() => actions.schedule(contextTask, d.date ? moveDueToDay(contextTask.due, d.date) : null))} className={ITEM}>
+                  <d.icon />
+                  Due: {d.label}
+                </CommandItem>
+              ))}
+              {destinations.map((d) => (
+                <CommandItem key={d.key} value={`task-action:move:${d.key}`} keywords={["move", d.id ? d.title : "inbox"]} onSelect={run(() => actions.moveTo(contextTask, d.id, null, d.title))} className={ITEM}>
+                  {d.id ? <ProjectDot id={d.id} /> : <InboxIcon />}
+                  Move to {d.title}
+                </CommandItem>
+              ))}
+              <CommandItem value="task-action:duplicate" keywords={["duplicate", "copy"]} onSelect={run(() => void actions.duplicate(contextTask))} className={ITEM}>
+                <CopyIcon />
+                Duplicate
+              </CommandItem>
+              <CommandItem value="task-action:delete" keywords={["delete", "remove"]} onSelect={run(() => remove(contextTask))} className={ITEM}>
+                <Trash2Icon />
+                Delete
+              </CommandItem>
             </CommandGroup>
           )}
 
