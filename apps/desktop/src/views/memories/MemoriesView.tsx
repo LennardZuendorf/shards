@@ -63,6 +63,12 @@ export function MemoriesView() {
   const railXl = useMedia("(min-width: 1536px)");
   const [newOpen, setNewOpen] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
+  const wantsNew = query.get("new") === "1";
+  useEffect(() => {
+    if (!wantsNew) return;
+    setNewOpen(true);
+    setRouteQuery({ new: null });
+  }, [wantsNew]);
 
   const all = useMemo(() => memories.data ?? [], [memories.data]);
   const byId = useMemo(() => new Map(all.map((m) => [m.id, m])), [all]);

@@ -142,6 +142,14 @@ export function CommandPalette({ trigger }: { trigger?: ReactElement }) {
               <Cli cmd={PALETTE_CLI.addTask} />
               <Kbd keys="q" />
             </CommandItem>
+            <CommandItem value="add memory create new" keywords={["new", "memory", "remember"]} onSelect={run(() => navigate(`${paths.memories()}?new=1`))} className={ITEM}>
+              <ShardsGlyph.memory />
+              New memory
+            </CommandItem>
+            <CommandItem value="recall playground" keywords={["recall", "search", "memory"]} onSelect={run(() => navigate(`${paths.memories()}?tab=recall`))} className={ITEM}>
+              <ShardsGlyph.memory />
+              Recall playground
+            </CommandItem>
             <CommandItem value="save current view as saved view" keywords={["save", "view", "filter", "query"]} onSelect={run(() => openNewView({ fromCurrent: true }))} className={ITEM}>
               <ShardsGlyph.view />
               Save current view

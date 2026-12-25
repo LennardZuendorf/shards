@@ -244,6 +244,7 @@ import { CommandPalette } from "./CommandPalette";
 import { AppShell } from "./AppShell";
 import { openQuickAdd } from "./quickadd-store";
 import { openAddProject } from "./project-dialog-store";
+import { navigate } from "@/lib/router";
 
 /* ----------------------------------------------------------------- helpers */
 
@@ -357,6 +358,25 @@ describe("P20 — a palette action runs against the selection", () => {
     expect(openAddProject).toHaveBeenCalledTimes(1);
     expect(palette.get()).toBe(false);
     expect(r.query).toBe("");
+  });
+});
+
+describe("palette creation and navigation actions (R14)", () => {
+  it("opens the new memory dialog and the recall playground", () => {
+    palette.set(true);
+    const r = renderPalette();
+    r.items.get("add memory create new")?.();
+    expect(navigate).toHaveBeenLastCalledWith("/memories?new=1");
+    palette.set(true);
+    renderPalette().items.get("recall playground")?.();
+    expect(navigate).toHaveBeenLastCalledWith("/memories?tab=recall");
+  });
+
+  it("lists Settings under Go to and offers no note creation", () => {
+    palette.set(true);
+    const values = [...renderPalette().items.keys()];
+    expect(values).toContain("go settings");
+    expect(values.filter((v) => v.includes("new note"))).toEqual([]);
   });
 });
 
