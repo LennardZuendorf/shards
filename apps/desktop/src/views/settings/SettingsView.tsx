@@ -213,6 +213,8 @@ export function SettingsView() {
   // An older host has no Todoist tools: no panel, so no nav entry either.
   const hasTodoist = todoistDisplay(useTodoistStatus().data, false) !== "unsupported";
   const s = status.data;
+  // A failed read is not the same as a host without host_status (null).
+  const statusFailed = !!status.error && !status.data;
 
   const allMembers = useMemo(
     () => collectMembers({ members: members.data ?? [], me, open: open.data ?? [], done: [], memories: memories.data, scratch: scratch.data }),
@@ -266,12 +268,17 @@ export function SettingsView() {
             </div>
           ) : (
             <>
-              <Row label="Vault folder" mono copyValue={s?.vault}>
-                {s?.vault ?? <span className="font-sans text-muted-foreground">Not reported by this host</span>}
-              </Row>
-              <Row label="Config file" mono copyValue={s?.config_path}>
-                {s?.config_path ?? <span className="font-sans text-muted-foreground">{s ? "Defaults (no file)" : "Not reported by this host"}</span>}
-              </Row>
+              {statusFailed && <ReadError compact error={status.error} what="vault" onRetry={() => void status.refetch()} />}
+              {!statusFailed && (
+                <>
+                  <Row label="Vault folder" mono copyValue={s?.vault}>
+                    {s?.vault ?? <span className="font-sans text-muted-foreground">Not reported by this host</span>}
+                  </Row>
+                  <Row label="Config file" mono copyValue={s?.config_path}>
+                    {s?.config_path ?? <span className="font-sans text-muted-foreground">{s ? "Defaults (no file)" : "Not reported by this host"}</span>}
+                  </Row>
+                </>
+              )}
               <Row label="Runtime">
                 <span className="inline-flex items-center gap-2">
                   {runtime() === "tauri" ? <MonitorIcon className="size-3.5" /> : <ServerIcon className="size-3.5" />}
@@ -284,10 +291,14 @@ export function SettingsView() {
                   {conn === "live" ? "Connected — changes from agents appear instantly" : conn === "connecting" ? "Connecting…" : "Offline"}
                 </span>
               </Row>
-              <Row label="Open Markdown in">
-                <OpenInChoice obsidianVault={s?.obsidian_vault ?? null} />
-              </Row>
-              <Row label="Version">{s?.version ? `shards ${s.version}` : <span className="text-muted-foreground">Unknown (host_status not available)</span>}</Row>
+              {!statusFailed && (
+                <>
+                  <Row label="Open Markdown in">
+                    <OpenInChoice obsidianVault={s?.obsidian_vault ?? null} />
+                  </Row>
+                  <Row label="Version">{s?.version ? `shards ${s.version}` : <span className="text-muted-foreground">Unknown (host_status not available)</span>}</Row>
+                </>
+              )}
             </>
           )}
           <div className="grid grid-cols-2 gap-px border-t bg-border @md:grid-cols-3 @3xl:grid-cols-5">
@@ -313,7 +324,7 @@ export function SettingsView() {
             <div className="p-4">
               <Skeleton className="h-10 w-1/2" />
             </div>
-          ) : status.error && !status.data ? (
+          ) : statusFailed ? (
             <ReadError compact error={status.error} what="identity" onRetry={() => void status.refetch()} />
           ) : (
             <div className="flex items-center gap-3 px-4 py-4">

@@ -70,4 +70,16 @@ describe("settings load states", () => {
     await click("Retry");
     expect(refetch).toHaveBeenCalled();
   });
+  it("retries a failed vault read instead of blaming the host", async () => {
+    s.status = { data: undefined, isLoading: false, error: fail, refetch };
+    s.members = { data: [], isPending: false, isLoading: false, isError: false, refetch };
+    await mount();
+    const vault = host.querySelector("#settings-vault")!;
+    expect(vault.textContent).toContain("Couldn’t load vault");
+    expect(vault.textContent).toContain("Live updates");
+    expect(vault.textContent).toContain("Runtime");
+    expect(vault.textContent).not.toMatch(/Not reported|host_status not available/);
+    await act(async () => [...vault.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Retry")!.click());
+    expect(refetch).toHaveBeenCalled();
+  });
 });
