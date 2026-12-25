@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { clearUnsaved, hasUnsaved, resetUnsaved, setUnsaved, startUnsavedSync, subscribeUnsaved, useUnsaved } from "./unsaved";
+import { clearUnsaved, hasUnsaved, resetUnsaved, restoreUnsaved, setUnsaved, startUnsavedSync, subscribeUnsaved, useUnsaved } from "./unsaved";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -67,5 +67,13 @@ describe("unsaved registry", () => {
     setUnsaved("a", false);
     expect(send.mock.calls).toEqual([[false], [true], [false]]);
     off();
+  });
+
+  it("a flag dropped after its item was cleared does not come back on restore", () => {
+    setUnsaved("task:1:title", true);
+    clearUnsaved("task:1:");
+    setUnsaved("task:1:title", false);
+    restoreUnsaved("task:1:");
+    expect(hasUnsaved()).toBe(false);
   });
 });

@@ -15,7 +15,10 @@ const change = (mutate: () => void) => {
 export function setUnsaved(key: string, dirty: boolean): void {
   change(() => {
     if (dirty) dirtyKeys.add(key);
-    else dirtyKeys.delete(key);
+    else {
+      dirtyKeys.delete(key);
+      for (const keys of cleared.values()) keys.delete(key);
+    }
   });
 }
 
