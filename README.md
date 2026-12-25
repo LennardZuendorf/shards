@@ -4,17 +4,18 @@
 
 ### The task manager you share with your agents
 
-[![release](https://img.shields.io/github/v/release/LennardZuendorf/shards?include_prereleases&sort=semver)](https://github.com/LennardZuendorf/shards/releases)
-[![CI](https://github.com/LennardZuendorf/shards/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/LennardZuendorf/shards/actions/workflows/ci.yml)
-[![license: Sustainable Use](https://img.shields.io/badge/license-Sustainable%20Use-blue)](LICENSE)
+[![release](https://img.shields.io/github/v/release/LennardZuendorf/shards?sort=semver&label=release&labelColor=3A3733&color=A83D14)](https://github.com/LennardZuendorf/shards/releases/latest)
+[![ci](https://img.shields.io/github/actions/workflow/status/LennardZuendorf/shards/ci.yml?branch=main&label=ci&labelColor=3A3733)](https://github.com/LennardZuendorf/shards/actions/workflows/ci.yml)
+[![license: Sustainable Use](https://img.shields.io/badge/license-Sustainable%20Use-605B54?labelColor=3A3733)](LICENSE)
 
-[Install](#install) · [Quick start](#quick-start) · [Connect an agent](#connect-an-agent) · [Docs](#documentation)
+[Install](#install) · [Quick start](#quick-start) · [What you can do](#what-you-can-do) · [Connect an agent](#connect-an-agent) · [Docs](#documentation)
 
 </div>
 
 You plan in a desktop app. Your agents pick up tasks from the CLI or over MCP. Everyone works on
 the same folder of Markdown files, on your machine. There is no account and no database, and every
-task, note and memory opens in the editor you already use.
+task, note and memory opens in the editor you already use. The app runs on macOS, the CLI and MCP
+server on macOS and Linux.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/readme/project-dark.png">
@@ -36,14 +37,38 @@ task, note and memory opens in the editor you already use.
 
 ## Install
 
+| | Runs on |
+|---|---|
+| **CLI and MCP server** | macOS 13.3+ and Linux (glibc 2.35+), on ARM and x86-64 |
+| **Desktop app** | macOS 13.3+, on Apple Silicon and Intel |
+
+**Desktop app, with the CLI and MCP server**, from Homebrew:
+
 ```bash
-brew install LennardZuendorf/tap/shards-cli       # CLI and MCP server, macOS and Linux
-brew install --cask LennardZuendorf/tap/shards    # desktop app, macOS 13.3+
+brew install --cask LennardZuendorf/tap/shards
 ```
 
-On first launch, macOS asks you to [approve the app](docs/releases.md#first-mac-launch).
+The app is not notarized by Apple, so macOS asks you to [approve it](docs/releases.md#first-mac-launch) on
+first launch.
 
-To build the CLI and MCP server from source, install Rust 1.94+ and run `./scripts/install.sh`.
+**CLI and MCP server only**, from Homebrew:
+
+```bash
+brew install LennardZuendorf/tap/shards-cli
+```
+
+**CLI and MCP server from source**, with Rust 1.94+. This installs into `~/.cargo/bin`:
+
+```bash
+git clone https://github.com/LennardZuendorf/shards.git
+cd shards
+./scripts/install.sh
+```
+
+Without Homebrew or Rust, download an archive or disk image from the
+[releases page](https://github.com/LennardZuendorf/shards/releases/latest).
+
+Packaged installs give you the latest release; this page describes `main`.
 
 ## Quick start
 
@@ -76,8 +101,111 @@ finished t-1FEG
 
 Your IDs will differ. The vault is at `~/.shards/vault`, and each task is one file in it.
 
-**Already have a vault?** `shards init --path ~/my-vault --obsidian` uses it as your notes and leaves
-the existing files untouched. Read [Configuration](docs/configuration.md) first.
+The desktop app opens the same vault. `shards --help` lists every command.
+
+## What you can do
+
+### Plan your work
+
+The app has an inbox, Today and Upcoming views, projects with sections, and saved views as a list, table or
+board. Press `q` and type a task the way you would say it:
+
+```text
+Review PR #shards /backend @urgent-review p1 tomorrow 5pm every weekday {friday} +claude-code
+```
+
+That sets the project, section, label, priority, due date, recurrence, deadline and assignee. The CLI has
+the same fields. Finishing a recurring task moves it to its next date:
+
+```console
+$ shards task new "Send the weekly report" --due 2027-01-04 --recur "FREQ=WEEKLY;BYDAY=MO"
+created t-Z1DD
+
+$ shards task finish t-Z1DD
+recurring: t-Z1DD is next due 2027-01-11
+finished t-Z1DD
+```
+
+More: [dates and recurrence](docs/cli-reference.md#dates-and-recurrence).
+
+### Hand work to agents
+
+Assign a task to an agent, or let agents pull the next one that is ready. A claim belongs to one agent at a
+time, so a second one is turned away:
+
+```console
+$ shards --owner codex task claim t-H99K
+task t-H99K already claimed by claude-code
+```
+
+Agents log progress on the task, and hand it back with a note when they get stuck:
+
+```bash
+shards task append t-H99K "Renamed the crate, docs are left" --timestamp
+shards task release t-H99K --note "Needs a decision on the package name"
+```
+
+More: [an agent loop](docs/cli-reference.md#an-agent-loop).
+
+### Remember across sessions
+
+What an agent learns in one session, the next one can recall. Memories are Markdown files, ranked by match,
+importance and recency:
+
+```bash
+shards memory new "Staging deploys need the VPN" --kind procedure --importance 4 \
+  --body "Connect to the VPN first, then run task deploy."
+shards memory recall "staging deploy"
+```
+
+Working state that only matters until the job is done goes into a scratchpad instead. More:
+[memories](docs/concepts.md#memories).
+
+### Search everything
+
+One search covers tasks, notes, memories and assets:
+
+```bash
+shards search "vpn"
+shards search "vpn" --space memories
+```
+
+Keyword search needs no setup. To search by meaning, connect
+[indexed](https://github.com/LennardZuendorf/indexed), a local semantic index. More:
+[search setup](docs/configuration.md#search).
+
+### Use the Markdown you already have
+
+Point Shards at an existing folder, from Obsidian or anything else. Your files become searchable and stay
+unchanged until you edit or adopt them:
+
+```bash
+shards init --path ~/my-vault --obsidian
+```
+
+Shards adds its own folders beside yours. Read
+[Use a vault you already have](docs/configuration.md#use-a-vault-you-already-have) first.
+
+### Sync your tasks
+
+**With Todoist.** Copy your Todoist tasks into the vault, and send changes back for the projects you choose:
+
+```bash
+shards todoist connect
+```
+
+Deletes travel both ways, so read [how the sync behaves](docs/cli-reference.md#shards-todoist) before you
+list a project.
+
+**Through your own hub.** The hub is an MCP server you deploy to your own Cloudflare account. It gives
+cloud agents your tasks while your laptop is off, and keeps several laptops in step:
+
+```bash
+shards sync setup --hub https://shards-hub.YOUR-SUBDOMAIN.workers.dev
+```
+
+You need a paid Cloudflare Workers plan. The hub has only been tested in a local Workers runtime, so start
+with throwaway tasks. The [hub guide](services/shards-hub/README.md) covers deployment, tokens and limits.
 
 ## Connect an agent
 
@@ -100,8 +228,16 @@ For other clients, add this to the MCP configuration:
 }
 ```
 
-The server tells the agent who it is and how to claim work. Agents that prefer a shell can use the CLI with
-`--json`. See the [MCP reference](docs/mcp-reference.md).
+Give each agent its own `SHARDS_AGENT` name. The server tells the agent who it is and how to claim work.
+There are other ways in:
+
+| For | Use |
+|---|---|
+| An agent that prefers a shell | The CLI with `--json`, and [exit codes](docs/cli-reference.md#errors) it can act on |
+| Memory without the rest of the vault | `shards mcp --tools memory` ([details](docs/mcp-reference.md#memory-only)) |
+| An agent in the cloud | Your own [hub](services/shards-hub/README.md#connect-claude-code), over HTTP with a token per agent |
+
+The [MCP reference](docs/mcp-reference.md) lists all tools and which ones are destructive.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/readme/agents-dark.png">
@@ -120,17 +256,34 @@ The app, the CLI and the MCP server share one Rust core and one folder, the vaul
 | **Scratch** | Each agent's working state |
 | **Assets** | Files stored by content hash |
 
-Keyword search works out of the box. To search by meaning, connect
-[indexed](https://github.com/LennardZuendorf/indexed), a local semantic index
-([setup](docs/configuration.md#search)).
+A task is one file you can open anywhere. Shortened, it looks like this:
+
+```markdown
+---
+id: t-1W56
+type: task
+title: Write the changelog
+status: open
+blocked_by:
+  - t-1FEG
+due: 2027-01-15
+---
+
+- [ ] Write the changelog 📅 2027-01-15 🆔 t-1W56
+```
+
+A local process, `shards-daemon`, starts when it is needed and handles reads and writes for all three.
+It keeps no copy of your data. [Concepts](docs/concepts.md) explains the rest.
 
 ## Good to know
 
-- Shards is in public preview and runs on one machine. It does not sync between devices.
-- Claims help agents you trust work together. They are not access control.
-- Shards does not back up your vault. Use git, Time Machine or whatever you already have.
-
-[Concepts](docs/concepts.md) explains how Shards treats your files.
+- **It is local.** Shards runs on one machine, unless you connect your own hub. The hub syncs tasks only; notes,
+  memories, scratch and assets stay on your machine.
+- **Claims are not access control.** They help agents you trust work together. Shards believes the name a
+  local process gives itself.
+- **There is no backup.** Use git, Time Machine or whatever you already have.
+- **Deletes go to the system Trash**, except assets: `shards asset remove` deletes them for good.
+- **Some files are skipped:** anything over 4 MiB, anything that is not UTF-8, and folders that start with a dot.
 
 ## Documentation
 
@@ -138,9 +291,14 @@ Keyword search works out of the box. To search by meaning, connect
 - [MCP reference](docs/mcp-reference.md): tools, permissions and the agent plugin
 - [Configuration](docs/configuration.md): spaces, search, identity and existing vaults
 - [Concepts](docs/concepts.md): how the spaces, claims and dependencies behave
-- [Development](docs/development.md): build and run everything from source
+- [Hub](services/shards-hub/README.md): deploy your own hub and connect laptops and cloud agents
+- [Compatibility](docs/compatibility.md): upgrade from mesh or the Python version
 
-Contributing? Start with [AGENTS.md](AGENTS.md) and the [specification](docs/spec/README.md).
+## Contributing
+
+[Development](docs/development.md) shows how to build and run everything from source, and `task check` runs the
+checks a pull request runs. Read [AGENTS.md](AGENTS.md) for the rules of the repository and the
+[specification](docs/spec/README.md) for how Shards is meant to work.
 
 ## License
 
