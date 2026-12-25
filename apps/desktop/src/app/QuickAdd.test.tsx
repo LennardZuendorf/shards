@@ -1,0 +1,228 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { hasUnsaved, resetUnsaved } from "@/lib/unsaved";
+import { QuickAdd } from "./QuickAdd";
+import { clearQuickAddDraft, closeQuickAdd, openQuickAdd } from "./quickadd-store";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+globalThis.ResizeObserver = class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+Element.prototype.scrollIntoView = () => {};
+
+const create = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/query", async (orig) => ({ ...(await orig<object>()), useCreateTask: () => ({ mutateAsync: create, isPending: false }), toastWithUndo: vi.fn() }));
+vi.mock("@/lib/hooks", async (orig) => ({
+  ...(await orig<object>()),
+  useProjects: () => ({
+    data: [
+      { id: "p-home", title: "Home", sections: [], open_count: 0 },
+      { id: "p-work", title: "Work", sections: [], open_count: 0 },
+    ],
+  }),
+  useMembers: () => ({
+    data: [
+      { id: "alex-a", name: "Alex", kind: "human" },
+      { id: "alex-b", name: "Alex", kind: "human" },
+      { id: "sam", name: "Sam", kind: "human" },
+    ],
+  }),
+  useLabels: () => [{ name: "admin" }, { name: "admin-later" }],
+  useProjectCounts: () => undefined,
+  useHostStatus: () => ({ data: undefined }),
+}));
+
+let host: HTMLDivElement;
+let root: Root;
+beforeEach(async () => {
+  create.mockReset().mockImplementation(async (args: { title: string }) => ({ task: { id: "t-1", title: args.title } }));
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  await act(async () => root.render(<QuickAdd />));
+});
+afterEach(async () => {
+  await act(async () => closeQuickAdd());
+  clearQuickAddDraft();
+  await act(async () => root.unmount());
+  host.remove();
+  resetUnsaved();
+});
+
+const name = () => document.querySelector<HTMLTextAreaElement>('[aria-label="Task name"]')!;
+const description = () => document.querySelector<HTMLTextAreaElement>('[placeholder="Description"]');
+async function open(defaults?: Parameters<typeof openQuickAdd>[0]) {
+  await act(async () => openQuickAdd(defaults));
+  await vi.waitFor(() => expect(name()).toBeTruthy());
+}
+const button = (label: string) => [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === label)!;
+const click = (label: string) => act(async () => button(label).click());
+async function type(el: HTMLTextAreaElement, value: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(el, value);
+    el.setSelectionRange(value.length, value.length);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+const press = (key: string, init: KeyboardEventInit = {}) =>
+  act(async () => void name().dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init })));
+const listOpen = () => name().getAttribute("aria-expanded") === "true";
+/** Escape on the dialog itself, as when the autocomplete list is closed. */
+const escape = async () => {
+  await press("Escape");
+  await vi.waitFor(() => expect(name()).toBeNull());
+};
+
+describe("Enter with the autocomplete list open", () => {
+  it("adds the task when the typed token already names the highlighted entry", async () => {
+    await open();
+    await type(name(), "Buy stamps @Admin");
+    expect(listOpen()).toBe(true);
+    await press("Enter");
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(create.mock.calls[0][0]).toMatchObject({ title: "Buy stamps", tags: ["admin"] });
+  });
+
+  it("completes a partial token and adds nothing", async () => {
+    await open();
+    await type(name(), "Buy stamps @adm");
+    await press("Enter");
+    expect(name().value).toBe("Buy stamps @admin ");
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("files the task under a typed project, not one picked earlier", async () => {
+    await open();
+    await act(async () => void button("Inbox").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((m) => m.textContent?.includes("Home"))!.click());
+    await type(name(), "First");
+    await press("Enter");
+    await type(name(), "Second #work");
+    expect(listOpen()).toBe(true);
+    await press("Enter");
+    expect(create.mock.calls.map((c) => c[0].project)).toEqual(["p-home", "p-work"]);
+    // The earlier pick does not come back for the next one.
+    await type(name(), "Third");
+    await press("Enter");
+    expect(create.mock.calls[2][0].project).toBeUndefined();
+  });
+
+  it("adds the task for a member name that only one member has", async () => {
+    await open();
+    await type(name(), "Call bank +Sam");
+    await press("Enter");
+    expect(create.mock.calls[0][0]).toMatchObject({ title: "Call bank", owner: "sam" });
+  });
+
+  it.each([
+    ["first", [], "alex-a"],
+    ["second", ["ArrowDown"], "alex-b"],
+  ])("completes the %s of two members who share the typed name", async (_, keys, id) => {
+    await open();
+    await type(name(), "Call bank +Alex");
+    for (const key of keys) await press(key);
+    await press("Enter");
+    expect(name().value).toBe(`Call bank +${id} `);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("still completes a complete token with Tab", async () => {
+    await open();
+    await type(name(), "Buy stamps @admin");
+    await press("Tab");
+    expect(name().value).toBe("Buy stamps @admin ");
+    expect(create).not.toHaveBeenCalled();
+  });
+});
+
+describe("the draft", () => {
+  it("comes back, title and description, after Escape", async () => {
+    await open();
+    await type(name(), "Buy stamps");
+    await click("Description");
+    await type(description()!, "first class");
+    await escape();
+    expect(hasUnsaved()).toBe(true);
+    await open();
+    expect(name().value).toBe("Buy stamps");
+    expect(description()?.value).toBe("first class");
+  });
+
+  it("takes project and due from the context it is reopened in", async () => {
+    await open({ due: "2026-01-01" });
+    await type(name(), "Buy stamps");
+    await escape();
+    await open({ project: "p-home" });
+    await press("Enter");
+    expect(create.mock.calls[0][0]).toMatchObject({ title: "Buy stamps", project: "p-home" });
+    expect(create.mock.calls[0][0].due).toBeUndefined();
+  });
+
+  it("is gone after the task is added", async () => {
+    await open();
+    await type(name(), "Buy stamps");
+    await press("Enter", { shiftKey: true });
+    await open();
+    expect(name().value).toBe("");
+    expect(hasUnsaved()).toBe(false);
+  });
+
+  it("is gone when added after the box was closed during the save", async () => {
+    let done!: () => void;
+    create.mockImplementationOnce(() => new Promise((r) => (done = () => r({ task: { id: "t-1", title: "Buy stamps" } }))));
+    await open();
+    await type(name(), "Buy stamps");
+    await press("Enter");
+    await act(async () => closeQuickAdd());
+    await act(async () => done());
+    await open();
+    expect(name().value).toBe("");
+  });
+
+  it("stays when adding fails", async () => {
+    create.mockRejectedValueOnce(new Error("no vault"));
+    await open();
+    await type(name(), "Buy stamps");
+    await press("Enter");
+    await escape();
+    await open();
+    expect(name().value).toBe("Buy stamps");
+  });
+
+  it("is discarded by Cancel", async () => {
+    await open();
+    await type(name(), "Buy stamps");
+    await click("Cancel");
+    expect(hasUnsaved()).toBe(false);
+    await open();
+    expect(name().value).toBe("");
+  });
+
+  it("survives adding an untouched prefilled task", async () => {
+    await open();
+    await type(name(), "Buy stamps");
+    await escape();
+    await open({ text: "From search" });
+    await press("Enter");
+    expect(create.mock.calls[0][0]).toMatchObject({ title: "From search" });
+    expect(name().value).toBe("");
+    await click("Cancel");
+    await open();
+    expect(name().value).toBe("Buy stamps");
+  });
+
+  it("is not replaced by an untouched prefilled box", async () => {
+    await open();
+    await type(name(), "Buy stamps");
+    await escape();
+    await open({ text: "From search" });
+    expect(name().value).toBe("From search");
+    await click("Cancel");
+    expect(hasUnsaved()).toBe(true);
+    await open();
+    expect(name().value).toBe("Buy stamps");
+  });
+});

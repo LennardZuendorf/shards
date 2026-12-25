@@ -1,6 +1,7 @@
 /** Open/close state for the global Quick Add dialog, callable from anywhere. */
 import { useSyncExternalStore } from "react";
 import type { Priority } from "@/lib/types";
+import { setUnsaved } from "@/lib/unsaved";
 
 export interface QuickAddDefaults {
   /** Project id. */
@@ -48,4 +49,27 @@ export function useQuickAddState(): State {
     },
     () => state,
   );
+}
+
+/** Text typed into Quick Add and not yet added. Kept in memory for the next open. */
+export interface QuickAddDraft {
+  text: string;
+  desc: string;
+}
+
+const NO_DRAFT: QuickAddDraft = { text: "", desc: "" };
+let draft = NO_DRAFT;
+
+export function quickAddDraft(): QuickAddDraft {
+  return draft;
+}
+
+export function saveQuickAddDraft(next: QuickAddDraft) {
+  draft = next;
+  setUnsaved("quick-add", !!(next.text.trim() || next.desc.trim()));
+}
+
+/** With `added`, clears only if the draft is still what was added (not newer typing). */
+export function clearQuickAddDraft(added?: QuickAddDraft) {
+  if (!added || (added.text === draft.text && added.desc === draft.desc)) saveQuickAddDraft(NO_DRAFT);
 }
