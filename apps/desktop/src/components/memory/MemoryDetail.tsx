@@ -64,16 +64,19 @@ export function MemoryDetail({ id, all = [], onClose, onNavigate, className }: M
   // The list row is the freshest for frontmatter (optimistic); the detail fetch adds the body.
   const memory: Memory | undefined = q.data ? { ...q.data, ...(fromList ?? {}), body: q.data.body } : fromList;
   const failed = q.error && !q.data && !isNotFound(q.error);
+  const gone = !q.data && isNotFound(q.error);
+  // A list row has no body: nothing may read or write the body until the detail read lands.
+  const loaded = !!q.data;
   const now = useNow();
   const update = useUpdateMemory();
   const forget = useForgetMemory({ onDone: onClose });
   const [supersedeOpen, setSupersedeOpen] = useState(false);
 
-  useHotkey("e", () => document.getElementById("memory-edit-body")?.click(), { description: "Edit memory body", group: "Memories", enabled: !!memory && !failed, modal: DETAIL_MODAL });
-  useHotkey("shift+s", () => setSupersedeOpen(true), { description: "Supersede memory", group: "Memories", enabled: !!memory && !failed, modal: DETAIL_MODAL });
-  useHotkey("mod+backspace", () => memory && forget.mutate(memory), { description: "Forget memory", group: "Memories", enabled: !!memory && !failed, allowInInput: false, modal: DETAIL_MODAL });
+  useHotkey("e", () => document.getElementById("memory-edit-body")?.click(), { description: "Edit memory body", group: "Memories", enabled: loaded, modal: DETAIL_MODAL });
+  useHotkey("shift+s", () => setSupersedeOpen(true), { description: "Supersede memory", group: "Memories", enabled: loaded, modal: DETAIL_MODAL });
+  useHotkey("mod+backspace", () => memory && forget.mutate(memory), { description: "Forget memory", group: "Memories", enabled: !!memory && !failed && !gone, allowInInput: false, modal: DETAIL_MODAL });
 
-  if (!memory || failed) {
+  if (!memory || failed || gone) {
     return (
       <div className={cn("flex h-full flex-col", className)}>
         <PanelBar onClose={onClose} />
@@ -105,7 +108,7 @@ export function MemoryDetail({ id, all = [], onClose, onNavigate, className }: M
           {memory.id}
         </button>
         <div className="ml-auto flex items-center gap-1">
-          <Button variant="ghost" size="sm" onClick={() => setSupersedeOpen(true)} title="Write a corrected version (⇧S)">
+          <Button variant="ghost" size="sm" disabled={!loaded} onClick={() => setSupersedeOpen(true)} title="Write a corrected version (⇧S)">
             <ReplaceIcon /> Supersede
           </Button>
           <DropdownMenu>
@@ -271,7 +274,7 @@ export function MemoryDetail({ id, all = [], onClose, onNavigate, className }: M
             </PropRow>
           </div>
 
-          <BodySection memory={memory} loading={q.isLoading} />
+          <BodySection memory={memory} loading={!loaded} />
 
           <MemoryLinks memory={memory} all={all} onNavigate={onNavigate} />
 
@@ -475,7 +478,7 @@ function BodySection({ memory, loading }: { memory: Memory; loading: boolean }) 
     if (appendOnly) setDraft("");
   };
   const save = async () => {
-    if (saving || (mode === "append" && !draft.trim())) return;
+    if (loading || saving || (mode === "append" && !draft.trim())) return;
     if (mode !== "append" && draft === body) {
       setMode("view");
       return;
@@ -506,6 +509,7 @@ function BodySection({ memory, loading }: { memory: Memory; loading: boolean }) 
               variant="ghost"
               size="xs"
               className="text-muted-foreground"
+              disabled={loading}
               onClick={() => {
                 setDraft("");
                 setMode("append");
@@ -513,7 +517,7 @@ function BodySection({ memory, loading }: { memory: Memory; loading: boolean }) 
             >
               <ShardsGlyph.add /> Append
             </Button>
-            <Button id="memory-edit-body" variant="ghost" size="xs" className="text-muted-foreground" onClick={startEdit}>
+            <Button id="memory-edit-body" variant="ghost" size="xs" className="text-muted-foreground" disabled={loading} onClick={startEdit}>
               <PencilIcon /> Edit
               <Kbd keys="e" className="ml-0.5" />
             </Button>
@@ -521,7 +525,7 @@ function BodySection({ memory, loading }: { memory: Memory; loading: boolean }) 
         )}
       </div>
       {mode === "view" ? (
-        loading && !body ? (
+        loading ? (
           <Skeleton className="h-20 w-full" />
         ) : body.trim() ? (
           <div className="rounded-2xl border border-border/70 bg-card px-4 py-3 ring-1 ring-border">
@@ -577,7 +581,7 @@ function BodySection({ memory, loading }: { memory: Memory; loading: boolean }) 
               <Button variant="ghost" size="sm" onClick={() => setMode("view")}>
                 Cancel
               </Button>
-              <Button size="sm" onClick={save} disabled={saving}>
+              <Button size="sm" onClick={save} disabled={loading || saving}>
                 {mode === "append" ? "Append" : "Save"}
               </Button>
             </div>
