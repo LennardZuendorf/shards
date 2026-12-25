@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { useAllMemories } from "@/components/memory/hooks";
 import { useScratchList } from "@/components/scratch/hooks";
+import { isSpaceDisabled } from "./host-safe";
 import { recentActivity } from "@/lib/api";
 import { useMe, useMembers, useTasks } from "@/lib/hooks";
 import { qk } from "@/lib/query";
@@ -14,6 +15,16 @@ const ACTIVITY_ARGS = { limit: 300, since: "7d" };
 
 export function useActivity() {
   return useQuery({ queryKey: qk.activity(ACTIVITY_ARGS), queryFn: () => recentActivity(ACTIVITY_ARGS), staleTime: 15_000 });
+}
+
+export type BoardFailure = { error: unknown; what: "tasks" | "members" | "memories" | "scratchpads" | "activity"; retry: () => void };
+
+type Read = { data: unknown; error: unknown; refetch: () => unknown };
+
+/** The first read that failed with nothing to show for it. */
+function failure(reads: [BoardFailure["what"], Read][], skip: (e: unknown) => boolean = () => false): BoardFailure | null {
+  const found = reads.find(([, q]) => q.error && !q.data && !skip(q.error));
+  return found ? { error: found[1].error, what: found[0], retry: () => void found[1].refetch() } : null;
 }
 
 export function useBoard(now: Date) {
@@ -47,7 +58,8 @@ export function useBoard(now: Date) {
     board,
     me,
     memories: memories.data ?? [],
-    loading: open.isLoading || members.isLoading,
-    error: open.error,
+    loading: open.isLoading || members.isLoading || memories.isLoading || scratch.isLoading,
+    error: failure([["tasks", open], ["members", members]]),
+    partial: failure([["memories", memories], ["scratchpads", scratch], ["activity", activity]], isSpaceDisabled),
   };
 }

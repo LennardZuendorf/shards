@@ -2,7 +2,7 @@
  * Agent overview: needs-you tasks, compact crew rows, people and recent memories. Member detail
  * keeps the full queues and activity timeline.
  */
-import { ArrowLeftIcon, TriangleAlertIcon, UserPlusIcon } from "lucide-react";
+import { ArrowLeftIcon, UserPlusIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useMemo, useState } from "react";
 import { HeaderActions, useHeaderTitle } from "@/app/header";
@@ -17,6 +17,7 @@ import "@/components/note/register";
 import "@/components/scratch/register";
 import { Avatar } from "@/components/shared/Avatar";
 import { PageHeader } from "@/components/shared/PageHeader";
+import { ReadError } from "@/components/shared/ReadError";
 import { PAGE_WIDTH } from "@/components/shared/page-width";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { StatusBadge } from "@/components/shared/StatusBadge";
@@ -31,7 +32,7 @@ import type { Member } from "@/lib/types";
 export function AgentsView() {
   const { id } = useRouteParams<{ id?: string }>();
   const now = useNow();
-  const { board, me, loading, error, memories } = useBoard(now);
+  const { board, me, loading, error, partial, memories } = useBoard(now);
   const ready = useTasks({ ...READY_ARGS });
   const readyIds = useMemo(() => (ready.data ? new Set(ready.data.map((t) => t.id)) : undefined), [ready.data]);
   const projects = useProjects().data ?? [];
@@ -47,7 +48,7 @@ export function AgentsView() {
   const firstAgent = board.agents[0]?.member ?? null;
 
   if (error) {
-    return <div className={PAGE_WIDTH.task}>{!id && <PageHeader title="Agents" />}<EmptyState icon={TriangleAlertIcon} tone="muted" title="Couldn’t load the board" description={(error as Error).message} /></div>;
+    return <div className={PAGE_WIDTH.task}>{!id && <PageHeader title="Agents" />}<ReadError error={error.error} what={error.what} onRetry={error.retry} /></div>;
   }
 
   if (id) {
@@ -105,13 +106,14 @@ export function AgentsView() {
       </HeaderActions>
 
       <div className="space-y-8 pb-8">
+        {partial && <ReadError compact error={partial.error} what={partial.what} onRetry={partial.retry} />}
         {!loading && <NeedsYouSection agents={board.agents} />}
 
         <section aria-labelledby="agents-heading">
           <div className="mb-3 flex items-center gap-2">
             <ShardsGlyph.agent className="size-4 text-muted-foreground" />
             <h2 id="agents-heading" className="text-sm font-semibold">Crew</h2>
-            <span className="font-mono text-xs text-muted-foreground tabular-nums">{board.agents.length}</span>
+            {!loading && <span className="font-mono text-xs text-muted-foreground tabular-nums">{board.agents.length}</span>}
           </div>
           {loading ? (
             <div className="space-y-2 rounded-xl border bg-card p-3" aria-busy="true" aria-label="Loading agents">
