@@ -160,6 +160,9 @@ impl IndexOutcome {
     }
 }
 
+/// The longest query [`query`] and recall accept, in characters.
+pub const MAX_QUERY_CHARS: usize = 1000;
+
 /// A ranked search. Returns the hits and the branch that produced them.
 pub fn query(cfg: &Config, q: &str, f: &SearchFilter) -> Result<(Vec<Hit>, Mode)> {
     query_with_bodies(cfg, q, f, false)
@@ -176,6 +179,13 @@ pub(crate) fn query_with_bodies(
     // `--project` resolution, the vault walk and any `indexed` call, so every engine and both
     // surfaces answer it the same way and nothing is read for a filter that cannot match.
     corpus::reject_blank_filter(f)?;
+    // Ranking costs query terms times documents, so an unbounded query would stall the
+    // single-threaded hub.
+    if q.chars().nth(MAX_QUERY_CHARS).is_some() {
+        return Err(ShardsError::Validation(format!(
+            "search query is over {MAX_QUERY_CHARS} characters"
+        )));
+    }
     // The `--project` scope resolves here, before any engine I/O: an unresolvable id or a
     // foreign seed is exit 3, never an empty page (product R3/R6).
     let members = project_members(cfg, f)?;
@@ -448,7 +458,10 @@ fn notice(quiet: bool, text: &str) {
     // Through the one output surface, never straight to `stderr()`: a resident core runs this
     // verb inside `out::capture` and relays what it captured, so a direct write would reach the
     // core's own log instead of the caller that asked for the search.
+    #[cfg(not(target_family = "wasm"))]
     crate::cli::out::err_line(text);
+    #[cfg(target_family = "wasm")]
+    eprintln!("{text}");
 }
 
 #[cfg(test)]

@@ -265,7 +265,7 @@ pub fn create(cfg: &Config, title: &str, o: NewNote) -> Result<Note> {
     let now = now_utc();
     // Every id a minted `n-` id must not collide with, regardless of the caller's visibility.
     let taken: Vec<String> = all_ids(cfg);
-    let id = generate_id(NOTE_ID_PREFIX, &iso_z(&now), title, &|candidate| {
+    let id = generate_id(NOTE_ID_PREFIX, &iso_z(&now), title, None, &|candidate| {
         taken.iter().any(|t| t == candidate)
     });
 
@@ -426,9 +426,13 @@ fn adopt_one(cfg: &Config, root: &Path, target: &Path, owner: Option<&str>) -> R
         .ok_or_else(missing)?;
     // Every id a minted `n-` id must not collide with, regardless of the caller's visibility.
     let taken: Vec<String> = all_ids(cfg);
-    let id = generate_id(NOTE_ID_PREFIX, &iso_z(&created), &title, &|candidate| {
-        taken.iter().any(|t| t == candidate)
-    });
+    let id = generate_id(
+        NOTE_ID_PREFIX,
+        &iso_z(&created),
+        &title,
+        None,
+        &|candidate| taken.iter().any(|t| t == candidate),
+    );
     meta.insert("id".to_string(), Value::str(&id));
     if meta.get("title").is_none() {
         meta.insert("title".to_string(), Value::str(&title));
@@ -1610,7 +1614,13 @@ mod tests {
         let adopted = adopt(&v.cfg, &[v.cfg.vault().join("notes/pinned.md")], None).unwrap();
         let id = adopted[0].id.clone();
         // The existing created is the digest input, so the id is reproducible.
-        let expected = generate_id(NOTE_ID_PREFIX, "2026-01-02T00:00:00Z", "Pinned", &|_| false);
+        let expected = generate_id(
+            NOTE_ID_PREFIX,
+            "2026-01-02T00:00:00Z",
+            "Pinned",
+            None,
+            &|_| false,
+        );
         assert_eq!(id, expected);
         let text = std::fs::read_to_string(v.cfg.vault().join("notes/pinned.md")).unwrap();
         assert!(

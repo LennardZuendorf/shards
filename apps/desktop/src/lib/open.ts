@@ -11,10 +11,15 @@ export type OpenTarget = "obsidian" | "default" | "reveal";
 /** The targets a default can be chosen from (Settings). */
 export type DefaultOpenTarget = Exclude<OpenTarget, "reveal">;
 
+export function fileManagerName(platform = typeof navigator === "undefined" ? "" : navigator.platform): "Finder" | "File Explorer" | "file manager" {
+  if (platform.startsWith("Mac")) return "Finder";
+  return platform.startsWith("Win") ? "File Explorer" : "file manager";
+}
+
 export const OPEN_TARGET_LABEL: Record<OpenTarget, string> = {
   obsidian: "Obsidian",
   default: "Default app",
-  reveal: "Finder",
+  reveal: fileManagerName(),
 };
 
 /** Mirrors `shards_host::obsidian_url`: every byte outside RFC 3986 "unreserved" is escaped. */

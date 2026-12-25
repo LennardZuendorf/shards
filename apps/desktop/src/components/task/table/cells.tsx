@@ -16,6 +16,7 @@ import type { ColumnId } from "@/lib/view-state";
 import { cn } from "@/lib/utils";
 import type { TaskActions } from "../actions";
 import type { RowState } from "./table-state";
+import { useUnsaved } from "@/lib/unsaved";
 
 export interface CellContext {
   row: TaskRowItem;
@@ -74,6 +75,7 @@ function Person({ id, members }: { id: string | null | undefined; members: Reado
 
 function TitleEditor({ task, actions, onDone }: { task: Task; actions: TaskActions; onDone: () => void }) {
   const [value, setValue] = useState(task.title);
+  useUnsaved("table-title", value !== task.title);
   const ref = useRef<HTMLInputElement>(null);
   const finished = useRef(false);
   useEffect(() => {

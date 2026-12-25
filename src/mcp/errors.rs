@@ -6,12 +6,11 @@
 
 use serde_json::Value as Json;
 
-use crate::cli::out;
 use crate::error::ShardsError;
 
 /// The error envelope, serialised — what a `ToolError` message carries.
 pub fn envelope_text(e: &ShardsError) -> String {
-    serde_json::to_string(&out::error_envelope(e))
+    serde_json::to_string(&crate::render::error_envelope(e))
         .unwrap_or_else(|_| "{\"kind\":\"error\"}".to_string())
 }
 
@@ -95,7 +94,7 @@ mod tests {
     #[test]
     fn a_relayed_envelope_renders_like_a_local_failure() {
         let error = ShardsError::NoteNotFound("japan".into());
-        let envelope = out::error_envelope(&error);
+        let envelope = crate::render::error_envelope(&error);
         assert_eq!(failure_envelope(&envelope), failure(&error));
     }
 

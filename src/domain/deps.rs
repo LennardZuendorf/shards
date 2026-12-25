@@ -764,8 +764,21 @@ pub fn next(
     claimer: Option<&str>,
     session: Option<&crate::domain::claim_session::ClaimSession>,
 ) -> Result<Option<View<Task>>> {
+    next_confirmed(cfg, f, claim, strict, claimer, session).map(|picked| picked.map(|(v, _)| v))
+}
+
+/// [`next`] that also says whether the claim is only tentative.
+pub(crate) fn next_confirmed(
+    cfg: &Config,
+    f: &Filter,
+    claim: bool,
+    strict: bool,
+    claimer: Option<&str>,
+    session: Option<&crate::domain::claim_session::ClaimSession>,
+) -> Result<Option<(View<Task>, bool)>> {
     if !claim {
-        return Ok(candidates(cfg, f)?.into_iter().find_map(hydrate(cfg, f)));
+        let view = candidates(cfg, f)?.into_iter().find_map(hydrate(cfg, f));
+        return Ok(view.map(|view| (view, false)));
     }
     let Some(claimer) = claimer.filter(|c| !c.is_empty()) else {
         return Err(ShardsError::Validation(
@@ -774,16 +787,31 @@ pub fn next(
     };
     let mut tried: Vec<String> = Vec::new();
     let mut last: Option<ShardsError> = None;
-    for _ in 0..NEXT_MAX_ATTEMPTS {
+    let mut failures = 0;
+    while failures < NEXT_MAX_ATTEMPTS {
         let pool = candidates(cfg, f)?;
         let Some(view) = pool.into_iter().find(|v| !tried.contains(&v.item.id)) else {
             break;
         };
         tried.push(view.item.id.clone());
         match tasks::claim_view(cfg, &view.item.id, claimer, strict, false, session) {
-            Ok((view, _)) => return Ok(Some(view)),
+            Ok((view, _, tentative)) => return Ok(Some((view, tentative))),
             // A conflict means someone beat us to it: try the next candidate.
-            Err(e) if e.code() == 4 => last = Some(e),
+            Err(e) if e.code() == 4 => {
+                failures += 1;
+                last = Some(e);
+            }
+            // A candidate that turned out closed or deleted was never there to take: it costs no
+            // attempt, and with nothing else to report the queue is empty.
+            Err(e) if e.kind() == "task_closed" => {}
+            // Still listed, so not deleted: its file was renamed by hand and no verb finds it.
+            // It must not hide the tasks after it, but an otherwise empty queue names it.
+            Err(e) if e.code() == 3 => {
+                let id = &view.item.id;
+                if candidates(cfg, f)?.iter().any(|v| v.item.id == *id) {
+                    last.get_or_insert(e);
+                }
+            }
             // `--strict` on a candidate that turned blocked under us is exit 5, not a skip.
             Err(e) => return Err(e),
         }

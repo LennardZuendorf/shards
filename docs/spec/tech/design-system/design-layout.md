@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-12-09
+updated: 2026-12-24
 ---
 
 # design: Layout
@@ -22,7 +22,7 @@ subtle neutral fill, a hairline edge and 8px outer and bottom insets. Keep the s
 header controls aligned vertically with the center and detail header controls.
 
 The native macOS toolbar spans all three columns. The window buttons sit at y=20 and the
-sidebar toggle follows them. Global Search Shards (⌘K) and Add task sit together on the right.
+sidebar toggle follows them. Global Search (⌘K) and Add task sit together on the right.
 Each global control appears once. Empty toolbar space drags the window. The docked sidebar
 starts at the toolbar edge at y=40. The center and docked detail still start at y=48. The
 route breadcrumb and contextual actions sit in the center column. The narrow drawer and detail
@@ -46,8 +46,8 @@ text on these surfaces is 12px.
 The detail surface starts at 372px and remembers its adjusted docked width. At 1100px and
 wider it occupies a reserved right column. Its body scrolls independently and the last
 content and controls remain reachable inside the bottom edge in short windows. The scroll edge
-uses a plain surface. Task detail shows a subtle down chevron without a glow while more content
-sits below, and activating it scrolls the detail body down. Below 1100px detail overlays the list
+uses a plain surface. A scrolling pane shows a "More below ↓" control while more content sits
+below, and activating it scrolls one page down. Below 1100px detail overlays the list
 with dialog focus handling. Below 768px it occupies the available width
 and the sidebar is a drawer. At 200% zoom, layout reflows; the app never scales a screenshot.
 Boards and wide tables may scroll horizontally within their own region, while the document does not overflow.

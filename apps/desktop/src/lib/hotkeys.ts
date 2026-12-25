@@ -17,6 +17,11 @@ export interface HotkeyDef {
   allowInInput?: boolean;
   /** Keep the browser default (no preventDefault). */
   allowDefault?: boolean;
+  /**
+   * Selector of the modal(s) this key belongs to. While a modal is open a key fires only when
+   * the topmost one matches (or contains a match); keys without it are silent.
+   */
+  modal?: string;
 }
 
 interface Entry extends HotkeyDef {
@@ -74,6 +79,17 @@ export function isEditableTarget(t: EventTarget | null): boolean {
   return !!el.closest?.("[contenteditable=''], [contenteditable='true'], [cmdk-root]");
 }
 
+/** The detail pane, which is a sheet (a modal) on narrow windows. */
+export const DETAIL_MODAL = "[data-detail-root]";
+
+/** The topmost open dialog, sheet or menu. Popovers and `data-nonmodal` dialogs are not modal. */
+function topModal(): Element | null {
+  const open = document.querySelectorAll(
+    '[role="dialog"][data-state="open"]:not([data-nonmodal]), [role="alertdialog"][data-state="open"], [role="menu"][data-state="open"]',
+  );
+  return [...open].filter((el) => el.getAttribute("role") !== "dialog" || !el.closest("[data-radix-popper-content-wrapper]")).at(-1) ?? null;
+}
+
 /* ------------------------------------------------------------- registry */
 
 const entries = new Map<number, Entry>();
@@ -92,12 +108,14 @@ function onKeyDown(e: KeyboardEvent) {
   if (e.defaultPrevented || e.isComposing) return;
   if (["Meta", "Control", "Shift", "Alt"].includes(e.key)) return;
   const editable = isEditableTarget(e.target);
-  const list = [...entries.values()].reverse();
+  const top = topModal();
+  const reachable = (en: Entry) => !top || (!!en.modal && (top.matches(en.modal) || !!top.querySelector(en.modal)));
+  const list = [...entries.values()].reverse().filter(reachable);
 
   // continue a sequence
   if (pending) {
     const step = pending.step;
-    const cands = pending.entries.filter((en) => en.steps[step] && matches(en.steps[step], e));
+    const cands = pending.entries.filter((en) => reachable(en) && en.steps[step] && matches(en.steps[step], e));
     clearTimeout(pending.timer);
     pending = null;
     const done = cands.find((en) => en.steps.length === step + 1);
@@ -150,11 +168,11 @@ export function useHotkey(keys: string, handler: (e: KeyboardEvent) => void, opt
   useLayoutEffect(() => {
     ref.current = handler;
   });
-  const { enabled = true, description, group, allowInInput, allowDefault } = opts;
+  const { enabled = true, description, group, allowInInput, allowDefault, modal } = opts;
   useEffect(() => {
     if (!enabled) return;
-    return registerHotkey({ keys, handler: (e) => ref.current(e), description, group, allowInInput, allowDefault });
-  }, [keys, enabled, description, group, allowInInput, allowDefault]);
+    return registerHotkey({ keys, handler: (e) => ref.current(e), description, group, allowInInput, allowDefault, modal });
+  }, [keys, enabled, description, group, allowInInput, allowDefault, modal]);
 }
 
 let listCache: { v: number; list: HotkeyDef[] } = { v: -1, list: [] };

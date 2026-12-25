@@ -57,6 +57,14 @@ const rec = vi.hoisted(() => ({
   onOpenChange: undefined as ((v: boolean) => void) | undefined,
   /** value → onSelect, in document order, cleared each render. */
   items: new Map<string, () => void>(),
+  /** value → keywords, and the palette's ranking function, as cmdk receives them. */
+  keywords: new Map<string, string[] | undefined>(),
+  filter: undefined as ((value: string, search: string, keywords?: string[]) => number) | undefined,
+  projects: [] as { id: string; title: string }[],
+  /** The task the detail pane shows, if any. */
+  detail: null as string | null,
+  /** Task-action, selection and detail calls, in order. */
+  calls: [] as unknown[][],
   /** Group headings, in document order. */
   groups: [] as string[],
   /** The search box's current value. */
@@ -65,6 +73,7 @@ const rec = vi.hoisted(() => ({
     this.open = null;
     this.onOpenChange = undefined;
     this.items.clear();
+    this.keywords.clear();
     this.groups.length = 0;
     this.query = "";
   },
@@ -133,7 +142,10 @@ vi.mock("@/components/ui/command", () => ({
     rec.onOpenChange = onOpenChange;
     return <div data-slot="palette">{open ? children : null}</div>;
   },
-  Command: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+  Command: ({ filter, children }: { filter?: typeof rec.filter; children?: ReactNode }) => {
+    rec.filter = filter;
+    return <div>{children}</div>;
+  },
   CommandInput: ({ value, onValueChange }: { value: string; onValueChange: (v: string) => void }) => {
     rec.query = value;
     return <input value={value} readOnly onChange={() => onValueChange("")} />;
@@ -144,8 +156,9 @@ vi.mock("@/components/ui/command", () => ({
     if (heading) rec.groups.push(heading);
     return <div>{children}</div>;
   },
-  CommandItem: ({ value, onSelect, children }: { value: string; onSelect?: () => void; children?: ReactNode }) => {
+  CommandItem: ({ value, keywords, onSelect, children }: { value: string; keywords?: string[]; onSelect?: () => void; children?: ReactNode }) => {
     rec.items.set(value, onSelect ?? (() => {}));
+    rec.keywords.set(value, keywords);
     return <button type="button">{children}</button>;
   },
   CommandSeparator: () => null,
@@ -180,10 +193,19 @@ vi.mock("@/components/task/selection", () => ({
   useSelectedId: () => selection.selected,
   visibleRowIds: () => selection.visible,
   rowTask: (id: string | null) => (id ? byId(id) : null),
+  completeAnimated: (t: Task, complete: (t: Task) => void) => complete(t),
+  selectNeighbourOf: (id: string) => rec.calls.push(["selectNeighbourOf", id]),
 }));
 
 vi.mock("@/components/task/actions", () => ({
-  useTaskActions: () => ({ me: actions.me, setOwner: actions.setOwner, release: actions.release }),
+  useTaskActions: () => ({
+    me: actions.me,
+    setOwner: actions.setOwner,
+    release: actions.release,
+    ...Object.fromEntries(
+      ["reopen", "complete", "setPriority", "schedule", "moveTo", "duplicate", "remove"].map((name) => [name, (...args: unknown[]) => rec.calls.push([name, ...args])]),
+    ),
+  }),
   // #42 stacks below this branch and renders `TakeBackConfirm`, which reads this hook from the
   // same module. Without the export the mock throws on render — invisible while this branch was
   // based on a pre-#42 main, red the moment it is stacked.
@@ -193,13 +215,15 @@ vi.mock("@/components/task/actions", () => ({
 vi.mock("@/lib/hooks", () => ({
   useTasks: () => ({ data: tasks, isLoading: false, error: null }),
   useTask: (id: string | null) => ({ data: id ? byId(id) : null, isLoading: false, error: null }),
-  useProjects: () => ({ data: [], isLoading: false, error: null }),
+  useProjects: () => ({ data: rec.projects, isLoading: false, error: null }),
   useProjectCounts: () => null,
   useLabels: () => [],
   useMembers: () => ({ data: members, isLoading: false, error: null }),
   useMemberMap: () => new Map(members.map((m) => [m.id, m])),
   useMe: () => actions.me,
+  useNoteFiles: () => ({ data: [] }),
 }));
+vi.mock("@/components/memory/hooks", () => ({ useAllMemories: () => ({ data: [] }) }));
 
 vi.mock("@/lib/router", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/router")>();
@@ -213,7 +237,7 @@ vi.mock("@/lib/router", async (importOriginal) => {
   };
 });
 
-vi.mock("@/lib/query", () => ({ useVaultEvents: () => {}, runLastUndo: () => {} }));
+vi.mock("@/lib/query", async (orig) => ({ ...(await orig<object>()), useVaultEvents: () => {}, runLastUndo: () => {} }));
 
 vi.mock("@/app/routes", () => {
   const names = ["inbox", "today", "upcoming", "waiting", "completed", "agents", "memories", "scratch", "notes", "settings", "search", "project", "label"];
@@ -224,7 +248,11 @@ vi.mock("@/app/routes", () => {
   };
 });
 
-vi.mock("@/app/detail", () => ({ useDetail: () => ({ target: null }), openTask: vi.fn(), closeDetail: vi.fn() }));
+vi.mock("@/app/detail", () => ({
+  useDetail: () => ({ target: rec.detail ? { kind: "task", id: rec.detail } : null }),
+  openTask: vi.fn(),
+  closeDetail: () => rec.calls.push(["closeDetail"]),
+}));
 vi.mock("@/app/DetailPane", () => ({ DetailPane: () => null }));
 vi.mock("@/app/Sidebar", () => ({ AppSidebar: () => null }));
 vi.mock("@/app/QuickAdd", () => ({ QuickAdd: () => null }));
@@ -244,6 +272,9 @@ import { CommandPalette } from "./CommandPalette";
 import { AppShell } from "./AppShell";
 import { openQuickAdd } from "./quickadd-store";
 import { openAddProject } from "./project-dialog-store";
+import { navigate } from "@/lib/router";
+import { quickDates } from "@/components/task/pickers";
+import { moveDueToDay } from "@/lib/dates";
 
 /* ----------------------------------------------------------------- helpers */
 
@@ -270,6 +301,9 @@ beforeEach(() => {
   actions.me = "lennard";
   actions.setOwner = vi.fn();
   actions.release = vi.fn();
+  rec.projects = [];
+  rec.detail = null;
+  rec.calls.length = 0;
   palette.set(false);
 });
 
@@ -357,6 +391,117 @@ describe("P20 — a palette action runs against the selection", () => {
     expect(openAddProject).toHaveBeenCalledTimes(1);
     expect(palette.get()).toBe(false);
     expect(r.query).toBe("");
+  });
+});
+
+describe("palette creation and navigation actions (R14)", () => {
+  it("opens the new memory dialog and the recall playground", () => {
+    palette.set(true);
+    const r = renderPalette();
+    r.items.get("add memory create new")?.();
+    expect(navigate).toHaveBeenLastCalledWith("/memories?new=1");
+    palette.set(true);
+    renderPalette().items.get("recall playground")?.();
+    expect(navigate).toHaveBeenLastCalledWith("/memories?tab=recall");
+  });
+
+  it("lists Settings under Go to and offers no note creation", () => {
+    palette.set(true);
+    const values = [...renderPalette().items.keys()];
+    expect(values).toContain("go settings");
+    expect(values.filter((v) => v.includes("new note"))).toEqual([]);
+  });
+});
+
+describe("palette actions on the selected task", () => {
+  const project = { id: "n-1", title: "Launch plan" };
+  const open = (id = "t-open") => {
+    rec.projects = [project];
+    selection.selected = id;
+    selection.visible = [id];
+    palette.set(true);
+    return renderPalette();
+  };
+  const taskActions = () => [...rec.items.keys()].filter((k) => k.startsWith("task-action:"));
+  const select = (value: string) => {
+    const r = open();
+    rec.calls.length = 0;
+    r.items.get(value)?.();
+    expect(palette.get()).toBe(false);
+    return rec.calls;
+  };
+
+  it("offers none without a selected task", () => {
+    palette.set(true);
+    renderPalette();
+    expect(taskActions()).toEqual([]);
+  });
+
+  it("heads the group with the task and offers each action", () => {
+    const r = open();
+    expect(r.groups).toContain("Ship the slice");
+    expect(r.groups.indexOf("Ship the slice")).toBeGreaterThan(r.groups.indexOf("Actions"));
+    expect(taskActions()).toEqual([
+      "task-action:complete",
+      ...["urgent", "high", "normal", "low"].map((p) => `task-action:priority:${p}`),
+      ...quickDates().map((q) => `task-action:due:${q.label}`),
+      "task-action:move:inbox",
+      "task-action:move:n-1",
+      "task-action:duplicate",
+      "task-action:delete",
+    ]);
+  });
+
+  it.each(["t-open", "t-delegated"])("never leads with a task action on an empty search (%s)", (id) => {
+    open(id);
+    const [first] = [...rec.items.keys()];
+    expect(first).not.toMatch(/^(task-action:|handoff:|take back)/);
+  });
+
+  it("runs each action once on that task", () => {
+    const task = byId("t-open");
+    expect(select("task-action:complete")).toEqual([["complete", task]]);
+    for (const p of ["urgent", "high", "normal", "low"]) expect(select(`task-action:priority:${p}`)).toEqual([["setPriority", task, p]]);
+    for (const q of quickDates()) {
+      expect(select(`task-action:due:${q.label}`)).toEqual([["schedule", task, q.date ? moveDueToDay(undefined, q.date) : null]]);
+    }
+    expect(select("task-action:move:inbox")).toEqual([["moveTo", task, null, null, "Inbox"]]);
+    expect(select("task-action:move:n-1")).toEqual([["moveTo", task, "n-1", null, "Launch plan"]]);
+    expect(select("task-action:duplicate")).toEqual([["duplicate", task]]);
+    expect(select("task-action:delete")).toEqual([["selectNeighbourOf", "t-open"], ["remove", task]]);
+  });
+
+  it("closes the detail pane before deleting the task it shows", () => {
+    rec.detail = "t-open";
+    palette.set(true);
+    const r = renderPalette();
+    r.items.get("task-action:delete")?.();
+    expect(rec.calls).toEqual([["selectNeighbourOf", "t-open"], ["closeDetail"], ["remove", byId("t-open")]]);
+  });
+
+  it("reopens a finished task", () => {
+    const task = byId("t-open")!;
+    task.status = "done";
+    try {
+      expect(select("task-action:complete")).toEqual([["reopen", task]]);
+      open();
+      expect(rec.keywords.get("task-action:complete")).toContain("reopen");
+    } finally {
+      task.status = "open";
+    }
+  });
+
+  it.each(["inbox", "today", "task", "Launch plan"])("never puts a task action first for “%s”", (search) => {
+    open();
+    const scored = [...rec.items.keys()].map((value) => ({ value, score: rec.filter!(value, search, rec.keywords.get(value)) }));
+    const best = Math.max(...scored.map((s) => s.score));
+    expect(best).toBeGreaterThan(0);
+    expect(scored.find((s) => s.score === best)!.value).not.toMatch(/^task-action:/);
+  });
+
+  it("still finds a task action by its verb", () => {
+    open();
+    expect(rec.filter!("task-action:delete", "delete", rec.keywords.get("task-action:delete"))).toBeGreaterThan(0);
   });
 });
 

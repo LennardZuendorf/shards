@@ -16,13 +16,17 @@ pub mod client;
 pub mod linkstate;
 pub(crate) mod merge;
 pub mod model;
+#[cfg(not(target_family = "wasm"))]
 pub mod overview;
 pub mod schedule;
+#[cfg(not(target_family = "wasm"))]
 pub mod secret;
 pub mod status;
 pub mod store;
 pub mod sync;
+#[cfg(not(target_family = "wasm"))]
 pub mod tick;
+mod transport;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
@@ -32,7 +36,7 @@ use serde_json::{json, Map, Value as Json};
 
 use crate::config::{Config, TodoistConfig};
 use crate::error::{Result, ShardsError};
-use crate::timefmt::{iso_z, now_utc};
+use crate::timefmt::{iso_z, now_utc, Zone};
 use client::Client;
 use model::{Project, Section, TaskIn};
 use store::Applied;
@@ -257,6 +261,7 @@ impl Remote {
 
 /// Map one Todoist task onto the vault's fields, resolving its section name.
 pub(crate) fn desired_for(
+    zone: Zone,
     task: &TaskIn,
     project_name: &str,
     section_names: &HashMap<&str, &str>,
@@ -266,7 +271,7 @@ pub(crate) fn desired_for(
         .section_id
         .as_deref()
         .and_then(|id| section_names.get(id).copied());
-    model::desired(task, project_name, section, parent_vault)
+    model::desired(zone, task, project_name, section, parent_vault)
 }
 
 /// Read projects, sections, active tasks and the recently completed window.
@@ -308,17 +313,87 @@ pub(crate) fn fetch(cfg: &Config, config_path: &Path) -> Result<Remote> {
     })
 }
 
+/// A linked vault leaves Todoist to its hub: two syncs from two copies would fight.
+pub(crate) fn refuse_linked(cfg: &Config) -> Result<()> {
+    match cfg.sync.hub {
+        Some(_) => Err(ShardsError::validation(
+            "todoist: this vault is linked to a hub, which syncs with Todoist; \
+             run `shards todoist sync` to ask it, or `shards sync unlink`",
+        )),
+        None => Ok(()),
+    }
+}
+
 /// Pull every Todoist project into the vault; the allow-list only governs push. `dry_run` reads and reports only.
 pub fn pull(cfg: &Config, config_path: &Path, dry_run: bool) -> Result<Report> {
+    refuse_linked(cfg)?;
     let remote = fetch(cfg, config_path)?;
-    apply_pull(cfg, &remote, dry_run, false, &HashSet::new())
+    let mut returned = Vec::new();
+    let mut no_create = HashSet::new();
+    for (row, released) in release_returned(cfg, &store::index(cfg), dry_run) {
+        released?;
+        no_create.insert(row.todoist_id.clone());
+        returned.push(row);
+    }
+    let mut report = apply_pull(cfg, &remote, dry_run, false, &no_create)?;
+    report.tasks.extend(returned);
+    Ok(report)
+}
+
+/// Turn every task that came back after a delete into a normal local task.
+///
+/// Such a file still names an item whose link already ended: a mark and no base. A restore, an
+/// undo or a sync merge brought it back after the item was closed or deleted. Until the link is
+/// gone nothing could sync it, or the next run would delete it again. A delete that has not been
+/// synced yet still has its base, so undoing it keeps the link.
+pub(crate) fn release_returned(
+    cfg: &Config,
+    files: &[store::VaultTask],
+    dry_run: bool,
+) -> Vec<(TaskReport, Result<()>)> {
+    let vault = cfg.vault();
+    let mut out = Vec::new();
+    for file in files {
+        let Some(todoist_id) = file.task.todoist_id.as_deref() else {
+            continue;
+        };
+        // An id or a base that cannot be read is left to the merge, which reports it.
+        if !matches!(base::load(vault, todoist_id), Ok(None))
+            || !matches!(base::tombstone_of(vault, todoist_id), Ok(Some(_)))
+        {
+            continue;
+        }
+        // The mark lands first: a crash between the two writes repeats both.
+        let released = if dry_run {
+            Ok(())
+        } else {
+            base::mark_returned(vault, todoist_id).and_then(|()| store::unlink(cfg, &file.id))
+        };
+        let note = format!(
+            "{todoist_id}: {} came back after a delete; {} its Todoist link, kept as a local task",
+            file.id,
+            if dry_run { "would drop" } else { "dropped" }
+        );
+        out.push((
+            TaskReport {
+                todoist_id: todoist_id.to_string(),
+                vault_id: Some(file.id.clone()),
+                title: store::display_title(&file.task.title),
+                action: Action::Skipped,
+                unsupported: Vec::new(),
+                note: Some(note),
+            },
+            released,
+        ));
+    }
+    out
 }
 
 /// Create (and, unless `create_only`, update) vault tasks from one fetch.
 ///
 /// `create_only` leaves every already-linked task to the caller: `sync` merges those three-way.
-/// `no_create` holds Todoist ids that must never be re-created: a linked task whose file is
-/// missing or unreadable is the caller's to resolve, not a new task.
+/// `no_create` holds Todoist ids this pull leaves alone: a linked task whose file is missing or
+/// unreadable is the caller's to resolve, not a new task, and so is one that just came back.
 pub(crate) fn apply_pull(
     cfg: &Config,
     remote: &Remote,
@@ -379,7 +454,13 @@ pub(crate) fn apply_pull(
             }
         }
 
-        let desired = desired_for(task, project_name, &section_names, parent_vault.as_deref());
+        let desired = desired_for(
+            cfg.zone(),
+            task,
+            project_name,
+            &section_names,
+            parent_vault.as_deref(),
+        );
 
         let mut unsupported = desired.unsupported.clone();
         if let Some(section_id) = task.section_id.as_deref() {
@@ -411,8 +492,11 @@ pub(crate) fn apply_pull(
             continue;
         }
 
+        if no_create.contains(&task.id) {
+            continue;
+        }
+
         match existing.first() {
-            None if no_create.contains(&task.id) => continue,
             None => {
                 if let Some(stone) = base::tombstone_of(cfg.vault(), &task.id)? {
                     let complete = sync::is_complete(task);
@@ -422,8 +506,10 @@ pub(crate) fn apply_pull(
                     let unchanged = !complete
                         && stone.remote_updated.is_some()
                         && stone.remote_updated == sync::updated_at(task);
-                    if complete || unchanged {
-                        let note = if complete {
+                    if stone.returned || complete || unchanged {
+                        let note = if stone.returned {
+                            "came back here as a local task; not imported again"
+                        } else if complete {
                             "deleted here earlier; not re-created (reopen it in Todoist to bring it back)"
                         } else {
                             "deleted here; pull-only project, not closed in Todoist; ignored until reopened"

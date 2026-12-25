@@ -1,6 +1,6 @@
 //! The one reader and the one writer for a shards Markdown document.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::error::{Result, ShardsError};
 use crate::fm::emit::emit_meta;
@@ -102,6 +102,18 @@ pub fn dump_doc(doc: &Doc) -> String {
 
 /// Sandbox-check the destination, then write the document atomically.
 pub fn write_doc(spaces: &Spaces, path: &Path, doc: &Doc) -> Result<()> {
+    let (resolved, text) = checked(spaces, path, doc)?;
+    atomic_write(&resolved, &text)
+}
+
+/// [`write_doc`], but only while the file still holds `seen`. `false` means nothing was written.
+#[cfg(not(target_family = "wasm"))]
+pub fn replace_doc(spaces: &Spaces, path: &Path, doc: &Doc, seen: Option<&str>) -> Result<bool> {
+    let (resolved, text) = checked(spaces, path, doc)?;
+    crate::storage::atomic::replace_unchanged(&resolved, &text, seen)
+}
+
+fn checked(spaces: &Spaces, path: &Path, doc: &Doc) -> Result<(PathBuf, String)> {
     let resolved = safe_resolve(spaces, path)?;
     if let Some(principal) = spaces.principal() {
         principal.check_write(spaces, &resolved, &doc.meta)?;
@@ -118,7 +130,7 @@ pub fn write_doc(spaces: &Spaces, path: &Path, doc: &Doc) -> Result<()> {
             resolved.display()
         )));
     }
-    atomic_write(&resolved, &text)
+    Ok((resolved, text))
 }
 
 #[cfg(test)]

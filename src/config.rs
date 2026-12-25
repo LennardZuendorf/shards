@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use crate::error::{Result, ShardsError};
 use crate::spaces::{expand_user, Space, SpaceSetting, Spaces};
+use crate::timefmt::Zone;
 
 /// `$SHARDS_CONFIG_PATH`.
 pub const ENV_CONFIG_PATH: &str = "SHARDS_CONFIG_PATH";
@@ -55,6 +56,8 @@ pub struct CoreConfig {
     pub agent: Option<String>,
     pub me: Option<String>,
     pub idle_timeout_s: u64,
+    /// `[core].timezone`: the zone "today" and timed due dates are read in.
+    pub timezone: Zone,
     pub network: NetworkConfig,
 }
 
@@ -159,6 +162,42 @@ impl Default for TodoistConfig {
     }
 }
 
+/// `[sync]`: the hub this vault's tasks sync with. The device token is never stored here.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SyncConfig {
+    /// `https://…`, or `http://` to a loopback host. Set means the vault is linked.
+    pub hub: Option<String>,
+    /// This laptop's id. New task ids include it, so two offline laptops do not collide.
+    pub device: Option<String>,
+}
+
+/// Check a hub address and drop its trailing slash. The device token is sent to it, so only
+/// loopback may skip TLS.
+pub fn hub_url(raw: &str) -> Result<String> {
+    let url = raw.trim().trim_end_matches('/');
+    let invalid = || {
+        ShardsError::Validation(format!(
+            "[sync].hub must be an https:// address (http:// only for localhost), got \"{url}\""
+        ))
+    };
+    let (secure, rest) = match (url.strip_prefix("https://"), url.strip_prefix("http://")) {
+        (Some(rest), _) => (true, rest),
+        (None, Some(rest)) => (false, rest),
+        (None, None) => return Err(invalid()),
+    };
+    let authority = rest.split('/').next().unwrap_or_default();
+    let host = match authority.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or_default(),
+        None => authority.split(':').next().unwrap_or_default(),
+    };
+    let odd = |c: char| c.is_whitespace() || matches!(c, '?' | '#' | '@' | '\\');
+    let loopback = matches!(host, "localhost" | "127.0.0.1" | "::1");
+    if host.is_empty() || url.contains(odd) || !(secure || loopback) {
+        return Err(invalid());
+    }
+    Ok(url.to_string())
+}
+
 /// The effective configuration for one invocation.
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -167,6 +206,7 @@ pub struct Config {
     pub tasks: TasksConfig,
     /// Present only when the config has a `[todoist]` table.
     pub todoist: Option<TodoistConfig>,
+    pub sync: SyncConfig,
     pub spaces: Spaces,
     /// Set only on snapshots admitted by a serving daemon.
     pub daemon_pid: Option<u32>,
@@ -174,6 +214,11 @@ pub struct Config {
 }
 
 impl Config {
+    /// The zone the vault's calendar is read in.
+    pub fn zone(&self) -> Zone {
+        self.core.timezone
+    }
+
     /// The acting identity, when one is configured.
     pub fn agent(&self) -> Option<&str> {
         self.core.agent.as_deref().filter(|a| !a.is_empty())
@@ -271,9 +316,8 @@ pub fn value_kind(key: &str) -> Option<ValueKind> {
         return Space::from_name(name).map(|_| ValueKind::SpacePath);
     }
     Some(match key {
-        "core.vault_path" | "core.me" | "core.agent" | "search.collection" | "search.engine" => {
-            ValueKind::Str
-        }
+        "core.vault_path" | "core.me" | "core.agent" | "core.timezone" | "search.collection"
+        | "search.engine" | "sync.hub" | "sync.device" => ValueKind::Str,
         "search.hybrid" | "tasks.strict" => ValueKind::Bool,
         "search.threshold" => ValueKind::Float,
         "search.spaces" | "tasks.collections" | "todoist.projects" => ValueKind::Strings,
@@ -518,6 +562,12 @@ pub fn from_table(table: &toml::Table, vault_flag: Option<&Path>) -> Result<Conf
             })?,
         None => 300,
     };
+    let timezone = match core.get("timezone") {
+        Some(raw) => Zone::parse(raw.as_str().ok_or_else(|| {
+            ShardsError::validation("[core].timezone must be an IANA time zone name")
+        })?)?,
+        None => Zone::System,
+    };
     let network = network_config(core)?;
     let search = SearchConfig {
         collection: table_str(search_raw, "collection"),
@@ -560,6 +610,20 @@ pub fn from_table(table: &toml::Table, vault_flag: Option<&Path>) -> Result<Conf
     });
     let todoist = todoist.transpose()?;
 
+    let sync_raw = table
+        .get("sync")
+        .and_then(|v| v.as_table())
+        .unwrap_or(&empty);
+    let sync_text = |key: &str| {
+        table_str(sync_raw, key)
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    };
+    let sync = SyncConfig {
+        hub: sync_text("hub").map(|url| hub_url(&url)).transpose()?,
+        device: sync_text("device"),
+    };
+
     let mut settings: Vec<(Space, SpaceSetting)> = Vec::new();
     for space in Space::ALL {
         let Some(value) = spaces_raw.get(space.name()) else {
@@ -586,11 +650,13 @@ pub fn from_table(table: &toml::Table, vault_flag: Option<&Path>) -> Result<Conf
             agent,
             me,
             idle_timeout_s,
+            timezone,
             network,
         },
         search,
         tasks,
         todoist,
+        sync,
         daemon_pid: None,
         trash_policy: None,
         spaces,
@@ -690,11 +756,13 @@ pub mod test_support {
                 agent: Some("test-agent".to_string()),
                 me: None,
                 idle_timeout_s: 300,
+                timezone: Zone::System,
                 network: NetworkConfig::default(),
             },
             search: SearchConfig::default(),
             tasks: TasksConfig::default(),
             todoist: None,
+            sync: SyncConfig::default(),
             daemon_pid: None,
             trash_policy: None,
             spaces,
@@ -745,6 +813,47 @@ mod tests {
         .unwrap();
         assert!(cfg.search.threshold_explicit);
         assert!((cfg.search.threshold - 0.4).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn a_hub_address_needs_tls_unless_it_is_loopback() {
+        for good in [
+            "https://hub.example.workers.dev/",
+            "http://127.0.0.1:8787",
+            "http://localhost",
+            "http://[::1]:1",
+        ] {
+            assert_eq!(hub_url(good).unwrap(), good.trim_end_matches('/'), "{good}");
+        }
+        for bad in [
+            "",
+            "hub.example",
+            "http://hub.example",
+            "https://",
+            "http://localhost.evil.example",
+            "http://127.0.0.1@evil.example",
+            "https://a b",
+            "ftp://127.0.0.1",
+        ] {
+            assert!(hub_url(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_time_zone_is_an_iana_name_or_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = dir.path().display();
+        let with = |line: &str| parse(&format!("[core]\nvault_path = \"{v}\"\n{line}\n"));
+        assert_eq!(with("").unwrap().zone(), Zone::System);
+        assert_eq!(
+            with("timezone = \"Europe/Berlin\"").unwrap().zone(),
+            Zone::Named(chrono_tz::Europe::Berlin)
+        );
+        for raw in ["\"Berlin time\"", "\"\"", "1"] {
+            let err = with(&format!("timezone = {raw}")).unwrap_err();
+            assert_eq!(err.code(), 2, "{raw}");
+            assert!(err.to_string().contains("timezone"), "{raw}: {err}");
+        }
     }
 
     #[test]

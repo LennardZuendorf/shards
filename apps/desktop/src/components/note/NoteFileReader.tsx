@@ -1,5 +1,7 @@
 import { ScrollPane } from "@/components/shared/ScrollPane";
 /** Read-only reader for one file of the notes space (R22): rendered Markdown + "Open in" (R41). */
+import { isNotFound } from "@/lib/errors";
+import { ReadError } from "@/components/shared/ReadError";
 import { TriangleAlertIcon, XIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { RelTime, useNow } from "@/components/agent/primitives";
@@ -17,6 +19,7 @@ export function NoteFileReader({ path, fallback, onClose }: { path: string; fall
   const now = useNow();
   const file = q.data ?? fallback;
   useOpenHotkey(file?.abs_path);
+  const failed = q.error && !q.data && !isNotFound(q.error);
 
   if (!file && q.isLoading) {
     return (
@@ -27,6 +30,7 @@ export function NoteFileReader({ path, fallback, onClose }: { path: string; fall
       </div>
     );
   }
+  if (!file && failed) return <ReadError compact error={q.error} what="notes" onRetry={() => void q.refetch()} />;
   if (!file) {
     return (
       <EmptyState
@@ -41,8 +45,8 @@ export function NoteFileReader({ path, fallback, onClose }: { path: string; fall
 
   return (
     <article className="flex h-full min-h-0 flex-col" aria-label={file.title}>
-      <header className="flex shrink-0 items-start gap-3 border-b px-7 py-6 md:px-10">
-        <div className="min-w-0 flex-1">
+      <header className="flex shrink-0 flex-wrap items-start gap-3 border-b px-7 py-6 md:px-10">
+        <div className="min-w-0 flex-[1_1_16rem]">
           <h2 className="break-words font-heading text-[26px] leading-tight font-medium tracking-[-0.03em] text-foreground">{file.title}</h2>
           <p className="mt-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 font-mono text-xs text-muted-foreground">
             <span className="truncate font-mono" title={file.abs_path}>
@@ -63,15 +67,21 @@ export function NoteFileReader({ path, fallback, onClose }: { path: string; fall
             </p>
           )}
         </div>
-        <OpenInButton absPath={file.abs_path} />
-        {onClose && (
-          <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label="Close" className="text-muted-foreground">
-            <XIcon />
-          </Button>
-        )}
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          <OpenInButton absPath={file.abs_path} />
+          {onClose && (
+            <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label="Close" className="text-muted-foreground">
+              <XIcon />
+            </Button>
+          )}
+        </div>
       </header>
       <ScrollPane label="Note content" detail viewportClassName="px-7 py-7 md:px-10 md:py-9">
-        {q.data?.body === undefined ? (
+        {failed ? (
+          <ReadError compact error={q.error} what="notes" onRetry={() => void q.refetch()} />
+        ) : !q.data && isNotFound(q.error) ? (
+          <EmptyState compact icon={TriangleAlertIcon} tone="muted" title="File not found" description={`${path} may have been moved or deleted.`} />
+        ) : q.data?.body === undefined ? (
           <div className="space-y-2">
             <Skeleton className="h-4 w-full" />
             <Skeleton className="h-4 w-4/5" />

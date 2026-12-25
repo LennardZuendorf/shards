@@ -1,15 +1,19 @@
 //! Atomic, mode-preserving file writes: sibling temp → fsync → rename → parent fsync.
 
-use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
+#[cfg(target_family = "wasm")]
 use std::path::Path;
 
-use crate::error::{Result, ShardsError};
+#[cfg(target_family = "wasm")]
+use crate::error::Result;
 
-/// Write `contents` to `path` atomically, preserving the destination's mode when it exists.
-///
-/// A fresh file gets `0o666 & !umask`. Any failure before the rename removes the temp file and
-/// leaves the destination untouched.
+#[cfg(not(target_family = "wasm"))]
+mod native;
+#[cfg(not(target_family = "wasm"))]
+pub use native::{atomic_write, fresh_file_mode, replace_unchanged};
+
+/// Replace `path` through a rename. The hub commits the whole in-memory tree to its database
+/// after the call, so there is no mode to keep and nothing to sync here.
+#[cfg(target_family = "wasm")]
 pub fn atomic_write(path: &Path, contents: &str) -> Result<()> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     std::fs::create_dir_all(parent)?;
@@ -17,53 +21,17 @@ pub fn atomic_write(path: &Path, contents: &str) -> Result<()> {
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("shards");
-    let mut temp = tempfile::Builder::new()
-        .prefix(&format!(".{name}."))
-        .suffix(".tmp")
-        .tempfile_in(parent)?;
-    temp.write_all(contents.as_bytes())?;
-    temp.flush()?;
-    match_destination_mode(temp.as_file(), path);
-    temp.as_file().sync_all()?;
-    temp.persist(path).map_err(|e| ShardsError::Io(e.error))?;
-    fsync_dir(parent);
+    let temp = parent.join(format!(".{name}.tmp"));
+    std::fs::write(&temp, contents)?;
+    std::fs::rename(&temp, path)?;
     Ok(())
-}
-
-/// The mode a brand-new file gets: `0o666 & !umask`.
-///
-/// The process umask is read exactly once and cached. Reading it is a process-global
-/// read-modify-write (`umask(0)` then restoring the old value); two threads interleaving it
-/// left the whole process at umask `0`, so every file written afterwards was world-writable.
-// `mode_t` is u16 on macOS and u32 on Linux, so the widening is a no-op on one platform.
-#[allow(clippy::useless_conversion)]
-pub fn fresh_file_mode() -> u32 {
-    static MODE: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    *MODE.get_or_init(|| {
-        let current = rustix::process::umask(rustix::fs::Mode::empty());
-        rustix::process::umask(current);
-        0o666 & !u32::from(current.bits())
-    })
-}
-
-fn match_destination_mode(file: &std::fs::File, path: &Path) {
-    let mode = match std::fs::metadata(path) {
-        Ok(meta) => meta.permissions().mode() & 0o7777,
-        Err(_) => fresh_file_mode(),
-    };
-    let _ = file.set_permissions(std::fs::Permissions::from_mode(mode));
-}
-
-fn fsync_dir(dir: &Path) {
-    if let Ok(handle) = std::fs::File::open(dir) {
-        let _ = handle.sync_all();
-    }
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn writes_and_creates_parents() {
@@ -82,6 +50,23 @@ mod tests {
         atomic_write(&path, "new").unwrap();
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o7777;
         assert_eq!(mode, 0o664);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
+    }
+
+    #[test]
+    fn a_file_that_changed_or_went_away_is_not_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("f.md");
+        assert!(!replace_unchanged(&path, "new", Some("old")).unwrap());
+        assert!(!path.exists(), "a deleted file stays deleted");
+
+        std::fs::write(&path, "edited").unwrap();
+        assert!(!replace_unchanged(&path, "new", Some("old")).unwrap());
+        assert!(!replace_unchanged(&path, "new", None).unwrap());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "edited");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+
+        assert!(replace_unchanged(&path, "new", Some("edited")).unwrap());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
     }
 

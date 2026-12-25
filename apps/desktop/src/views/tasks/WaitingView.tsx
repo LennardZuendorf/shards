@@ -35,6 +35,7 @@ import { invalidateSpaces, qk } from "@/lib/query";
 import { ERROR_LABELS, NEEDS_INPUT_LABELS, waitingOnMe, type WaitKind, type WaitingTask } from "@/lib/status";
 import type { Task } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { useUnsaved } from "@/lib/unsaved";
 
 const KIND_LABEL: Record<WaitKind, string> = {
   "needs-input": "Needs input",
@@ -54,6 +55,7 @@ function AnswerBox({ row }: { row: WaitingTask }) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  useUnsaved("answer", text.trim() !== "");
 
   const raised = row.task.tags.filter((t) => NEEDS_INPUT_LABELS.includes(t) || ERROR_LABELS.includes(t));
 

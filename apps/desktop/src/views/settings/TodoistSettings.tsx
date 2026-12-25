@@ -41,6 +41,8 @@ const DOT: Record<TodoistDisplay, string> = {
   not_configured: "bg-muted-foreground/50",
 };
 
+const LINKED_DESC = "Two-way sync with your Todoist account. This vault syncs through the hub, and Todoist is managed there.";
+
 const Hint = ({ children }: { children: React.ReactNode }) => <p className="mt-1 text-xs text-muted-foreground">{children}</p>;
 
 type Inline = { tone: "status" | "alert"; text: string } | null;
@@ -80,7 +82,10 @@ export function TodoistSettings() {
   }
 
   const s: TodoistStatus = data.status;
-  const configured = s.config.configured;
+  // A linked vault has no token field and no local schedule: the hub owns both.
+  const linked = s.source === "hub";
+  const hubSyncs = linked && s.hub_reported === true;
+  const canSync = s.config.configured || hubSyncs;
   const tokenFromStore = s.token.source === "keychain" || s.token.source === "file";
   // A sync from another process (watch, CLI) counts too: the host answers `busy` to a second one.
   const busy = display === "running";
@@ -111,10 +116,11 @@ export function TodoistSettings() {
   };
 
   return (
-    <Section id="todoist" title="Todoist" icon={ShardsGlyph.sync} description={desc}>
+    <Section id="todoist" title="Todoist" icon={ShardsGlyph.sync} description={linked ? LINKED_DESC : desc}>
       <Row label="Status">
         <StatusText display={display} status={s} now={now} />
-        {display === "not_configured" && (
+        {linked && display === "not_configured" && <Hint>This vault syncs through the hub, and Todoist is managed there.</Hint>}
+        {!linked && display === "not_configured" && (
           <Hint>
             Not set up yet. Save a token here: Shards creates the [todoist] section, turns on background sync and runs the first sync. It repeats while Shards is open.
           </Hint>
@@ -139,6 +145,8 @@ export function TodoistSettings() {
       <Row label="Next sync">
         {s.next_due ? (
           timestampLabel(new Date(s.next_due))
+        ) : linked ? (
+          <span className="text-muted-foreground">Not reported by the hub.</span>
         ) : s.config.background && s.config.interval_secs > 0 ? (
           "Waiting for the next background run."
         ) : (
@@ -147,43 +155,55 @@ export function TodoistSettings() {
       </Row>
 
       <Row label="Token">
-        <form onSubmit={onSave} autoComplete="off">
-          <p>{tokenSourceLabel(s.token.source)}</p>
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            <Input
-              type="password"
-              name="todoist-api-token"
-              aria-label="Todoist API token"
-              autoComplete="off"
-              spellCheck={false}
-              autoCapitalize="off"
-              placeholder={s.token.present ? "Paste a new token" : "Paste your API token"}
-              value={token}
-              onChange={(e) => setToken(e.target.value)}
-              className="max-w-72 min-w-40 flex-1"
-            />
-            <Button type="submit" size="sm" disabled={!token.trim() || savingToken}>
-              Save token
-            </Button>
-            <Button type="button" variant="outline" size="sm" disabled={!canRemove || removingToken} onClick={onRemove}>
-              Remove token
-            </Button>
-          </div>
-          <Hint>
-            Write-only: Shards stores it in the macOS keychain (a 0600 file elsewhere) and never shows it again.
-            {s.token.present && !tokenFromStore && " It comes from outside Shards. Unset it where it is defined; Remove cannot reach it."}
-          </Hint>
-          {tokenMsg && (
-            <p role={tokenMsg.tone} className={cn("mt-1 text-xs", tokenMsg.tone === "alert" ? "text-destructive" : "text-muted-foreground")}>
-              {tokenMsg.text}
-            </p>
-          )}
-        </form>
+        {linked ? (
+          display === "no_token" ? (
+            "The linked hub reports that it has no Todoist token."
+          ) : display === "off" ? (
+            "Todoist sync is switched off on the linked hub."
+          ) : hubSyncs ? (
+            "The linked hub holds the token and syncs with Todoist."
+          ) : (
+            "This vault syncs through the hub. Todoist is managed there."
+          )
+        ) : (
+          <form onSubmit={onSave} autoComplete="off">
+            <p>{tokenSourceLabel(s.token.source)}</p>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <Input
+                type="password"
+                name="todoist-api-token"
+                aria-label="Todoist API token"
+                autoComplete="off"
+                spellCheck={false}
+                autoCapitalize="off"
+                placeholder={s.token.present ? "Paste a new token" : "Paste your API token"}
+                value={token}
+                onChange={(e) => setToken(e.target.value)}
+                className="max-w-72 min-w-40 flex-1"
+              />
+              <Button type="submit" size="sm" disabled={!token.trim() || savingToken}>
+                Save token
+              </Button>
+              <Button type="button" variant="outline" size="sm" disabled={!canRemove || removingToken} onClick={onRemove}>
+                Remove token
+              </Button>
+            </div>
+            <Hint>
+              Write-only: Shards stores it in the macOS keychain (a 0600 file elsewhere) and never shows it again.
+              {s.token.present && !tokenFromStore && " It comes from outside Shards. Unset it where it is defined; Remove cannot reach it."}
+            </Hint>
+            {tokenMsg && (
+              <p role={tokenMsg.tone} className={cn("mt-1 text-xs", tokenMsg.tone === "alert" ? "text-destructive" : "text-muted-foreground")}>
+                {tokenMsg.text}
+              </p>
+            )}
+          </form>
+        )}
       </Row>
 
       <Row label="Sync now">
         <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" variant="outline" size="sm" disabled={!configured || busy} aria-busy={busy || undefined} onClick={onSync}>
+          <Button type="button" variant="outline" size="sm" disabled={!canSync || busy} aria-busy={busy || undefined} onClick={onSync}>
             <ShardsGlyph.sync className={cn(busy && "motion-safe:animate-spin")} />
             Sync now
           </Button>
@@ -196,28 +216,34 @@ export function TodoistSettings() {
         <Hint>Also tests the connection: a wrong token or an unreachable Todoist shows up here.</Hint>
       </Row>
 
-      <Row label="Background sync">
-        {intervalLabel(s.config.interval_secs, s.config.background)}
-        <Hint>
-          Stored in [todoist] as interval_secs and background. Saving a token sets them; while Shards is open, syncs repeat at this interval. This screen shows the values in effect.
-        </Hint>
-      </Row>
-      <Row label="Two-way projects">
-        {s.config.allow_list.length ? (
-          <ul className="flex flex-wrap gap-1.5">
-            {s.config.allow_list.map((p) => (
-              <li key={p} className="rounded-full bg-secondary px-1.5 py-0.5 text-xs font-medium">
-                {p}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          "None: every project is pulled, nothing is pushed."
-        )}
-        <Hint>
-          Every project is pulled into tasks. Only these are pushed back to Todoist; the rest stay read-only here.
-        </Hint>
-      </Row>
+      {linked ? (
+        <Row label="Background sync and projects">Managed on the hub.</Row>
+      ) : (
+        <>
+          <Row label="Background sync">
+            {intervalLabel(s.config.interval_secs, s.config.background)}
+            <Hint>
+              Stored in [todoist] as interval_secs and background. Saving a token sets them; while Shards is open, syncs repeat at this interval. This screen shows the values in effect.
+            </Hint>
+          </Row>
+          <Row label="Two-way projects">
+            {s.config.allow_list.length ? (
+              <ul className="flex flex-wrap gap-1.5">
+                {s.config.allow_list.map((p) => (
+                  <li key={p} className="rounded-full bg-secondary px-1.5 py-0.5 text-xs font-medium">
+                    {p}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              "None: every project is pulled, nothing is pushed."
+            )}
+            <Hint>
+              Every project is pulled into tasks. Only these are pushed back to Todoist; the rest stay read-only here.
+            </Hint>
+          </Row>
+        </>
+      )}
     </Section>
   );
 }

@@ -44,6 +44,7 @@ import {
   type RowPlace,
 } from "../selection";
 import { TaskMenuItems } from "../TaskMenu";
+import { RowPickerPopover } from "../TaskRow";
 import type { TaskListProps } from "../TaskList";
 import { useTaskViewModel } from "../useTaskTable";
 import { Cell, type CellContext } from "./cells";
@@ -173,7 +174,7 @@ function TaskTableBody({ model, rowProps, static: staticProp, className, onBefor
               </HeaderCell>
             );
           })}
-          <th scope="col" className="sticky top-0 z-20 h-(--task-head-h) border-b border-border bg-background pr-3 text-right align-middle">
+          <th scope="col" className="sticky top-0 z-20 h-(--task-head-h) border-b border-border bg-(--sh-frame) pr-3 text-right align-middle">
             <ColumnMenu table={table} columns={state.columns} />
           </th>
         </tr>
@@ -342,7 +343,7 @@ const TableTaskRow = memo(function TableTaskRow({ row, columns, compact, copy, t
         const style: CSSProperties | undefined = sticky ? { position: "sticky", left: c.left } : undefined;
         if (c.id === "select") {
           return (
-            <td key={c.id} style={style} className={cn(tdClass, "px-0 text-center", sticky && "z-[5] bg-background")}>
+            <td key={c.id} style={style} className={cn(tdClass, "px-0 text-center", sticky && "z-[5] bg-(--sh-frame)")}>
               <span className="flex items-center justify-center">
                 <Checkbox
                   aria-label={`Select “${task.title}”`}
@@ -361,8 +362,10 @@ const TableTaskRow = memo(function TableTaskRow({ row, columns, compact, copy, t
           );
         }
         return (
-          <td key={c.id} data-cell={c.id} style={style} className={cn(tdClass, pad, "overflow-hidden", sticky && "z-[5] bg-background", raised && sticky && "bg-(--task-row-selected)")}>
+          <td key={c.id} data-cell={c.id} style={style} className={cn(tdClass, pad, "relative overflow-hidden", sticky && "z-[5] bg-(--sh-frame)", raised && sticky && "bg-(--task-row-selected)")}>
             <Cell id={c.id} ctx={ctx} />
+            {/* The anchor fills the title cell, so the picker opens below or above the row, never on it. */}
+            {c.id === "title" && !copy && <RowPickerPopover task={task} actions={actions} anchor="inset-0" align="start" />}
           </td>
         );
       })}

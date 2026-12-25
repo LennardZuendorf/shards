@@ -6,6 +6,7 @@ use crate::cli::{out, TaskSub};
 use crate::ctx::Ctx;
 use crate::domain::claim_session::ClaimSession;
 use crate::domain::recur::parse_filter_date;
+pub use crate::domain::tasks::TASK_SORT_KEYS;
 use crate::domain::tasks::{
     self, Availability, DueFilter, NewTask, Sel, TaskQuery, Terminal, UpdateTask,
 };
@@ -15,16 +16,6 @@ use crate::fm::Meta;
 use crate::model::task::{Task, TASK_FIELDS};
 use crate::render::entry;
 use crate::timefmt::{parse_since, ts_wire};
-
-/// The sort keys `task list` accepts.
-pub const TASK_SORT_KEYS: [SortKey; 6] = [
-    SortKey::Updated,
-    SortKey::Created,
-    SortKey::Title,
-    SortKey::Priority,
-    SortKey::Due,
-    SortKey::Order,
-];
 
 /// Run one lifecycle `task` subcommand. `block`/`unblock`/`next` live in `task_dep`.
 pub fn run(ctx: &mut Ctx, sub: TaskSub) -> Result<()> {
@@ -329,19 +320,23 @@ fn claim(
         strict || cfg.tasks.strict
     };
     let claimer = identity(ctx)?;
-    let (task, unsatisfied) =
-        tasks::claim_session_with(cfg, id, &claimer, strict, takeover, session)?;
+    let (task, unsatisfied, tentative) =
+        tasks::claim_session_confirmed(cfg, id, &claimer, strict, takeover, session)?;
     if !unsatisfied.is_empty() {
         out::notice(
             ctx,
             &format!("task {id} is blocked by {}", unsatisfied.join(", ")),
         );
     }
-    let extra: Vec<(&str, Json)> = if unsatisfied.is_empty() {
+    let mut extra: Vec<(&str, Json)> = if unsatisfied.is_empty() {
         Vec::new()
     } else {
         vec![("blocked_by_unsatisfied", strings(&unsatisfied))]
     };
+    if tentative {
+        out::notice(ctx, TENTATIVE_NOTICE);
+        extra.push(("claim", Json::String("tentative".into())));
+    }
     report(ctx, &task, "claimed", &extra);
     Ok(())
 }
@@ -745,6 +740,10 @@ fn report(ctx: &Ctx, task: &Task, verb: &str, extra: &[(&str, Json)]) {
     let updated = task.updated.unwrap_or_else(crate::timefmt::now_utc);
     out::mutation(ctx, &task.id, verb, &fields, updated);
 }
+
+/// Said beside a claim the hub has not confirmed.
+pub(super) const TENTATIVE_NOTICE: &str =
+    "claim is tentative: the hub did not answer; the next sync settles it";
 
 /// Who is acting: the global `--owner`, else `[core].agent`.
 pub fn identity(ctx: &Ctx) -> Result<String> {

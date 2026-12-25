@@ -3,6 +3,8 @@ import { ScrollPane } from "@/components/shared/ScrollPane";
  * One scratchpad: rendered/raw body that live-updates while the agent writes, an interactive
  * checklist, full edit (with a conflict check), append box and clear with undo.
  */
+import { isNotFound } from "@/lib/errors";
+import { ReadError } from "@/components/shared/ReadError";
 import { AlertTriangleIcon, CodeIcon, CopyIcon, EyeIcon, MoreHorizontalIcon, PencilIcon, SendIcon, Trash2Icon, XIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -29,13 +31,14 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
-import { useHotkey } from "@/lib/hotkeys";
+import { DETAIL_MODAL, useHotkey } from "@/lib/hotkeys";
 import { useMemberMap } from "@/lib/hooks";
 import type { Scratch } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { ScratchConflict, useAppendScratch, useClearScratch, useScratch, useSetScratch } from "./hooks";
 import { byteLength, formatBytes, liveness, parseChecklist, toggleChecklistLine } from "./scratch-utils";
 import { useDetailDraftState } from "@/app/detail-draft-state";
+import { clearUnsaved, setUnsaved, useUnsaved } from "@/lib/unsaved";
 
 export function ScratchViewer({ agent, name, onClose }: { agent: string; name: string; onClose: () => void }) {
   const q = useScratch(agent, name);
@@ -70,9 +73,14 @@ export function ScratchViewer({ agent, name, onClose }: { agent: string; name: s
     lastUpdated.current = u;
   }, [s?.updated]);
 
-  useHotkey("e", () => s && setEditing({ draft: s.body ?? "", base: s.updated }), { description: "Edit scratchpad", group: "Scratchpads", enabled: !!s && !editing });
-  useHotkey("v", () => setRaw((r) => !r), { description: "Toggle raw / rendered", group: "Scratchpads", enabled: !!s && !editing });
-  useHotkey("a", () => document.getElementById("scratch-append")?.focus(), { description: "Leave a note for the agent", group: "Scratchpads", enabled: !!s && !editing });
+  useHotkey("e", () => s && setEditing({ draft: s.body ?? "", base: s.updated }), { description: "Edit scratchpad", group: "Scratchpads", enabled: !!s && !editing, modal: DETAIL_MODAL });
+  useHotkey("v", () => setRaw((r) => !r), { description: "Toggle raw / rendered", group: "Scratchpads", enabled: !!s && !editing, modal: DETAIL_MODAL });
+  useHotkey("a", () => document.getElementById("scratch-append")?.focus(), { description: "Leave a note for the agent", group: "Scratchpads", enabled: !!s && !editing, modal: DETAIL_MODAL });
+
+  const bodyKey = `scratch:${agent}/${name}:body`;
+  const noteKey = `scratch:${agent}/${name}:note`;
+  useUnsaved(bodyKey, editing !== null && editing.draft !== s?.body, { retained: true });
+  useUnsaved(noteKey, note.trim() !== "", { retained: true });
 
   const scratchBody = s?.body;
   const prefill = useMemo(
@@ -82,6 +90,11 @@ export function ScratchViewer({ agent, name, onClose }: { agent: string; name: s
     [promote, agent, name],
   );
 
+  const failed = q.error && !q.data && !isNotFound(q.error);
+  const missing = !s && !q.isLoading && !failed;
+  useEffect(() => {
+    if (missing) clearUnsaved(`scratch:${agent}/${name}:`);
+  }, [missing, agent, name]);
   if (!s) {
     return (
       <div className="flex h-full flex-col">
@@ -95,6 +108,8 @@ export function ScratchViewer({ agent, name, onClose }: { agent: string; name: s
             <Skeleton className="h-5 w-1/2" />
             <Skeleton className="h-40 w-full" />
           </div>
+        ) : failed ? (
+          <ReadError compact error={q.error} what="scratchpads" onRetry={() => void q.refetch()} />
         ) : (
           <EmptyState compact icon={ShardsGlyph.note} tone="muted" title="Scratchpad not found" description="The agent may have cleared it." />
         )}
@@ -114,7 +129,11 @@ export function ScratchViewer({ agent, name, onClose }: { agent: string; name: s
     selfWrite.current = true;
     try {
       await setScratch.mutateAsync({ agent, name, body: draft, expectUpdated: base });
-      setEditing(current => current === submitted ? null : current);
+      setEditing(current => {
+        if (current !== submitted) return current;
+        setUnsaved(bodyKey, false);
+        return null;
+      });
       toast.success("Scratchpad saved");
     } catch (e) {
       selfWrite.current = false;
@@ -145,7 +164,11 @@ export function ScratchViewer({ agent, name, onClose }: { agent: string; name: s
     selfWrite.current = true;
     try {
       await append.mutateAsync({ agent, name, text: note, timestamp: stamp });
-      setNote(current => current === note ? "" : current);
+      setNote(current => {
+        if (current !== note) return current;
+        setUnsaved(noteKey, false);
+        return "";
+      });
     } catch {
       // The mutation hook reports errors and retains the note.
     } finally {
@@ -320,26 +343,32 @@ export function ScratchViewer({ agent, name, onClose }: { agent: string; name: s
       )}
 
       <AlertDialog open={!!conflict} onOpenChange={(o) => !o && setConflict(null)}>
-        <AlertDialogContent>
+        <AlertDialogContent
+          className="data-[size=default]:sm:max-w-lg"
+          // Save disables itself, so the dialog has no origin to return to. Body focus would let
+          // page hotkeys discard the draft.
+          onCloseAutoFocus={(e) => {
+            const editor = document.querySelector<HTMLElement>('[data-detail-field="scratch-body"]');
+            if (!editor) return;
+            e.preventDefault();
+            editor.focus({ preventScroll: true });
+          }}
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>{who} wrote to this file since you started editing</AlertDialogTitle>
             <AlertDialogDescription>
-              Saving now replaces their latest version (updated <RelTime iso={conflict?.updated} />). Reload to see their changes — your draft will be discarded.
+              Their latest version was saved <RelTime iso={conflict?.updated} />. Overwrite replaces it with your draft. Discard & reload drops your draft and shows their changes.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel
-              onClick={() => {
-                setEditing(null);
-                setConflict(null);
-              }}
-            >
+            {/* Cancel takes the initial focus, so Enter and Escape both keep the draft. */}
+            <AlertDialogCancel>Keep editing</AlertDialogCancel>
+            <AlertDialogAction variant="outline" onClick={() => setEditing(null)}>
               Discard & reload
-            </AlertDialogCancel>
+            </AlertDialogAction>
             <AlertDialogAction
               onClick={() => {
                 if (editing) save(editing.draft, undefined);
-                setConflict(null);
               }}
             >
               Overwrite anyway

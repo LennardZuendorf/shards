@@ -8,7 +8,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
-use chrono::{Local, NaiveDateTime, TimeZone, Utc};
+use chrono::NaiveDateTime;
 use serde_json::{json, Map, Value as Json};
 
 use super::base::{self, Base};
@@ -18,13 +18,14 @@ use super::model::{Desired, Project, Section, Snapshot, TaskIn};
 use super::status::{self, Counts, Source, SyncLock};
 use super::store::{self, Applied, VaultTask};
 use super::{
-    apply_pull, desired_for, fetch, is_pushed, todoist_cfg, Action, Remote, Report, TaskReport,
+    apply_pull, desired_for, fetch, is_pushed, release_returned, todoist_cfg, Action, Remote,
+    Report, TaskReport,
 };
 use crate::config::{Config, TodoistConfig};
 use crate::domain::tasks::{self, Terminal};
-use crate::error::{Result, ShardsError};
+use crate::error::Result;
 use crate::model::task::is_terminal;
-use crate::timefmt::iso_seconds_z;
+use crate::timefmt::{iso_seconds_z, Zone};
 
 /// The most local-delete closes one run sends to Todoist. The rest wait for the next run, so a
 /// bad scan can never close a whole project at once.
@@ -124,10 +125,9 @@ fn priority_number(label: &str) -> Option<u8> {
 }
 
 /// A local wall-clock `YYYY-MM-DDTHH:MM` as the UTC instant Todoist's `due_datetime` takes.
-fn due_datetime(local: &str) -> Option<String> {
+fn due_datetime(zone: Zone, local: &str) -> Option<String> {
     let naive = NaiveDateTime::parse_from_str(local, "%Y-%m-%dT%H:%M").ok()?;
-    let instant = Local.from_local_datetime(&naive).earliest()?;
-    Some(iso_seconds_z(&instant.with_timezone(&Utc)))
+    Some(iso_seconds_z(&zone.instant(&naive)?))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -156,6 +156,8 @@ impl Plan {
 
 /// What the plan needs to turn vault names back into Todoist ids.
 struct Ids<'a> {
+    /// The zone a timed `due` is a wall clock in.
+    zone: Zone,
     projects: &'a [Project],
     sections: &'a [Section],
     vault: &'a [VaultTask],
@@ -238,7 +240,7 @@ fn plan(m: &Merge, allowed: bool, recurring: bool, ids: &Ids) -> Plan {
             Field::Due if r.due.is_empty() => hold(&mut out, "clearing a due is not verified"),
             Field::Due => {
                 if r.due.contains('T') {
-                    match due_datetime(&r.due) {
+                    match due_datetime(ids.zone, &r.due) {
                         Some(value) => {
                             out.body.insert("due_datetime".into(), json!(value));
                         }
@@ -405,6 +407,7 @@ impl SyncReport {
 pub fn sync(cfg: &Config, config_path: &Path, options: SyncOptions) -> Result<SyncOutcome> {
     // A missing [todoist] section is a config error: no lock, no status.
     let todoist = todoist_cfg(cfg)?;
+    super::refuse_linked(cfg)?;
     if options.dry_run {
         let report = run(cfg, config_path, true, None)?;
         return Ok(SyncOutcome::Done(Box::new(report)));
@@ -413,18 +416,18 @@ pub fn sync(cfg: &Config, config_path: &Path, options: SyncOptions) -> Result<Sy
     let Some(lock) = SyncLock::acquire(vault)? else {
         return Ok(SyncOutcome::Busy);
     };
+    // `sync setup` may have linked the vault since `cfg` was loaded; it holds this lock while
+    // it does, so the file is read again under it.
+    if config_path.is_file() {
+        super::refuse_linked(&crate::config::load_config(Some(config_path), Some(vault))?)?;
+    }
     // The status is advisory: a sync never fails because it could not be written.
-    if client::token_store(todoist, config_path, vault)
-        .get()
-        .is_none()
-    {
+    // The same error every command gives, naming where the token was looked for.
+    if let Err(error) = client::resolve_token(todoist, config_path, vault) {
         if options.record_outcome {
             let _ = status::record_no_token(vault, options.source, None);
         }
-        // The same error every command gives, naming where the token was looked for.
-        return Err(client::resolve_token(todoist, config_path, vault)
-            .err()
-            .unwrap_or_else(|| ShardsError::Validation("todoist: no token".to_string())));
+        return Err(error);
     }
     let _ = status::record_running(vault, options.source);
     match run(cfg, config_path, false, Some(&lock)) {
@@ -493,6 +496,19 @@ fn run(
         }
     }
 
+    // Before anything reads a link: these files no longer have one.
+    let mut returned = Vec::new();
+    let mut return_failures = Vec::new();
+    for (row, released) in release_returned(cfg, &before, dry_run) {
+        no_create.insert(row.todoist_id.clone());
+        if let Err(error) = released {
+            return_failures.push((row.todoist_id.clone(), error.to_string()));
+        } else {
+            held_notes.extend(row.note.clone());
+        }
+        returned.push(row);
+    }
+
     // Creations only: every already-linked task is merged three-way below.
     let mut pulled = apply_pull(cfg, &remote, dry_run, true, &no_create)?;
 
@@ -504,7 +520,14 @@ fn run(
         .filter(|row| row.action == Action::Created)
         .map(|row| row.todoist_id.clone())
         .collect();
-    let vault = store::index(cfg);
+    let mut vault = store::index(cfg);
+    // A dry run (or a failed unlink) leaves the link in the file; nothing below may act on it.
+    vault.retain(|file| {
+        let link = file.task.todoist_id.as_deref();
+        !returned
+            .iter()
+            .any(|row| link == Some(row.todoist_id.as_str()))
+    });
     let section_names = remote.section_names();
     let run = Run {
         cfg,
@@ -512,6 +535,7 @@ fn run(
         todoist,
         dry_run,
         ids: Ids {
+            zone: cfg.zone(),
             projects: &remote.projects,
             sections: &remote.sections,
             vault: &vault,
@@ -523,7 +547,7 @@ fn run(
         pulled: pulled.clone(),
         pushed: 0,
         conflicts: 0,
-        failed: Vec::new(),
+        failed: return_failures,
         notes: held_notes,
         removed: Vec::new(),
         unreadable: unreadable
@@ -549,7 +573,13 @@ fn run(
                 .first()
                 .map(|found| found.id.clone())
         });
-        let mut desired = desired_for(task, project, &section_names, parent_vault.as_deref());
+        let mut desired = desired_for(
+            cfg.zone(),
+            task,
+            project,
+            &section_names,
+            parent_vault.as_deref(),
+        );
         let local = store::local_snapshot(file);
         if task.parent_id.is_some() && parent_vault.is_none() {
             // The parent is not in the vault: Todoist's parent is unknown here, so leave it alone.
@@ -572,6 +602,7 @@ fn run(
     removals(&run, &local_deleted, &mut report)?;
 
     pulled.tasks.extend(rows);
+    pulled.tasks.extend(returned);
     pulled.retries = remote.client.retries();
     report.pulled = pulled;
     Ok(report)
@@ -649,7 +680,11 @@ fn removals(run: &Run, local_deleted: &[String], report: &mut SyncReport) -> Res
         if deleted {
             removal.action = act(dry_run, "trashed");
             if !dry_run {
-                match trash_task(cfg, &local.id) {
+                // The mark lands before the file and the base go. A restore or a sync merge can
+                // bring the file back, and only the mark says the link has ended.
+                let trashed = base::tombstone(vault_dir, todoist_id, None)
+                    .and_then(|()| trash_task(cfg, &local.id));
+                match trashed {
                     Ok(location) => {
                         // The file is already in the Trash; a base that will not go is a
                         // failure for this task only, and the next run unlinks it.

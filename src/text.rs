@@ -61,6 +61,7 @@ pub fn snippet_around(body: &str, at: usize) -> Option<String> {
 pub fn link_targets(body: &str) -> Vec<String> {
     let chars: Vec<char> = body.chars().collect();
     let mut out: Vec<String> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     let mut i = 0usize;
     while i + 1 < chars.len() {
         if chars.get(i) == Some(&'[') && chars.get(i + 1) == Some(&'[') {
@@ -81,7 +82,7 @@ pub fn link_targets(body: &str) -> Vec<String> {
             }
             if closed && !raw.is_empty() {
                 let target = normalise_target(&raw);
-                if !target.is_empty() && !out.contains(&target) {
+                if !target.is_empty() && seen.insert(target.clone()) {
                     out.push(target);
                 }
                 i = j + 2;

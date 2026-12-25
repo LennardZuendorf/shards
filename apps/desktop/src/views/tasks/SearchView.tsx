@@ -37,7 +37,7 @@ function Hl({ text, query }: { text: string; query: string }) {
     <>
       {highlight(text, query).map((p, i) =>
         p.hit ? (
-          <mark key={i} className="rounded-[3px] bg-foreground/15 px-px text-inherit">
+          <mark key={i} className="rounded-[3px] bg-foreground/15 px-px text-foreground">
             {p.text}
           </mark>
         ) : (
@@ -112,7 +112,7 @@ export function SearchView({ focusAtEntry }: RouteViewProps) {
 
   return (
     <TaskView title="Search">
-      <div className="sticky top-0 z-10 -mx-2 mb-4 bg-background px-2 pb-3">
+      <div className="sticky top-0 z-10 -mx-2 mb-4 bg-(--sh-frame) px-2 pb-3">
         <div className="flex h-11 items-center gap-2.5 rounded-xl border bg-background px-3  focus-within:border-foreground/20 focus-within:ring-3 focus-within:ring-ring">
           <ShardsGlyph.search className="size-4 text-muted-foreground" />
           <input
@@ -128,7 +128,7 @@ export function SearchView({ focusAtEntry }: RouteViewProps) {
             }}
             placeholder="Search tasks, notes and memories…"
             aria-label="Search"
-            className="h-full min-w-0 flex-1 bg-transparent text-[15px] outline-none placeholder:text-muted-foreground/70"
+            className="h-full min-w-0 flex-1 bg-transparent text-[15px] outline-none placeholder:text-muted-foreground"
           />
           {text && (
             <button type="button" aria-label="Clear" onClick={() => setText("")} className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground">
@@ -242,7 +242,7 @@ function OtherHit({ hit, query }: { hit: SearchHit; query: string }) {
               <Hl text={snippet} query={query} />
             </p>
           )}
-          {hit.updated && <p className="mt-0.5 text-xs text-muted-foreground/70">Updated {relativeTime(hit.updated)}</p>}
+          {hit.updated && <p className="mt-0.5 text-xs text-muted-foreground">Updated {relativeTime(hit.updated)}</p>}
         </div>
       </button>
     </li>

@@ -10,6 +10,7 @@ import { Avatar } from "@/components/shared/Avatar";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { Kbd } from "@/components/shared/Kbd";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { memoryRecall, type MemoryRecallArgs } from "@/lib/api";
@@ -148,7 +149,7 @@ export function RecallPlayground({ all, onOpen }: { all: Memory[]; onOpen: (id: 
 
       <div className="mt-3 flex flex-wrap items-center gap-2 text-[13px]">
         <Select value={owner} onValueChange={setOwner}>
-          <SelectTrigger size="sm" className="h-7 gap-1 text-xs">
+          <SelectTrigger size="sm" aria-label="Author" className="h-7 gap-1 text-xs">
             <span className="text-muted-foreground">Author</span>
             <SelectValue />
           </SelectTrigger>
@@ -162,7 +163,7 @@ export function RecallPlayground({ all, onOpen }: { all: Memory[]; onOpen: (id: 
           </SelectContent>
         </Select>
         <Select value={kind} onValueChange={setKind}>
-          <SelectTrigger size="sm" className="h-7 gap-1 text-xs">
+          <SelectTrigger size="sm" aria-label="Kind" className="h-7 gap-1 text-xs">
             <span className="text-muted-foreground">Kind</span>
             <SelectValue />
           </SelectTrigger>
@@ -176,7 +177,7 @@ export function RecallPlayground({ all, onOpen }: { all: Memory[]; onOpen: (id: 
           </SelectContent>
         </Select>
         <Select value={threshold} onValueChange={setThreshold}>
-          <SelectTrigger size="sm" className="h-7 gap-1 text-xs">
+          <SelectTrigger size="sm" aria-label="Threshold" className="h-7 gap-1 text-xs">
             <span className="text-muted-foreground">Threshold</span>
             <SelectValue />
           </SelectTrigger>
@@ -190,7 +191,7 @@ export function RecallPlayground({ all, onOpen }: { all: Memory[]; onOpen: (id: 
           </SelectContent>
         </Select>
         <Select value={limit} onValueChange={setLimit}>
-          <SelectTrigger size="sm" className="h-7 gap-1 text-xs">
+          <SelectTrigger size="sm" aria-label="Top" className="h-7 gap-1 text-xs">
             <span className="text-muted-foreground">Top</span>
             <SelectValue />
           </SelectTrigger>
@@ -241,8 +242,8 @@ export function RecallPlayground({ all, onOpen }: { all: Memory[]; onOpen: (id: 
               <Skeleton key={i} className="h-20 w-full rounded-xl" />
             ))}
           </div>
-        ) : recall.error ? (
-          <EmptyState compact icon={CircleSlashIcon} tone="muted" title="Recall failed" description={(recall.error as Error).message} />
+        ) : recall.error && !recall.data ? (
+          <EmptyState compact icon={CircleSlashIcon} tone="muted" title="Recall failed" description={(recall.error as Error).message} action={<Button variant="outline" size="sm" onClick={() => void recall.refetch()}>Retry</Button>} />
         ) : rows.length === 0 ? (
           <EmptyState
             compact

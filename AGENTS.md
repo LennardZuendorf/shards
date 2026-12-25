@@ -81,7 +81,8 @@ Before you touch anything:
    - The owner has signed off on this growth for the pivot: the task-model-v2 fields, recurrence,
      the UI-only `host_*` tools, the `[[members]]` config table and (2026-11-29) the
      `shards todoist projects` and `shards todoist sync` verbs, the host-only `[[members]] avatar` key
-     and (2026-12-04) the tty-only CLI styling layer and (2026-12-05) the optional project `icon` frontmatter key.
+     and (2026-12-04) the tty-only CLI styling layer and (2026-12-05) the optional project `icon` frontmatter key and (2026-12-22) the `shards sync` and
+     `shards setup` command groups.
    - Anything beyond that list needs its own sign-off.
 
 ---
@@ -173,6 +174,7 @@ scriptable verbs in the CLI and MCP. No database is the source of truth.
 | **Desktop app** (`apps/desktop`) | The human surface. Tauri 2 shell + React UI. | Uses an admitted UI session on the selected vault daemon for calls and change events. |
 | **`shards-daemon`** (`crates/shards-host`) | Transport-agnostic `Host::call(tool, args)` over the MCP dispatcher, plus the UI-only `host_*` tools and a vault change watcher. The installed daemon serves local IPC. The development entry point can also bind guarded loopback HTTP/SSE. | Never exposes `host_*` tools over agent MCP. It binds to loopback only. |
 | **`shards-server`** (`crates/shards-server`) | **Reserved.** The future sync API + remote MCP (Streamable HTTP + OAuth 2.1). | Not built in the Now horizon. Remote identity is a security boundary. |
+| **Shards hub** (16h, `services/shards-hub` + `crates/shards-hub`) | Always-on MCP for cloud agents on Cloudflare Workers. The Rust core runs as WASM in one Durable Object per vault. | Syncs tasks with linked laptops and runs their Todoist sync. Built and tested locally, not deployed. TypeScript owns HTTP, tokens and storage only. |
 | **Private remote MCP** (16p, local implementation) | TypeScript `services/shards-remote` with official MCP SDK/Node adapter; local Rust `crates/shards-gateway` executes against the vault. | No UI or cloud replica. Gateway owns actor/space grants. Vercel daemon is inactive; image and real Tailscale/Vercel acceptance remain open. See `docs/private-remote-mcp.md`. |
 | **Agents** (Claude Code, Cowork agents, …) | Consumers | Call Shards through the CLI (`--json`) and the 43 `shards_*` MCP tools. |
 | **`$SHARDS_AGENT`** / `[core].me` | Acting identity: per agent session, or the configured human | Drives `--owner` defaults and `--mine`. It is validated against `[tasks].collections` across every space, and `[[members]]` adds display names and kinds. `MESH_*` is read as a fallback for one release. |
@@ -210,6 +212,9 @@ scriptable verbs in the CLI and MCP. No database is the source of truth.
   before implementation. State the language, runtime prerequisites and dependencies plainly.
 - Owner-approved exception (2026-10-30): `services/shards-remote` runs the private cloud MCP
   adapter on TypeScript/Node. Rust retains local authorization, vault access and domain logic.
+- Owner-approved exception (2026-12-22): `services/shards-hub` runs the hosted hub on TypeScript
+  and Cloudflare Workers. The Rust core runs inside it as WASM and keeps all domain, merge and
+  authorization rules. See `docs/spec/decisions/hosted-hub.md`.
 
 **Core crates:** `clap` 4 + `clap_complete` (CLI), `yaml-rust2` (frontmatter *read* only; the
 emitter is hand-written), `serde_json` with `preserve_order` + `indexmap` (ordered payloads),
@@ -283,6 +288,12 @@ cargo clippy -p shards-desktop --all-targets --locked -- -D warnings   # needs a
 pnpm -C apps/desktop build                           # type-check + production frontend build
 pnpm -C apps/desktop lint                            # oxlint
 pnpm -C apps/desktop test                            # frontend tests (vitest)
+
+# hosted hub (Cloudflare Workers)
+rustup target add wasm32-wasip1                      # once
+pnpm -C services/shards-hub install && pnpm -C services/shards-hub lint
+pnpm -C services/shards-hub test                     # builds the WASM core, runs the local Workers runtime
+pnpm -C services/shards-hub test:e2e                 # real CLI and daemon against it; build both bins first
 
 # releases: main merges run CI; pushing a matching v* tag runs verified publication
 node --test scripts/release/*.test.mjs                # release tooling contracts

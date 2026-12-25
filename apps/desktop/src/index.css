@@ -118,6 +118,10 @@
   ::selection {
     background: color-mix(in oklch, var(--foreground) 15%, transparent);
   }
+  /* Tailwind's preflight paints placeholders at half strength, below 4.5:1. */
+  ::placeholder {
+    color: var(--muted-foreground);
+  }
   /* Thin, theme-aware scrollbars. */
   * {
     scrollbar-width: thin;
@@ -128,6 +132,7 @@
     *::before,
     *::after {
       animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
       transition-duration: 0.01ms !important;
     }
   }
@@ -148,6 +153,11 @@
   }
 }
 
+/* The main pane takes focus on route changes; a ring around the whole page is noise. */
+#main:focus-visible {
+  outline: none;
+}
+
 /* The macOS overlay places its traffic lights at (16, 20). Reserve one drag
  * strip above the app, including sheets that render outside the shell. */
 .titlebar-drag {
@@ -157,6 +167,10 @@
 html[data-macos-titlebar="overlay"] {
   --sh-window-titlebar: 40px;
   --sh-window-content-top: calc(var(--sh-window-titlebar) + 0.5rem);
+}
+/* Unlayered, so it beats the toolbar's traffic-light padding. */
+html[data-fullscreen] [data-window-toolbar] {
+  padding-left: 12px;
 }
 html[data-macos-titlebar="overlay"] [data-slot="sidebar-wrapper"] {
   padding-top: var(--sh-window-content-top);

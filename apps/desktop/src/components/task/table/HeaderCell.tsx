@@ -35,7 +35,7 @@ export function HeaderCell<T>({ column, label, width, multiSort, onDraft, onResi
       aria-sort={sortable ? (dir ? ARIA_SORT[dir] : "none") : undefined}
       data-column={id}
       style={style}
-      className={cn("group/th sticky top-0 z-20 h-(--task-head-h) border-b border-border bg-background px-(--task-cell-px) text-left align-middle font-mono text-xs font-medium tracking-[0.04em] text-muted-foreground uppercase", className)}
+      className={cn("group/th sticky top-0 z-20 h-(--task-head-h) border-b border-border bg-(--sh-frame) px-(--task-cell-px) text-left align-middle font-mono text-xs font-medium tracking-[0.04em] text-muted-foreground uppercase", className)}
     >
       {children ??
         (sortable ? (

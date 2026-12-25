@@ -475,12 +475,12 @@ impl CoreClient {
             &format!("content-type: application/json\r\nx-shards-expected-pid: {pid}\r\n"),
             b"{}",
         )?;
-        if status == 503
-            && (body_kind(&body).as_deref() == Some("core_busy")
-                || serde_json::from_slice::<serde_json::Value>(&body)
-                    .ok()
-                    .is_some_and(|v| v["reason"] == "busy"))
-        {
+        // Both a busy and a draining core answer `core_busy`; only the message tells them apart.
+        let refusal: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+        if status == 503 && (refusal["kind"] == "core_busy" || refusal["reason"] == "busy") {
+            if refusal["message"] == "daemon is shutting down" {
+                return Err(CoreClientError::Protocol("daemon is shutting down".into()));
+            }
             return Err(CoreClientError::Binding(
                 "daemon is busy; wait for its active operations before stopping it".into(),
             ));
@@ -1308,6 +1308,7 @@ fn body_kind(body: &[u8]) -> Option<String> {
             | "lock_conflict"
             | "blocked"
             | "rate_limited"
+            | "core_busy"
             | "internal"
     )
     .then(|| kind.to_string())
@@ -2029,6 +2030,19 @@ mod tests {
                 assert_eq!(code, Some(1));
             }
             other => panic!("expected Refused, got {other:?}"),
+        }
+
+        for (message, stopping) in [
+            ("core has 1 call(s) in flight", false),
+            ("daemon is shutting down", true),
+        ] {
+            let core = Fixture::new();
+            core.write_token("tok");
+            let body = serde_json::json!({"kind":"core_busy","code":1,"message":message});
+            let _ = core.serve_once("503 Service Unavailable", &body.to_string());
+            let error = core.client().set_running(false, 1).unwrap_err().to_string();
+            assert_eq!(error.contains("shutting down"), stopping, "{error}");
+            assert_eq!(error.contains("daemon is busy"), !stopping, "{error}");
         }
 
         let big = Fixture::new();

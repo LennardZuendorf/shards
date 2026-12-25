@@ -38,6 +38,12 @@ fn registry() -> &'static Registry {
         for sub in cli.get_subcommands() {
             collect(sub, CAPABILITY, &mut registry);
         }
+        // Filled by the client, so clap has no argument for it.
+        for path in ["setup", "token.create", "token.list", "token.revoke"] {
+            registry
+                .ids
+                .insert(format!("{CAPABILITY}.sync.{path}.input.admin_secret"));
+        }
         registry
     })
 }
@@ -65,7 +71,12 @@ fn collect(command: &Command, parent: &str, registry: &mut Registry) {
         for sub in command.get_subcommands() {
             collect(sub, &path, registry);
         }
-        return;
+        // `sync --once` is an operation of the group itself.
+        let own = |a: &clap::Arg| !a.is_global_set() && a.get_id() != "help";
+        let takes_flags = command.get_arguments().any(own);
+        if !takes_flags {
+            return;
+        }
     }
     registry.ids.insert(path.clone());
     for arg in command

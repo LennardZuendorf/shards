@@ -10,7 +10,6 @@ pub mod daemon_capabilities;
 pub mod daemon_request;
 pub mod dashboard;
 pub mod forward;
-pub mod globals;
 pub mod lens;
 pub mod memory;
 pub mod note;
@@ -18,11 +17,13 @@ pub mod out;
 mod presentation;
 pub mod scratch;
 pub mod search;
-pub mod style;
+pub mod sync;
 pub mod task;
 pub mod task_dep;
 pub mod todoist;
 pub mod watch;
+
+pub use crate::{globals, style};
 
 use std::path::PathBuf;
 
@@ -214,15 +215,20 @@ pub enum Command {
         about = "Mirror Todoist into the tasks space; sync pushes allow-listed changes back."
     )]
     Todoist(TodoistArgs),
-    #[command(display_order = 18, about = "Inspect and edit the shards config.")]
+    #[command(
+        display_order = 18,
+        about = "Sync tasks with an always-on hub, so cloud agents see them."
+    )]
+    Sync(SyncArgs),
+    #[command(display_order = 19, about = "Inspect and edit the shards config.")]
     Config(ConfigArgs),
-    #[command(display_order = 19, about = "Print a shell completion script.")]
+    #[command(display_order = 20, about = "Print a shell completion script.")]
     #[serde(skip)]
     Completions(CompletionsArgs),
-    #[command(display_order = 20, about = "Run the stdio MCP server.")]
+    #[command(display_order = 21, about = "Run the stdio MCP server.")]
     #[serde(skip)]
     Mcp(McpArgs),
-    #[command(display_order = 21, about = "Manage the local vault daemon.")]
+    #[command(display_order = 22, about = "Manage the local vault daemon.")]
     #[serde(skip)]
     Daemon(DaemonArgs),
 }
@@ -1757,6 +1763,148 @@ pub enum TodoistTokenSub {
     },
 }
 
+/// `shards sync`.
+#[derive(Args, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
+#[command(args_conflicts_with_subcommands = true)]
+pub struct SyncArgs {
+    #[arg(long, help = "Run one sync pass with the hub now.")]
+    pub once: bool,
+    #[arg(
+        long,
+        requires = "once",
+        help = "With --once: send the deletes the mass-delete guard held."
+    )]
+    pub allow_deletes: bool,
+    #[command(flatten)]
+    pub out: OutFlags,
+    #[command(subcommand)]
+    pub sub: Option<SyncSub>,
+}
+
+/// `shards sync …`. The admin secret is read from the environment or stdin and filled in by the
+/// invoking client; it is never an argument.
+#[derive(Subcommand, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
+pub enum SyncSub {
+    #[command(
+        display_order = 1,
+        about = "Link this vault to a hub and upload its tasks. Safe to run again."
+    )]
+    Setup {
+        #[arg(long, value_name = "URL", help = "The hub's https address.")]
+        hub: String,
+        #[arg(
+            long,
+            value_name = "NAME",
+            help = "This laptop's name (default: the host name)."
+        )]
+        device: Option<String>,
+        #[arg(skip)]
+        admin_secret: Option<String>,
+        #[command(flatten)]
+        out: OutFlags,
+    },
+    #[command(display_order = 2, about = "Show the link and what is not synced yet.")]
+    Status {
+        #[command(flatten)]
+        out: OutFlags,
+    },
+    #[command(display_order = 3, about = "List the versions a merge kept aside.")]
+    Conflicts {
+        #[command(flatten)]
+        out: OutFlags,
+    },
+    #[command(display_order = 4, about = "Drop a kept version, or make it the task.")]
+    Resolve {
+        #[arg(help = "File name, as `shards sync conflicts` shows it.")]
+        name: String,
+        #[arg(long, value_enum, help = "Which version stays.")]
+        keep: Keep,
+        #[command(flatten)]
+        out: OutFlags,
+    },
+    #[command(display_order = 5, about = "Bring back a task the hub deleted.")]
+    Restore {
+        #[arg(help = "Task id.")]
+        id: String,
+        #[command(flatten)]
+        out: OutFlags,
+    },
+    #[command(
+        display_order = 6,
+        about = "Stop syncing; this vault syncs with Todoist itself again."
+    )]
+    Unlink {
+        /// Remove the link without contacting the hub, which may keep running Todoist.
+        #[arg(long)]
+        force: bool,
+        #[command(flatten)]
+        out: OutFlags,
+    },
+    #[command(display_order = 7, about = "Create, list and revoke agent tokens.")]
+    Token {
+        #[command(subcommand)]
+        sub: SyncTokenSub,
+    },
+}
+
+/// `shards sync token …`.
+#[derive(Subcommand, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
+pub enum SyncTokenSub {
+    #[command(
+        display_order = 1,
+        about = "Create a token for one agent and print it once."
+    )]
+    Create {
+        #[arg(help = "Agent name, e.g. claude-cloud.")]
+        agent: String,
+        #[arg(
+            long,
+            value_name = "CSV",
+            help = "Spaces the agent may use (default: tasks)."
+        )]
+        spaces: Option<String>,
+        #[arg(long, help = "Allow reading only.")]
+        read_only: bool,
+        #[arg(long, help = "Days until the token expires (default: 90).")]
+        days: Option<u32>,
+        #[arg(skip)]
+        admin_secret: Option<String>,
+        #[command(flatten)]
+        out: OutFlags,
+    },
+    #[command(display_order = 2, about = "List tokens (never their values).")]
+    List {
+        #[arg(skip)]
+        admin_secret: Option<String>,
+        #[command(flatten)]
+        out: OutFlags,
+    },
+    #[command(display_order = 3, about = "Revoke a token.")]
+    Revoke {
+        #[arg(help = "Token id, as `shards sync token list` shows it.")]
+        id: String,
+        #[arg(skip)]
+        admin_secret: Option<String>,
+        #[command(flatten)]
+        out: OutFlags,
+    },
+}
+
+/// Which version `sync resolve` keeps.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Keep {
+    /// The task as it is now; the kept version is dropped.
+    Current,
+    /// The kept version replaces the task.
+    Other,
+}
+
 /// `shards config`.
 #[derive(Args, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1875,7 +2023,7 @@ pub fn help_to_stdout(path: &[&str], style: &style::Style) -> i32 {
 /// The root help's command groups, by space. Commands not listed fall under `vault`.
 const HELP_GROUPS: &[(&str, &[&str])] = &[
     ("notes", &["note"]),
-    ("tasks", &["task", "todoist"]),
+    ("tasks", &["task", "todoist", "sync"]),
     ("memories", &["memory"]),
     ("scratch", &["scratch"]),
     ("assets", &["asset"]),
@@ -1971,6 +2119,7 @@ const JSON_SUBCOMMAND: &[(&str, Option<&str>)] = &[
     ("memory", Some("list")),
     ("scratch", Some("list")),
     ("asset", Some("list")),
+    ("sync", Some("status")),
     ("config", Some("show")),
     ("daemon", Some("status")),
 ];
@@ -2050,6 +2199,8 @@ pub fn dispatch(ctx: &mut Ctx, command: Command) -> Result<i32> {
             None => bare_group(ctx, "todoist"),
             Some(sub) => todoist::run(ctx, sub).map(|()| 0),
         },
+        Command::Sync(args) if args.sub.is_none() && !args.once => bare_group(ctx, "sync"),
+        Command::Sync(args) => sync::run(ctx, args),
         Command::Config(args) => match args.sub {
             None => bare_group(ctx, "config"),
             Some(sub) => admin::config(ctx, sub).map(|()| 0),
@@ -2121,6 +2272,7 @@ mod tests {
                 "watch",
                 "dashboard",
                 "todoist",
+                "sync",
                 "config",
                 "completions",
                 "mcp",
@@ -2176,6 +2328,18 @@ mod tests {
             ["path", "show", "get", "set"]
         );
         assert_eq!(sub_names(&command, "daemon"), ["start", "stop", "status"]);
+        assert_eq!(
+            sub_names(&command, "sync"),
+            [
+                "setup",
+                "status",
+                "conflicts",
+                "resolve",
+                "restore",
+                "unlink",
+                "token"
+            ]
+        );
     }
 
     #[test]

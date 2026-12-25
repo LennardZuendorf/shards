@@ -18,6 +18,11 @@ export function isUnknownToolError(e: unknown): boolean {
   return /unknown tool/i.test(raw);
 }
 
+/** The record is gone, as opposed to a read that failed. */
+export function isNotFound(e: unknown): boolean {
+  return e instanceof CallError && e.kind === "not_found";
+}
+
 /** Map an error to a title + next step. `what` names the thing that failed ("tasks"). */
 export function explainError(e: unknown, what = "this"): ExplainedError {
   const raw = rawOf(e);
@@ -41,7 +46,8 @@ export function explainError(e: unknown, what = "this"): ExplainedError {
     return { kind: "outdated", title: `Couldn’t load ${what}`, hint: "This needs a newer Shards host. Update and restart it.", raw };
   }
   if (e instanceof CallError && e.kind === "validation" && /(disabled|not configured|space)/i.test(raw)) {
-    return { kind: "disabled", title: `${what[0]?.toUpperCase() ?? ""}${what.slice(1)} are turned off`, hint: "Enable the space in your Shards config.", raw };
+    const subject = what === "scratchpads" ? "Scratch is" : what === "this memory" ? "Memories are" : `${what[0]?.toUpperCase() ?? ""}${what.slice(1)} are`;
+    return { kind: "disabled", title: `${subject} turned off in this vault`, hint: "Enable the space in your Shards config.", raw };
   }
   return { kind: "other", title: `Couldn’t load ${what}`, hint: raw, raw };
 }

@@ -45,6 +45,10 @@ agent = "my-agent"
 # error. Default: 300.
 # idle_timeout_s = 300
 
+# The IANA time zone "today", overdue and recurring dates are read in. Unset means
+# the system zone. Set it when more than one machine works on the same vault.
+# timezone = "Europe/Berlin"
+
 [core.network]
 # The resident core's opt-in tailnet listener: a second HTTP listener for agents
 # on other machines of your tailnet. Off by default; the Unix socket and the
@@ -152,6 +156,16 @@ collections = ["my-agent", "another-agent"]
 # unsatisfied blocker (exit 5, writing nothing) instead of claiming it with a
 # stderr advisory. `--strict` / `--no-strict` override this per call.
 strict = false
+
+# Task sync with an always-on hub. `shards sync setup --hub URL` writes this table and
+# `shards sync unlink` removes it; you should not need to edit it. `hub` set means the
+# vault is linked: only the hub then syncs with Todoist. The address must be https (http
+# only for localhost). `device` names this laptop and is part of new task ids. The device
+# token is never stored here: macOS keychain, else an owner-only file under
+# ~/.shards/secrets/. $SHARDS_SYNC_TOKEN overrides it.
+# [sync]
+# hub = "https://shards-hub.example.workers.dev"
+# device = "laptop"
 
 # Todoist sync. Commented out by default. A pull mirrors every project; this table
 # only names the projects that may be pushed back. The token itself is never stored

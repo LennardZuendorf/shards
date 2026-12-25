@@ -195,11 +195,16 @@ fn write_blob(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn set_fresh_mode(file: &std::fs::File) {
     use std::os::unix::fs::PermissionsExt;
     let mode = crate::storage::atomic::fresh_file_mode();
     let _ = file.set_permissions(std::fs::Permissions::from_mode(mode));
 }
+
+/// The hub's in-memory filesystem has no modes.
+#[cfg(target_family = "wasm")]
+fn set_fresh_mode(_file: &std::fs::File) {}
 
 /// The stored asset whose bytes hash to `digest`, if any.
 fn find_by_digest(cfg: &Config, digest: &str) -> Option<AssetSidecar> {

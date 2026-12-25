@@ -2,6 +2,7 @@ import { ProjectDot } from "@/components/shared/ProjectDot";
 import { EllipsisIcon } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { EmptyState } from "@/components/shared/EmptyState";
+import { ReadError } from "@/components/shared/ReadError";
 import { openQuickAdd } from "@/app/quickadd-store";
 import { Button } from "@/components/ui/button";
 import { DisplayMenu } from "@/components/task/DisplayMenu";
@@ -17,12 +18,11 @@ import { ProjectDialogs, ProjectMenuItems } from "@/components/task/ProjectMenu"
 import { useArchiveProject, type ProjectDialog } from "@/components/task/project-actions";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { TaskBoard } from "@/components/task/TaskBoard";
-import { TaskComposer } from "@/components/task/TaskComposer";
 import { countTopLevel } from "@/components/task/model";
 import { TaskListSkeleton, TaskQueryError, TaskView } from "@/components/task/TaskView";
 import { useHeaderTitle } from "@/app/header";
 import { useProjects, useTasks } from "@/lib/hooks";
-import { useRouteParams } from "@/lib/router";
+import { navigate, paths, useRouteParams } from "@/lib/router";
 import type { ViewId } from "@/lib/ui-contract";
 import type { ViewLayout } from "@/lib/view-state";
 import { useSectionedModel } from "./layout";
@@ -60,8 +60,6 @@ export function ProjectView() {
   const board = layout === "board";
   const statusBoard = board && boardAxis(state.grouping, true).dimension === "status";
   const done = useTasks(doneArgs, { enabled: showDone || statusBoard });
-  useHeaderTitle(project?.title ?? null);
-
   const tasks = useMemo(
     () => (q.data ?? []).filter((t) => t.project === id && (t.status === "open" || t.status === "claimed")),
     [q.data, id],
@@ -69,7 +67,8 @@ export function ProjectView() {
   const completed = useMemo(() => (done.data ?? []).filter((t) => t.project === id), [done.data, id]);
   const store = useSectionStore(id, tasks);
   const sections = store.sections;
-  const title = project?.title ?? (projects.isLoading ? "" : id);
+  // A deleted project's note is gone, so the list titles it with its raw id: never show that.
+  const title = project && project.title !== id ? project.title : projects.isPending ? "" : "Project";
   const table = useSectionedModel({
     project: id,
     tasks,
@@ -110,7 +109,14 @@ export function ProjectView() {
   );
 
   const known = !!project || tasks.length > 0 || completed.length > 0;
+  // Both reads answered and neither knows the id; pending and failed reads stay in the view below.
+  const missing = !known && !!projects.data && !!q.data;
+  useHeaderTitle(missing ? "Project not found" : title || null);
   const topCount = countTopLevel(tasks);
+
+  if (missing) {
+    return <EmptyState heading title="Project not found" action={<Button size="sm" onClick={() => navigate(paths.inbox())}>Go to Inbox</Button>} />;
+  }
 
   return (
     <TaskView
@@ -119,19 +125,19 @@ export function ProjectView() {
       title={title}
       icon={<ProjectDot id={id} className="size-4" />}
       subtitle={
-        q.data ? (
+        q.data && (topCount > 0 || project?.archived) ? (
           <span>
             {project?.archived && (
               <button
                 type="button"
                 onClick={() => archive(project, false)}
                 title="Unarchive"
-                className="mr-2 rounded-sm bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground hover:text-foreground"
+                className="mr-2 rounded-sm bg-muted px-1.5 py-0.5 font-sans text-xs font-medium text-muted-foreground hover:text-foreground"
               >
                 Archived · Unarchive
               </button>
             )}
-            {topCount ? `${topCount} open task${topCount > 1 ? "s" : ""}` : "No open tasks"}
+            {topCount ? `${topCount} open task${topCount > 1 ? "s" : ""}` : null}
           </span>
         ) : null
       }
@@ -142,16 +148,10 @@ export function ProjectView() {
         <TaskListSkeleton groups={2} rows={3} />
       ) : q.error && !q.data ? (
         <TaskQueryError error={q.error} onRetry={() => void q.refetch()} />
-      ) : !known && !projects.isLoading ? (
-        <EmptyState
-          title="No such project"
-          description={
-            <>
-              Nothing in this vault points at <code className="font-mono text-xs">{id}</code> yet; add a task to start it.
-            </>
-          }
-          action={<TaskComposer defaults={{ project: id }} className="w-80" />}
-        />
+      ) : !known && projects.isError && !projects.data ? (
+        <ReadError error={projects.error} what="projects" onRetry={() => void projects.refetch()} />
+      ) : !known && projects.isPending ? (
+        <TaskListSkeleton groups={2} rows={3} />
       ) : layout === "table" ? (
         <TaskTable groups={table.delivered} model={table.model} storageKey={`project.${id}`} onBeforeDrop={store.ensurePersisted} filters={{ value: vo.options.filters, onChange: vo.setFilters }} />
       ) : board ? (

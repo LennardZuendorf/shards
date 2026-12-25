@@ -179,7 +179,7 @@ export function useDeleteProject() {
           if (file) await hostRestore(file);
           for (const t of moved) await taskUpdate(t.id, { project: p.id, section: t.section ?? "" });
         },
-        { description: moved.length ? `${moved.length} open task${moved.length > 1 ? "s" : ""} moved to the Inbox.` : undefined },
+        { deletion: true, description: moved.length ? `${moved.length} open task${moved.length > 1 ? "s" : ""} moved to the Inbox.` : undefined },
       );
     },
     onError: (e) => toast.error(`Couldn’t delete the project: ${explainError(e).raw}`),

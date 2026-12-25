@@ -151,7 +151,7 @@ fn all_stems(cfg: &Config) -> Vec<String> {
 /// Mint a fresh memory id against the whole space, regardless of the caller's visibility.
 fn mint_id(cfg: &Config, created_iso: &str, title: &str) -> String {
     let taken = all_stems(cfg);
-    generate_id(MEMORY_ID_PREFIX, created_iso, title, &|candidate| {
+    generate_id(MEMORY_ID_PREFIX, created_iso, title, None, &|candidate| {
         taken.iter().any(|t| t == candidate)
     })
 }

@@ -574,12 +574,12 @@ export function AppSidebar({ windowToolbar = false }: { windowToolbar?: boolean 
           {!windowToolbar && (isMobile ? openMobile : state === "expanded") && <div className="ml-auto flex shrink-0 items-center">
             <Tooltip>
               <TooltipTrigger asChild>
-                <Button variant="ghost" size="icon-sm" aria-label="Command menu" onClick={openCommandPalette}>
+                <Button variant="ghost" size="icon-sm" aria-label="Search" onClick={openCommandPalette}>
                   <ShardsGlyph.search />
                 </Button>
               </TooltipTrigger>
               <TooltipContent side="bottom">
-                Command menu <Kbd keys="mod+k" inverted className="ml-1" />
+                Search <Kbd keys="mod+k" inverted className="ml-1" />
               </TooltipContent>
             </Tooltip>
           </div>}

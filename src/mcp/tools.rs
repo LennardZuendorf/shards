@@ -9,8 +9,6 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value as Json};
 
-use crate::cli::globals::GlobalOpts;
-use crate::cli::task::TASK_SORT_KEYS;
 use crate::config::{load_config, Config};
 use crate::ctx::CallCtx;
 use crate::ctx::Ctx;
@@ -27,6 +25,7 @@ use crate::domain::{activity, assets, context, lenses};
 use crate::domain::{AppendOpts, Filter, SortKey};
 use crate::error::{Result, ShardsError};
 use crate::fm::View;
+use crate::globals::GlobalOpts;
 use crate::mcp::{errors, guide, instructions, schema, ToolProfile};
 use crate::model::asset::ASSET_FIELDS;
 use crate::model::memory::MEMORY_FIELDS;
@@ -645,7 +644,7 @@ impl Server {
         let graph_rows = tasks::graph_rows(cfg);
         let projection = self
             .desktop_reads
-            .then(|| tasks::desktop_task_readiness(&graph_rows, &id))
+            .then(|| tasks::desktop_task_readiness(cfg.zone(), &graph_rows, &id))
             .flatten();
         let ready = projection.as_ref().map_or_else(
             || deps::readiness(&graph_rows, &id).ready,
@@ -704,7 +703,7 @@ impl Server {
             me: cfg.agent().map(str::to_string),
             cutoff: cutoff(a, "since")?,
             stale_cutoff: cutoff(a, "stale")?,
-            sort: SortKey::parse(&sort_name, &TASK_SORT_KEYS)?,
+            sort: SortKey::parse(&sort_name, &tasks::TASK_SORT_KEYS)?,
             // A status union is a membership set the shared filter cannot express, so it and
             // the limit are both applied after the select.
             limit: if statuses.is_some() {
@@ -859,13 +858,16 @@ impl Server {
         let strict = a.flag("strict")? || cfg.tasks.strict;
         let takeover = a.flag("takeover")?;
         let session = self.claim_identity(a, true)?;
-        let (task, unsatisfied) =
-            tasks::claim_session_with(cfg, &id, &who, strict, takeover, session.as_ref())?;
+        let (task, unsatisfied, tentative) =
+            tasks::claim_session_confirmed(cfg, &id, &who, strict, takeover, session.as_ref())?;
         let mut payload = entry(&task.meta, TASK_FIELDS.fields(), None, None);
         if !unsatisfied.is_empty() {
             if let Some(map) = payload.as_object_mut() {
                 map.insert("blocked_by_unsatisfied".to_string(), strings(&unsatisfied));
             }
+        }
+        if tentative {
+            mark_tentative(&mut payload);
         }
         Ok(object(payload))
     }
@@ -990,7 +992,7 @@ impl Server {
         } else {
             None
         };
-        let picked = deps::next(
+        let picked = deps::next_confirmed(
             cfg,
             &filter,
             claim,
@@ -998,17 +1000,19 @@ impl Server {
             claimer.as_deref(),
             session.as_ref(),
         )?;
-        let Some(view) = picked else {
-            return Err(ShardsError::Empty(
-                crate::cli::task_dep::NO_READY_TASK.to_string(),
-            ));
+        let Some((view, tentative)) = picked else {
+            return Err(ShardsError::Empty(tasks::NO_READY_TASK.to_string()));
         };
-        Ok(object(entry(
+        let mut payload = entry(
             &view.item.meta,
             TASK_FIELDS.fields(),
             None,
             Some(&view.path),
-        )))
+        );
+        if tentative {
+            mark_tentative(&mut payload);
+        }
+        Ok(object(payload))
     }
 
     // -----------------------------------------------------------------------------------
@@ -1112,7 +1116,7 @@ impl Server {
         let ctx = self.ctx(None)?;
         let (removed, placed) = memories::forget(ctx.cfg()?, &a.req_str("target")?)?;
         // One delete payload for the CLI and MCP both: `{id, deleted, trash}`.
-        Ok(object(crate::cli::out::deleted_payload(&removed, &placed)))
+        Ok(object(crate::render::deleted_payload(&removed, &placed)))
     }
 
     fn memory_get(&self, a: &Args) -> Result<Outcome> {
@@ -1543,6 +1547,13 @@ fn duplicate_warning(existing: Option<&str>) -> Vec<String> {
     match existing {
         Some(id) => vec![format!("duplicate title, also used by {id}")],
         None => Vec::new(),
+    }
+}
+
+/// The claim stands, but the hub has not confirmed it.
+fn mark_tentative(payload: &mut Json) {
+    if let Some(map) = payload.as_object_mut() {
+        map.insert("claim".to_string(), Json::String("tentative".to_string()));
     }
 }
 

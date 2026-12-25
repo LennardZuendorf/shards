@@ -46,7 +46,7 @@ export async function runSplitLayout({ browser, baseUrl, fixtures: sourceFixture
     if (width === 390) {
       await page.route("**/api/call/shards_task_list", route => route.fulfill({ status: 500, json: { error: "fixture error" } }));
       await page.goto(baseUrl + "/?agent-error=1#/agents/codex");
-      await page.getByText("Couldn’t load the board").waitFor();
+      await page.getByText("Couldn’t load tasks").waitFor();
       assert.equal(await page.getByRole("heading", { level: 1 }).count(), 1);
     }
     console.log(`Split layout PASS ${width} ${theme}`);

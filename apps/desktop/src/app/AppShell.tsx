@@ -13,12 +13,13 @@ import { Separator } from "@/components/ui/separator";
 import { SidebarInset, SidebarProvider, SidebarTrigger, useSidebar } from "@/components/ui/sidebar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { useHotkey } from "@/lib/hotkeys";
+import { DETAIL_MODAL, useHotkey } from "@/lib/hotkeys";
 import { readSidebarOpen, writeSidebarOpen } from "@/lib/nav";
 import { useProjects, useTasks } from "@/lib/hooks";
 import { runLastUndo, useVaultEvents } from "@/lib/query";
 import { navigate, paths, useRoute, type RouteMatch, type RouteName } from "@/lib/router";
 import { recallScroll, rememberScroll, restoreScrollTop } from "@/lib/scroll-memory";
+import { StaleReadBanner } from "@/components/shared/StaleReadBanner";
 import { CallError, runtime } from "@/lib/transport";
 import { cn } from "@/lib/utils";
 import { CommandPalette } from "./CommandPalette";
@@ -45,7 +46,7 @@ function useBreadcrumb(route: RouteMatch): { parent?: string; title: string } {
   const def = ROUTES[route.name];
   if (route.name === "project") {
     const p = projects.data?.find((x) => x.id === route.params.id);
-    return { parent: "Projects", title: override ?? p?.title ?? route.params.id ?? "Project" };
+    return { parent: "Projects", title: override ?? p?.title ?? "Project" };
   }
   if (route.name === "label") return { parent: "Labels", title: override ?? route.params.name ?? "Label" };
   return { title: override ?? def.title };
@@ -87,6 +88,7 @@ function WindowToolbar({ focus }: { focus: boolean }) {
       aria-label="Window toolbar"
       aria-hidden={focus || undefined}
       data-tauri-drag-region=""
+      data-window-toolbar=""
       className="titlebar-drag fixed inset-x-0 top-0 z-30 flex h-(--sh-window-titlebar) items-center gap-2 border-b border-border bg-(--sh-tray) pr-3 pl-[84px]"
     >
       {!focus && <ToggleSidebarButton />}
@@ -94,12 +96,12 @@ function WindowToolbar({ focus }: { focus: boolean }) {
         <Button
           variant="ghost"
           size="sm"
-          aria-label="Search Shards"
+          aria-label="Search"
           aria-haspopup="dialog"
           className="ml-auto h-7 w-48 max-w-[40vw] justify-start gap-2 rounded-md border border-(--sh-line-strong) bg-(--sh-frame) px-2 text-muted-foreground"
         >
           <ShardsGlyph.search />
-          <span>Search Shards</span>
+          <span>Search</span>
           <Kbd keys="mod+k" className="ml-auto" />
         </Button>
       )} />
@@ -119,13 +121,13 @@ function Header({ windowToolbar }: { windowToolbar: boolean }) {
   return (
     <header
       data-tauri-drag-region="deep"
-      className="titlebar-drag sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 bg-transparent px-3"
+      className="titlebar-drag sticky top-0 z-20 flex min-h-12 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 bg-transparent px-3 max-sm:py-2"
     >
       {!windowToolbar && <>
         <ToggleSidebarButton />
         <Separator orientation="vertical" className="mr-1 h-4! self-center!" />
       </>}
-      <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-sm">
+      <nav aria-label="Breadcrumb" className="flex min-w-0 flex-1 items-center gap-1.5 text-sm">
         {crumb.parent ? (
           <>
             <span className="hidden text-muted-foreground sm:inline">{crumb.parent}</span>
@@ -136,18 +138,21 @@ function Header({ windowToolbar }: { windowToolbar: boolean }) {
         )}
         <BreadcrumbTitle className="truncate font-semibold tracking-tight">{crumb.title}</BreadcrumbTitle>
       </nav>
-      <div className="ml-auto flex items-center gap-1">
-        <div id={HEADER_ACTIONS_ID} ref={setHeaderActionsEl} className="flex items-center gap-1" />
-        {!windowToolbar && (isMobile ? !openMobile : state === "collapsed") && (
-          <Button asChild variant="ghost" size="sm" className="gap-2 text-muted-foreground">
-            <Link to={paths.search()} aria-label="Search" aria-keyshortcuts="/">
-              <ShardsGlyph.search />
-              <span className="hidden sm:inline">Search</span>
-              <Kbd keys="/" className="hidden sm:inline-flex" />
-            </Link>
-          </Button>
-        )}
-        {!windowToolbar && <AddTaskButton />}
+      <div className="ml-auto flex items-center gap-1 max-sm:contents">
+        {/* Below 640px the view's actions take their own row, so the title keeps the first one. */}
+        <div id={HEADER_ACTIONS_ID} ref={setHeaderActionsEl} className="flex items-center gap-1 empty:hidden max-sm:order-last max-sm:basis-full max-sm:flex-wrap max-sm:justify-end" />
+        <div className="flex items-center gap-1 max-sm:ml-auto">
+          {!windowToolbar && (isMobile ? !openMobile : state === "collapsed") && (
+            <Button asChild variant="ghost" size="sm" className="gap-2 text-muted-foreground">
+              <Link to={paths.search()} aria-label="Search" aria-keyshortcuts="/">
+                <ShardsGlyph.search />
+                <span className="hidden sm:inline">Search</span>
+                <Kbd keys="/" className="hidden sm:inline-flex" />
+              </Link>
+            </Button>
+          )}
+          {!windowToolbar && <AddTaskButton />}
+        </div>
       </div>
     </header>
   );
@@ -292,11 +297,15 @@ function NavHotkey({ name }: { name: RouteName }) {
 function GlobalHotkeys() {
   const { toggleSidebar } = useSidebar();
   const { target } = useDetail();
-  useHotkey("mod+k", () => paletteStore.toggle(), { description: "Command menu", group: "General" });
-  useHotkey("shift+?", () => shortcutsStore.toggle(), { description: "Keyboard shortcuts", group: "General" });
+  const desktop = runtime() === "tauri";
+  // Not while typing: navigating unmounts editors and would drop their text.
+  useHotkey("mod+,", () => navigate(paths.settings()), { description: "Open settings", group: "General", enabled: desktop, allowInInput: false, modal: DETAIL_MODAL });
+  useHotkey("mod+n", () => openQuickAdd(), { description: "Quick add", group: "General", enabled: desktop, modal: DETAIL_MODAL });
+  useHotkey("mod+k", () => paletteStore.toggle(), { description: "Command menu", group: "General", modal: `[data-palette], ${DETAIL_MODAL}` });
+  useHotkey("shift+?", () => shortcutsStore.toggle(), { description: "Keyboard shortcuts", group: "General", modal: `[data-shortcuts], ${DETAIL_MODAL}` });
   useHotkey("/", () => navigate(paths.search()), { description: "Search", group: "Navigation" });
-  useHotkey("mod+z", () => runLastUndo(), { description: "Undo last action", group: "General", allowInInput: false });
-  useHotkey("[", toggleSidebar, { description: "Toggle sidebar", group: "General" });
+  useHotkey("mod+z", () => runLastUndo(), { description: "Undo last action", group: "General", allowInInput: false, modal: DETAIL_MODAL });
+  useHotkey("[", toggleSidebar, { description: "Toggle sidebar", group: "General", modal: '[data-mobile="true"]' });
   useHotkey(
     "escape",
     () => {
@@ -357,6 +366,7 @@ export function AppShell() {
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           {!focus && <Header windowToolbar={windowToolbar} />}
           <OfflineBanner />
+          <StaleReadBanner />
           <ScrollPane id="main" label="Main content" viewportRef={mainRef} viewportClassName="relative" contentClassName="h-full">
             <RouteView />
           </ScrollPane>

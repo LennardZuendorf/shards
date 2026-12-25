@@ -449,6 +449,63 @@ fn identity_refusal_has_its_own_structured_error_kind() {
     assert_eq!(envelope["kind"], "identity_mismatch");
 }
 #[test]
+fn a_lost_claim_names_the_holder_only_to_callers_who_may_claim() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = cfg(dir.path());
+    let task = local(&cfg, "shards_task_new", json!({"title":"Contested"}))["id"].clone();
+    let claim = |actor: &str, scopes: &[&str]| {
+        remote(
+            &cfg,
+            actor,
+            scopes,
+            "shards_task_claim",
+            json!({"task_id":task}),
+        )
+    };
+    claim("worker", &["tasks:write"]).unwrap();
+    let envelope =
+        shards::render::error_envelope(&claim("bob", &["tasks:write"]).unwrap_err()).to_string();
+    assert!(envelope.contains("claim_conflict"), "{envelope}");
+    assert!(envelope.contains("worker"), "{envelope}");
+    for scopes in [&["notes:write"][..], &["tasks:read"][..]] {
+        let refused =
+            shards::render::error_envelope(&claim("bob", scopes).unwrap_err()).to_string();
+        assert!(!refused.contains("worker"), "{refused}");
+        assert!(!refused.contains("claim_conflict"), "{refused}");
+    }
+}
+#[test]
+fn a_claim_of_a_held_task_the_caller_cannot_see_tells_nothing_of_the_holder() {
+    let dir = tempfile::tempdir().unwrap();
+    // The notes root takes in the open tasks, so reading them takes a notes scope.
+    let cfg = config::from_table(&format!("[core]\nvault_path = {:?}\nagent = 'alice'\n[tasks]\ncollections = ['alice','bob','worker']\n[spaces]\nnotes = 'tasks/open'\n", dir.path().to_str().unwrap()).parse().unwrap(), None).unwrap();
+    let task = local(&cfg, "shards_task_new", json!({"title":"Contested"}))["id"].clone();
+    local(
+        &cfg,
+        "shards_task_claim",
+        json!({"task_id":task,"claimer":"worker"}),
+    );
+    let claim = |scopes: &[&str]| {
+        let refused = remote(
+            &cfg,
+            "bob",
+            scopes,
+            "shards_task_claim",
+            json!({"task_id":task}),
+        );
+        shards::render::error_envelope(&refused.unwrap_err()).to_string()
+    };
+    let hidden = claim(&["tasks:write"]);
+    assert!(!hidden.contains("worker"), "{hidden}");
+    assert!(!hidden.contains("claim_conflict"), "{hidden}");
+    // The same call with the scope that shows the file is the ordinary conflict.
+    let seen = claim(&["tasks:write", "notes:read"]);
+    assert!(
+        seen.contains("claim_conflict") && seen.contains("worker"),
+        "{seen}"
+    );
+}
+#[test]
 fn metadata_redaction_preserves_authored_nested_objects_and_mutation_fields() {
     let dir = tempfile::tempdir().unwrap();
     let cfg = cfg(dir.path());

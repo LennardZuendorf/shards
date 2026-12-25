@@ -41,7 +41,7 @@ mod jobs;
 use std::convert::Infallible;
 use std::io::{Read, Write};
 use std::path::{Path as FsPath, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -154,6 +154,8 @@ struct Core {
     maintenance_gate: Mutex<()>,
     observer_error: std::sync::OnceLock<String>,
     idle_secs: AtomicU64,
+    /// A linked vault's daemon syncs in the background, so it does not idle out.
+    linked: Arc<AtomicBool>,
     config_path: Option<PathBuf>,
     binding_id: Option<String>,
     instance_id: Option<String>,
@@ -207,6 +209,7 @@ impl Core {
             maintenance_gate: Mutex::new(()),
             observer_error: std::sync::OnceLock::new(),
             idle_secs: AtomicU64::new(IDLE_EXIT_SECS),
+            linked: Arc::default(),
             config_path: None,
             binding_id: None,
             instance_id: None,
@@ -266,6 +269,7 @@ impl Core {
         }
         if timer
             && (state.keep_running
+                || self.linked.load(Ordering::SeqCst)
                 || self.idle_secs.load(Ordering::Relaxed) == 0
                 || state.leases != 0
                 || self
@@ -337,7 +341,7 @@ impl Core {
             "protocol": PROTOCOL,
             "vault": self.vault_digest.clone().or_else(|| self.vault.clone()),
             "pid": self.pid,
-            "idle_exit_in": if self.lifecycle.lock().unwrap_or_else(|p| p.into_inner()).keep_running { 0 } else { self.idle_secs.load(Ordering::Relaxed).saturating_sub(now.saturating_sub(self.last_call_ms.load(Ordering::Relaxed)) / 1000) },
+            "idle_exit_in": if self.linked.load(Ordering::SeqCst) || self.lifecycle.lock().unwrap_or_else(|p| p.into_inner()).keep_running { 0 } else { self.idle_secs.load(Ordering::Relaxed).saturating_sub(now.saturating_sub(self.last_call_ms.load(Ordering::Relaxed)) / 1000) },
             "config_path": self.config_path,
             "binding_id": self.binding_id,
             "instance_id": self.instance_id,
@@ -1085,7 +1089,7 @@ async fn call(
     )
     .await
     else {
-        return busy_response();
+        return overloaded();
     };
     let Some(in_flight) = st.core.try_enter() else {
         return busy_response();
@@ -1102,7 +1106,7 @@ async fn call(
             );
         };
         if !st.core.jobs.reserve(&id, jobs::scope(&tool, &headers)) {
-            return busy_response();
+            return overloaded();
         }
         Some(id)
     } else {
@@ -1349,6 +1353,17 @@ async fn ui_open_path(
     }
 }
 
+/// The call was refused before any of its work started, by a daemon that goes on running.
+fn overloaded() -> Response {
+    envelope(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "core_busy",
+        1,
+        "daemon is busy with other operations; nothing was started, try again".to_string(),
+    )
+}
+
+/// The daemon is closing. Clients read the message to tell this from [`overloaded`].
 fn busy_response() -> Response {
     envelope(
         StatusCode::SERVICE_UNAVAILABLE,
@@ -1656,6 +1671,9 @@ Serve one local Markdown vault. Without a mode, start the service.
         }
     };
     let code = runtime.block_on(serve(port, config, vault, service, dev, idle_override));
+    // Admitted calls have drained. A background pass may still wait for the hub; it is
+    // crash-safe, and a stop or upgrade must not wait for it.
+    runtime.shutdown_timeout(Duration::from_millis(500));
     std::process::exit(code);
 }
 
@@ -2214,6 +2232,7 @@ async fn serve(
     let config_host = host.clone();
     let config_core = core.clone();
     let tx2 = tx.clone();
+    let sync = shards_host::sync_loop::start(host.clone(), core.linked.clone());
     let _watcher = match shards_host::watch(&host, Duration::from_millis(150), move |c| {
         if idle_override.is_none() && c.paths.is_empty() {
             if let Ok(config) = config_host.admitted_config() {
@@ -2239,6 +2258,7 @@ async fn serve(
             }
         }
         eprintln!("vault-changed {} path(s) in {:?}", c.paths.len(), c.spaces);
+        sync.vault_changed(&c);
         let _ = tx2.send(c);
     }) {
         Ok(w) => Some(w),

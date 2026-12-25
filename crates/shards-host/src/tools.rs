@@ -484,10 +484,23 @@ fn status(src: &Sources) -> Result<Json> {
 
 /// `{state, last_started, last_ok, last_error, consecutive_failures, next_due, last_report,
 /// source, token: {present, source}, config: {configured, interval_secs, background,
-/// allow_list}}`.
+/// allow_list}}`, and `hub_reported` on a linked vault.
 fn todoist_status(src: &Sources) -> Result<Json> {
     let cfg = src.cfg()?;
-    shards::todoist::overview::view(&cfg, &src.config_path())
+    let mut view = shards::todoist::overview::view(&cfg, &src.config_path())?;
+    // On a linked vault the status file mirrors the hub's, which holds the token. Say so even
+    // before its first run arrives. Only a mirrored run shows that the hub syncs Todoist at all.
+    // After unlinking, the last mirrored status is history: this laptop owns Todoist again.
+    if let Some(map) = view.as_object_mut() {
+        let reported = map.get("source") == Some(&json!("hub"));
+        if cfg.sync.hub.is_some() {
+            map.insert("hub_reported".into(), json!(reported));
+            map.insert("source".into(), json!("hub"));
+        } else if reported {
+            map.insert("source".into(), Json::Null);
+        }
+    }
+    Ok(view)
 }
 
 /// `{token}` -> `{present, source}`. The reply never echoes the value.
@@ -517,11 +530,16 @@ fn todoist_token_clear(src: &Sources) -> Result<Json> {
 /// One blocking sync, recorded as `source = host`. `{busy: false, report: {pulled, pushed,
 /// conflicts, failed}}`, or `{busy: true, report: null}` when another sync holds the lock.
 /// No token and no `[todoist]` section are the `todoist_no_token` and `todoist_not_configured`
-/// error kinds.
+/// error kinds. A linked vault asks its hub instead, and the report comes later: `{busy: false,
+/// report: null}`.
 fn todoist_sync(src: &Sources) -> Result<Json> {
     use shards::todoist::status::Source as SyncSource;
     use shards::todoist::{SyncOptions, SyncOutcome};
     let cfg = src.cfg()?;
+    if cfg.sync.hub.is_some() {
+        shards::sync::link::client(&cfg)?.run_todoist()?;
+        return Ok(json!({ "busy": false, "report": Json::Null }));
+    }
     let options = SyncOptions::new(SyncSource::Host, false);
     Ok(
         match shards::todoist::sync(&cfg, &src.config_path(), options)? {
