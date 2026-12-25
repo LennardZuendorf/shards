@@ -790,6 +790,24 @@ fn apply_edits(meta: &mut Meta, edits: Vec<Edit>) {
 /// here: `create` writes it once.
 pub(crate) fn persist(cfg: &Config, path: &Path, doc: &Doc, actor: Option<&str>) -> Result<()> {
     keep_editor_version(cfg, path, doc)?;
+    write_doc(&cfg.spaces, path, &stamped(doc, actor))
+}
+
+/// [`persist`] for a write nobody asked for: it gives way when the file is no longer the one
+/// `doc` was read from, so a delete or a newer edit wins. `false` means nothing was written.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn persist_unchanged(
+    cfg: &Config,
+    path: &Path,
+    doc: &Doc,
+    actor: Option<&str>,
+) -> Result<bool> {
+    let seen = doc.origin.as_deref();
+    crate::fm::replace_doc(&cfg.spaces, path, &stamped(doc, actor), seen)
+}
+
+/// The document as Shards writes it: canonical line and digest, and who wrote it.
+fn stamped(doc: &Doc, actor: Option<&str>) -> Doc {
     let (line, body) = taskline::canonical(&doc.meta, &doc.body);
     let mut meta = doc.meta.clone();
     match actor.filter(|actor| !actor.is_empty()) {
@@ -803,11 +821,7 @@ pub(crate) fn persist(cfg: &Config, path: &Path, doc: &Doc, actor: Option<&str>)
     if let Some(line) = line {
         meta.insert("line_digest".into(), Value::str(taskline::digest(&line)));
     }
-    write_doc(
-        &cfg.spaces,
-        path,
-        &ordered(&TASK_FIELDS, &Doc::new(meta, body)),
-    )
+    ordered(&TASK_FIELDS, &Doc::new(meta, body))
 }
 
 /// The sha256 of a description, lowercase hex — the token a caller passes back to refuse a

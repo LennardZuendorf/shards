@@ -9,7 +9,7 @@ use crate::error::Result;
 #[cfg(not(target_family = "wasm"))]
 mod native;
 #[cfg(not(target_family = "wasm"))]
-pub use native::{atomic_write, fresh_file_mode};
+pub use native::{atomic_write, fresh_file_mode, replace_unchanged};
 
 /// Replace `path` through a rename. The hub commits the whole in-memory tree to its database
 /// after the call, so there is no mode to keep and nothing to sync here.
@@ -50,6 +50,23 @@ mod tests {
         atomic_write(&path, "new").unwrap();
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o7777;
         assert_eq!(mode, 0o664);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
+    }
+
+    #[test]
+    fn a_file_that_changed_or_went_away_is_not_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("f.md");
+        assert!(!replace_unchanged(&path, "new", Some("old")).unwrap());
+        assert!(!path.exists(), "a deleted file stays deleted");
+
+        std::fs::write(&path, "edited").unwrap();
+        assert!(!replace_unchanged(&path, "new", Some("old")).unwrap());
+        assert!(!replace_unchanged(&path, "new", None).unwrap());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "edited");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+
+        assert!(replace_unchanged(&path, "new", Some("edited")).unwrap());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
     }
 

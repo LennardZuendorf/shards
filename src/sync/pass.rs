@@ -23,6 +23,7 @@ use crate::domain::{tasks, FromMeta};
 use crate::error::{Result, ShardsError};
 use crate::model::common::{meta_str, meta_time};
 use crate::model::task::{is_terminal, Task};
+use crate::storage::atomic::replace_unchanged;
 use crate::storage::walk::{iter_md, MAX_FILE_BYTES};
 use crate::storage::{atomic_write, create_lock, hold, lock, safe_resolve};
 use crate::timefmt::{iso_seconds_z, iso_z, now_utc};
@@ -1032,7 +1033,9 @@ impl<'a> Pass<'a> {
         // Write where the file is, then move it: at no instant are there two files.
         let at = path.unwrap_or_else(|| dest.clone());
         if !holds {
-            atomic_write(&at, text)?;
+            if !replace_unchanged(&at, text, now.as_deref())? {
+                return Ok(raced());
+            }
             self.report.written += 1;
         }
         if at != dest {

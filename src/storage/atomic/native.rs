@@ -11,6 +11,22 @@ use crate::error::{Result, ShardsError};
 /// A fresh file gets `0o666 & !umask`. Any failure before the rename removes the temp file and
 /// leaves the destination untouched.
 pub fn atomic_write(path: &Path, contents: &str) -> Result<()> {
+    replace(path, contents, || Ok(true)).map(|_| ())
+}
+
+/// [`atomic_write`], but only while the file still holds `seen` (`None`: while there is no file).
+///
+/// The check runs after the slow part, right before the rename, so a delete or an editor's save
+/// that lands while the new bytes reach the disk is not undone. `false` means nothing was written.
+pub fn replace_unchanged(path: &Path, contents: &str, seen: Option<&str>) -> Result<bool> {
+    replace(path, contents, || match std::fs::read(path) {
+        Ok(now) => Ok(seen.is_some_and(|seen| seen.as_bytes() == now)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(seen.is_none()),
+        Err(e) => Err(e.into()),
+    })
+}
+
+fn replace(path: &Path, contents: &str, ready: impl FnOnce() -> Result<bool>) -> Result<bool> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     std::fs::create_dir_all(parent)?;
     let name = path
@@ -25,9 +41,12 @@ pub fn atomic_write(path: &Path, contents: &str) -> Result<()> {
     temp.flush()?;
     match_destination_mode(temp.as_file(), path);
     temp.as_file().sync_all()?;
+    if !ready()? {
+        return Ok(false);
+    }
     temp.persist(path).map_err(|e| ShardsError::Io(e.error))?;
     fsync_dir(parent);
-    Ok(())
+    Ok(true)
 }
 
 /// The mode a brand-new file gets: `0o666 & !umask`.
