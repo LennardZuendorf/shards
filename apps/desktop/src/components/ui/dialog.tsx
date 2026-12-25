@@ -21,9 +21,15 @@ import {
 } from "@/components/animate-ui/primitives/radix/dialog"
 import { TRANSITION_BASE } from "@/components/animate-ui/motion-tokens"
 import { Button } from "@/components/ui/button"
+import { FocusOriginContext, useFocusOrigin, useFocusReturn } from "@/lib/focus-return"
 
 function Dialog(props: React.ComponentProps<typeof DialogRoot>) {
-  return <DialogRoot {...props} />
+  const origin = useFocusOrigin(props.open)
+  return (
+    <FocusOriginContext.Provider value={origin}>
+      <DialogRoot {...props} />
+    </FocusOriginContext.Provider>
+  )
 }
 
 function DialogTrigger(props: React.ComponentProps<typeof DialogTriggerPrimitive>) {
@@ -56,10 +62,12 @@ function DialogContent({
   children,
   showCloseButton = true,
   transition = TRANSITION_BASE,
+  onCloseAutoFocus,
   ...props
 }: DialogContentPrimitiveProps & {
   showCloseButton?: boolean
 }) {
+  const focusReturn = useFocusReturn(onCloseAutoFocus)
   return (
     <DialogPortal>
       <DialogOverlay />
@@ -70,6 +78,7 @@ function DialogContent({
         )}
         transition={transition}
         {...props}
+        {...focusReturn}
       >
         {children}
         {showCloseButton && (

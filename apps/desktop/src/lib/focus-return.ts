@@ -1,0 +1,46 @@
+/**
+ * Where focus goes when a dialog or sheet closes (the shared primitives use this). Radix only
+ * returns focus to a `Trigger`; most of our overlays are opened by state, so we remember it.
+ */
+import { createContext, useContext, useState, type FocusEvent } from "react";
+
+const OVERLAY = '[role="dialog"], [role="alertdialog"]';
+/** Open overlay element → the candidates it will restore to, for overlays opened from inside it. */
+const origins = new WeakMap<Element, HTMLElement[]>();
+
+/** `el` first, then what to use once `el` is gone: its menu's trigger, or its overlay's own origin. */
+function candidates(el: Element | null): HTMLElement[] {
+  if (!(el instanceof HTMLElement) || el === document.body) return [];
+  const menu = el.closest('[role="menu"]');
+  if (menu) return candidates(document.getElementById(menu.getAttribute("aria-labelledby") ?? ""));
+  const overlay = el.closest(OVERLAY);
+  return [el, ...((overlay && origins.get(overlay)) || [])];
+}
+
+/** Call in the overlay's root: reads the focused element in the render that opens it, before any `autoFocus`. */
+export function useFocusOrigin(open: boolean | undefined): HTMLElement[] {
+  const [state, setState] = useState<{ open: boolean; origin: HTMLElement[] }>({ open: false, origin: [] });
+  if (!!open !== state.open) {
+    setState({ open: !!open, origin: open ? candidates(document.activeElement) : state.origin });
+  }
+  return state.origin;
+}
+
+export const FocusOriginContext = createContext<HTMLElement[]>([]);
+
+/** Handlers for the overlay's content element. A caller that prevents the close event keeps control. */
+export function useFocusReturn(onCloseAutoFocus?: (e: Event) => void) {
+  const origin = useContext(FocusOriginContext);
+  return {
+    onFocusCapture: (e: FocusEvent) => void origins.set(e.currentTarget, origin),
+    onCloseAutoFocus: (e: Event) => {
+      onCloseAutoFocus?.(e);
+      if (e.defaultPrevented) return;
+      const target = origin.find((el) => el.isConnected);
+      if (!target) return;
+      e.preventDefault();
+      // Focus already moved into another overlay (palette → Quick add): leave it there.
+      if (!document.activeElement?.closest(OVERLAY)) target.focus({ preventScroll: true });
+    },
+  };
+}
