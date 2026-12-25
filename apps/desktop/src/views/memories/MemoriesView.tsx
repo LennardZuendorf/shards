@@ -5,6 +5,7 @@
 import { ArrowDownWideNarrowIcon, FilterIcon, SparklesIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { DetailDraftProvider } from "@/app/detail-drafts";
 import { HeaderActions } from "@/app/header";
 import { useNow, ListSkeleton } from "@/components/agent/primitives";
 import { FilterRail, clearMemoryFilters, useMemoryFilters } from "@/components/memory/FilterRail";
@@ -22,7 +23,7 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useHotkey } from "@/lib/hotkeys";
-import { useProjects } from "@/lib/hooks";
+import { useHostStatus, useProjects } from "@/lib/hooks";
 import { navigate, paths, setRouteQuery, useRouteParams, useRouteQuery } from "@/lib/router";
 import type { Memory } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -53,6 +54,8 @@ export function MemoriesView() {
   const { id } = useRouteParams<{ id?: string }>();
   const query = useRouteQuery();
   const tab = query.get("tab") === "recall" ? "recall" : "list";
+  // Same key as the detail pane, so the draft survives leaving this route and both share it.
+  const draftKey = JSON.stringify([useHostStatus().data?.vault ?? null, "memory", id]);
   const sort = (query.get("sort") as SortKey) in SORTS ? (query.get("sort") as SortKey) : "updated";
   const filters = useMemoryFilters();
   const memories = useAllMemories();
@@ -284,7 +287,9 @@ export function MemoriesView() {
 
       {showDetail && id && (
         <aside className={cn("flex min-w-0 flex-col bg-background", wide ? "w-[372px] shrink-0 border-l" : "flex-1")}>
-          <MemoryDetail key={id} id={id} all={all} onClose={() => select(null)} onNavigate={(next) => select(next)} />
+          <DetailDraftProvider key={draftKey} targetKey={draftKey}>
+            <MemoryDetail key={id} id={id} all={all} onClose={() => select(null)} onNavigate={(next) => select(next)} />
+          </DetailDraftProvider>
         </aside>
       )}
 

@@ -6,6 +6,7 @@ import { ArrowLeftIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { toast } from "sonner";
+import { DetailDraftProvider } from "@/app/detail-drafts";
 import { HeaderActions } from "@/app/header";
 import { LiveDot, RelTime, useNow } from "@/components/agent/primitives";
 import { useScratchBodies, useScratchList } from "@/components/scratch/hooks";
@@ -26,7 +27,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { scratchSet } from "@/lib/api";
 import { useHotkey } from "@/lib/hotkeys";
-import { useMemberMap, useMembers } from "@/lib/hooks";
+import { useHostStatus, useMemberMap, useMembers } from "@/lib/hooks";
 import { invalidateSpaces } from "@/lib/query";
 import { navigate, paths, useRouteParams } from "@/lib/router";
 import type { Scratch } from "@/lib/types";
@@ -50,6 +51,8 @@ export function ScratchView() {
   const list = useScratchList();
   const bodies = useScratchBodies(list.data);
   const members = useMemberMap();
+  // Same key as the detail pane, so the draft survives leaving this route and both share it.
+  const draftKey = JSON.stringify([useHostStatus().data?.vault ?? null, "scratch", `${agent}/${name}`]);
   const now = useNow(15_000);
   const wide = useWide();
   const [text, setText] = useState("");
@@ -218,7 +221,9 @@ export function ScratchView() {
       )}
       {viewing && agent && name && (
         <aside className={cn("flex min-w-0 flex-col bg-background", wide ? "w-[372px] shrink-0 border-l" : "flex-1")}>
-          <ScratchViewer key={`${agent}/${name}`} agent={agent} name={name} onClose={() => navigate(paths.scratch())} />
+          <DetailDraftProvider key={draftKey} targetKey={draftKey}>
+            <ScratchViewer key={`${agent}/${name}`} agent={agent} name={name} onClose={() => navigate(paths.scratch())} />
+          </DetailDraftProvider>
         </aside>
       )}
       <NewScratchDialog open={newOpen} onOpenChange={setNewOpen} defaultAgent={agent} />
