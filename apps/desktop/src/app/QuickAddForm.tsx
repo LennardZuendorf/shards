@@ -31,14 +31,13 @@ import { toastWithUndo, useCreateTask } from "@/lib/query";
 import { parseQuickAdd, segments, type NameKind, type Token, type TokenKind } from "@/lib/quickadd/parse";
 import { resolveOwner } from "@/lib/quickadd/resolve";
 import { TOKEN_CLS } from "@/lib/quickadd/token-tone";
-import { activeTrigger, anyPrefix, applyCandidate, rankCandidates, type Candidate } from "@/lib/quickadd/suggest";
+import { activeTrigger, anyPrefix, applyCandidate, namesCandidate, rankCandidates, type Candidate } from "@/lib/quickadd/suggest";
 import { describeRecur } from "@/lib/recur";
 import type { Priority, Project } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import type { QuickAddDefaults } from "./quickadd-store";
-import { quickAddKeyIntent, resolveProject, resolveQuickAddSubmit, type Overrides } from "./quickadd-submit";
+import { clearQuickAddDraft, onQuickAddSendFailed, quickAddDraft, saveQuickAddDraft, sendQuickAddDraft, type Overrides, type QuickAddDefaults } from "./quickadd-store";
+import { quickAddKeyIntent, resolveProject, resolveQuickAddSubmit } from "./quickadd-submit";
 import { useNow } from "@/lib/now";
-import { useUnsaved } from "@/lib/unsaved";
 
 function tokenClass(t: Token) {
   if (t.kind === "priority") {
@@ -180,12 +179,44 @@ function ProjectPicker({ value, projects, onPick }: { value: Project | null; pro
 /** The Quick Add form (lazy-loaded: pulls in chrono-node and the calendar). */
 export function QuickAddForm({ defaults, onDone }: { defaults: QuickAddDefaults; onDone: () => void }) {
   useLocaleChanges();
-  const [text, setText] = useState(defaults.text ?? "");
-  const [desc, setDesc] = useState("");
-  useUnsaved("quick-add", text.trim() !== (defaults.text ?? "").trim() || desc.trim() !== "");
-  const [showDesc, setShowDesc] = useState(false);
-  const [over, setOver] = useState<Overrides>({});
-  const [dropped, setDropped] = useState<{ labels: string[] }>({ labels: [] });
+  // An explicit prefill wins over the kept draft, and leaves it alone until edited.
+  const [initial] = useState(() => (defaults.text === undefined ? quickAddDraft() : { text: defaults.text, desc: "", over: {}, dropped: [] }));
+  const [text, setText] = useState(initial.text);
+  const [desc, setDesc] = useState(initial.desc);
+  const ownsDraft = useRef(defaults.text === undefined);
+  // Only the operator's own edits take the draft over, never a reset after a save.
+  const edit = <T,>(set: (value: T) => void, value: NoInfer<T>) => {
+    ownsDraft.current = true;
+    set(value);
+  };
+  const [showDesc, setShowDesc] = useState(initial.desc !== "");
+  const [over, setOver] = useState<Overrides>(initial.over);
+  const [dropped, setDropped] = useState<{ labels: string[] }>({ labels: initial.dropped });
+  useEffect(() => {
+    if (ownsDraft.current) saveQuickAddDraft({ text, desc, over, dropped: dropped.labels });
+  }, [text, desc, over, dropped]);
+  const mounted = useRef(true);
+  const shown = useRef({ text, desc });
+  useEffect(() => {
+    shown.current = { text, desc };
+  }, [text, desc]);
+  useEffect(() => {
+    mounted.current = true;
+    const stop = onQuickAddSendFailed((sent) => {
+      if (shown.current.text || shown.current.desc) return false;
+      ownsDraft.current = true;
+      setText(sent.text);
+      setDesc(sent.desc);
+      setShowDesc(sent.desc !== "");
+      setOver(sent.over);
+      setDropped({ labels: sent.dropped });
+      return true;
+    });
+    return () => {
+      mounted.current = false;
+      stop();
+    };
+  }, []);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const projectsQ = useProjects().data;
   const membersQ = useMembers().data;
@@ -284,7 +315,7 @@ export function QuickAddForm({ defaults, onDone }: { defaults: QuickAddDefaults;
     if (!toks.length) return false;
     let next = text;
     for (const t of [...toks].sort((a, b) => b.start - a.start)) next = next.slice(0, t.start) + next.slice(t.end);
-    setText(next.replace(/\s{2,}/g, " "));
+    edit(setText, next.replace(/\s{2,}/g, " "));
     return true;
   };
 
@@ -297,8 +328,8 @@ export function QuickAddForm({ defaults, onDone }: { defaults: QuickAddDefaults;
   const choose = (c: Candidate) => {
     if (!trigger) return;
     const next = applyCandidate(text, caret, trigger, c);
-    if (trigger.kind === "project") setOver((o) => ({ ...o, project: undefined }));
-    setText(next.text);
+    if (trigger.kind === "project") edit(setOver, { ...over, project: undefined });
+    edit(setText, next.text);
     setCaret(next.caret);
     setActive(0);
     requestAnimationFrame(() => {
@@ -309,13 +340,22 @@ export function QuickAddForm({ defaults, onDone }: { defaults: QuickAddDefaults;
     });
   };
 
-  const submit = async (keepOpen: boolean) => {
+  /** The word at the caret already is this entry, so Enter has nothing to complete. */
+  const alreadyNames = (c: Candidate) => {
+    if (!trigger || !/^(\s|$)/.test(text.slice(caret)) || !namesCandidate(trigger.query, c)) return false;
+    if (trigger.kind !== "owner") return true;
+    // Members may share a name; only an unambiguous one can be submitted as typed.
+    const res = resolveOwner(trigger.query, members);
+    return res.status === "resolved" && res.member.id === c.key;
+  };
+
+  const submit = async (keepOpen: boolean, overrides: Overrides = over) => {
     if (!title || create.isPending) return;
     const result = resolveQuickAddSubmit({
       text,
       parsed,
       known,
-      over,
+      over: overrides,
       droppedLabels: dropped.labels,
       defaults,
       projects,
@@ -331,22 +371,38 @@ export function QuickAddForm({ defaults, onDone }: { defaults: QuickAddDefaults;
     }
     for (const warning of result.warnings) toast.warning(warning);
     if (!result.ok || !result.args) return;
+    // Held by the store while on its way, so a reopened box cannot add it twice.
+    const sent = ownsDraft.current ? sendQuickAddDraft({ text, desc, over: overrides, dropped: dropped.labels }) : null;
     try {
       const context = assignmentContext(result.args.owner, members, vault);
       const { task } = await create.mutateAsync(result.args);
+      sent?.added();
       toastWithUndo(`Added “${task.title}”`, () => hostTaskDelete(task.id), assignmentNotice(task, context));
     } catch {
+      // Still "shown" only if this box is open and nobody has typed over what was sent.
+      sent?.failed(mounted.current && shown.current.text === text && shown.current.desc === desc);
       return; // error toast comes from the mutation cache
     }
     if (keepOpen) {
-      setText("");
-      setDesc("");
-      setOver((o) => ({ project: o.project }));
-      setDropped({ labels: [] });
+      // Reset only what was added: the operator may have gone on typing during the save.
+      setText((now) => (now === text ? "" : now));
+      setDesc((now) => (now === desc ? "" : now));
+      setOver((now) => ({
+        project: now.project,
+        ...(now.due !== overrides.due && { due: now.due }),
+        ...(now.priority !== overrides.priority && { priority: now.priority }),
+      }));
+      setDropped((now) => ({ labels: now.labels.filter((l) => !dropped.labels.includes(l)) }));
       inputRef.current?.focus();
-    } else {
+    } else if (mounted.current) {
+      // A box closed during the save must not close the one opened since.
       onDone();
     }
+  };
+
+  const cancel = () => {
+    if (ownsDraft.current) clearQuickAddDraft();
+    onDone();
   };
 
   const hasChips = !!(parsed.recur || parsed.warning || parsed.deadline || labels.length || owner || ownerRaw || section);
@@ -385,7 +441,7 @@ export function QuickAddForm({ defaults, onDone }: { defaults: QuickAddDefaults;
               data-qa-suggest-open={suggestOpen ? "" : undefined}
               placeholder="e.g. Review PR #project p1 tomorrow 5pm @label +agent"
               onChange={(e) => {
-                setText(e.target.value.replace(/\n/g, " "));
+                edit(setText, e.target.value.replace(/\n/g, " "));
                 syncCaret(e.currentTarget);
                 setActive(0);
               }}
@@ -399,7 +455,7 @@ export function QuickAddForm({ defaults, onDone }: { defaults: QuickAddDefaults;
                     setActive((activeIdx + d + suggestions.length) % suggestions.length);
                     return;
                   }
-                  if (e.key === "Enter" || e.key === "Tab") {
+                  if ((e.key === "Enter" || e.key === "Tab") && !(e.key === "Enter" && alreadyNames(suggestions[activeIdx]))) {
                     e.preventDefault();
                     choose(suggestions[activeIdx]);
                     return;
@@ -414,7 +470,12 @@ export function QuickAddForm({ defaults, onDone }: { defaults: QuickAddDefaults;
                 const intent = quickAddKeyIntent(e.key, e.shiftKey, e.nativeEvent.isComposing);
                 if (intent.submit) {
                   e.preventDefault();
-                  void submit(intent.keepOpen);
+                  // A finished #project beats an earlier pick, as completing it from the list would.
+                  if (suggestOpen && trigger?.kind === "project") {
+                    const typed = { ...over, project: undefined };
+                    edit(setOver, typed);
+                    void submit(intent.keepOpen, typed);
+                  } else void submit(intent.keepOpen);
                 }
               }}
               className="relative block w-full resize-none overflow-hidden bg-transparent break-words whitespace-pre-wrap text-transparent caret-foreground outline-none selection:bg-primary/25 selection:text-transparent placeholder:font-normal placeholder:text-muted-foreground"
@@ -442,7 +503,7 @@ export function QuickAddForm({ defaults, onDone }: { defaults: QuickAddDefaults;
             autoFocus
             rows={2}
             value={desc}
-            onChange={(e) => setDesc(e.target.value)}
+            onChange={(e) => edit(setDesc, e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
                 e.preventDefault();
@@ -468,14 +529,14 @@ export function QuickAddForm({ defaults, onDone }: { defaults: QuickAddDefaults;
           due={due}
           onPick={(d) => {
             removeToken(["due"]);
-            setOver((o) => ({ ...o, due: d }));
+            edit(setOver, (o: Overrides) => ({ ...o, due: d }));
           }}
         />
         <PriorityPicker
           value={priority}
           onPick={(p) => {
             removeToken(["priority"]);
-            setOver((o) => ({ ...o, priority: p }));
+            edit(setOver, (o: Overrides) => ({ ...o, priority: p }));
           }}
         />
         {parsed.recur && (
@@ -520,7 +581,7 @@ export function QuickAddForm({ defaults, onDone }: { defaults: QuickAddDefaults;
           <Chip
             key={l}
             onRemove={() => {
-              if (!removeToken(["label"], l)) setDropped((d) => ({ labels: [...d.labels, l] }));
+              if (!removeToken(["label"], l)) edit(setDropped, { labels: [...dropped.labels, l] });
             }}
           >
             <LabelChip name={l} link={false} />
@@ -535,7 +596,7 @@ export function QuickAddForm({ defaults, onDone }: { defaults: QuickAddDefaults;
           projects={projects}
           onPick={(id) => {
             removeToken(["project"]);
-            setOver((o) => ({ ...o, project: id }));
+            edit(setOver, (o: Overrides) => ({ ...o, project: id }));
           }}
         />
         {parsed.project && !parsedProject && over.project === undefined && (
@@ -544,7 +605,7 @@ export function QuickAddForm({ defaults, onDone }: { defaults: QuickAddDefaults;
         <span className="ml-auto hidden items-center gap-1 text-xs text-muted-foreground sm:flex">
           <Kbd keys="shift+enter" /> add another
         </span>
-        <Button variant="ghost" size="sm" onClick={onDone}>
+        <Button variant="ghost" size="sm" onClick={cancel}>
           Cancel
         </Button>
         <Button size="sm" onClick={() => void submit(false)} disabled={!title || create.isPending || ownerBlocked} className="gap-1.5">

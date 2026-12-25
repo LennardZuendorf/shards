@@ -5,6 +5,9 @@ fn main() {
             "shards_open",
             "host_pick_vault",
             "shards_set_unsaved",
+            "shards_setup_status",
+            "shards_setup",
+            "shards_pick_folder",
         ]),
     ))
     .unwrap_or_else(|e| panic!("tauri build: {e}"));
