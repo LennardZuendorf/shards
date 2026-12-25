@@ -1,5 +1,7 @@
 import { ScrollPane } from "@/components/shared/ScrollPane";
 /** Memory detail/editor panel: properties, body editor, supersession chain, forget. */
+import { isNotFound } from "@/lib/errors";
+import { ReadError } from "@/components/shared/ReadError";
 import { AlertTriangleIcon, ArrowRightIcon, CalendarClockIcon, CircleSlashIcon, ClockIcon, CopyIcon, FileIcon, GaugeIcon, LinkIcon, LockIcon, MoreHorizontalIcon, PencilIcon, ReplaceIcon, ShapesIcon, Trash2Icon, XIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useMemo, useState, type ReactNode } from "react";
@@ -61,16 +63,17 @@ export function MemoryDetail({ id, all = [], onClose, onNavigate, className }: M
   const q = useMemory(id);
   // The list row is the freshest for frontmatter (optimistic); the detail fetch adds the body.
   const memory: Memory | undefined = q.data ? { ...q.data, ...(fromList ?? {}), body: q.data.body } : fromList;
+  const failed = q.error && !q.data && !isNotFound(q.error);
   const now = useNow();
   const update = useUpdateMemory();
   const forget = useForgetMemory({ onDone: onClose });
   const [supersedeOpen, setSupersedeOpen] = useState(false);
 
-  useHotkey("e", () => document.getElementById("memory-edit-body")?.click(), { description: "Edit memory body", group: "Memories", enabled: !!memory, modal: DETAIL_MODAL });
-  useHotkey("shift+s", () => setSupersedeOpen(true), { description: "Supersede memory", group: "Memories", enabled: !!memory, modal: DETAIL_MODAL });
-  useHotkey("mod+backspace", () => memory && forget.mutate(memory), { description: "Forget memory", group: "Memories", enabled: !!memory, allowInInput: false, modal: DETAIL_MODAL });
+  useHotkey("e", () => document.getElementById("memory-edit-body")?.click(), { description: "Edit memory body", group: "Memories", enabled: !!memory && !failed, modal: DETAIL_MODAL });
+  useHotkey("shift+s", () => setSupersedeOpen(true), { description: "Supersede memory", group: "Memories", enabled: !!memory && !failed, modal: DETAIL_MODAL });
+  useHotkey("mod+backspace", () => memory && forget.mutate(memory), { description: "Forget memory", group: "Memories", enabled: !!memory && !failed, allowInInput: false, modal: DETAIL_MODAL });
 
-  if (!memory) {
+  if (!memory || failed) {
     return (
       <div className={cn("flex h-full flex-col", className)}>
         <PanelBar onClose={onClose} />
@@ -80,6 +83,8 @@ export function MemoryDetail({ id, all = [], onClose, onNavigate, className }: M
             <Skeleton className="h-4 w-1/2" />
             <Skeleton className="h-32 w-full" />
           </div>
+        ) : failed ? (
+          <ReadError compact error={q.error} what="memories" onRetry={() => void q.refetch()} />
         ) : (
           <EmptyState compact icon={ShardsGlyph.memory} tone="muted" title="Memory not found" description={`${id} may have been forgotten or replaced.`} />
         )}

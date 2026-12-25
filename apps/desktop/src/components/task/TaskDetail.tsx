@@ -1,4 +1,6 @@
 import { ScrollPane } from "@/components/shared/ScrollPane";
+import { isNotFound } from "@/lib/errors";
+import { ReadError } from "@/components/shared/ReadError";
 import type { IconComponent } from "@/components/shared/ShardsIcon";
 /**
  * Task detail pane (registered for `?open=task:<id>`): editable title, Markdown description,
@@ -86,6 +88,13 @@ export function TaskDetail({ id, onClose }: DetailRendererProps) {
             ))}
           </div>
         </div>
+      </Shell>
+    );
+  }
+  if (!t && q.error && !isNotFound(q.error)) {
+    return (
+      <Shell onClose={onClose}>
+        <ReadError compact error={q.error} what="tasks" onRetry={() => void q.refetch()} />
       </Shell>
     );
   }

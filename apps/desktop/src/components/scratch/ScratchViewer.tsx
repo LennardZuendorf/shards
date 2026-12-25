@@ -3,6 +3,8 @@ import { ScrollPane } from "@/components/shared/ScrollPane";
  * One scratchpad: rendered/raw body that live-updates while the agent writes, an interactive
  * checklist, full edit (with a conflict check), append box and clear with undo.
  */
+import { isNotFound } from "@/lib/errors";
+import { ReadError } from "@/components/shared/ReadError";
 import { AlertTriangleIcon, CodeIcon, CopyIcon, EyeIcon, MoreHorizontalIcon, PencilIcon, SendIcon, Trash2Icon, XIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -82,6 +84,7 @@ export function ScratchViewer({ agent, name, onClose }: { agent: string; name: s
     [promote, agent, name],
   );
 
+  const failed = q.error && !q.data && !isNotFound(q.error);
   if (!s) {
     return (
       <div className="flex h-full flex-col">
@@ -95,6 +98,8 @@ export function ScratchViewer({ agent, name, onClose }: { agent: string; name: s
             <Skeleton className="h-5 w-1/2" />
             <Skeleton className="h-40 w-full" />
           </div>
+        ) : failed ? (
+          <ReadError compact error={q.error} what="scratchpads" onRetry={() => void q.refetch()} />
         ) : (
           <EmptyState compact icon={ShardsGlyph.note} tone="muted" title="Scratchpad not found" description="The agent may have cleared it." />
         )}

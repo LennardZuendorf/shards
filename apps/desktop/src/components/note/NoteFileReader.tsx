@@ -1,5 +1,7 @@
 import { ScrollPane } from "@/components/shared/ScrollPane";
 /** Read-only reader for one file of the notes space (R22): rendered Markdown + "Open in" (R41). */
+import { isNotFound } from "@/lib/errors";
+import { ReadError } from "@/components/shared/ReadError";
 import { TriangleAlertIcon, XIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { RelTime, useNow } from "@/components/agent/primitives";
@@ -17,6 +19,7 @@ export function NoteFileReader({ path, fallback, onClose }: { path: string; fall
   const now = useNow();
   const file = q.data ?? fallback;
   useOpenHotkey(file?.abs_path);
+  const failed = q.error && !q.data && !isNotFound(q.error);
 
   if (!file && q.isLoading) {
     return (
@@ -27,6 +30,7 @@ export function NoteFileReader({ path, fallback, onClose }: { path: string; fall
       </div>
     );
   }
+  if (!file && failed) return <ReadError compact error={q.error} what="notes" onRetry={() => void q.refetch()} />;
   if (!file) {
     return (
       <EmptyState
@@ -73,7 +77,9 @@ export function NoteFileReader({ path, fallback, onClose }: { path: string; fall
         </div>
       </header>
       <ScrollPane label="Note content" detail viewportClassName="px-7 py-7 md:px-10 md:py-9">
-        {q.data?.body === undefined ? (
+        {failed ? (
+          <ReadError compact error={q.error} what="notes" onRetry={() => void q.refetch()} />
+        ) : q.data?.body === undefined ? (
           <div className="space-y-2">
             <Skeleton className="h-4 w-full" />
             <Skeleton className="h-4 w-4/5" />
