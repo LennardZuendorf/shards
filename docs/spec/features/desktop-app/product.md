@@ -3,7 +3,7 @@ type: feature-product
 feature: desktop-app
 sibling: tech.md
 parent: ../../concepts/product/README.md
-updated: 2026-12-11
+updated: 2026-12-24
 ---
 
 # Feature: Desktop App — Product
@@ -245,7 +245,7 @@ Completing a recurring task MUST keep it open, move it to its next date, and nam
 
 - **Given** an open task in Today
 - **When** the operator ticks it
-- **Then** it leaves the list and a toast "Completed · Undo" appears for six seconds
+- **Then** it leaves the list and a toast "Completed · Undo" appears for seven seconds
 
 #### Scenario: Recurring completion
 
@@ -342,15 +342,11 @@ project, the Upcoming day, or today from Today.
 ### Requirement: Command palette (R14)
 
 A command palette SHALL open with the palette shortcut and offer, in one fuzzy list: navigation to
-every view, project and label; actions (new task, new memory, new note, toggle theme, open
-settings, recall playground); entities by title (tasks, notes, memories); and, when a task is
-selected, actions on it (complete, set priority, set due, assign, delegate, move, duplicate,
-delete). Duplicate MUST create a new open task with a new id and the same title, description,
+every view, project and label; actions (new task, new memory, toggle theme, open settings, recall
+playground); entities by title (tasks, notes, memories); and, when a task is selected, actions on
+it (complete, set priority, set due, assign, move, duplicate, delete). Duplicate MUST create a new open task with a new id and the same title, description,
 priority, due, deadline, recurrence, labels, project and section, placed right after the
 original; it copies no subtasks, blockers, claim or activity, and offers undo.
-
-> **Delivered (2026-10-16):** duplicate exists in the task "…" menu with undo; it is not yet in
-> the palette.
 
 #### Scenario: Duplicate a task
 
@@ -361,8 +357,8 @@ original; it copies no subtasks, blockers, claim or activity, and offers undo.
 #### Scenario: Act on the selection
 
 - **Given** a task is selected in a list
-- **When** the operator opens the palette and chooses "Delegate to… › claude"
-- **Then** the task is delegated to claude and the palette closes
+- **When** the operator opens the palette and chooses "Hand off to Claude"
+- **Then** the task is assigned to claude and the palette closes
 
 ### Requirement: Humans and agents are visually distinct (R15)
 
@@ -562,9 +558,9 @@ notifications are unavailable, views MUST refresh when the window regains focus.
 
 ### Requirement: Undo (R25)
 
-Every change the operator makes in the app SHALL be undoable from its toast (six seconds; ten for
-deletions) and with the undo shortcut for the rest of the session, most recent first. Undo MUST restore the
-exact prior file content. If someone else changed the item after the operator's change, undo MUST
+Every change the operator makes in the app SHALL be undoable from its toast (seven seconds; ten for
+deletions and for toasts that carry a second action) and with the undo shortcut for the rest of the
+session, most recent first. Undo MUST restore the exact prior file content. If someone else changed the item after the operator's change, undo MUST
 refuse and name who changed it, rather than overwrite their work. Blocker changes undo by
 reversing only the links that change added or removed. A change that wrote nothing offers no undo,
 and a change that cannot be reversed exactly says "Can't undo" in its toast. Every delete from the
@@ -621,7 +617,8 @@ other writer's change without that explicit choice.
 The app SHALL support, in every list: move selection down and up, open, complete, set priority 1–4,
 set due today, open the date picker, assign, delete; plus global keys for quick add, command
 palette, search, undo, sidebar toggle and "go to" Inbox, Today and Upcoming. A shortcut sheet MUST
-list them. Focus MUST always be visible.
+list them. Focus MUST always be visible; the main pane as a whole is the one exception and draws no
+ring around itself.
 
 #### Scenario: Triage without a mouse
 
@@ -647,6 +644,13 @@ view as it was before the write.
 The native app SHALL run as a single instance (a second launch focuses the first), remember window
 size and position, and register a system-wide shortcut that brings the window forward with quick
 add open.
+
+The window MUST NOT be narrower than 760px. In the native app, Cmd/Ctrl with plus, minus and 0
+MUST zoom, Cmd/Ctrl+, MUST open Settings and Cmd/Ctrl+N MUST open quick add. The browser context
+menu MUST appear only on text fields and selected text. The main pane MUST NOT draw a focus ring
+around itself. The native window MUST follow the in-app theme, and MUST drop the space reserved for
+the window buttons in full screen. Closing the window or quitting while the app holds unsaved text
+MUST ask before discarding it; otherwise close and quit behave as usual.
 
 > **Delivered (2026-10-16):** single instance and remembered window state. The system-wide
 > shortcut is not built.
@@ -750,9 +754,8 @@ the recurrence mark and its next date and offers no Reopen, because the task is 
 ### Requirement: Project management (R35)
 
 The operator SHALL be able to create a project from the sidebar "+" and from the command palette
-("Add project", per the copy rule in [design.md](design.md) § Copy); rename it; give it a colour
-from the 10-name palette (red, orange, yellow,
-green, teal, sky, blue, violet, pink, gray) or none; drag projects to reorder the sidebar, with the
+("Add project", per the copy rule in [design.md](design.md) § Copy); rename it; give it one of the eight
+neutral shard icons, or keep the default one; drag projects to reorder the sidebar, with the
 order surviving a restart; archive and unarchive it; and delete it.
 
 - **Archive** MUST hide the project from the sidebar and the pickers, and MUST exclude its tasks
@@ -764,7 +767,7 @@ order surviving a restart; archive and unarchive it; and delete it.
   count; on confirmation those tasks move to the Inbox and the project note is deleted (R25: to
   the OS Trash). One undo restores the project note and puts the moved tasks back in the project.
 
-> **Delivered (2026-10-16):** create (`AddProjectDialog`), rename, colour, archive with "Show
+> **Delivered (2026-10-16):** create (`AddProjectDialog`), rename, icon, archive with "Show
 > archived" in the sidebar, and delete that confirms with the open-task count, moves those tasks to
 > the Inbox and offers undo.
 > **Delivered (2026-11-13, #57):** the archived-project exclusion — Today, Upcoming, the label views
@@ -774,20 +777,20 @@ order surviving a restart; archive and unarchive it; and delete it.
 > `host_project_update`; `app/project-order.test.ts`, `app/project-drag.test.tsx`,
 > `crates/shards-host/tests/host_tools.rs`) and the palette entry — labelled "Add project" per the
 > copy rule in [design.md](design.md) § Copy — which creates the project and opens its empty view
-> (`app/project-dialog-store.ts`, `palette-selection.test.tsx`). The dialog offers the ten colour
-> swatches and writes the colour in the same step (`components/task/add-project-dialog.test.tsx`).
+> (`app/project-dialog-store.ts`, `palette-selection.test.tsx`). The dialog offers the eight icons
+> and writes the icon in a second step (`components/task/add-project-dialog.test.tsx`).
 
 #### Scenario: Create from the palette
 
 - **Given** the command palette is open
-- **When** the operator chooses "Add project", types "Garden" and picks green
-- **Then** "Garden" appears in the sidebar with a green dot and opens empty
+- **When** the operator chooses "Add project", types "Garden" and picks an icon
+- **Then** "Garden" appears in the sidebar with that icon and opens empty
 
-#### Scenario: Rename and recolour
+#### Scenario: Rename and change icon
 
-- **Given** a project "Home" coloured blue
-- **When** the operator renames it to "House" and picks orange
-- **Then** the sidebar, pickers and task rows show "House" in orange, and its tasks still belong to it
+- **Given** a project "Home"
+- **When** the operator renames it to "House" and picks another icon
+- **Then** the sidebar, pickers and task rows show "House" with that icon, and its tasks still belong to it
 
 #### Scenario: Archive hides the project and its tasks
 
@@ -963,8 +966,8 @@ Tray, close-to-tray and delivery while the window is closed are app-polish (AP1)
 Every task and every file in the Notes view SHALL offer "Open in", which opens the underlying
 Markdown file outside Shards. When the vault (or a folder above it) is an Obsidian vault, the
 default target MUST be Obsidian, opened on that exact file. The menu MUST also offer the system
-default app and "Show in Finder" in the desktop app, and "Copy path" everywhere. Settings MUST let
-the operator choose the default target (Obsidian or the system default app). `⌘⇧O` opens the
+default app and "Show in <file manager>" (Finder on macOS, File Explorer on Windows, "file manager"
+elsewhere) in the desktop app, and "Copy path" everywhere. Settings MUST let the operator choose the default target (Obsidian or the system default app). `⌘⇧O` opens the
 selected task or file with the default target. The app MUST refuse to open a path outside the
 vault's enabled space roots. In browser mode only the Obsidian link and "Copy path" are offered.
 
@@ -1131,7 +1134,7 @@ Regular lists remember their working state but are not saved views.
 ### Requirement: Flint visual system (R45)
 
 The app SHALL apply the Flint design language to every implemented view, overlay, loading,
-empty, disabled and error state. All four stones SHALL work in light and dark. Existing mode
+empty, disabled and error state. Light and dark SHALL both work. Existing mode
 preferences SHALL survive, and locally bundled fonts and artwork SHALL work offline.
 Browser and native app icons SHALL use the solid Flint shard and its carnelian flake.
 

@@ -3,7 +3,7 @@ type: feature-design
 feature: desktop-app
 sibling: product.md
 parent: ../../tech/design-system/README.md
-updated: 2026-12-10
+updated: 2026-12-24
 ---
 
 # Feature: Desktop App — Design
@@ -689,7 +689,7 @@ Read-only. Shards is for tasks; notes are context, written in the operator's own
 - Reader: title, vault-relative path in `mono`, Markdown rendered with wikilinks underlined in `fg`
   (dangling links dotted `muted`). No editor, no tag editor, no Adopt, no delete.
 - "Open in" is a split button: the main part opens the default target, the chevron lists
-  Obsidian (when detected), Default app and Show in Finder (desktop only) and Copy path. The same
+  Obsidian (when detected), Default app and Show in <file manager> (desktop only) and Copy path. The same
   split button sits in the task detail header, and the task context menu has "Open in Obsidian".
   `⌘⇧O` opens the selected task or file.
 
