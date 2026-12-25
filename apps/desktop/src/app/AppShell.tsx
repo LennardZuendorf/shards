@@ -46,7 +46,7 @@ function useBreadcrumb(route: RouteMatch): { parent?: string; title: string } {
   const def = ROUTES[route.name];
   if (route.name === "project") {
     const p = projects.data?.find((x) => x.id === route.params.id);
-    return { parent: "Projects", title: override ?? p?.title ?? route.params.id ?? "Project" };
+    return { parent: "Projects", title: override ?? p?.title ?? "Project" };
   }
   if (route.name === "label") return { parent: "Labels", title: override ?? route.params.name ?? "Label" };
   return { title: override ?? def.title };

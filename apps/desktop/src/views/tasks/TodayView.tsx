@@ -94,12 +94,12 @@ export function TodayView() {
       subtitle={
         <>
           <span>{longDate(now)}</span>
-          {counted && <span className="text-muted-foreground/40">·</span>}
-          {counted && (
+          {counted && (total > 0 || matching.others.length > 0) && <span className="text-muted-foreground/40">·</span>}
+          {counted && (total > 0 || matching.others.length > 0) && (
             <span className="inline-flex items-center gap-1">
-              {total ? `${total} task${total > 1 ? "s" : ""}` : "No tasks"}
+              {total > 0 && `${total} task${total > 1 ? "s" : ""}`}
               {matching.overdue.length > 0 && <span className="text-foreground">({matching.overdue.length} overdue)</span>}
-              {matching.others.length > 0 && <span className="text-muted-foreground">· {matching.others.length} delegated</span>}
+              {matching.others.length > 0 && <span className="text-muted-foreground">{total > 0 && "· "}{matching.others.length} delegated</span>}
             </span>
           )}
           <ScopeToggle value={scope} onChange={setScope} />

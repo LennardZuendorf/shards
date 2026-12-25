@@ -31,6 +31,7 @@ const h = vi.hoisted(() => {
   });
   return {
     route: { id: "n-1" },
+    navigate: vi.fn(),
     open: [task("t-a", { section: "Next", order: 1 }), task("t-b", { section: "Later", order: 2, status: "claimed" }), task("t-c", { project: "n-2" })],
     done: [task("t-old", { status: "done", completed: "2026-11-01T09:00:00Z" })],
     boards: [] as Record<string, unknown>[],
@@ -52,7 +53,7 @@ vi.mock("@/lib/hooks", () => ({
 
 vi.mock("@/lib/router", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/router")>();
-  return { ...actual, useRouteParams: () => ({ id: h.route.id }) };
+  return { ...actual, useRouteParams: () => ({ id: h.route.id }), navigate: h.navigate };
 });
 
 vi.mock("@/app/header", () => ({ useHeaderTitle: () => {}, HEADER_ACTIONS_ID: "x" }));
@@ -428,5 +429,20 @@ describe("project actions", () => {
   it("keeps completed task visibility in the project menu", () => {
     render();
     expect(host.querySelector('[role="menuitemcheckbox"][aria-label="Show completed tasks"]')).not.toBeNull();
+  });
+});
+
+describe("a missing project", () => {
+  it("says so once, never shows the raw id and only offers the Inbox", () => {
+    h.route.id = "n-missing";
+    render();
+    expect(host.textContent!.split("Project not found")).toHaveLength(2);
+    expect(host.textContent).not.toContain("n-missing");
+    expect(host.textContent).not.toContain("No such project");
+    const buttons = [...host.querySelectorAll("button")];
+    expect(buttons.map((b) => b.textContent)).toEqual(["Go to Inbox"]);
+    act(() => buttons[0]!.click());
+    expect(h.navigate).toHaveBeenCalledWith("/inbox");
+    expect(h.views).toEqual([]);
   });
 });
