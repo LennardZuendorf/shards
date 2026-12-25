@@ -4,7 +4,7 @@ import { isNotFound } from "@/lib/errors";
 import { ReadError } from "@/components/shared/ReadError";
 import { AlertTriangleIcon, ArrowRightIcon, CalendarClockIcon, CircleSlashIcon, ClockIcon, CopyIcon, FileIcon, GaugeIcon, LinkIcon, LockIcon, MoreHorizontalIcon, PencilIcon, ReplaceIcon, ShapesIcon, Trash2Icon, XIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { copied } from "@/lib/copy";
 import { Banner, PropRow, RelTime, useNow } from "@/components/agent/primitives";
@@ -39,7 +39,7 @@ import { MemoryDialog } from "./MemoryDialog";
 import { MemoryLinks } from "./MemoryLinks";
 import { expiryState, recallEligibility, supersessionChain } from "./memory-utils";
 import { useDetailDraftController, useDetailDraftState } from "@/app/detail-draft-state";
-import { setUnsaved, useUnsaved } from "@/lib/unsaved";
+import { clearUnsaved, setUnsaved, useUnsaved } from "@/lib/unsaved";
 
 const NONE = "__none__";
 
@@ -76,6 +76,11 @@ export function MemoryDetail({ id, all = [], onClose, onNavigate, className }: M
   useHotkey("e", () => document.getElementById("memory-edit-body")?.click(), { description: "Edit memory body", group: "Memories", enabled: loaded, modal: DETAIL_MODAL });
   useHotkey("shift+s", () => setSupersedeOpen(true), { description: "Supersede memory", group: "Memories", enabled: loaded, modal: DETAIL_MODAL });
   useHotkey("mod+backspace", () => memory && forget.mutate(memory), { description: "Forget memory", group: "Memories", enabled: !!memory && !failed && !gone, allowInInput: false, modal: DETAIL_MODAL });
+
+  const missing = !q.isLoading && !failed && (!memory || gone);
+  useEffect(() => {
+    if (missing) clearUnsaved(`memory:${id}:`);
+  }, [missing, id]);
 
   if (!memory || failed || gone) {
     return (
@@ -452,6 +457,8 @@ function InlineInput({ unsavedKey, value, placeholder, onSave, autoFocus }: { un
         if (controller?.isRelocating()) return;
         if (draft !== null && draft !== value) onSave(draft);
         setDraft(null);
+        // A save can unmount this input in the same commit, before the hook sees the clean draft.
+        setUnsaved(unsavedKey, false);
       }}
       onKeyDown={(e) => {
         if (e.key === "Enter") (e.target as HTMLInputElement).blur();

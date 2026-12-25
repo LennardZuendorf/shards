@@ -9,7 +9,7 @@ import { uiCapabilities } from "../transport";
 import { noteList } from "./notes";
 import { taskList } from "./tasks";
 import { invokeTool } from "./util";
-import { clearUnsaved } from "../unsaved";
+import { clearUnsaved, restoreUnsaved } from "../unsaved";
 
 export const hostStatus = () => invokeTool<HostStatus>("host_status");
 export const hostMembers = () => invokeTool<Member[]>("host_members");
@@ -20,9 +20,11 @@ export const hostNotesBrowse = () => invokeTool<NoteFile[]>("host_notes_browse")
 /** One browsed file with its body; `path` as `hostNotesBrowse` returns it. */
 export const hostNoteRead = (path: string) => invokeTool<NoteFile>("host_note_read", { path });
 
-// A deleted item's draft is unreachable, so its unsaved flags go with it.
+// A deleted item's draft is unreachable, so its unsaved flags go with it, until an undo.
+const deleted = new Map<string, string>();
 const dropDrafts = (prefix: string) => (file: DeletedFile) => {
   clearUnsaved(prefix);
+  deleted.set(file.path, prefix);
   return file;
 };
 export const hostTaskDelete = (id: string) => invokeTool<DeletedFile>("host_task_delete", { id }).then(dropDrafts(`task:${id}:`));
@@ -31,7 +33,12 @@ export const hostMemoryForget = (id: string) => invokeTool<DeletedFile>("host_me
 export const hostScratchClear = (name: string, agent?: string) => invokeTool<DeletedFile>("host_scratch_clear", { name, agent }).then(dropDrafts(`scratch:${agent}/${name}:`));
 /** Undo for every delete above: writes the raw bytes back (refuses to overwrite). */
 export const hostRestore = (file: { path: string; content: string }) =>
-  invokeTool<{ path: string }>("host_restore", { path: file.path, content: file.content });
+  invokeTool<{ path: string }>("host_restore", { path: file.path, content: file.content }).then((restored) => {
+    const prefix = deleted.get(file.path);
+    if (prefix) restoreUnsaved(prefix);
+    deleted.delete(file.path);
+    return restored;
+  });
 
 /**
  * Project metadata in the project note's frontmatter: `title`, `color` (a named palette color

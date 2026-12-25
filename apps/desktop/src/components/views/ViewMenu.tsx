@@ -127,6 +127,7 @@ function EditQueryDialog({ target, onClose }: { target: Extract<ViewDialog, { ki
   const key = target ? `${target.id}:${target.target}` : null;
   const text = draft.for === key ? draft.text : start;
   const valid = parseQuery(text).ok;
+  useUnsaved("edit-query", !!target && !!view && text.trim() !== start.trim());
   const close = () => {
     setDraft({ for: null, text: "" });
     onClose();

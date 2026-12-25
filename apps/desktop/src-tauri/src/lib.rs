@@ -256,6 +256,7 @@ pub fn run() {
                 OnClose::Ask => {
                     api.prevent_close();
                     state.asking.store(true, Ordering::SeqCst);
+                    focus_main(window.app_handle());
                     ask_to_discard(window);
                 }
             }

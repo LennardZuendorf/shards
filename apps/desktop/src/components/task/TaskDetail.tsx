@@ -69,7 +69,7 @@ import { useDetailDraftController, useDetailDraftState } from "@/app/detail-draf
 import { ProjectDot } from "@/components/shared/ProjectDot";
 import { handoffContext } from "@/lib/handoff-context";
 import { SourceConflictNotice } from "@/components/shared/SourceConflictNotice";
-import { setUnsaved, useUnsaved } from "@/lib/unsaved";
+import { clearUnsaved, setUnsaved, useUnsaved } from "@/lib/unsaved";
 
 /** Set once the host answered "unknown tool" for host_task_set_body. */
 let bodyEditUnsupported = false;
@@ -77,6 +77,10 @@ let bodyEditUnsupported = false;
 export function TaskDetail({ id, onClose }: DetailRendererProps) {
   const q = useTask(id);
   const t = q.data;
+  const missing = !q.isLoading && !t && (!q.error || isNotFound(q.error));
+  useEffect(() => {
+    if (missing) clearUnsaved(`task:${id}:`);
+  }, [missing, id]);
   if (q.isLoading) {
     return (
       <Shell onClose={onClose}>

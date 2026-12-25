@@ -29,13 +29,16 @@ export function NewViewDialog({ open, onOpenChange, fromCurrent = false }: { ope
   const [icon, setIcon] = useState<ProjectIcon | null>(null);
   const [useCurrent, setUseCurrent] = useState(fromCurrent && !!source);
   const [query, setQuery] = useState(() => (fromCurrent && source ? listQuery() : ""));
-  useUnsaved("new-view", open && name.trim() !== "");
+  /** The query this dialog filled in itself: only a difference from it is typed text. */
+  const [prefilled, setPrefilled] = useState(query);
+  useUnsaved("new-view", open && (name.trim() !== "" || query.trim() !== prefilled.trim()));
   const valid = parseQuery(query).ok;
   const label = source ? (source === "inbox" || source === "today" || source === "upcoming" ? source[0].toUpperCase() + source.slice(1) : source.startsWith("view:") ? "this view" : "this list") : "";
 
   const toggle = (on: boolean) => {
     const prefill = listQuery();
     setUseCurrent(on);
+    setPrefilled(on ? prefill : "");
     if (on) setQuery(prefill);
     else if (canonicalQuery(query) === prefill) setQuery("");
   };

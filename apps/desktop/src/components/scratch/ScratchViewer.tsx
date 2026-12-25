@@ -38,7 +38,7 @@ import { cn } from "@/lib/utils";
 import { ScratchConflict, useAppendScratch, useClearScratch, useScratch, useSetScratch } from "./hooks";
 import { byteLength, formatBytes, liveness, parseChecklist, toggleChecklistLine } from "./scratch-utils";
 import { useDetailDraftState } from "@/app/detail-draft-state";
-import { setUnsaved, useUnsaved } from "@/lib/unsaved";
+import { clearUnsaved, setUnsaved, useUnsaved } from "@/lib/unsaved";
 
 export function ScratchViewer({ agent, name, onClose }: { agent: string; name: string; onClose: () => void }) {
   const q = useScratch(agent, name);
@@ -91,6 +91,10 @@ export function ScratchViewer({ agent, name, onClose }: { agent: string; name: s
   );
 
   const failed = q.error && !q.data && !isNotFound(q.error);
+  const missing = !s && !q.isLoading && !failed;
+  useEffect(() => {
+    if (missing) clearUnsaved(`scratch:${agent}/${name}:`);
+  }, [missing, agent, name]);
   if (!s) {
     return (
       <div className="flex h-full flex-col">
