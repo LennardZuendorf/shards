@@ -51,25 +51,37 @@ export function useQuickAddState(): State {
   );
 }
 
-/** Text typed into Quick Add and not yet added. Kept in memory for the next open. */
+/** Values picked in the Quick Add UI. They win over the typed text and the context. */
+export interface Overrides {
+  due?: string | null;
+  priority?: Priority | null;
+  project?: string | null;
+}
+
+/** What was typed and picked in Quick Add and not yet added. Kept in memory for the next open. */
 export interface QuickAddDraft {
   text: string;
   desc: string;
+  over: Overrides;
+  /** Context labels the operator removed. */
+  dropped: string[];
 }
 
-const NO_DRAFT: QuickAddDraft = { text: "", desc: "" };
+const NO_DRAFT: QuickAddDraft = { text: "", desc: "", over: {}, dropped: [] };
 let draft = NO_DRAFT;
 
 export function quickAddDraft(): QuickAddDraft {
   return draft;
 }
 
+/** Picks belong to typed text: without any, nothing is kept. */
 export function saveQuickAddDraft(next: QuickAddDraft) {
-  draft = next;
-  setUnsaved("quick-add", !!(next.text.trim() || next.desc.trim()));
+  const typed = !!(next.text.trim() || next.desc.trim());
+  draft = typed ? next : NO_DRAFT;
+  setUnsaved("quick-add", typed);
 }
 
 /** With `added`, clears only if the draft is still what was added (not newer typing). */
-export function clearQuickAddDraft(added?: QuickAddDraft) {
+export function clearQuickAddDraft(added?: Pick<QuickAddDraft, "text" | "desc">) {
   if (!added || (added.text === draft.text && added.desc === draft.desc)) saveQuickAddDraft(NO_DRAFT);
 }

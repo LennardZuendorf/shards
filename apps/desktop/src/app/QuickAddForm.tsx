@@ -35,8 +35,8 @@ import { activeTrigger, anyPrefix, applyCandidate, namesCandidate, rankCandidate
 import { describeRecur } from "@/lib/recur";
 import type { Priority, Project } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { clearQuickAddDraft, quickAddDraft, saveQuickAddDraft, type QuickAddDefaults } from "./quickadd-store";
-import { quickAddKeyIntent, resolveProject, resolveQuickAddSubmit, type Overrides } from "./quickadd-submit";
+import { clearQuickAddDraft, quickAddDraft, saveQuickAddDraft, type Overrides, type QuickAddDefaults } from "./quickadd-store";
+import { quickAddKeyIntent, resolveProject, resolveQuickAddSubmit } from "./quickadd-submit";
 import { useNow } from "@/lib/now";
 
 function tokenClass(t: Token) {
@@ -180,21 +180,21 @@ function ProjectPicker({ value, projects, onPick }: { value: Project | null; pro
 export function QuickAddForm({ defaults, onDone }: { defaults: QuickAddDefaults; onDone: () => void }) {
   useLocaleChanges();
   // An explicit prefill wins over the kept draft, and leaves it alone until edited.
-  const [initial] = useState(() => (defaults.text === undefined ? quickAddDraft() : { text: defaults.text, desc: "" }));
+  const [initial] = useState(() => (defaults.text === undefined ? quickAddDraft() : { text: defaults.text, desc: "", over: {}, dropped: [] }));
   const [text, setText] = useState(initial.text);
   const [desc, setDesc] = useState(initial.desc);
   const ownsDraft = useRef(defaults.text === undefined);
   // Only the operator's own edits take the draft over, never a reset after a save.
-  const edit = <T,>(set: (value: T) => void, value: T) => {
+  const edit = <T,>(set: (value: T) => void, value: NoInfer<T>) => {
     ownsDraft.current = true;
     set(value);
   };
-  useEffect(() => {
-    if (ownsDraft.current) saveQuickAddDraft({ text, desc });
-  }, [text, desc]);
   const [showDesc, setShowDesc] = useState(initial.desc !== "");
-  const [over, setOver] = useState<Overrides>({});
-  const [dropped, setDropped] = useState<{ labels: string[] }>({ labels: [] });
+  const [over, setOver] = useState<Overrides>(initial.over);
+  const [dropped, setDropped] = useState<{ labels: string[] }>({ labels: initial.dropped });
+  useEffect(() => {
+    if (ownsDraft.current) saveQuickAddDraft({ text, desc, over, dropped: dropped.labels });
+  }, [text, desc, over, dropped]);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const projectsQ = useProjects().data;
   const membersQ = useMembers().data;
@@ -306,7 +306,7 @@ export function QuickAddForm({ defaults, onDone }: { defaults: QuickAddDefaults;
   const choose = (c: Candidate) => {
     if (!trigger) return;
     const next = applyCandidate(text, caret, trigger, c);
-    if (trigger.kind === "project") setOver((o) => ({ ...o, project: undefined }));
+    if (trigger.kind === "project") edit(setOver, { ...over, project: undefined });
     edit(setText, next.text);
     setCaret(next.caret);
     setActive(0);
@@ -359,10 +359,15 @@ export function QuickAddForm({ defaults, onDone }: { defaults: QuickAddDefaults;
       return; // error toast comes from the mutation cache
     }
     if (keepOpen) {
-      setText("");
-      setDesc("");
-      setOver({ project: overrides.project });
-      setDropped({ labels: [] });
+      // Reset only what was added: the operator may have gone on typing during the save.
+      setText((now) => (now === text ? "" : now));
+      setDesc((now) => (now === desc ? "" : now));
+      setOver((now) => ({
+        project: now.project,
+        ...(now.due !== overrides.due && { due: now.due }),
+        ...(now.priority !== overrides.priority && { priority: now.priority }),
+      }));
+      setDropped((now) => ({ labels: now.labels.filter((l) => !dropped.labels.includes(l)) }));
       inputRef.current?.focus();
     } else {
       onDone();
@@ -442,7 +447,7 @@ export function QuickAddForm({ defaults, onDone }: { defaults: QuickAddDefaults;
                   // A finished #project beats an earlier pick, as completing it from the list would.
                   if (suggestOpen && trigger?.kind === "project") {
                     const typed = { ...over, project: undefined };
-                    setOver(typed);
+                    edit(setOver, typed);
                     void submit(intent.keepOpen, typed);
                   } else void submit(intent.keepOpen);
                 }
@@ -498,14 +503,14 @@ export function QuickAddForm({ defaults, onDone }: { defaults: QuickAddDefaults;
           due={due}
           onPick={(d) => {
             removeToken(["due"]);
-            setOver((o) => ({ ...o, due: d }));
+            edit(setOver, (o: Overrides) => ({ ...o, due: d }));
           }}
         />
         <PriorityPicker
           value={priority}
           onPick={(p) => {
             removeToken(["priority"]);
-            setOver((o) => ({ ...o, priority: p }));
+            edit(setOver, (o: Overrides) => ({ ...o, priority: p }));
           }}
         />
         {parsed.recur && (
@@ -550,7 +555,7 @@ export function QuickAddForm({ defaults, onDone }: { defaults: QuickAddDefaults;
           <Chip
             key={l}
             onRemove={() => {
-              if (!removeToken(["label"], l)) setDropped((d) => ({ labels: [...d.labels, l] }));
+              if (!removeToken(["label"], l)) edit(setDropped, { labels: [...dropped.labels, l] });
             }}
           >
             <LabelChip name={l} link={false} />
@@ -565,7 +570,7 @@ export function QuickAddForm({ defaults, onDone }: { defaults: QuickAddDefaults;
           projects={projects}
           onPick={(id) => {
             removeToken(["project"]);
-            setOver((o) => ({ ...o, project: id }));
+            edit(setOver, (o: Overrides) => ({ ...o, project: id }));
           }}
         />
         {parsed.project && !parsedProject && over.project === undefined && (

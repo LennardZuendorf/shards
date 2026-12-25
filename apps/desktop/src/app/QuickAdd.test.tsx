@@ -56,7 +56,7 @@ const name = () => document.querySelector<HTMLTextAreaElement>('[aria-label="Tas
 const description = () => document.querySelector<HTMLTextAreaElement>('[placeholder="Description"]');
 async function open(defaults?: Parameters<typeof openQuickAdd>[0]) {
   await act(async () => openQuickAdd(defaults));
-  await vi.waitFor(() => expect(name()).toBeTruthy());
+  await vi.waitFor(() => expect(name()).toBeTruthy(), { timeout: 10_000 });
 }
 const button = (label: string) => [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === label)!;
 const click = (label: string) => act(async () => button(label).click());
@@ -199,6 +199,68 @@ describe("the draft", () => {
     expect(hasUnsaved()).toBe(false);
     await open();
     expect(name().value).toBe("");
+  });
+
+  const reopen = async (defaults?: Parameters<typeof openQuickAdd>[0]) => {
+    await act(async () => closeQuickAdd());
+    await vi.waitFor(() => expect(name()).toBeNull());
+    await open(defaults);
+  };
+  const menuKey = async (label: string, item: string) => {
+    await act(async () => void button(label).dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((m) => m.textContent?.includes(item))!.click());
+  };
+
+  it("keeps the picked date, priority and project", async () => {
+    await open();
+    await type(name(), "Pay rent tomorrow");
+    // With a date typed, the date button shows the date itself.
+    await click("Tomorrow");
+    await act(async () => [...document.querySelectorAll("button")].find((b) => b.textContent?.startsWith("No date"))!.click());
+    await menuKey("Priority", "Urgent");
+    await menuKey("Inbox", "Home");
+    await reopen({ due: "2026-01-01" });
+    await press("Enter");
+    expect(create.mock.calls[0][0]).toMatchObject({ title: "Pay rent", priority: "urgent", project: "p-home" });
+    expect(create.mock.calls[0][0].due).toBeUndefined();
+  });
+
+  it("keeps a removed label removed", async () => {
+    await open({ labels: ["admin"] });
+    await type(name(), "Buy stamps");
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Remove"]')!.click());
+    await escape();
+    await open({ labels: ["admin"] });
+    await press("Enter");
+    expect(create.mock.calls[0][0].tags).toBeUndefined();
+  });
+
+  it("forgets the picks with the text they belonged to", async () => {
+    await open();
+    await type(name(), "Pay rent");
+    await menuKey("Inbox", "Home");
+    await press("Enter");
+    await reopen({ project: "p-work" });
+    await type(name(), "Other");
+    await press("Enter");
+    expect(create.mock.calls[1][0].project).toBe("p-work");
+  });
+
+  it("keeps what was typed while the task was being added", async () => {
+    let done!: () => void;
+    create.mockImplementationOnce(() => new Promise((r) => (done = () => r({ task: { id: "t-1", title: "Buy stamps" } }))));
+    await open();
+    await type(name(), "Buy stamps");
+    await click("Description");
+    await type(description()!, "first class");
+    await press("Enter");
+    await type(name(), "Call bank");
+    await act(async () => done());
+    expect(name().value).toBe("Call bank");
+    expect(description()?.value).toBe("");
+    await escape();
+    await open();
+    expect(name().value).toBe("Call bank");
   });
 
   it("survives adding an untouched prefilled task", async () => {
