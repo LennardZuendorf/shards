@@ -50,8 +50,8 @@ export function useNotes(args: NoteListArgs = {}) {
 }
 
 /** Every Markdown file in the notes space (read-only browser). */
-export function useNoteFiles() {
-  return useQuery({ queryKey: qk.notes.files, queryFn: hostNotesBrowse, staleTime: 30_000 });
+export function useNoteFiles(opts: { enabled?: boolean } = {}) {
+  return useQuery({ queryKey: qk.notes.files, queryFn: hostNotesBrowse, staleTime: 30_000, enabled: opts.enabled });
 }
 
 /** One browsed file with its body. */

@@ -4,6 +4,7 @@ import { useMemo, useState, type ReactElement } from "react";
 import { defaultFilter } from "cmdk";
 import { MemberAvatar } from "@/components/shared/Avatar";
 import { ProjectDot } from "@/components/shared/ProjectDot";
+import { useAllMemories } from "@/components/memory/hooks";
 import { useTaskActions } from "@/components/task/actions";
 import { rowTask, useSelectedId, visibleRowIds } from "@/components/task/selection";
 import { DueChip } from "@/components/shared/DueChip";
@@ -13,7 +14,7 @@ import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, Comma
 import { useSidebar } from "@/components/ui/sidebar";
 import { openManageViews, openNewView } from "@/components/views/dialog-store";
 import { handoffContext } from "@/lib/handoff-context";
-import { useLabels, useMemberMap, useProjectCounts, useProjects, useTask, useTasks } from "@/lib/hooks";
+import { useLabels, useMemberMap, useNoteFiles, useProjectCounts, useProjects, useTask, useTasks } from "@/lib/hooks";
 import { navigate, paths } from "@/lib/router";
 import { useSavedViews } from "@/lib/saved-views";
 import { openTask, useDetail } from "./detail";
@@ -37,6 +38,13 @@ function Cli({ cmd }: { cmd: string }) {
       {cmd}
     </CommandShortcut>
   );
+}
+
+/** The rows whose fields hold every word of the search, capped for the list. */
+function hits<T>(rows: T[] | undefined, needle: string, fields: (row: T) => string[]): T[] {
+  if (!needle) return [];
+  const words = needle.split(/\s+/);
+  return (rows ?? []).filter((row) => words.every((w) => fields(row).some((f) => f.toLowerCase().includes(w)))).slice(0, 40);
 }
 
 /** ⌘K: navigate, create, toggle theme, jump to a task by title. */
@@ -72,11 +80,13 @@ export function CommandPalette({ trigger }: { trigger?: ReactElement }) {
   };
 
   const needle = q.trim().toLowerCase();
-  const taskHits = useMemo(() => {
-    if (!needle) return [];
-    const words = needle.split(/\s+/);
-    return (tasks.data ?? []).filter((t) => words.every((w) => t.title.toLowerCase().includes(w) || t.id.includes(w))).slice(0, 40);
-  }, [needle, tasks.data]);
+  const taskHits = useMemo(() => hits(tasks.data, needle, (t) => [t.title, t.id]), [needle, tasks.data]);
+  // Notes and memories are only read once there is something to search for.
+  const searching = open && needle !== "";
+  const noteFiles = useNoteFiles({ enabled: searching });
+  const memories = useAllMemories({ enabled: searching });
+  const noteHits = useMemo(() => hits(noteFiles.data, needle, (n) => [n.title, n.path]), [needle, noteFiles.data]);
+  const memoryHits = useMemo(() => hits(memories.data, needle, (m) => [m.title, m.id]), [needle, memories.data]);
 
   const ThemeIcon = theme.next === "dark" ? MoonIcon : theme.next === "light" ? SunIcon : MonitorIcon;
 
@@ -128,6 +138,29 @@ export function CommandPalette({ trigger }: { trigger?: ReactElement }) {
                     <DueChip inactive={t.status === "done" || t.status === "cancelled"} due={t.due} recur={t.recur} />
                     <PriorityFlag priority={t.priority} />
                   </span>
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          )}
+
+          {noteHits.length > 0 && (
+            <CommandGroup heading="Notes">
+              {noteHits.map((n) => (
+                <CommandItem key={n.path} value={`note ${n.title} ${n.path}`} onSelect={run(() => navigate(`${paths.notes()}?p=${encodeURIComponent(n.path)}`))} className={ITEM}>
+                  <ShardsGlyph.note className="text-muted-foreground" />
+                  <span className="truncate">{n.title}</span>
+                  <span className="ml-auto truncate text-xs text-muted-foreground">{n.folder}</span>
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          )}
+
+          {memoryHits.length > 0 && (
+            <CommandGroup heading="Memories">
+              {memoryHits.map((m) => (
+                <CommandItem key={m.id} value={`memory ${m.title} ${m.id}`} onSelect={run(() => navigate(paths.memories(m.id)))} className={ITEM}>
+                  <ShardsGlyph.memory className="text-muted-foreground" />
+                  <span className="truncate">{m.title}</span>
                 </CommandItem>
               ))}
             </CommandGroup>

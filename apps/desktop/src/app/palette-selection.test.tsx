@@ -199,7 +199,9 @@ vi.mock("@/lib/hooks", () => ({
   useMembers: () => ({ data: members, isLoading: false, error: null }),
   useMemberMap: () => new Map(members.map((m) => [m.id, m])),
   useMe: () => actions.me,
+  useNoteFiles: () => ({ data: [] }),
 }));
+vi.mock("@/components/memory/hooks", () => ({ useAllMemories: () => ({ data: [] }) }));
 
 vi.mock("@/lib/router", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/router")>();
