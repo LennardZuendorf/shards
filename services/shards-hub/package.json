@@ -10,7 +10,7 @@
     "lint": "tsc && tsc -p test",
     "test": "pnpm core && node --test --test-concurrency=1 --test-timeout=60000 'test/{hub,limits,sync,todoist,todoist-core}.test.ts'",
     "test:e2e": "pnpm core && node --test test/e2e.test.ts",
-    "deploy": "pnpm core && wrangler deploy"
+    "deploy": "wrangler deploy"
   },
   "dependencies": {
     "@bjorn3/browser_wasi_shim": "0.4.2",
