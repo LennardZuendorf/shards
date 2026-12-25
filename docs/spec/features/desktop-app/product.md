@@ -631,7 +631,9 @@ ring around itself.
 Every view SHALL distinguish: loading, empty (with a next step), filtered to nothing (with the
 active filters and "Clear"), space turned off in this vault (with a link to settings), and error
 (with the message and "Retry"). A failed write MUST show a toast with the reason and leave the
-view as it was before the write.
+view as it was before the write. While loading, a view MUST NOT show counts, empty text or a
+placeholder identity. A failed read MUST NOT read as empty, zero or "not found". When the view
+already holds data, a failed re-read keeps the data and shows an inline banner with "Retry".
 
 #### Scenario: Space turned off
 
