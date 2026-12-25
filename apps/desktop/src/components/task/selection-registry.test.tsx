@@ -43,6 +43,9 @@ vi.mock("./TaskComposer", () => ({ TaskComposer: () => null }));
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { type TaskGroupSpec, TaskList } from "./TaskList";
 import { TaskView } from "./TaskView";
+import { TaskTable } from "./table/TaskTable";
+import { useTaskViewModel } from "./useTaskTable";
+import { DEFAULT_VIEW_STATE } from "@/lib/view-state";
 import { clearMulti, extendSelection, moveSelection, multiIds, rowTask, select, selectedId, toggleMulti, visibleRowIds } from "./selection";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -68,8 +71,15 @@ const task = (id: string, order: number, extra: Partial<Task> = {}): Task => ({
 let host: HTMLDivElement | null = null;
 let root: ReturnType<typeof createRoot> | null = null;
 
+/** The table grouped by label, where a task with two labels has one row under each. */
+function LabelTable({ groups, storageKey }: { groups: TaskGroupSpec[]; storageKey: string }) {
+  const model = useTaskViewModel<TaskGroupSpec>({ delivered: groups, storageKey, state: { ...DEFAULT_VIEW_STATE, grouping: ["label"] }, setState: () => {} });
+  return <TaskTable groups={groups} storageKey={storageKey} model={model} />;
+}
+
 /** `keys` wraps the list in a TaskView, which registers the task keys. */
-function Harness({ groups, keys }: { groups: TaskGroupSpec[]; keys?: boolean }) {
+function Harness({ groups, keys, table }: { groups: TaskGroupSpec[]; keys?: boolean; table?: boolean }) {
+  const List = table ? LabelTable : TaskList;
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   return (
     <QueryClientProvider client={client}>
@@ -77,10 +87,10 @@ function Harness({ groups, keys }: { groups: TaskGroupSpec[]; keys?: boolean }) 
         <div id="main">
           {keys ? (
             <TaskView title="t">
-              <TaskList groups={groups} storageKey="ttv8" />
+              <List groups={groups} storageKey="ttv8" />
             </TaskView>
           ) : (
-            <TaskList groups={groups} storageKey="ttv8" />
+            <List groups={groups} storageKey="ttv8" />
           )}
         </div>
       </TooltipProvider>
@@ -88,11 +98,11 @@ function Harness({ groups, keys }: { groups: TaskGroupSpec[]; keys?: boolean }) 
   );
 }
 
-async function mount(groups: TaskGroupSpec[], keys = false) {
+async function mount(groups: TaskGroupSpec[], keys = false, table = false) {
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
-  await act(async () => root!.render(<Harness groups={groups} keys={keys} />));
+  await act(async () => root!.render(<Harness groups={groups} keys={keys} table={table} />));
 }
 
 async function unmount() {
@@ -201,6 +211,22 @@ describe("assign key", () => {
     expect(h.member?.value).toBe("lennard");
     await act(async () => h.member!.onPick("claude"));
     expect(h.setOwner).toHaveBeenCalledWith(t, "claude");
+    expect(document.querySelector("[data-member-picker]")).toBeNull();
+  });
+});
+
+describe("assign key in the table", () => {
+  it("opens one member picker, also for a task shown under two labels", async () => {
+    h.member = null;
+    h.setOwner.mockClear();
+    const m = task("m", 1024, { tags: ["x", "y"] });
+    await mount([group("a", [m])], true, true);
+    expect(rendered()).toEqual(["m", "m"]);
+    act(() => select("m"));
+    await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "a", code: "KeyA", bubbles: true })));
+    expect(document.querySelectorAll("[data-member-picker]")).toHaveLength(1);
+    await act(async () => h.member!.onPick("claude"));
+    expect(h.setOwner).toHaveBeenCalledWith(expect.objectContaining({ id: "m" }), "claude");
     expect(document.querySelector("[data-member-picker]")).toBeNull();
   });
 });

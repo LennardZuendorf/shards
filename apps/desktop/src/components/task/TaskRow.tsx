@@ -543,8 +543,8 @@ function TaskRowImpl({
 
 export const TaskRow = memo(TaskRowImpl);
 
-/** The picker the keyboard opened on this row (`v` project, `s` date, `l` labels). */
-function RowPickerPopover({ task, actions }: { task: Task; actions: TaskActions }) {
+/** The picker the keyboard opened on this row (`v` project, `s` date, `l` labels, `a` assign). */
+export function RowPickerPopover({ task, actions }: { task: Task; actions: TaskActions }) {
   const kind = useRowPicker(task.id);
   const close = () => openRowPicker(null);
   if (!kind) return null;

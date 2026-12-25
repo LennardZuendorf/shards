@@ -44,6 +44,7 @@ import {
   type RowPlace,
 } from "../selection";
 import { TaskMenuItems } from "../TaskMenu";
+import { RowPickerPopover } from "../TaskRow";
 import type { TaskListProps } from "../TaskList";
 import { useTaskViewModel } from "../useTaskTable";
 import { Cell, type CellContext } from "./cells";
@@ -366,7 +367,8 @@ const TableTaskRow = memo(function TableTaskRow({ row, columns, compact, copy, t
           </td>
         );
       })}
-      <td className={cn(tdClass, "pr-2 text-right")}>
+      <td className={cn(tdClass, "relative pr-2 text-right")}>
+        {!copy && <RowPickerPopover task={task} actions={actions} />}
         <div onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} className={cn("inline-flex opacity-0 transition-opacity group-hover/tr:opacity-100 group-focus-within/tr:opacity-100", (menuOpen || selected) && "opacity-100")}>
           <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
             <DropdownMenuTrigger
