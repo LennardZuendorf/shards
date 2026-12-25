@@ -440,7 +440,7 @@ describe("palette actions on the selected task", () => {
   it("heads the group with the task and offers each action", () => {
     const r = open();
     expect(r.groups).toContain("Ship the slice");
-    expect(r.groups.indexOf("Ship the slice")).toBeLessThan(r.groups.indexOf("Actions"));
+    expect(r.groups.indexOf("Ship the slice")).toBeGreaterThan(r.groups.indexOf("Actions"));
     expect(taskActions()).toEqual([
       "task-action:complete",
       ...["urgent", "high", "normal", "low"].map((p) => `task-action:priority:${p}`),
@@ -450,6 +450,12 @@ describe("palette actions on the selected task", () => {
       "task-action:duplicate",
       "task-action:delete",
     ]);
+  });
+
+  it.each(["t-open", "t-delegated"])("never leads with a task action on an empty search (%s)", (id) => {
+    open(id);
+    const [first] = [...rec.items.keys()];
+    expect(first).not.toMatch(/^(task-action:|handoff:|take back)/);
   });
 
   it("runs each action once on that task", () => {

@@ -130,53 +130,6 @@ export function CommandPalette({ trigger }: { trigger?: ReactElement }) {
             </div>
           </CommandEmpty>
 
-          {contextTask && handoff.canAssign && (
-            <CommandGroup heading={`Hand off · ${contextTask.title}`}>
-              {[...members.values()].filter(member => member.id !== contextTask.owner).map(member => (
-                <CommandItem key={member.id} value={`handoff:${member.id}`} keywords={["hand", "handoff", "assign", member.name, member.id]} onSelect={run(() => actions.setOwner(contextTask, member.id))} className={ITEM}>
-                  <MemberAvatar id={member.id} size="xs" />
-                  Hand off to {member.name}
-                  <Cli cmd={PALETTE_CLI.handoff} />
-                </CommandItem>
-              ))}
-            </CommandGroup>
-          )}
-
-          {contextTask && (
-            <CommandGroup heading={contextTask.title}>
-              <CommandItem value="task-action:complete" keywords={finished ? ["reopen"] : ["complete", "done", "finish"]} onSelect={run(() => (finished ? actions.reopen(contextTask) : completeAnimated(contextTask, actions.complete)))} className={ITEM}>
-                {finished ? <RotateCcwIcon /> : <CheckIcon />}
-                {finished ? "Reopen" : "Complete"}
-              </CommandItem>
-              {PRIORITIES.map((p) => (
-                <CommandItem key={p} value={`task-action:priority:${p}`} keywords={["priority", p]} onSelect={run(() => actions.setPriority(contextTask, p))} className={ITEM}>
-                  <PriorityFlag priority={p} hideLow={false} />
-                  Set priority: {p}
-                </CommandItem>
-              ))}
-              {quickDates().map((d) => (
-                <CommandItem key={d.label} value={`task-action:due:${d.label}`} keywords={["due", "schedule", d.label]} onSelect={run(() => actions.schedule(contextTask, d.date ? moveDueToDay(contextTask.due, d.date) : null))} className={ITEM}>
-                  <d.icon />
-                  Due: {d.label}
-                </CommandItem>
-              ))}
-              {destinations.map((d) => (
-                <CommandItem key={d.key} value={`task-action:move:${d.key}`} keywords={["move", d.id ? d.title : "inbox"]} onSelect={run(() => actions.moveTo(contextTask, d.id, null, d.title))} className={ITEM}>
-                  {d.id ? <ProjectDot id={d.id} /> : <InboxIcon />}
-                  Move to {d.title}
-                </CommandItem>
-              ))}
-              <CommandItem value="task-action:duplicate" keywords={["duplicate", "copy"]} onSelect={run(() => void actions.duplicate(contextTask))} className={ITEM}>
-                <CopyIcon />
-                Duplicate
-              </CommandItem>
-              <CommandItem value="task-action:delete" keywords={["delete", "remove"]} onSelect={run(() => remove(contextTask))} className={ITEM}>
-                <Trash2Icon />
-                Delete
-              </CommandItem>
-            </CommandGroup>
-          )}
-
           {taskHits.length > 0 && (
             <CommandGroup heading="Tasks">
               {taskHits.map((t) => (
@@ -216,7 +169,6 @@ export function CommandPalette({ trigger }: { trigger?: ReactElement }) {
           )}
 
           <CommandGroup heading="Actions">
-            {contextTask && handoff.canTakeBack && <CommandItem value="take back release handoff" onSelect={run(() => actions.release(contextTask))} className={ITEM}><ShardsGlyph.release />Take back<Cli cmd={PALETTE_CLI.takeBack} /></CommandItem>}
             {focusEligible && <CommandItem value="focus mode toggle" onSelect={run(() => focusModeStore.toggle())} className={ITEM}><ShardsGlyph.focus />Toggle Focus<Kbd keys={"mod+\\"} className="ml-auto" /></CommandItem>}
             <CommandItem value="add task create new" onSelect={run(() => openQuickAdd())} className={ITEM}>
               <ShardsGlyph.add />
@@ -265,7 +217,56 @@ export function CommandPalette({ trigger }: { trigger?: ReactElement }) {
               Keyboard shortcuts
               <Kbd keys="shift+?" className="ml-auto" />
             </CommandItem>
+            {contextTask && handoff.canTakeBack && <CommandItem value="take back release handoff" onSelect={run(() => actions.release(contextTask))} className={ITEM}><ShardsGlyph.release />Take back<Cli cmd={PALETTE_CLI.takeBack} /></CommandItem>}
           </CommandGroup>
+
+          {/* After Actions: Enter on an empty search must never edit the selected task. */}
+          {contextTask && handoff.canAssign && (
+            <CommandGroup heading={`Hand off · ${contextTask.title}`}>
+              {[...members.values()].filter(member => member.id !== contextTask.owner).map(member => (
+                <CommandItem key={member.id} value={`handoff:${member.id}`} keywords={["hand", "handoff", "assign", member.name, member.id]} onSelect={run(() => actions.setOwner(contextTask, member.id))} className={ITEM}>
+                  <MemberAvatar id={member.id} size="xs" />
+                  Hand off to {member.name}
+                  <Cli cmd={PALETTE_CLI.handoff} />
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          )}
+
+          {contextTask && (
+            <CommandGroup heading={contextTask.title}>
+              <CommandItem value="task-action:complete" keywords={finished ? ["reopen"] : ["complete", "done", "finish"]} onSelect={run(() => (finished ? actions.reopen(contextTask) : completeAnimated(contextTask, actions.complete)))} className={ITEM}>
+                {finished ? <RotateCcwIcon /> : <CheckIcon />}
+                {finished ? "Reopen" : "Complete"}
+              </CommandItem>
+              {PRIORITIES.map((p) => (
+                <CommandItem key={p} value={`task-action:priority:${p}`} keywords={["priority", p]} onSelect={run(() => actions.setPriority(contextTask, p))} className={ITEM}>
+                  <PriorityFlag priority={p} hideLow={false} />
+                  Set priority: {p}
+                </CommandItem>
+              ))}
+              {quickDates().map((d) => (
+                <CommandItem key={d.label} value={`task-action:due:${d.label}`} keywords={["due", "schedule", d.label]} onSelect={run(() => actions.schedule(contextTask, d.date ? moveDueToDay(contextTask.due, d.date) : null))} className={ITEM}>
+                  <d.icon />
+                  Due: {d.label}
+                </CommandItem>
+              ))}
+              {destinations.map((d) => (
+                <CommandItem key={d.key} value={`task-action:move:${d.key}`} keywords={["move", d.id ? d.title : "inbox"]} onSelect={run(() => actions.moveTo(contextTask, d.id, null, d.title))} className={ITEM}>
+                  {d.id ? <ProjectDot id={d.id} /> : <InboxIcon />}
+                  Move to {d.title}
+                </CommandItem>
+              ))}
+              <CommandItem value="task-action:duplicate" keywords={["duplicate", "copy"]} onSelect={run(() => void actions.duplicate(contextTask))} className={ITEM}>
+                <CopyIcon />
+                Duplicate
+              </CommandItem>
+              <CommandItem value="task-action:delete" keywords={["delete", "remove"]} onSelect={run(() => remove(contextTask))} className={ITEM}>
+                <Trash2Icon />
+                Delete
+              </CommandItem>
+            </CommandGroup>
+          )}
 
           <CommandSeparator />
           <CommandGroup heading="Go to">
