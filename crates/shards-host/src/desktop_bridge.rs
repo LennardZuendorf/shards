@@ -177,11 +177,6 @@ impl DesktopBridge {
         }
     }
 
-    /// The config file this app, the CLI and agents read.
-    pub fn config_path(&self) -> &Path {
-        &self.config
-    }
-
     /// Whether there is a config file at all. A broken one counts: it is never replaced.
     pub fn configured(&self) -> bool {
         self.config.symlink_metadata().is_ok()

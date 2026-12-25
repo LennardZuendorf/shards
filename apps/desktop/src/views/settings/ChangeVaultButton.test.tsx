@@ -16,6 +16,7 @@ vi.mock("@tauri-apps/api/core", () => ({
   },
 }));
 
+import { clearQuickAddDraft, quickAddDraft, saveQuickAddDraft } from "@/app/quickadd-store";
 import { ChangeVaultButton } from "./ChangeVaultButton";
 
 let root: Root;
@@ -57,6 +58,25 @@ describe("change vault folder", () => {
     await click();
     expect(tauri.calls).toEqual(["host_pick_vault"]);
     expect(client.getQueryData(["tasks"])).toBeUndefined();
+  });
+
+  const draft = { text: "Pay rent", desc: "before the 1st", over: { due: "2026-01-01", priority: "urgent" as const, project: "p-old" }, dropped: ["admin"] };
+
+  it("keeps the quick add draft but not what pointed into the old vault", async () => {
+    saveQuickAddDraft(draft);
+    tauri.reply = () => Promise.resolve({ vault: "/new" });
+    await mount();
+    await click();
+    expect(quickAddDraft()).toEqual({ ...draft, over: { due: "2026-01-01", priority: "urgent" }, dropped: [] });
+    clearQuickAddDraft();
+  });
+
+  it("leaves the quick add draft alone when the dialog is cancelled", async () => {
+    saveQuickAddDraft(draft);
+    await mount();
+    await click();
+    expect(quickAddDraft()).toEqual(draft);
+    clearQuickAddDraft();
   });
 
   it("changes nothing when the dialog is cancelled", async () => {

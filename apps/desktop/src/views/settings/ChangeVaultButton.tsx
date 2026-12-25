@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useState } from "react";
 import { closeDetail } from "@/app/detail";
+import { forgetQuickAddVault } from "@/app/quickadd-store";
 import { Button } from "@/components/ui/button";
 import { commandError } from "@/lib/command-error";
 import { Row } from "./parts";
@@ -20,6 +21,7 @@ export function ChangeVaultButton() {
       if (await invoke("host_pick_vault")) {
         // Nothing read from the old vault may linger.
         closeDetail();
+        forgetQuickAddVault();
         await client.resetQueries();
       }
     } catch (e) {

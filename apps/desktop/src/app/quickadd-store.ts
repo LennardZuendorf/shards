@@ -69,19 +69,76 @@ export interface QuickAddDraft {
 
 const NO_DRAFT: QuickAddDraft = { text: "", desc: "", over: {}, dropped: [] };
 let draft = NO_DRAFT;
+/** Submitted and not yet answered: no other box is given these. */
+const sending = new Set<{ sent: QuickAddDraft }>();
+/** Failed saves that newer typing kept out of the draft. */
+let failed: QuickAddDraft[] = [];
+/** The open box, offered the content of a failed save. It answers whether it took it. */
+let takeBack: ((sent: QuickAddDraft) => boolean) | null = null;
 
+const typed = (d: QuickAddDraft) => !!(d.text.trim() || d.desc.trim());
+const same = (a: Pick<QuickAddDraft, "text" | "desc">, b: Pick<QuickAddDraft, "text" | "desc">) => a.text === b.text && a.desc === b.desc;
+const flag = () => setUnsaved("quick-add", typed(draft) || sending.size > 0 || failed.length > 0);
+
+/** What a newly opened box starts with. */
 export function quickAddDraft(): QuickAddDraft {
-  return draft;
+  const free = typed(draft) && ![...sending].some((s) => same(s.sent, draft));
+  if (free) return draft;
+  const next = failed.shift();
+  if (!next) return NO_DRAFT;
+  draft = next;
+  return next;
 }
 
 /** Picks belong to typed text: without any, nothing is kept. */
 export function saveQuickAddDraft(next: QuickAddDraft) {
-  const typed = !!(next.text.trim() || next.desc.trim());
-  draft = typed ? next : NO_DRAFT;
-  setUnsaved("quick-add", typed);
+  draft = typed(next) ? next : NO_DRAFT;
+  flag();
 }
 
 /** With `added`, clears only if the draft is still what was added (not newer typing). */
 export function clearQuickAddDraft(added?: Pick<QuickAddDraft, "text" | "desc">) {
-  if (!added || (added.text === draft.text && added.desc === draft.desc)) saveQuickAddDraft(NO_DRAFT);
+  if (!added || same(added, draft)) saveQuickAddDraft(NO_DRAFT);
+}
+
+/** Marks `sent` as on its way; report the outcome on the result. */
+export function sendQuickAddDraft(sent: QuickAddDraft) {
+  const entry = { sent };
+  sending.add(entry);
+  flag();
+  return {
+    added() {
+      sending.delete(entry);
+      clearQuickAddDraft(entry.sent);
+      flag();
+    },
+    /** `shown`: the box that sent it is still open and still holds it. */
+    failed(shown: boolean) {
+      sending.delete(entry);
+      if (!shown && !same(entry.sent, draft) && !takeBack?.(entry.sent)) {
+        if (typed(draft)) failed.push(entry.sent);
+        else draft = entry.sent;
+      }
+      flag();
+    },
+  };
+}
+
+export function onQuickAddSendFailed(take: (sent: QuickAddDraft) => boolean) {
+  takeBack = take;
+  return () => {
+    if (takeBack === take) takeBack = null;
+  };
+}
+
+/** After a vault change: project ids and context labels belong to the old vault. */
+export function forgetQuickAddVault() {
+  const strip = (d: QuickAddDraft): QuickAddDraft => {
+    const over = { ...d.over };
+    delete over.project;
+    return { ...d, over, dropped: [] };
+  };
+  draft = strip(draft);
+  failed = failed.map(strip);
+  for (const entry of sending) entry.sent = strip(entry.sent);
 }

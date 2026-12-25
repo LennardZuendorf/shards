@@ -35,7 +35,7 @@ import { activeTrigger, anyPrefix, applyCandidate, namesCandidate, rankCandidate
 import { describeRecur } from "@/lib/recur";
 import type { Priority, Project } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { clearQuickAddDraft, quickAddDraft, saveQuickAddDraft, type Overrides, type QuickAddDefaults } from "./quickadd-store";
+import { clearQuickAddDraft, onQuickAddSendFailed, quickAddDraft, saveQuickAddDraft, sendQuickAddDraft, type Overrides, type QuickAddDefaults } from "./quickadd-store";
 import { quickAddKeyIntent, resolveProject, resolveQuickAddSubmit } from "./quickadd-submit";
 import { useNow } from "@/lib/now";
 
@@ -195,6 +195,28 @@ export function QuickAddForm({ defaults, onDone }: { defaults: QuickAddDefaults;
   useEffect(() => {
     if (ownsDraft.current) saveQuickAddDraft({ text, desc, over, dropped: dropped.labels });
   }, [text, desc, over, dropped]);
+  const mounted = useRef(true);
+  const shown = useRef({ text, desc });
+  useEffect(() => {
+    shown.current = { text, desc };
+  }, [text, desc]);
+  useEffect(() => {
+    mounted.current = true;
+    const stop = onQuickAddSendFailed((sent) => {
+      if (shown.current.text || shown.current.desc) return false;
+      ownsDraft.current = true;
+      setText(sent.text);
+      setDesc(sent.desc);
+      setShowDesc(sent.desc !== "");
+      setOver(sent.over);
+      setDropped({ labels: sent.dropped });
+      return true;
+    });
+    return () => {
+      mounted.current = false;
+      stop();
+    };
+  }, []);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const projectsQ = useProjects().data;
   const membersQ = useMembers().data;
@@ -349,13 +371,15 @@ export function QuickAddForm({ defaults, onDone }: { defaults: QuickAddDefaults;
     }
     for (const warning of result.warnings) toast.warning(warning);
     if (!result.ok || !result.args) return;
+    // Held by the store while on its way, so a reopened box cannot add it twice.
+    const sent = ownsDraft.current ? sendQuickAddDraft({ text, desc, over: overrides, dropped: dropped.labels }) : null;
     try {
       const context = assignmentContext(result.args.owner, members, vault);
       const { task } = await create.mutateAsync(result.args);
-      // Here, not only in the reset below: the box may have been closed during the save.
-      if (ownsDraft.current) clearQuickAddDraft({ text, desc });
+      sent?.added();
       toastWithUndo(`Added “${task.title}”`, () => hostTaskDelete(task.id), assignmentNotice(task, context));
     } catch {
+      sent?.failed(mounted.current);
       return; // error toast comes from the mutation cache
     }
     if (keepOpen) {
@@ -369,7 +393,8 @@ export function QuickAddForm({ defaults, onDone }: { defaults: QuickAddDefaults;
       }));
       setDropped((now) => ({ labels: now.labels.filter((l) => !dropped.labels.includes(l)) }));
       inputRef.current?.focus();
-    } else {
+    } else if (mounted.current) {
+      // A box closed during the save must not close the one opened since.
       onDone();
     }
   };

@@ -182,6 +182,72 @@ describe("the draft", () => {
     expect(name().value).toBe("");
   });
 
+  /** Sends "Buy stamps" with `key` and leaves the save unanswered. */
+  async function send(init: KeyboardEventInit = {}) {
+    const save = {} as { done: () => Promise<void>; fail: () => Promise<void> };
+    create.mockImplementationOnce(
+      () =>
+        new Promise((resolve, reject) => {
+          save.done = () => act(async () => resolve({ task: { id: "t-1", title: "Buy stamps" } }));
+          save.fail = () => act(async () => reject(new Error("no vault")));
+        }),
+    );
+    await open();
+    await type(name(), "Buy stamps");
+    await press("Enter", init);
+    return save;
+  }
+  const close = () => act(async () => closeQuickAdd());
+
+  it("is not copied into a box reopened during the save", async () => {
+    const save = await send();
+    await close();
+    await open();
+    expect(name().value).toBe("");
+    expect(hasUnsaved()).toBe(true);
+    await save.done();
+    await press("Enter");
+    expect(name().value).toBe("");
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(hasUnsaved()).toBe(false);
+  });
+
+  it("returns to a box reopened during a save that then fails", async () => {
+    const save = await send();
+    await close();
+    await open();
+    await save.fail();
+    expect(name().value).toBe("Buy stamps");
+  });
+
+  it("returns on the next open when a save fails after the box was closed", async () => {
+    const save = await send();
+    await close();
+    await save.fail();
+    await open();
+    expect(name().value).toBe("Buy stamps");
+  });
+
+  it("does not overwrite newer typing when the save fails, and returns after it", async () => {
+    const save = await send();
+    await close();
+    await open();
+    await type(name(), "Call bank");
+    await save.fail();
+    expect(name().value).toBe("Call bank");
+    await press("Enter", { shiftKey: true });
+    await open();
+    expect(name().value).toBe("Buy stamps");
+  });
+
+  it("leaves a reopened box open when the earlier Shift+Enter save finishes", async () => {
+    const save = await send({ shiftKey: true });
+    await close();
+    await open();
+    await save.done();
+    expect(name()).not.toBeNull();
+  });
+
   it("stays when adding fails", async () => {
     create.mockRejectedValueOnce(new Error("no vault"));
     await open();
