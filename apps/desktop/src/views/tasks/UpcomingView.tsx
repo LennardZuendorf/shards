@@ -149,7 +149,7 @@ export function UpcomingView() {
   return (
     <TaskView
       title="Upcoming"
-      subtitle={<ScopeToggle value={scope} onChange={setScope} />}
+      subtitle={<span className="font-sans"><ScopeToggle value={scope} onChange={setScope} /></span>}
       below={<FilterChips filters={vo.options.filters} onChange={vo.setFilters} />}
       toolbar={
         <>

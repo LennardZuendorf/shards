@@ -234,7 +234,7 @@ export function SettingsView() {
 
   return (
     <div className={PAGE_WIDTH.wide}>
-    <PageHeader title="Settings" subtitle={<span>Vault, identity, members, appearance and shortcuts</span>} />
+    <PageHeader title="Settings" subtitle={<span className="font-sans">Vault, identity, members, appearance and shortcuts</span>} />
     <div className="mb-4 min-[1200px]:hidden">
       <label className="flex items-center gap-2 text-sm">Section
         <select aria-label="Settings section" defaultValue="" onChange={(event) => { const section = document.getElementById(`settings-${event.target.value}`); section?.scrollIntoView({ block: "start" }); section?.focus({ preventScroll: true }); event.target.value = ""; }} className="min-w-0 rounded-md border bg-background px-2 py-1">

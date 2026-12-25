@@ -367,7 +367,7 @@ function TaskRowImpl({
         !card && (selected || open || picked ? "bg-(--task-row-selected)" : "hover:bg-(--task-row-hover)"),
         card && (selected || open || picked) && "bg-(--task-row-selected) ring-2 ring-ring",
         drag?.isDragging && "opacity-40",
-        drag?.isOverlay && (card ? "rotate-[1.5deg] shadow-lg" : "rounded-xl border bg-background shadow-lg"),
+        drag?.isOverlay && (card ? "rotate-[1.5deg] ring-1 ring-(--sh-line-strong)" : "rounded-xl border bg-background ring-1 ring-(--sh-line-strong)"),
         (completing || done) && "text-muted-foreground",
         completing && !task.recur && "animate-out fade-out-0 fill-mode-forwards [animation-delay:250ms] [animation-duration:350ms]",
       )}
@@ -478,7 +478,7 @@ function TaskRowImpl({
             onDoubleClick={(e) => e.stopPropagation()}
             className={cn(
               "flex shrink-0 items-center gap-0.5 transition-opacity duration-100",
-              card ? "absolute top-1.5 right-1.5 rounded-md bg-card/95 shadow-xs" : "justify-end self-start rounded-md @max-sm/task-row:col-start-4 @max-sm/task-row:row-start-1",
+              card ? "absolute top-1.5 right-1.5 rounded-md bg-card/95 ring-1 ring-border" : "justify-end self-start rounded-md @max-sm/task-row:col-start-4 @max-sm/task-row:row-start-1",
               menuOpen || dateOpen ? "opacity-100" : "opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100",
               selected && !card && "opacity-100",
             )}

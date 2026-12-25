@@ -102,7 +102,7 @@ export function TodayView() {
               {matching.others.length > 0 && <span className="text-muted-foreground">{total > 0 && "· "}{matching.others.length} delegated</span>}
             </span>
           )}
-          <ScopeToggle value={scope} onChange={setScope} />
+          <span className="font-sans"><ScopeToggle value={scope} onChange={setScope} /></span>
         </>
       }
     >
