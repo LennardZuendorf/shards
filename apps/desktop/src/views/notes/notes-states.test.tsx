@@ -14,11 +14,12 @@ globalThis.ResizeObserver = class {
 };
 
 const refetch = vi.fn();
-const state = vi.hoisted(() => ({ q: {} as unknown }));
+const state = vi.hoisted(() => ({ q: {} as unknown, hits: {} as unknown }));
 const fail = new CallError("internal", "simulated failure: vault read failed");
 const off = new CallError("validation", "space 'notes' is disabled in [spaces]");
 
-vi.mock("@/lib/hooks", async (orig) => ({ ...(await orig<object>()), useNoteFiles: () => state.q, useNoteSearch: () => ({ data: [] }) }));
+vi.mock("@/lib/hooks", async (orig) => ({ ...(await orig<object>()), useNoteFiles: () => state.q }));
+vi.mock("@/components/note/hooks", () => ({ useNoteSearch: () => state.hits }));
 vi.mock("@/app/header", () => ({ HeaderActions: () => null }));
 vi.mock("@/components/note/NoteFileReader", () => ({ NoteFileReader: () => null }));
 
@@ -30,6 +31,7 @@ beforeEach(() => {
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   refetch.mockClear();
+  state.hits = { data: [], isPending: false, error: null, refetch };
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -68,5 +70,24 @@ describe("notes load states", () => {
     expect(host.textContent).toContain("No files match");
     expect(host.textContent).toContain("“zzzz”");
     expect(host.textContent).toContain("Clear filters");
+  });
+  it("does not call a pending search empty", async () => {
+    window.location.hash = "#/notes?q=zzzz";
+    state.q = { data: [file], isLoading: false, error: null, refetch };
+    state.hits = { data: undefined, isPending: true, error: null, refetch };
+    await mount();
+    expect(host.textContent).not.toContain("No files match");
+    expect(host.textContent).not.toContain("0 of 1");
+    expect(host.querySelector('[aria-label="Searching notes"]')).not.toBeNull();
+  });
+  it("offers Retry on a failed search with no other match", async () => {
+    window.location.hash = "#/notes?q=zzzz";
+    state.q = { data: [file], isLoading: false, error: null, refetch };
+    state.hits = { data: undefined, isPending: false, error: fail, refetch };
+    await mount();
+    expect(host.textContent).not.toContain("No files match");
+    expect(host.textContent).not.toContain("0 of 1");
+    await click("Retry");
+    expect(refetch).toHaveBeenCalled();
   });
 });

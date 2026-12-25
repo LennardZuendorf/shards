@@ -109,6 +109,10 @@ export function NotesView() {
     return filterFiles(all, { text, folder, tag }, hits);
   }, [all, text, folder, tag, searchHits.data]);
 
+  // Text search starts at two characters; until it answers, no match is not a fact.
+  const searching = text.trim().length >= 2 && (searchHits.isPending || !!searchHits.isPlaceholderData);
+  const unsearched = rows.length === 0 && (searching || (text.trim().length >= 2 && !!searchHits.error));
+
   // `/notes/<n-id>` (links from tasks, agents, wikilinks to Shards notes) maps onto its file.
   // `?p=` may be absolute (search hits carry absolute paths); select the listed row for it.
   const pParam = query.get("p");
@@ -215,7 +219,7 @@ export function NotesView() {
                   </button>
                 </span>
               ) : null}
-              {files.data && !(treeLabel && !text) && (
+              {files.data && !unsearched && !(treeLabel && !text) && (
                 <span data-testid="notes-count" className="ml-auto shrink-0 tabular-nums">
                   {countLabel}
                 </span>
@@ -241,6 +245,14 @@ export function NotesView() {
                   </Button>
                 }
               />
+            ) : unsearched ? (
+              searching ? (
+                <div className="p-1.5" aria-busy="true" aria-label="Searching notes">
+                  <ListSkeleton rows={3} />
+                </div>
+              ) : (
+                <ReadError compact error={searchHits.error} what="notes" onRetry={() => void searchHits.refetch()} />
+              )
             ) : rows.length === 0 ? (
               <EmptyState
                 compact
