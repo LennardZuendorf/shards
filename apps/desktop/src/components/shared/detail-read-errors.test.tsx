@@ -73,4 +73,10 @@ describe("failed detail reads", () => {
     await mount(<MemoryDetail id="m-x" all={listed} onClose={() => {}} onNavigate={() => {}} />);
     expect(host.textContent).toContain("Couldn’t load memories");
   });
+  it("note listed as a fallback but gone says so", async () => {
+    state.q = errored(new CallError("not_found", "not found"));
+    await mount(<NoteFileReader path="x.md" fallback={fallback} />);
+    expect(host.textContent).toContain("File not found");
+    expect(host.querySelector('[data-slot="skeleton"]')).toBeNull();
+  });
 });

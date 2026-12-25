@@ -79,6 +79,8 @@ export function NoteFileReader({ path, fallback, onClose }: { path: string; fall
       <ScrollPane label="Note content" detail viewportClassName="px-7 py-7 md:px-10 md:py-9">
         {failed ? (
           <ReadError compact error={q.error} what="notes" onRetry={() => void q.refetch()} />
+        ) : !q.data && isNotFound(q.error) ? (
+          <EmptyState compact icon={TriangleAlertIcon} tone="muted" title="File not found" description={`${path} may have been moved or deleted.`} />
         ) : q.data?.body === undefined ? (
           <div className="space-y-2">
             <Skeleton className="h-4 w-full" />
