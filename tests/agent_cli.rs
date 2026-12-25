@@ -212,3 +212,16 @@ fn two_workspaces_keep_their_agents_apart() {
         serde_json::json!([])
     );
 }
+
+#[test]
+fn the_agents_folder_can_be_set_from_the_cli() {
+    let f = VaultFixture::new();
+    write(&f, "team/ops/AGENTS.md", "x\n");
+
+    f.cmd()
+        .args(["config", "set", "agents.dir", "team"])
+        .assert()
+        .success();
+
+    assert_eq!(names(&json(&f, &["agent", "list", "--json"])), ["ops"]);
+}
