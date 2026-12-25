@@ -229,6 +229,19 @@ const overlays = [
   { name: "harness-row", data: auditData, ready: (page) => page.getByText("self-reported").first() },
   { name: "memory-detail", hash: "#/memories/m-a11y1", ready: (page) => page.getByRole("button", { name: "Supersede" }) },
   { name: "add-memory", hash: "#/memories", open: (page) => page.getByRole("button", { name: /Add memory/ }).first().click(), ready: (page) => page.getByRole("dialog", { name: "Add memory" }) },
+  {
+    name: "shortcuts",
+    open: (page) => page.keyboard.press("Shift+?"),
+    ready: (page) => page.getByRole("dialog", { name: "Keyboard shortcuts" }),
+    check: async (page) => {
+      const list = page.getByRole("region", { name: "Shortcut list" });
+      if (!(await list.count())) return ["no shortcut list region"];
+      await list.focus();
+      await page.keyboard.press("PageDown");
+      await page.waitForTimeout(300);
+      return (await list.evaluate((el) => el.scrollTop)) > 0 ? [] : ["shortcut list did not scroll by keyboard"];
+    },
+  },
 ];
 const collected = [];
 const zoomCollected = [];
