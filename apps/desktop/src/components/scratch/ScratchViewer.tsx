@@ -320,26 +320,22 @@ export function ScratchViewer({ agent, name, onClose }: { agent: string; name: s
       )}
 
       <AlertDialog open={!!conflict} onOpenChange={(o) => !o && setConflict(null)}>
-        <AlertDialogContent>
+        <AlertDialogContent className="data-[size=default]:sm:max-w-lg">
           <AlertDialogHeader>
             <AlertDialogTitle>{who} wrote to this file since you started editing</AlertDialogTitle>
             <AlertDialogDescription>
-              Saving now replaces their latest version (updated <RelTime iso={conflict?.updated} />). Reload to see their changes — your draft will be discarded.
+              Their latest version was saved <RelTime iso={conflict?.updated} />. Overwrite replaces it with your draft. Discard & reload drops your draft and shows their changes.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel
-              onClick={() => {
-                setEditing(null);
-                setConflict(null);
-              }}
-            >
+            {/* Cancel takes the initial focus, so Enter and Escape both keep the draft. */}
+            <AlertDialogCancel>Keep editing</AlertDialogCancel>
+            <AlertDialogAction variant="outline" onClick={() => setEditing(null)}>
               Discard & reload
-            </AlertDialogCancel>
+            </AlertDialogAction>
             <AlertDialogAction
               onClick={() => {
                 if (editing) save(editing.draft, undefined);
-                setConflict(null);
               }}
             >
               Overwrite anyway
