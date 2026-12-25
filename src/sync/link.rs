@@ -194,6 +194,8 @@ pub struct Setup {
     pub token_created: bool,
     /// Whether the hub now syncs with Todoist.
     pub todoist: bool,
+    /// Whether it does so on a timer, by this laptop's settings.
+    pub todoist_repeats: bool,
     pub pass: Report,
 }
 
@@ -220,6 +222,35 @@ fn refuse_taken_name(cfg: &Config, hub: &str, admin: &Client, device: &str) -> R
          laptop has none; nothing was changed. Run setup with another name (`--device NAME`), or, \
          if it is this laptop's old token, remove it first: {revoke}"
     )))
+}
+
+/// The hub takes a Todoist base without its task for a deleted task and closes the item, so
+/// Todoist is handed over only once the hub holds every task.
+fn all_on_the_hub(report: &Report) -> Result<()> {
+    let problems: Vec<String> = report
+        .skipped
+        .iter()
+        .chain(&report.refused)
+        .map(|skip| format!("{}: {}", skip.what, skip.reason))
+        .collect();
+    if report.unsynced == 0 && problems.is_empty() {
+        return Ok(());
+    }
+    let mut message = format!(
+        "sync setup: this vault is linked, but the hub does not have every task yet (unsynced: {}), \
+         so its Todoist sync was not turned on. Neither side syncs with Todoist until you run \
+         setup again",
+        report.unsynced
+    );
+    if !problems.is_empty() {
+        let named: Vec<&str> = problems.iter().take(5).map(String::as_str).collect();
+        message.push_str(&format!(
+            ". Fix these files first ({}): {}",
+            problems.len(),
+            named.join("; ")
+        ));
+    }
+    Err(ShardsError::Validation(message))
 }
 
 /// Link this vault to `hub` and upload it.
@@ -319,6 +350,7 @@ pub fn setup(
     }
 
     if let Some(todoist) = &cfg.todoist {
+        all_on_the_hub(&report)?;
         let files = todoist_files(vault)?;
         let mut batch = BTreeMap::new();
         let mut bytes = 0;
@@ -349,6 +381,10 @@ pub fn setup(
         device: device.to_string(),
         token_created: !works,
         todoist: cfg.todoist.is_some(),
+        todoist_repeats: cfg
+            .todoist
+            .as_ref()
+            .is_some_and(|todoist| todoist.background && todoist.interval_secs > 0),
         pass: report,
     })
 }

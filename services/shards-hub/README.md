@@ -23,7 +23,8 @@ pnpm wrangler secret put ADMIN_SECRET   # paste a long random secret when asked
 `VAULT_JURISDICTION` in `wrangler.jsonc` before the first deployment; later changes start an empty
 vault.
 
-Make the secret with a password manager (at least 32 characters) and keep it there.
+Make the secret with a password manager and keep it there: at least 32 letters, digits and symbols,
+without spaces or accents.
 
 ## Set up the vault and add an agent
 
@@ -61,7 +62,7 @@ A token names one agent. Optional fields are `spaces` (`tasks` by default, also 
 and `scratch`), `access` (`write` or `read`) and `days` until expiry (90, or `null` for none).
 
 `PUT /admin/vault` also takes `members`: names the laptop's tasks already use. They are accepted on
-tasks but hold no token.
+synced tasks but hold no token, and agents cannot assign a task to them.
 
 ## Sync
 
@@ -74,7 +75,7 @@ A device token syncs one laptop. It works only on these routes, and agent tokens
 | `POST /sync/restore` | `{key}` brings back a record deleted in the last 30 days |
 | `PUT /sync/todoist/files` | `{files: {stem: text}}` stores Todoist state, only while Todoist is off |
 | `PUT /sync/todoist` | `{enabled, projects, interval_secs}`. While Todoist is on, 409 for every device but the one that turned it on, unless that one has no working token left |
-| `POST /sync/todoist/run` | 202, and a run starts at once. It does nothing while Todoist is off |
+| `POST /sync/todoist/run` | 202, and a run starts at once. 409 while Todoist is off |
 
 A failure that stored nothing is 507 or a 500 with `kind: "nothing_stored"`, on `/sync/restore` and
 `/sync/todoist/files` too. The laptop then drops the request and sends those changes one by one,
@@ -92,7 +93,9 @@ pnpm wrangler secret put TODOIST_TOKEN   # paste the token when asked
 
 `PUT /sync/todoist` turns it on and starts a run. A timer then repeats it every `interval_secs`
 seconds, at least 60; `0` means no repeat. Turning it off waits for a running sync to end. Upload
-the laptop's Todoist files before turning it on, or linked tasks can be duplicated.
+the laptop's Todoist files and every task before turning it on: a linked task the hub does not have
+counts as deleted, and its item is closed. `shards sync setup` stops before this step while a task
+is missing, and names it. Fix the file and run setup again.
 
 Each run records its state in the `todoist/status` record, which `POST /sync` returns:
 `state`, `last_ok`, `last_error`, `consecutive_failures`, `next_due` and the counts in
@@ -121,7 +124,7 @@ A cloud environment must also allow the hub's host name.
 
 ## Limits
 
-300 requests per minute per token, 4 MiB per request (HTTP 413, with or without a length header). A search query has at most 1,000 characters.
+300 requests per minute per token, one MCP message per request, 4 MiB per request (HTTP 413, with or without a length header). A search query has at most 1,000 characters.
 The vault holds at most 40 MiB. At the limit, a change that would grow it is refused (HTTP 507 on
 sync) and one that shrinks it still works. With 5,000 tasks a call takes 0.2 to 0.7
 seconds locally. Memory at that size is near what Cloudflare allows and is not yet measured there.

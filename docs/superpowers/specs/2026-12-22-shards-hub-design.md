@@ -148,7 +148,7 @@ All routes take a device token. Agent tokens and the admin secret are refused.
 | `POST /sync/restore` | `{key}` stores a deleted record's last text again. 404 when there is none |
 | `PUT /sync/todoist/files` | `{files: {stem: text}}` stores bases from the laptop. Refused while Todoist is enabled |
 | `PUT /sync/todoist` | `{enabled, projects, interval_secs}`. Never accepts a URL. 409 when another device turned it on and still has a working token; after `shards sync token revoke`, setup on another laptop takes it over |
-| `POST /sync/todoist/run` | Starts a run now, 202 |
+| `POST /sync/todoist/run` | Starts a run now, 202. 409 while Todoist is off |
 
 `POST /admin/tokens` with `{"device": "laptop"}` creates a device token. Setup asks for one without
 an expiry, and stops when another live token has that device name, because the name is the laptop's
@@ -176,7 +176,8 @@ takes `members`, the identities the laptop's tasks already use.
   now" on the laptop asks the hub.
 - Linking first stops the laptop's sync, then uploads the existing Todoist bases, then enables the
   hub. A crash between the steps leaves neither side running. Without the bases the hub could
-  duplicate or overwrite linked tasks.
+  duplicate or overwrite linked tasks. Without a linked task it would take the task for deleted and
+  close its item, so setup stops before the bases while the hub lacks a task, and names it.
 - One device turns Todoist on. Linking a second laptop leaves the settings as they are, and
   unlinking it leaves Todoist running. A laptop that imported the same Todoist items under other ids
   cannot be linked: setup stops before it uploads anything and names the tasks.

@@ -479,7 +479,7 @@ scenario(
     assert.deepEqual(await localStatus(), { state: 'off', source: 'hub', last_error: null });
 
     const hubRuns = (await get('runs')) as number;
-    assert.ok((await w.server.request('POST', '/sync/todoist/run', device)).ok);
+    assert.equal((await w.server.request('POST', '/sync/todoist/run', device)).status, 409);
     todoist.tasks.set('103', todoistTask('103', 'After unlink', { updated_at: new Date().toISOString() }));
     await a.ok('task', 'update', kept, '--title', 'Retitled after unlink');
     todoist.log = [];

@@ -200,7 +200,13 @@ impl Client {
     }
 
     pub fn run_todoist(&self) -> Result<()> {
-        self.call("POST", "/sync/todoist/run", None).map(drop)
+        match self.send("POST", "/sync/todoist/run", None)?.0 {
+            200..=299 => Ok(()),
+            409 => Err(ShardsError::validation(
+                "sync: Todoist is off on the hub; run `shards sync setup --hub URL` to turn it on",
+            )),
+            status => Err(failed("POST", "/sync/todoist/run", status)),
+        }
     }
 
     /// The vault's settings, or `null` on a hub that was never set up.

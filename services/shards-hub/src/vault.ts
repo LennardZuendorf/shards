@@ -18,7 +18,7 @@ class StorageFull extends Error {}
 interface Settings {
   owner: string;
   timezone: string;
-  /** Identities the laptop's tasks already use. Tasks may name them; they hold no token. */
+  /** Identities the laptop's tasks already use. Synced tasks may name them; agents cannot assign to them. */
   members: string[];
 }
 
@@ -101,6 +101,12 @@ export class Vault extends DurableObject<Env> {
     const row = token ? this.token(await hash(token), 'agent') : null;
     if (!row) return unauthorized();
     if (!this.admit(row.id)) return tooMany();
+    if (request.method === 'POST') {
+      // One batch would carry a hundred calls past the limit for one.
+      const body = await request.arrayBuffer();
+      if (new TextDecoder().decode(body).trimStart().startsWith('[')) return problem(400, 'send one message per request; batches are not accepted');
+      request = new Request(request, { body });
+    }
     const grant: Grant = { id: row.id, principal: this.principal(row.agent, JSON.parse(row.scopes)) };
     const { principal } = grant;
     return this.mcp.fetch(request, { authInfo: { token: '', clientId: grant.id, scopes: principal.scopes, extra: { principal } } });
@@ -144,8 +150,11 @@ export class Vault extends DurableObject<Env> {
   private apply(what: string, change: () => CoreReply, alongside?: (ok: any) => boolean): CoreReply {
     try {
       const reply = change();
-      if ('error' in reply) this.memory = this.load();
-      else this.commit(alongside && (() => alongside(reply.ok)));
+      if ('error' in reply) {
+        // A reload stops a Todoist run that is paused, so a refused call that wrote nothing must not cause one.
+        const { written, removed } = this.memory.changes();
+        if (written.length || removed.length) this.memory = this.load();
+      } else this.commit(alongside && (() => alongside(reply.ok)));
       return reply;
     } catch (error) {
       // Memory may hold half a change. SQLite is the truth.
@@ -220,6 +229,7 @@ export class Vault extends DurableObject<Env> {
       case 'PUT /sync/todoist':
         return this.setTodoist(await json(request), device.agent);
       case 'POST /sync/todoist/run':
+        if (!this.todoist()?.enabled) return problem(409, 'Todoist is off');
         await this.startTodoist();
         return new Response(null, { status: 202 });
       default:

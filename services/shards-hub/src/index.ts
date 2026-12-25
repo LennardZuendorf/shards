@@ -25,7 +25,7 @@ async function refuse(request: Request, env: Env, pathname: string): Promise<Res
   const token = bearer(request);
   if (pathname === '/mcp' || pathname === '/sync' || pathname.startsWith('/sync/')) return token?.startsWith('shards_') ? null : new Response('Unauthorized', { status: 401, headers: { 'www-authenticate': 'Bearer realm="shards"' } });
   if (!pathname.startsWith('/admin/')) return problem(404, 'not found');
-  if (!env.ADMIN_SECRET || env.ADMIN_SECRET.length < 32) return problem(503, 'ADMIN_SECRET must be set to at least 32 characters');
+  if (!/^[!-~]{32,512}$/.test(env.ADMIN_SECRET ?? '')) return problem(503, 'ADMIN_SECRET must be set to 32 to 512 letters, digits and symbols, without spaces');
   return token && (await sameSecret(token, env.ADMIN_SECRET)) ? null : problem(401, 'the admin secret is missing or wrong');
 }
 

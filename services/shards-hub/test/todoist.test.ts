@@ -148,9 +148,12 @@ test('a laptop sync and an agent call during a paused run both succeed and lose 
   assert.equal((await call(vault.agent, 'shards_task_update', { task_id: id, title: 'Changed by an agent' })).failed, false);
   await vault.edit('Book flights', 'title: Book flights', 'title: Changed on the laptop');
   assert.equal((await call(vault.agent, 'shards_task_new', { title: 'Made meanwhile' })).failed, false);
+  // Half an emoji: the core refuses the whole request, which must not stop the run.
+  assert.equal((await call(vault.agent, 'shards_search', { query: 'cut \ud83d' })).failed, true);
   assert.equal(await vault.runs(), count, 'the run was still paused');
   paused.release();
   await vault.ended(count);
+  assert.equal((await vault.status()).state, 'idle');
   await vault.run();
 
   assert.deepEqual([todoist.tasks.get('100')?.content, todoist.tasks.get('101')?.content], ['Changed by an agent', 'Changed on the laptop']);
@@ -233,7 +236,7 @@ test('switching Todoist off waits for the running request and sends no other', a
   assert.deepEqual([status.state, status.last_error, status.consecutive_failures, status.next_due], ['off', null, 0, null]);
   assert.equal((await vault.get('logs')).length, logged, 'nothing is logged as a stopped run');
   assert.equal(await vault.get('alarm'), null);
-  await vault.reply('POST', '/sync/todoist/run');
+  await assert.rejects(vault.reply('POST', '/sync/todoist/run'), /409/);
   await sleep(200);
   assert.equal(todoist.log.length, requests);
 });

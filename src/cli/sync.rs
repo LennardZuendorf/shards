@@ -155,6 +155,13 @@ fn subcommand(ctx: &mut Ctx, sub: SyncSub) -> Result<i32> {
             let mut lines = vec![format!("linked to {} as {}", done.hub, done.device)];
             if done.todoist {
                 lines.push("the hub now syncs with Todoist; this laptop no longer does".into());
+                if !done.todoist_repeats {
+                    lines.push(
+                        "it has no timer, because background sync is off here: set `background = \
+                         true` and an `interval_secs` under [todoist], then run setup again"
+                            .into(),
+                    );
+                }
             }
             lines.extend(report_lines(&done.pass));
             emit(ctx, &to_json(&done)?, &lines);

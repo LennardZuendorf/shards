@@ -36,6 +36,7 @@ struct Hub {
     /// Answer every change with `renamed` to this id and apply nothing: a hostile hub.
     rename_to: Option<String>,
     todoist_enabled: bool,
+    todoist_interval: Option<u64>,
     todoist_owner: String,
     todoist_files: BTreeMap<String, String>,
     page: usize,
@@ -266,8 +267,10 @@ impl Hub {
                 }
                 self.todoist_owner = auth.to_string();
                 self.todoist_enabled = body["enabled"].as_bool().unwrap_or(false);
+                self.todoist_interval = body["interval_secs"].as_u64();
                 (200, json!({}))
             }
+            ("POST", "/sync/todoist/run") if !self.todoist_enabled => (409, json!({})),
             ("POST", "/sync/todoist/run") => (202, json!({})),
             _ => (404, json!({})),
         }
@@ -1313,6 +1316,55 @@ fn a_second_laptop_leaves_the_hubs_todoist_to_the_one_that_turned_it_on() {
     assert!(!first.hub.state().todoist_enabled);
     let text = std::fs::read_to_string(&first.f.config).expect("config");
     assert!(!text.contains("background = false"), "{text}");
+}
+
+/// The hub would take a linked task it never got for a deleted one, and close its item.
+#[test]
+fn setup_leaves_todoist_off_until_the_hub_has_every_task() {
+    let laptop = Laptop::unlinked(&format!("{CONFIG}[todoist]\nprojects = [\"Work\"]\n"));
+    let dir = laptop.f.vault.join(".shards/todoist");
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    std::fs::write(dir.join("555.json"), "{}").expect("base");
+    let id = laptop.new_task("Linked");
+    let copy = laptop.path("open", &format!("{id} 2"));
+    std::fs::copy(laptop.path("open", &id), &copy).expect("a sync client's copy");
+    let refused = laptop.new_task("Refused");
+    laptop.hub.state().poison = Some(refused.clone());
+
+    let url = laptop.hub.url();
+    let setup = ["sync", "setup", "--hub", &url, "--device", "air"];
+    let run = laptop.run(&setup);
+    assert_eq!(run.code, 2, "{}{}", run.stdout, run.stderr);
+    for named in [id.as_str(), &refused, "two files carry this id"] {
+        assert!(run.stderr.contains(named), "{}", run.stderr);
+    }
+    assert!(laptop.hub.state().todoist_files.is_empty());
+    assert!(!laptop.hub.state().todoist_enabled);
+    let run = laptop.run(&["todoist", "sync"]);
+    assert_eq!(run.code, 2, "{}", run.stdout);
+    assert!(run.stderr.contains("off on the hub"), "{}", run.stderr);
+
+    std::fs::remove_file(&copy).expect("remove the copy");
+    laptop.hub.state().poison = None;
+    let done = laptop.setup();
+    assert_eq!(done["todoist"], true, "{done}");
+    assert_eq!(laptop.hub.state().keys().len(), 2);
+    assert!(laptop.hub.state().todoist_files.contains_key("555"));
+    assert!(laptop.hub.state().todoist_enabled);
+}
+
+#[test]
+fn setup_says_when_the_hub_gets_no_todoist_timer() {
+    let laptop = Laptop::unlinked(&format!("{CONFIG}[todoist]\n"));
+    assert_eq!(laptop.setup()["todoist_repeats"], true);
+    assert_eq!(laptop.hub.state().todoist_interval, Some(300));
+    // `--force` switches background sync off, and linking again keeps that.
+    laptop.json(&["sync", "unlink", "--force"]);
+    let url = laptop.hub.url();
+    let run = laptop.run(&["sync", "setup", "--hub", &url, "--device", "air"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(laptop.hub.state().todoist_interval, Some(0));
+    assert!(run.stdout.contains("background = true"), "{}", run.stdout);
 }
 
 #[test]

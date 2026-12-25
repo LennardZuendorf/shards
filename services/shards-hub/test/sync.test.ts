@@ -206,6 +206,7 @@ test('conflict copies and Todoist files are records, and uploads stop once Todoi
   assert.deepEqual(butStatus(await files()), butStatus(before));
   assert.equal((await request('POST', '/sync/todoist/run', device)).status, 202);
   assert.equal((await request('PUT', '/sync/todoist', device, { ...settings, enabled: false })).status, 200);
+  assert.equal((await request('POST', '/sync/todoist/run', device)).status, 409, 'nothing would run');
   assert.equal((await upload({ '456': '{}' })).status, 200);
 });
 

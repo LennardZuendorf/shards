@@ -106,6 +106,9 @@ test('a call that traps or cannot be stored leaves the vault as it was', async (
 test('requests over the limits are refused', async () => {
   const headers = { authorization: `Bearer ${claudeToken}`, 'content-type': 'application/json' };
   assert.equal((await fetch(server.url('/mcp'), { method: 'POST', headers, body: ' '.repeat(5 << 20) })).status, 413);
+  const list = { jsonrpc: '2.0', id: 1, method: 'tools/list' };
+  const batch = await fetch(server.url('/mcp'), { method: 'POST', headers: { ...headers, accept: 'application/json, text/event-stream' }, body: `\n ${JSON.stringify([list, list])}` });
+  assert.equal(batch.status, 400, 'a batch would count as one request');
   const { token } = await issue({ agent: 'busy' });
   const ping = () => fetch(server.url('/mcp'), { method: 'POST', headers: { ...headers, authorization: `Bearer ${token}`, accept: 'application/json, text/event-stream' }, body: '{}' });
   const codes = await Promise.all(Array.from({ length: 620 }, async () => (await ping()).status));
@@ -146,6 +149,16 @@ test('a body without a length is stopped at 4 MiB on every route', async () => {
   // A body under the limit arrives whole.
   const small = await fetch(server.url('/admin/vault'), { method: 'PUT', headers: { authorization: `Bearer ${ADMIN}` }, body: new Blob([JSON.stringify({ owner: 'me', timezone: 'UTC' })]).stream(), duplex: 'half' });
   assert.equal(small.status, 200, await small.text());
+});
+
+test('an admin secret that no header can carry is named as the problem', async () => {
+  await server.stop();
+  await start({ ADMIN_SECRET: 'a long passphrase with spaces between its words' });
+  assert.equal((await admin('GET', 'vault')).status, 503);
+  await server.stop();
+  await start();
+  assert.equal((await admin('GET', 'vault')).status, 200);
+  claude = await connect(claudeToken);
 });
 
 test('tasks and tokens survive a restart', async () => {
