@@ -114,8 +114,10 @@ fn plan_claude(dir: &Path, agents: &Path, undo: bool) -> Result<Plan> {
         if let Some(text) = current.as_deref() {
             let body = text.strip_prefix(BOM).unwrap_or(text);
             let span = region(body).map_err(|why| refuse(name, why))?;
-            let imports = outside(body, span)
-                .any(|line| matches!(line.trim(), "@AGENTS.md" | "@./AGENTS.md"));
+            let (a, b) = span.unwrap_or((body.len(), body.len()));
+            let imports = prose(body).0.iter().any(|(at, line)| {
+                (*at < a || *at >= b) && matches!(line.trim(), "@AGENTS.md" | "@./AGENTS.md")
+            });
             if imports {
                 return Ok(Plan::skipped(name, path, "already imports AGENTS.md"));
             }
@@ -132,33 +134,62 @@ fn same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// The lines before and after the marked region.
-fn outside(body: &str, span: Option<(usize, usize)>) -> impl Iterator<Item = &str> {
-    let (a, b) = span.unwrap_or((body.len(), body.len()));
-    let head = body.get(..a).unwrap_or_default();
-    let tail = body.get(b..).unwrap_or_default();
-    head.lines().chain(tail.lines())
+/// The lines that are not inside a ``` or ~~~ fence, with their byte offsets, and whether a
+/// fence is still open at the end.
+fn prose(body: &str) -> (Vec<(usize, &str)>, bool) {
+    let mut lines = Vec::new();
+    let mut open: Option<(char, usize)> = None;
+    let mut offset = 0;
+    for line in body.split_inclusive('\n') {
+        let at = offset;
+        offset += line.len();
+        let text = line.trim_start_matches(' ');
+        let indented = line.len() - text.len() > 3;
+        let fence = text
+            .chars()
+            .next()
+            .filter(|c| !indented && matches!(c, '`' | '~'))
+            .map(|c| (c, text.chars().take_while(|x| *x == c).count()))
+            .filter(|(_, run)| *run >= 3);
+        match (open, fence) {
+            (None, Some((c, run))) => {
+                // A backtick after a backtick fence makes it inline code.
+                if c == '`' && text.chars().skip(run).any(|x| x == '`') {
+                    lines.push((at, line));
+                } else {
+                    open = Some((c, run));
+                }
+            }
+            (None, None) => lines.push((at, line)),
+            (Some((c, run)), Some((d, closing)))
+                if c == d
+                    && closing >= run
+                    && text.chars().skip(closing).all(char::is_whitespace) =>
+            {
+                open = None;
+            }
+            (Some(_), _) => {}
+        }
+    }
+    (lines, open.is_some())
 }
 
 /// The byte range of the marked region, both marker lines and their line breaks included.
 fn region(body: &str) -> std::result::Result<Option<(usize, usize)>, &'static str> {
-    let mut offset = 0;
-    let (mut start, mut end) = (None, None);
-    for line in body.split_inclusive('\n') {
-        let bare = line.trim_end_matches(['\n', '\r']);
-        let next = offset + line.len();
-        if bare == START && start.is_none() {
-            start = Some(offset);
-        } else if bare == END && end.is_none() {
-            end = Some((offset, next));
+    let (mut starts, mut ends) = (Vec::new(), Vec::new());
+    for (at, line) in prose(body).0 {
+        match line.trim_end_matches(['\n', '\r']) {
+            START => starts.push(at),
+            END => ends.push((at, at + line.len())),
+            _ => {}
         }
-        offset = next;
     }
-    match (start, end) {
-        (None, None) => Ok(None),
-        (Some(a), Some((at, b))) if a < at => Ok(Some((a, b))),
-        (Some(_), Some(_)) => Err("the end marker comes before the start marker"),
-        _ => Err("it has only one of the two markers"),
+    match (starts.as_slice(), ends.as_slice()) {
+        ([], []) => Ok(None),
+        ([a], [(at, b)]) if a < at => Ok(Some((*a, *b))),
+        ([_], [_]) => Err("the end marker comes before the start marker"),
+        ([], _) | (_, []) => Err("it has only one of the two markers"),
+        _ => Err("it has more than one marker pair"),
     }
 }
 
@@ -183,19 +214,29 @@ fn plan(
     let head = |a: usize| body.get(..a).unwrap_or_default();
     let tail = |b: usize| body.get(b..).unwrap_or_default();
 
+    if !undo && span.is_none() && prose(body).1 {
+        return Err(refuse(name, "it has an unclosed code fence"));
+    }
+    // A file without a final newline gets a block without one, so undo can tell.
+    let open_block = || block.strip_suffix(eol).unwrap_or(&block);
+    let blank = format!("{eol}{eol}");
     let next = match (undo, span) {
-        (false, Some((a, b))) => format!("{}{block}{}", head(a), tail(b)),
-        (false, None) if body.is_empty() => block,
-        (false, None) => {
-            // Always one blank line of our own, so undo can take exactly it back.
-            let close = if body.ends_with(eol) { "" } else { eol };
-            format!("{body}{close}{eol}{block}")
+        (false, Some((a, b))) => {
+            let closed = body.get(a..b).is_some_and(|old| old.ends_with('\n'));
+            let block = if closed { block.as_str() } else { open_block() };
+            format!("{}{block}{}", head(a), tail(b))
         }
+        (false, None) if body.is_empty() => block.clone(),
+        // Always one blank line of our own, so undo can take exactly it back.
+        (false, None) if body.ends_with(eol) => format!("{body}{eol}{block}"),
+        (false, None) => format!("{body}{blank}{}", open_block()),
         (true, None) => body.to_string(),
         (true, Some((a, b))) => {
             let mut before = head(a).to_string();
-            if tail(b).is_empty() && before.ends_with(&format!("{eol}{eol}")) {
-                before.truncate(before.len().saturating_sub(eol.len()));
+            if tail(b).is_empty() && before.ends_with(&blank) {
+                let closed = body.ends_with('\n');
+                let ours = if closed { eol.len() } else { blank.len() };
+                before.truncate(before.len().saturating_sub(ours));
             }
             before + tail(b)
         }

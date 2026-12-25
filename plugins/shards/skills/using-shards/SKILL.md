@@ -101,7 +101,7 @@ allowed-tools:
 | You need earlier context or a past decision | `shards_search` or `shards_memory_recall` before you ask or guess |
 | You learn something lasting | Search, then append or create: a memory for agents, a note for people |
 | You wait for a person, or you fail | Append why. Tag `+needs-input` or `+agent-error` |
-| You stop before the work is done | Append a checkpoint. Release if someone else continues |
+| You stop before the work is done | Append a checkpoint. Release if another person or agent continues |
 | The work is done and checked | Append the evidence. Finish with an outcome |
 
 **Which work needs a task.**

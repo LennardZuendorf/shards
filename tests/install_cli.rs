@@ -4,6 +4,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+mod common;
+
 use std::collections::BTreeMap;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -32,6 +34,7 @@ case "$*" in
     if [ -f $S/claude.fail ]; then echo boom >&2; exit 1; fi
     touch $S/claude.installed ;;
   "plugin uninstall shards@shards-install") rm -f $S/claude.installed ;;
+  "plugin disable shards@shards-install") ;;
   *) exit 2 ;;
 esac
 "#;
@@ -416,6 +419,157 @@ fn only_a_non_default_config_is_pinned_into_the_server() {
 }
 
 #[test]
+fn a_plain_rerun_keeps_the_pinned_config() {
+    let env = Env::new(&["claude"]);
+    let other = env.config("other.toml", "[\"lennard\"]");
+    env.ok(&["--config", other.to_str().unwrap(), "install"]);
+    let server = env.plugin("claude").join("plugins/shards/.mcp.json");
+    env.clear_logs();
+
+    let out = env.ok(&["install"]);
+    assert!(out.contains("already installed"), "{out}");
+    assert_eq!(
+        json(&server)["mcpServers"]["shards"]["env"]["SHARDS_CONFIG_PATH"],
+        other.to_str().unwrap()
+    );
+    assert!(env.mutations("claude").is_empty());
+
+    // The pinned config is the one whose roster matters.
+    std::fs::write(
+        &other,
+        std::fs::read_to_string(&other)
+            .unwrap()
+            .replace(", \"claude-code\"", ""),
+    )
+    .unwrap();
+    env.ok(&["install"]);
+    assert!(std::fs::read_to_string(&other)
+        .unwrap()
+        .contains("claude-code"));
+
+    let default = env.config("home/.shards/config.toml", "[]");
+    env.ok(&["--config", default.to_str().unwrap(), "install"]);
+    assert!(json(&server)["mcpServers"]["shards"]["env"]
+        .get("SHARDS_CONFIG_PATH")
+        .is_none());
+}
+
+#[test]
+fn a_vault_override_is_said_to_be_unpinned() {
+    let env = Env::new(&["claude"]);
+    let out = env.ok(&["--vault", "somewhere", "install"]);
+    assert!(out.contains("not pinned"), "{out}");
+    let (code, out, _) = output(env.cmd().env("SHARDS_VAULT", "x").arg("install"));
+    assert_eq!(code, 0);
+    assert!(out.contains("not pinned"), "{out}");
+}
+
+#[test]
+fn a_host_failure_reaches_stderr_even_when_quiet() {
+    let env = Env::new(&["claude"]);
+    env.state("claude.fail", "");
+    let (code, out, err) = env.run(&["--quiet", "install"]);
+    assert_eq!(code, 1);
+    assert!(out.is_empty(), "{out}");
+    assert!(err.contains("claude") && err.contains("boom"), "{err}");
+}
+
+#[test]
+fn each_host_profile_has_its_own_plugin_folder() {
+    let env = Env::new(&["codex"]);
+    let run = |profile: &str, args: &[&str]| {
+        // A second profile is a second host state.
+        let state = env.path("state");
+        for name in ["codex.installed", "codex.market"] {
+            let _ = std::fs::remove_file(state.join(name));
+            let saved = state.join(format!("{profile}.{name}"));
+            if saved.exists() {
+                std::fs::copy(saved, state.join(name)).unwrap();
+            }
+        }
+        let (code, out, err) = output(env.cmd().env("CODEX_HOME", env.path(profile)).args(args));
+        assert_eq!(code, 0, "{out}{err}");
+        for name in ["codex.installed", "codex.market"] {
+            let saved = state.join(format!("{profile}.{name}"));
+            match std::fs::copy(state.join(name), &saved) {
+                Ok(_) => {}
+                Err(_) => {
+                    let _ = std::fs::remove_file(saved);
+                }
+            }
+        }
+        out
+    };
+    let folders = || {
+        std::fs::read_dir(env.path("home/.shards/plugin"))
+            .map(|d| d.filter_map(|e| e.ok()).count())
+            .unwrap_or(0)
+    };
+    assert!(run("a", &["install"]).contains("codex: installed"));
+    assert!(run("b", &["install"]).contains("codex: installed"));
+    assert_eq!(folders(), 2);
+    assert!(run("a", &["install"]).contains("already installed"));
+    run("a", &["install", "--undo"]);
+    assert_eq!(folders(), 1);
+    assert!(run("b", &["install"]).contains("already installed"));
+}
+
+#[test]
+fn the_default_host_home_uses_the_plain_folder_name() {
+    let env = Env::new(&["codex"]);
+    let (code, _, err) = output(
+        env.cmd()
+            .env("CODEX_HOME", env.path("home/.codex"))
+            .arg("install"),
+    );
+    assert_eq!(code, 0, "{err}");
+    assert!(env.plugin("codex").is_dir());
+}
+
+#[test]
+fn a_plugin_the_user_disabled_stays_disabled_after_an_update() {
+    let env = Env::new(&["claude", "codex"]);
+    env.ok(&["install"]);
+    let codex_config = env.path("home/.codex/config.toml");
+    std::fs::create_dir_all(env.path("home/.codex")).unwrap();
+    std::fs::write(
+        &codex_config,
+        "# mine\n[plugins.\"shards@shards-install\"]\nenabled = false\n",
+    )
+    .unwrap();
+    env.state(
+        "codex.foreign",
+        r#"{"installed":[{"pluginId":"shards@shards-install","enabled":false}]}"#,
+    );
+    env.state(
+        "claude.foreign",
+        r#"[{"id":"shards@shards-install","enabled":false}]"#,
+    );
+    // Real `codex plugin add` switches the plugin back on.
+    env.script(
+        "codex",
+        &CODEX
+            .replace("__STATE__", &env.path("state").to_string_lossy())
+            .replace(
+                "touch $S/codex.installed",
+                "printf '# mine\\n[plugins.\"shards@shards-install\"]\\nenabled = true\\n' > \"$HOME/.codex/config.toml\"",
+            ),
+    );
+    let config = env.config("elsewhere.toml", "[]");
+    env.clear_logs();
+    let out = env.ok(&["--config", config.to_str().unwrap(), "install"]);
+    assert_eq!(out.matches("stays disabled").count(), 2, "{out}");
+    assert!(env
+        .mutations("claude")
+        .contains(&"plugin disable shards@shards-install".to_string()));
+    let text = std::fs::read_to_string(&codex_config).unwrap();
+    assert!(
+        text.contains("enabled = false") && text.starts_with("# mine\n"),
+        "{text}"
+    );
+}
+
+#[test]
 fn dry_run_prints_every_change_and_makes_none() {
     let env = Env::new(&["claude", "codex"]);
     env.config("home/.shards/config.toml", "[\"lennard\"]");
@@ -488,6 +642,39 @@ fn json_reports_each_agent() {
     assert_eq!(value["agents"][1]["status"], "installed");
     let value: Value = serde_json::from_str(&env.ok(&["install", "--json"])).unwrap();
     assert_eq!(value["agents"][1]["status"], "unchanged");
+}
+
+// --- with a running daemon -----------------------------------------------------------------
+
+#[test]
+fn a_roster_change_restarts_the_daemon_so_the_next_call_works() {
+    let f = common::VaultFixture::with(
+        "[core]\nvault_path = \"{VAULT}\"\nagent = \"test-agent\"\n\n\
+         [tasks]\ncollections = [\"test-agent\"]\n",
+    );
+    let state = f.dir.path().join("state");
+    std::fs::create_dir_all(&state).unwrap();
+    f.write_bin(
+        "codex",
+        &CODEX.replace("__STATE__", &state.to_string_lossy()),
+    );
+    f.cmd().args(["task", "list"]).assert().success();
+    let pid = |f: &common::VaultFixture| {
+        let (code, out, err) = output(f.cmd().args(["daemon", "status", "--json"]));
+        assert_eq!(code, 0, "{err}");
+        serde_json::from_str::<Value>(&out).unwrap()["pid"].clone()
+    };
+    assert!(pid(&f).is_u64(), "the daemon must be running first");
+
+    let (code, out, err) = output(f.cmd().args(["install", "--agents", "codex"]));
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("stopped the daemon"), "{out}");
+
+    f.cmd().args(["task", "list"]).assert().success();
+    f.cmd()
+        .args(["task", "new", "after install", "--owner", "codex"])
+        .assert()
+        .success();
 }
 
 // --- --local ------------------------------------------------------------------------------
@@ -589,11 +776,48 @@ fn local_replaces_only_the_marked_region() {
 }
 
 #[test]
+fn local_ignores_markers_and_imports_inside_code_fences() {
+    let env = Env::new(&[]);
+    let dir = project(&env);
+    for fence in ["```", "~~~~"] {
+        let agents = format!("How it looks:\n{fence}markdown\n{START}\nexample\n{END}\n{fence}\n");
+        let claude = format!("{fence}\n@AGENTS.md\n{START}\n{fence}\n");
+        std::fs::write(dir.join("AGENTS.md"), &agents).unwrap();
+        std::fs::write(dir.join("CLAUDE.md"), &claude).unwrap();
+        let (code, _, err) = local(&env, &[]);
+        assert_eq!(code, 0, "{err}");
+        assert!(read(&dir.join("AGENTS.md")).starts_with(&agents));
+        assert!(read(&dir.join("AGENTS.md")).contains("## Shards"));
+        assert!(read(&dir.join("CLAUDE.md")).ends_with(&format!("\n{START}\n@AGENTS.md\n{END}\n")));
+        let before = snapshot(&dir);
+        assert_eq!(local(&env, &[]).0, 0);
+        assert_eq!(snapshot(&dir), before);
+        assert_eq!(local(&env, &["--undo"]).0, 0);
+        assert_eq!(read(&dir.join("AGENTS.md")), agents);
+        assert_eq!(read(&dir.join("CLAUDE.md")), claude);
+    }
+}
+
+#[test]
+fn local_refuses_an_unclosed_fence_it_would_append_into() {
+    let env = Env::new(&[]);
+    let dir = project(&env);
+    std::fs::write(dir.join("AGENTS.md"), "```\nopen\n").unwrap();
+    let before = snapshot(&dir);
+    let (code, _, err) = local(&env, &[]);
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains("fence"), "{err}");
+    assert_eq!(snapshot(&dir), before);
+}
+
+#[test]
 fn local_refuses_broken_markers_and_writes_nothing() {
     for broken in [
         format!("{START}\nx\n"),
         format!("x\n{END}\n"),
         format!("{END}\n{START}\n"),
+        format!("{START}\n{END}\n{START}\n{END}\n"),
+        format!("{START}\n{END}\n{END}\n"),
     ] {
         for file in ["AGENTS.md", "CLAUDE.md"] {
             for undo in [&[][..], &["--undo"][..]] {

@@ -80,6 +80,10 @@ struct Report {
     host: Host,
     status: &'static str,
     details: Vec<String>,
+    /// Why it failed, repeated on stderr.
+    error: Option<String>,
+    /// The config its server runs with.
+    config: Option<PathBuf>,
 }
 
 impl Report {
@@ -88,7 +92,15 @@ impl Report {
             host,
             status,
             details: Vec::new(),
+            error: None,
+            config: None,
         }
+    }
+
+    fn failed(mut self, why: String) -> Report {
+        self.details.push(why.clone());
+        self.error = Some(why);
+        self
     }
 
     fn with(mut self, detail: impl Into<String>) -> Report {
@@ -142,15 +154,18 @@ fn agents(ctx: &mut Ctx, args: &InstallArgs) -> Result<i32> {
         present.clone()
     };
 
-    let server = if args.undo || selected.is_empty() {
+    let setup = if args.undo || selected.is_empty() {
         None
     } else {
-        Some(Server::resolve(ctx)?)
+        Some(Setup {
+            command: utf8(&shards_mcp()?)?,
+            chosen: chosen_config(ctx)?,
+        })
     };
     let mut reports = Vec::new();
     for (host, bin) in &found {
-        let dir = home.join(".shards").join("plugin").join(host.name());
-        let report = match (bin, &server) {
+        let dir = plugin_dir(&home, *host);
+        let report = match (bin, &setup) {
             (None, _) if args.undo && dir.exists() => Report::new(*host, "kept").with(format!(
                 "{} is not on PATH, so {} stays registered and in place",
                 host.name(),
@@ -158,15 +173,15 @@ fn agents(ctx: &mut Ctx, args: &InstallArgs) -> Result<i32> {
             )),
             (None, _) => Report::new(*host, "missing"),
             (Some(_), _) if !selected.contains(host) && !args.undo => Report::new(*host, "skipped"),
-            (Some(bin), server) => {
+            (Some(bin), setup) => {
                 let cli = HostCli {
                     host: *host,
                     bin: bin.clone(),
                     dry_run: args.dry_run,
                     log: Vec::new(),
                 };
-                match server {
-                    Some(server) => cli.install(&dir, server),
+                match setup {
+                    Some(setup) => cli.install(&dir, &setup.server(*host, &dir)),
                     None => cli.undo(&home, &dir),
                 }
             }
@@ -177,8 +192,13 @@ fn agents(ctx: &mut Ctx, args: &InstallArgs) -> Result<i32> {
     let notes = if args.undo {
         undo_notes(&reports, args.dry_run)
     } else {
-        roster_notes(ctx, &reports, args.dry_run)
+        install_notes(ctx, &reports, args.dry_run)
     };
+    for report in &reports {
+        if let Some(why) = &report.error {
+            out::err_line(&format!("error: {}: {why}", report.host.name()));
+        }
+    }
     let failed = reports.iter().any(|r| r.status == "failed");
     emit(
         ctx,
@@ -233,6 +253,27 @@ fn deselect(present: &[Host], answer: &str) -> Result<Vec<Host>> {
         .collect())
 }
 
+/// What every selected host's server is built from.
+struct Setup {
+    command: String,
+    /// A config chosen on this run: `Some(None)` is the default, chosen explicitly.
+    chosen: Option<Option<String>>,
+}
+
+impl Setup {
+    /// The server for one host. Without a choice on this run, the earlier pin stays.
+    fn server(&self, host: Host, dir: &Path) -> Server {
+        let config = match &self.chosen {
+            Some(chosen) => chosen.clone(),
+            None => pinned_config(host, dir),
+        };
+        Server {
+            command: self.command.clone(),
+            config,
+        }
+    }
+}
+
 /// The MCP server the plugin starts.
 struct Server {
     command: String,
@@ -240,13 +281,6 @@ struct Server {
 }
 
 impl Server {
-    fn resolve(ctx: &Ctx) -> Result<Server> {
-        Ok(Server {
-            command: utf8(&shards_mcp()?)?,
-            config: selected_config(ctx)?.map(|p| utf8(&p)).transpose()?,
-        })
-    }
-
     fn json(&self, host: Host) -> Json {
         let mut env = serde_json::Map::new();
         env.insert("SHARDS_AGENT".into(), host.identity().into());
@@ -254,6 +288,42 @@ impl Server {
             env.insert("SHARDS_CONFIG_PATH".into(), config.as_str().into());
         }
         json!({"mcpServers": {"shards": {"command": self.command, "args": [], "env": env}}})
+    }
+}
+
+fn server_file(host: Host) -> &'static str {
+    match host {
+        Host::Claude => "plugins/shards/.mcp.json",
+        Host::Codex => "plugins/shards/mcp.json",
+    }
+}
+
+/// The config an earlier run pinned into the generated server.
+fn pinned_config(host: Host, dir: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(dir.join(server_file(host))).ok()?;
+    let value: Json = serde_json::from_str(&text).ok()?;
+    value
+        .pointer("/mcpServers/shards/env/SHARDS_CONFIG_PATH")?
+        .as_str()
+        .map(str::to_string)
+}
+
+/// `~/.shards/plugin/<host>`, with a suffix for a host profile other than the default one, so
+/// two `CLAUDE_CONFIG_DIR`s or `CODEX_HOME`s never share files.
+fn plugin_dir(home: &Path, host: Host) -> PathBuf {
+    let (variable, default) = match host {
+        Host::Claude => ("CLAUDE_CONFIG_DIR", ".claude"),
+        Host::Codex => ("CODEX_HOME", ".codex"),
+    };
+    let base = home.join(".shards").join("plugin");
+    let real = |p: &Path| crate::storage::realpath(&std::path::absolute(p).unwrap_or(p.into()));
+    match config::env_var(variable).map(PathBuf::from) {
+        Some(profile) if real(&profile) != real(&home.join(default)) => {
+            let digest = crate::ids::sha256_hex(real(&profile).as_os_str().as_encoded_bytes());
+            let short: String = digest.chars().take(12).collect();
+            base.join(format!("{}-{short}", host.name()))
+        }
+        _ => base.join(host.name()),
     }
 }
 
@@ -277,16 +347,24 @@ fn shards_mcp() -> Result<PathBuf> {
     ))
 }
 
-/// The config the server must be told about: one chosen by flag or environment that is not
-/// the default.
-fn selected_config(ctx: &Ctx) -> Result<Option<PathBuf>> {
+/// The config chosen by flag or environment on this run. `Some(None)` is the default one.
+fn chosen_config(ctx: &Ctx) -> Result<Option<Option<String>>> {
     let flag = ctx.g.config.as_deref();
     if flag.is_none() && config::env_var(config::ENV_CONFIG_PATH).is_none() {
         return Ok(None);
     }
     let chosen = std::path::absolute(config::resolve_config_path(flag))?;
-    let default = dirs::home_dir().map(|h| h.join(".shards").join("config.toml"));
-    Ok((default.as_ref() != Some(&chosen)).then_some(chosen))
+    if chosen == default_config() {
+        return Ok(Some(None));
+    }
+    Ok(Some(Some(utf8(&chosen)?)))
+}
+
+fn default_config() -> PathBuf {
+    dirs::home_dir()
+        .unwrap_or_default()
+        .join(".shards")
+        .join("config.toml")
 }
 
 /// The files of one host's marketplace, as paths relative to its root.
@@ -297,7 +375,7 @@ fn plugin_files(host: Host, server: &Server) -> Vec<(String, String)> {
         "version": crate::VERSION,
         "description": DESCRIPTION,
     });
-    let (catalog_path, catalog, manifest_path, server_path) = match host {
+    let (catalog_path, catalog, manifest_path) = match host {
         Host::Claude => (
             ".claude-plugin/marketplace.json",
             json!({
@@ -306,7 +384,6 @@ fn plugin_files(host: Host, server: &Server) -> Vec<(String, String)> {
                 "plugins": [{"name": "shards", "source": "./plugins/shards"}],
             }),
             "plugins/shards/.claude-plugin/plugin.json",
-            "plugins/shards/.mcp.json",
         ),
         Host::Codex => {
             manifest["mcpServers"] = "./mcp.json".into();
@@ -324,14 +401,13 @@ fn plugin_files(host: Host, server: &Server) -> Vec<(String, String)> {
                     }],
                 }),
                 "plugins/shards/.codex-plugin/plugin.json",
-                "plugins/shards/mcp.json",
             )
         }
     };
     let mut files = vec![
         (catalog_path.to_string(), pretty(catalog)),
         (manifest_path.to_string(), pretty(manifest)),
-        (server_path.to_string(), pretty(server.json(host))),
+        (server_file(host).to_string(), pretty(server.json(host))),
     ];
     for (name, text) in SKILLS {
         files.push((
@@ -496,14 +572,21 @@ impl HostCli {
 
     fn install(mut self, dir: &Path, server: &Server) -> Report {
         let host = self.host;
-        match self.try_install(dir, server) {
+        let mut report = match self.try_install(dir, server) {
             Ok(report) => report,
             Err(why) => {
                 let mut report = Report::new(host, "failed");
                 report.details = std::mem::take(&mut self.log);
-                report.with(why)
+                report.failed(why)
             }
-        }
+        };
+        report.config = Some(
+            server
+                .config
+                .as_ref()
+                .map_or_else(default_config, PathBuf::from),
+        );
+        report
     }
 
     fn try_install(&mut self, dir: &Path, server: &Server) -> std::result::Result<Report, String> {
@@ -536,18 +619,21 @@ impl HostCli {
             }
             self.change(&["plugin", "marketplace", "add", &dir_text])?;
         }
-        match self.host {
-            Host::Claude => {
-                // `install` keeps an installed plugin's copy, so replace it.
-                if state.installed {
-                    self.change(&["plugin", "uninstall", PLUGIN_ID])?;
-                }
-                self.change(&["plugin", "install", PLUGIN_ID])?;
-                if state.installed && !state.enabled {
-                    self.change(&["plugin", "disable", PLUGIN_ID])?;
-                }
+        let disabled = state.installed && !state.enabled;
+        let registration = match self.host {
+            Host::Claude => self.claude_register(state.installed, disabled),
+            Host::Codex => self.codex_register(disabled),
+        };
+        registration.map_err(|why| {
+            if disabled {
+                format!("{why}. The plugin was disabled; check that it still is")
+            } else {
+                why
             }
-            Host::Codex => self.change(&["plugin", "add", PLUGIN_ID])?,
+        })?;
+        if disabled {
+            self.log
+                .push("the plugin was disabled and stays disabled".to_string());
         }
         if !self.dry_run {
             crate::storage::atomic_write(&dir.join(STAMP), &digest(&files))
@@ -561,6 +647,50 @@ impl HostCli {
         let mut report = Report::new(self.host, status);
         report.details = std::mem::take(&mut self.log);
         Ok(report)
+    }
+
+    fn claude_register(
+        &mut self,
+        installed: bool,
+        disabled: bool,
+    ) -> std::result::Result<(), String> {
+        // `install` keeps an installed plugin's copy, so replace it.
+        if installed {
+            self.change(&["plugin", "uninstall", PLUGIN_ID])?;
+        }
+        self.change(&["plugin", "install", PLUGIN_ID])?;
+        if disabled {
+            self.change(&["plugin", "disable", PLUGIN_ID])?;
+        }
+        Ok(())
+    }
+
+    /// `codex plugin add` refreshes the copy and switches the plugin on; Codex has no
+    /// command to switch it off, so write its own setting back.
+    fn codex_register(&mut self, disabled: bool) -> std::result::Result<(), String> {
+        self.change(&["plugin", "add", PLUGIN_ID])?;
+        if !disabled {
+            return Ok(());
+        }
+        let path = codex_config().ok_or("cannot find the Codex config")?;
+        if self.dry_run {
+            self.log
+                .push(format!("would set enabled = false in {}", path.display()));
+            return Ok(());
+        }
+        let fail = |why: String| format!("cannot disable the plugin in {}: {why}", path.display());
+        let text = std::fs::read_to_string(&path).map_err(|e| fail(e.to_string()))?;
+        let mut doc = text
+            .parse::<toml_edit::DocumentMut>()
+            .map_err(|e| fail(e.to_string()))?;
+        let entry = doc
+            .get_mut("plugins")
+            .and_then(|plugins| plugins.get_mut(PLUGIN_ID))
+            .and_then(toml_edit::Item::as_table_like_mut)
+            .ok_or_else(|| fail("no entry for it".to_string()))?;
+        entry.insert("enabled", toml_edit::value(false));
+        crate::storage::atomic_write(&crate::storage::realpath(&path), &doc.to_string())
+            .map_err(|e| fail(e.to_string()))
     }
 
     fn write(&mut self, dir: &Path, files: &[(String, String)]) -> std::result::Result<(), String> {
@@ -596,8 +726,10 @@ impl HostCli {
         };
         let mut report = Report::new(self.host, status);
         report.details = self.log;
-        report.details.extend(why);
-        report
+        match why {
+            Some(why) => report.failed(why),
+            None => report,
+        }
     }
 
     fn try_undo(&mut self, home: &Path, dir: &Path) -> std::result::Result<bool, String> {
@@ -629,41 +761,95 @@ impl HostCli {
     }
 }
 
-fn codex_config_has_server() -> bool {
-    let home = config::env_var("CODEX_HOME")
+fn codex_config() -> Option<PathBuf> {
+    config::env_var("CODEX_HOME")
         .map(PathBuf::from)
-        .or_else(|| dirs::home_dir().map(|h| h.join(".codex")));
-    home.and_then(|h| std::fs::read_to_string(h.join("config.toml")).ok())
+        .or_else(|| dirs::home_dir().map(|h| h.join(".codex")))
+        .map(|home| home.join("config.toml"))
+}
+
+fn codex_config_has_server() -> bool {
+    codex_config()
+        .and_then(|path| std::fs::read_to_string(path).ok())
         .and_then(|text| text.parse::<toml::Table>().ok())
         .is_some_and(|t| t.get("mcp_servers").and_then(|s| s.get("shards")).is_some())
 }
 
-/// Let the installed identities write tasks under a restricted roster.
-fn roster_notes(ctx: &Ctx, reports: &[Report], dry_run: bool) -> Vec<String> {
-    let names: Vec<&str> = reports
+fn install_notes(ctx: &Ctx, reports: &[Report], dry_run: bool) -> Vec<String> {
+    let done: Vec<&Report> = reports
         .iter()
         .filter(|r| matches!(r.status, "installed" | "updated" | "unchanged"))
-        .map(|r| r.host.identity())
         .collect();
-    if names.is_empty() {
-        return Vec::new();
+    let mut configs: Vec<&PathBuf> = done.iter().filter_map(|r| r.config.as_ref()).collect();
+    configs.dedup();
+    let mut notes = Vec::new();
+    if !done.is_empty() && (ctx.g.vault.is_some() || config::env_var(config::ENV_VAULT).is_some()) {
+        notes.push(
+            "--vault and $SHARDS_VAULT are not pinned into the server: set [core].vault_path in \
+             the config, or choose a config with --config"
+                .to_string(),
+        );
     }
-    let path = config::resolve_config_path(ctx.g.config.as_deref());
+    for path in configs {
+        let names: Vec<&str> = done
+            .iter()
+            .filter(|r| r.config.as_ref() == Some(path))
+            .map(|r| r.host.identity())
+            .collect();
+        notes.extend(roster_notes(ctx, path, &names, dry_run));
+    }
+    notes
+}
+
+/// Let the installed identities write tasks under a restricted roster.
+fn roster_notes(ctx: &Ctx, path: &Path, names: &[&str], dry_run: bool) -> Vec<String> {
     if !path.is_file() {
         return vec![format!(
             "no config at {} yet: run `shards init`",
             path.display()
         )];
     }
-    match crate::cli::admin::add_to_roster(&path, &names, !dry_run) {
+    match crate::cli::admin::add_to_roster(path, names, !dry_run) {
         Ok(added) if added.is_empty() => Vec::new(),
-        Ok(added) => vec![format!(
-            "{} {} to [tasks].collections in {}",
-            if dry_run { "would add" } else { "added" },
-            added.join(", "),
-            path.display()
-        )],
+        Ok(added) => {
+            let mut notes = vec![format!(
+                "{} {} to [tasks].collections in {}",
+                if dry_run { "would add" } else { "added" },
+                added.join(", "),
+                path.display()
+            )];
+            notes.extend(stop_daemon_note(ctx, path, dry_run));
+            notes
+        }
         Err(e) => vec![format!("roster not checked: {e}")],
+    }
+}
+
+/// A running daemon is bound to the old roster and refuses every call after the change, so
+/// stop it; the next call starts a new one.
+fn stop_daemon_note(ctx: &Ctx, path: &Path, dry_run: bool) -> Option<String> {
+    use crate::core_spawn::{running_daemon, stop_daemon};
+
+    let by_hand = |why: String| {
+        format!(
+            "could not stop the daemon ({why}): run `shards daemon stop`; the desktop app may \
+             need a restart"
+        )
+    };
+    let config = match config::load_config(Some(path), ctx.g.vault.as_deref()) {
+        Ok(config) => config,
+        Err(e) => return Some(by_hand(e.to_string())),
+    };
+    match running_daemon(config.vault(), path) {
+        Ok(None) => None,
+        Ok(Some(_)) if dry_run => Some("would stop the running daemon".to_string()),
+        Ok(Some(daemon)) => Some(match stop_daemon(&daemon, path) {
+            Ok(()) => "stopped the daemon so it reads the new roster; restart the desktop app \
+                       if it is open"
+                .to_string(),
+            Err(e) => by_hand(e.to_string()),
+        }),
+        Err(e) => Some(by_hand(e.to_string())),
     }
 }
 

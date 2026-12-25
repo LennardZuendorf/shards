@@ -103,7 +103,7 @@ Shards is mainly for knowledge work: research, writing, planning, analysis and o
 | You need earlier context or a past decision | `shards_search` or `shards_memory_recall` before you ask or guess |
 | You learn a lasting preference, correction, decision or hard-won how-to | Search, then append or create: a memory for agents, a note for people |
 | You wait for a person, or you fail | Append why. Tag `+needs-input` or `+agent-error` |
-| You stop before the work is done | Append done, remaining and next actor. Release if someone else continues |
+| You stop before the work is done | Append done, remaining and next actor. Release if another person or agent continues |
 | The work is done and checked | Append the evidence. Finish with an outcome |
 
 **Where the task rows apply.** In a folder whose `AGENTS.md` has the `shards:instructions` block
