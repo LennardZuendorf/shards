@@ -185,9 +185,9 @@ importers:
 
 packages:
 
-  '@hono/node-server@2.1.5':
-    resolution: {integrity: sha512-MgP/I06GdvsilDspMk/qmRzpk8LOUStP6jFAbSRi40W09DhoyUn+Mj7eyKICPqeYKybOjVFLVIAQzvu1bfIa7Q==}
-    engines: {node: '>=20'}
+  '@hono/node-server@2.2.0':
+    resolution: {integrity: sha512-eRiJ2DMgLE5RPSUmU/MApJpXf5TqK3RnGdqXldPExzX/90FdXN4o92r4TDSXowMSEJ6HSNJB6XfBiuiGsqdP4g==}
+    engines: {node: '>=22.12.0'}
     peerDependencies:
       hono: ^4 || ^5.0.0-0
 
@@ -388,7 +388,7 @@ packages:
 
 snapshots:
 
-  '@hono/node-server@2.1.5(hono@4.13.28)':
+  '@hono/node-server@2.2.0(hono@4.13.28)':
     dependencies:
       hono: 4.13.28
 
@@ -408,7 +408,7 @@ snapshots:
 
   '@modelcontextprotocol/node@2.1.2(@modelcontextprotocol/server@2.4.0)':
     dependencies:
-      '@hono/node-server': 2.1.5(hono@4.13.28)
+      '@hono/node-server': 2.2.0(hono@4.13.28)
       '@modelcontextprotocol/server': 2.4.0
       hono: 4.13.28
 
