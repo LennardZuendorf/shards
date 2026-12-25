@@ -261,10 +261,13 @@ impl DesktopBridge {
                 Some(&written),
             ) {
                 Ok(true) => error,
-                _ => domain(format!(
-                    "{error:?}. The config at {} now names {value}; check [core].vault_path.",
-                    self.config.display()
-                )),
+                _ => {
+                    let (CallError::Domain { message } | CallError::Unknown { message }) = &error;
+                    domain(format!(
+                        "{message}. The config at {} now names {value}; check [core].vault_path.",
+                        self.config.display()
+                    ))
+                }
             }
         })
     }

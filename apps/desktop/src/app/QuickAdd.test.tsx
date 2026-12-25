@@ -228,6 +228,16 @@ describe("the draft", () => {
     expect(name().value).toBe("Buy stamps");
   });
 
+  it("keeps a failed task when the next one is already being typed in the same box", async () => {
+    const save = await send();
+    await type(name(), "Call bank");
+    await save.fail();
+    expect(name().value).toBe("Call bank");
+    await press("Enter", { shiftKey: true });
+    await open();
+    expect(name().value).toBe("Buy stamps");
+  });
+
   it("does not overwrite newer typing when the save fails, and returns after it", async () => {
     const save = await send();
     await close();

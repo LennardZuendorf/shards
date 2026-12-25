@@ -379,7 +379,8 @@ export function QuickAddForm({ defaults, onDone }: { defaults: QuickAddDefaults;
       sent?.added();
       toastWithUndo(`Added “${task.title}”`, () => hostTaskDelete(task.id), assignmentNotice(task, context));
     } catch {
-      sent?.failed(mounted.current);
+      // Still "shown" only if this box is open and nobody has typed over what was sent.
+      sent?.failed(mounted.current && shown.current.text === text && shown.current.desc === desc);
       return; // error toast comes from the mutation cache
     }
     if (keepOpen) {
