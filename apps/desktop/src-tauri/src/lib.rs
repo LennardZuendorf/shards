@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use serde_json::{json, Value};
-use shards_host::desktop_bridge::{BridgeEvent, DesktopBridge};
+use shards_host::desktop_bridge::{env_vault, BridgeEvent, DesktopBridge};
 use shards_host::CallError;
 use tauri::menu::{Menu, MenuItem};
 use tauri::{AppHandle, Emitter, Manager, Window, WindowEvent};
@@ -21,9 +21,6 @@ use tauri_plugin_dialog::{
     DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult,
 };
 use tauri_plugin_opener::OpenerExt;
-
-/// The picked vault survives restarts in this file under the app config dir.
-const PREFS_FILE: &str = "desktop.json";
 
 struct AppState(Arc<DesktopBridge>);
 
@@ -166,13 +163,34 @@ async fn shards_open(
     done.map_err(|e| unknown(e.to_string()))
 }
 
-/// Open a folder picker and switch the app to that vault (same config file, vault override).
-/// Returns `{vault}` on a switch, `null` when the user cancelled.
+/// What the first screen needs: whether to show setup, and what to prefill.
 #[tauri::command]
-async fn host_pick_vault(
-    app: AppHandle,
+fn shards_setup_status(state: tauri::State<'_, AppState>) -> Value {
+    json!({
+        "configured": state.0.configured(),
+        "default_vault": shards_host::desktop_bridge::default_vault().display().to_string(),
+        "env_vault": env_vault(),
+    })
+}
+
+/// First run: write the config (never over an existing one) and connect.
+#[tauri::command]
+async fn shards_setup(
     state: tauri::State<'_, AppState>,
+    vault: String,
+    name: String,
 ) -> Result<Value, CallError> {
+    let bridge = state.0.clone();
+    let vault = tauri::async_runtime::spawn_blocking(move || {
+        bridge.first_run(&PathBuf::from(vault), &name, env_vault().as_deref())
+    })
+    .await
+    .map_err(|e| unknown(e.to_string()))??;
+    Ok(json!({ "vault": vault.display().to_string() }))
+}
+
+/// The system folder dialog; `None` when the person cancelled.
+async fn pick_folder(app: &AppHandle) -> Result<Option<PathBuf>, CallError> {
     let dialog = app.dialog().clone();
     let picked = tauri::async_runtime::spawn_blocking(move || {
         dialog
@@ -182,42 +200,40 @@ async fn host_pick_vault(
     })
     .await
     .map_err(|e| unknown(e.to_string()))?;
-    let Some(picked) = picked else {
+    picked
+        .map(|p| {
+            p.into_path()
+                .map_err(|e| unknown(format!("not a local folder: {e}")))
+        })
+        .transpose()
+}
+
+#[tauri::command]
+async fn shards_pick_folder(app: AppHandle) -> Result<Option<String>, CallError> {
+    Ok(pick_folder(&app)
+        .await?
+        .map(|folder| folder.display().to_string()))
+}
+
+/// "Change folder…": pick one, write it to the config so the CLI and agents follow, and switch.
+/// Returns `{vault}` on a switch, `null` when the user cancelled.
+#[tauri::command]
+async fn host_pick_vault(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<Value, CallError> {
+    // Before the dialog: a choice that cannot take effect is not offered.
+    state.0.can_change_vault(env_vault().as_deref())?;
+    let Some(folder) = pick_folder(&app).await? else {
         return Ok(Value::Null);
     };
-    let folder = picked
-        .into_path()
-        .map_err(|e| unknown(format!("not a local folder: {e}")))?;
     let bridge = state.0.clone();
-    let vault = tauri::async_runtime::spawn_blocking(move || bridge.select(Some(&folder)))
-        .await
-        .map_err(|e| unknown(e.to_string()))??;
-    state
-        .0
-        .if_selected(&vault, || save_vault_pref(&app, &vault));
+    let vault = tauri::async_runtime::spawn_blocking(move || {
+        bridge.change_vault(&folder, env_vault().as_deref())
+    })
+    .await
+    .map_err(|e| unknown(e.to_string()))??;
     Ok(json!({ "vault": vault.display().to_string() }))
-}
-
-fn prefs_path(app: &AppHandle) -> Option<PathBuf> {
-    app.path().app_config_dir().ok().map(|d| d.join(PREFS_FILE))
-}
-
-fn load_vault_pref(app: &AppHandle) -> Option<PathBuf> {
-    let text = std::fs::read_to_string(prefs_path(app)?).ok()?;
-    let v: Value = serde_json::from_str(&text).ok()?;
-    let path = PathBuf::from(v.get("vault")?.as_str()?);
-    path.is_dir().then_some(path)
-}
-
-fn save_vault_pref(app: &AppHandle, vault: &std::path::Path) {
-    let Some(path) = prefs_path(app) else { return };
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let _ = std::fs::write(
-        path,
-        json!({ "vault": vault.display().to_string() }).to_string(),
-    );
 }
 
 fn focus_main(app: &AppHandle) {
@@ -230,7 +246,6 @@ fn focus_main(app: &AppHandle) {
 
 pub fn run() {
     let config = std::env::var_os("SHARDS_CONFIG_PATH").map(PathBuf::from);
-    let env_vault = std::env::var_os("SHARDS_VAULT").map(PathBuf::from);
     let mut builder = tauri::Builder::default();
     // single-instance must be the first plugin: a second launch focuses the running window.
     #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
@@ -263,8 +278,9 @@ pub fn run() {
         })
         .setup(move |app| {
             let handle = app.handle().clone();
-            // An explicit $SHARDS_VAULT wins; otherwise the last vault picked in the app.
-            let vault = env_vault.or_else(|| load_vault_pref(&handle));
+            // $SHARDS_VAULT wins, else the config: the one choice the CLI and agents share.
+            // Nothing else is remembered, so an old desktop.json cannot override it.
+            let vault = env_vault().map(PathBuf::from);
             let bridge = DesktopBridge::new(config.as_deref(), move |event| match event {
                 BridgeEvent::Changed(change) => {
                     let _ = handle.emit("vault://changed", change);
@@ -288,6 +304,9 @@ pub fn run() {
             shards_call,
             shards_open,
             host_pick_vault,
+            shards_setup_status,
+            shards_setup,
+            shards_pick_folder,
             shards_set_unsaved
         ])
         .run(tauri::generate_context!())

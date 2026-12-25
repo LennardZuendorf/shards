@@ -26,6 +26,7 @@ import { availableTargets, pickDefault, setOpenPreference, useOpenPreference, ty
 import { scrollBehavior } from "@/lib/scroll-behavior";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { PAGE_WIDTH } from "@/components/shared/page-width";
+import { ChangeVaultButton } from "./ChangeVaultButton";
 import { Row, Section } from "./parts";
 import { TodoistSettings } from "./TodoistSettings";
 
@@ -279,6 +280,7 @@ export function SettingsView() {
                   </Row>
                 </>
               )}
+              <ChangeVaultButton />
               <Row label="Runtime">
                 <span className="inline-flex items-center gap-2">
                   {runtime() === "tauri" ? <MonitorIcon className="size-3.5" /> : <ServerIcon className="size-3.5" />}

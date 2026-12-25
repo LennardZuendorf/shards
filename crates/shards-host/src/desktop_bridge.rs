@@ -1,7 +1,7 @@
 //! Native desktop connection. Only the daemon interprets vault operations and watches files.
 use super::{core_service, ui_session::BOOTSTRAP_FILE, CallError, VaultChange};
 use serde_json::{json, Value};
-use shards::config::{load_config, resolve_config_path};
+use shards::config::{create_first_config, load_config, pinned_outside_vault, resolve_config_path};
 use shards::core_client::input_capability;
 use shards::core_client::ui::{EventReader, StopEvents};
 use shards::core_client::{CoreClient, CoreClientError, Shape};
@@ -52,6 +52,37 @@ fn unknown(message: impl Into<String>) -> CallError {
     CallError::Unknown {
         message: message.into(),
     }
+}
+
+fn domain(message: impl Into<String>) -> CallError {
+    CallError::Domain {
+        message: message.into(),
+    }
+}
+
+/// `$SHARDS_VAULT` beats the config file, so a choice of another folder would not show up in
+/// this app. Refuse it and say why.
+/// `$SHARDS_VAULT` (or its legacy spelling) for this process.
+pub fn env_vault() -> Option<String> {
+    shards::config::env_var(shards::config::ENV_VAULT)
+}
+
+/// The folder offered on first run, the same one `shards init` defaults to.
+pub fn default_vault() -> PathBuf {
+    shards::config::home_path("vault")
+}
+
+fn follows_env(folder: &Path, env_vault: Option<&str>) -> Result<(), CallError> {
+    let Some(pinned) = env_vault else {
+        return Ok(());
+    };
+    let real = |path: PathBuf| std::fs::canonicalize(&path).unwrap_or(path);
+    if real(shards::spaces::expand_user(pinned)) == real(folder.to_path_buf()) {
+        return Ok(());
+    }
+    Err(domain(format!(
+        "SHARDS_VAULT is set to {pinned}, so the app stays on that folder. Unset it and reopen Shards to use another one."
+    )))
 }
 
 fn client_error(e: CoreClientError) -> CallError {
@@ -140,17 +171,101 @@ impl DesktopBridge {
         }
     }
 
-    /// Persist only the vault which still owns the active binding.
-    pub fn if_selected(&self, vault: &Path, write: impl FnOnce()) {
-        let state = self.state();
-        if !state.switching
-            && state
-                .active
-                .as_ref()
-                .is_some_and(|binding| binding.vault == vault)
-        {
-            write();
+    /// The config file this app, the CLI and agents read.
+    pub fn config_path(&self) -> &Path {
+        &self.config
+    }
+
+    /// Whether there is a config file at all. A broken one counts: it is never replaced.
+    pub fn configured(&self) -> bool {
+        self.config.symlink_metadata().is_ok()
+    }
+
+    /// Whether "Change folder…" may be offered at all, asked before the dialog opens.
+    pub fn can_change_vault(&self, env_vault: Option<&str>) -> Result<(), CallError> {
+        if let Some(pinned) = env_vault {
+            return Err(domain(format!(
+                "SHARDS_VAULT is set to {pinned}, which overrides the config. Unset it and reopen Shards to change the folder."
+            )));
         }
+        let text = std::fs::read_to_string(&self.config).map_err(|e| domain(e.to_string()))?;
+        self.can_move(&text)
+    }
+
+    /// A link or a space elsewhere would stay behind, or follow into a folder it was never
+    /// set up for. That is a choice for the person to make in the file.
+    fn can_move(&self, config_text: &str) -> Result<(), CallError> {
+        let pinned = pinned_outside_vault(config_text).map_err(|e| domain(e.to_string()))?;
+        if pinned.is_empty() {
+            return Ok(());
+        }
+        Err(domain(format!(
+            "The app cannot change the folder because {}. Edit [core].vault_path in {} by hand, and check those settings while you are there.",
+            pinned.join(", and "),
+            self.config.display()
+        )))
+    }
+
+    /// Write the first config and connect to its vault. `env_vault` is `$SHARDS_VAULT`.
+    /// A failed connection removes the file again, so the person can retry.
+    pub fn first_run(
+        self: &Arc<Self>,
+        folder: &Path,
+        name: &str,
+        env_vault: Option<&str>,
+    ) -> Result<PathBuf, CallError> {
+        follows_env(folder, env_vault)?;
+        let written =
+            create_first_config(&self.config, folder, name).map_err(|e| domain(e.to_string()))?;
+        self.select(env_vault.map(Path::new)).inspect_err(|_| {
+            if std::fs::read_to_string(&self.config).is_ok_and(|now| now == written.contents) {
+                let _ = std::fs::remove_file(&self.config);
+            }
+        })
+    }
+
+    /// Point `[core].vault_path` at another folder and follow it. The config is written first,
+    /// because a daemon is bound to the value it was started under; if the new folder cannot
+    /// be served, the file goes back byte for byte and the old binding carries on.
+    pub fn change_vault(
+        self: &Arc<Self>,
+        folder: &Path,
+        env_vault: Option<&str>,
+    ) -> Result<PathBuf, CallError> {
+        self.can_change_vault(env_vault)?;
+        if !folder.is_dir() {
+            return Err(domain(format!("not a folder: {}", folder.display())));
+        }
+        let value = folder
+            .to_str()
+            .ok_or_else(|| domain("the folder path is not valid UTF-8"))?;
+        let failed = |e: &dyn std::fmt::Display| domain(e.to_string());
+        let previous = std::fs::read_to_string(&self.config).map_err(|e| failed(&e))?;
+        // Again on the exact text the write below is pinned to.
+        self.can_move(&previous)?;
+        let revision = shards::ids::sha256_hex(previous.as_bytes());
+        shards::cli::admin::write_config_setting(
+            &self.config,
+            "core.vault_path",
+            value,
+            Some(&revision),
+            None,
+        )
+        .map_err(|e| failed(&e))?;
+        let written = std::fs::read_to_string(&self.config).map_err(|e| failed(&e))?;
+        self.select(None).map_err(|error| {
+            match shards::storage::atomic::replace_unchanged(
+                &self.config,
+                &previous,
+                Some(&written),
+            ) {
+                Ok(true) => error,
+                _ => domain(format!(
+                    "{error:?}. The config at {} now names {value}; check [core].vault_path.",
+                    self.config.display()
+                )),
+            }
+        })
     }
 
     fn bind(&self, selection: u64, vault: Option<&Path>) -> Result<(Binding, EventReader), String> {

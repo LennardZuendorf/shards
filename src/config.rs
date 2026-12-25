@@ -741,6 +741,149 @@ pub fn render_config_toml(opts: &InitOptions) -> String {
     lines.join("\n")
 }
 
+/// What a change of `[core].vault_path` would not take along: a link to a hub or to Todoist,
+/// and spaces that live by their own path. Empty when the whole vault moves with that one key.
+pub fn pinned_outside_vault(config_text: &str) -> Result<Vec<String>> {
+    let table: toml::Table = config_text
+        .parse()
+        .map_err(|e| ShardsError::Validation(format!("invalid config: {e}")))?;
+    let section = |name: &str| table.get(name).and_then(toml::Value::as_table);
+    let mut pinned = Vec::new();
+    if section("sync")
+        .and_then(|sync| table_str(sync, "hub"))
+        .is_some_and(|hub| !hub.trim().is_empty())
+    {
+        pinned.push("[sync] links it to a hub".to_string());
+    }
+    if section("todoist").is_some_and(|todoist| {
+        !todoist.is_empty()
+            && todoist.get("background").and_then(toml::Value::as_bool) != Some(false)
+            && todoist
+                .get("interval_secs")
+                .and_then(toml::Value::as_integer)
+                != Some(0)
+    }) {
+        pinned.push("[todoist] syncs it with Todoist".to_string());
+    }
+    for space in Space::ALL {
+        let path = section("spaces").and_then(|spaces| table_str(spaces, space.name()));
+        if path.is_some_and(|path| leaves_the_vault(path.trim())) {
+            pinned.push(format!(
+                "[spaces].{} is a full path or points outside it",
+                space.name()
+            ));
+        }
+    }
+    Ok(pinned)
+}
+
+/// Whether a `[spaces]` path names a place that does not move with the vault folder.
+fn leaves_the_vault(path: &str) -> bool {
+    let path = expand_user(path);
+    let mut depth = 0_usize;
+    path.is_absolute()
+        || path.components().any(|part| match part {
+            std::path::Component::ParentDir => match depth.checked_sub(1) {
+                Some(up) => {
+                    depth = up;
+                    false
+                }
+                None => true,
+            },
+            std::path::Component::Normal(_) => {
+                depth += 1;
+                false
+            }
+            _ => false,
+        })
+}
+
+/// The config [`create_first_config`] wrote.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FirstConfig {
+    /// `[core].me`, and the id of the one `[[members]]` row.
+    pub member_id: String,
+    /// The exact text written, so a caller can undo only its own file.
+    pub contents: String,
+}
+
+/// Longest id made from a name; it also names files (scratch, locks).
+const MAX_MEMBER_ID_CHARS: usize = 64;
+
+/// Set up a machine with no config: create the vault folder and write what `shards init` writes,
+/// plus the person as `[core].me` and a human `[[members]]` row. Never replaces a config file.
+#[cfg(not(target_family = "wasm"))]
+pub fn create_first_config(cfg_path: &Path, vault: &Path, name: &str) -> Result<FirstConfig> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(ShardsError::validation("enter your name"));
+    }
+    if name.chars().any(char::is_control) {
+        return Err(ShardsError::validation(
+            "a name cannot contain line breaks or control characters",
+        ));
+    }
+    let vault_text = vault
+        .to_str()
+        .filter(|v| !v.chars().any(char::is_control))
+        .ok_or_else(|| ShardsError::validation("the vault folder path has unusable characters"))?;
+    let vault = expand_user(vault_text);
+    if !vault.is_absolute() {
+        return Err(ShardsError::validation(
+            "the vault folder must be a full path",
+        ));
+    }
+    let exists =
+        || ShardsError::Validation(format!("config already exists at {}", cfg_path.display()));
+    // Checked early so a refusal creates nothing; `create_new` below is what guarantees it.
+    if cfg_path.symlink_metadata().is_ok() {
+        return Err(exists());
+    }
+
+    // Ids follow the ASCII slug used elsewhere; the display name keeps what was typed.
+    let slug: String = crate::text::slugify(name)
+        .chars()
+        .take(MAX_MEMBER_ID_CHARS)
+        .collect();
+    let slug = slug.trim_end_matches('-');
+    let member_id = if slug.is_empty() { "me" } else { slug }.to_string();
+
+    let base = render_config_toml(&InitOptions {
+        vault_path: vault.clone(),
+        ..InitOptions::default()
+    });
+    let mut doc = base
+        .parse::<toml_edit::DocumentMut>()
+        .map_err(|e| ShardsError::validation(e.to_string()))?;
+    if let Some(core) = doc
+        .get_mut("core")
+        .and_then(toml_edit::Item::as_table_like_mut)
+    {
+        core.insert("me", toml_edit::value(member_id.as_str()));
+    }
+    let mut member = toml_edit::Table::new();
+    member.insert("id", toml_edit::value(member_id.as_str()));
+    member.insert("name", toml_edit::value(name));
+    member.insert("kind", toml_edit::value("human"));
+    let mut members = toml_edit::ArrayOfTables::new();
+    members.push(member);
+    doc.insert("members", toml_edit::Item::ArrayOfTables(members));
+    let contents = doc.to_string();
+
+    std::fs::create_dir_all(&vault)?;
+    let table = contents
+        .parse::<toml::Table>()
+        .map_err(|e| ShardsError::validation(e.to_string()))?;
+    from_table(&table, Some(&vault))?;
+    if !crate::storage::atomic::create_new(cfg_path, &contents)? {
+        return Err(exists());
+    }
+    Ok(FirstConfig {
+        member_id,
+        contents,
+    })
+}
+
 #[cfg(test)]
 pub mod test_support {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -992,6 +1135,151 @@ mod tests {
             crate::storage::realpath(dir.path())
         );
         assert!(!cfg.spaces.enabled(Space::Scratch));
+    }
+
+    #[test]
+    fn the_first_config_round_trips_the_person_and_the_vault() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg_path = dir.path().join("home/config.toml");
+        let vault = dir.path().join("new/vault");
+        let made = create_first_config(&cfg_path, &vault, "  Ada Lovelace ").unwrap();
+        assert_eq!(made.member_id, "ada-lovelace");
+        assert!(vault.is_dir(), "a missing vault folder is created");
+        assert_eq!(made.contents, std::fs::read_to_string(&cfg_path).unwrap());
+
+        let cfg = load_config(Some(&cfg_path), Some(&vault)).unwrap();
+        assert_eq!(cfg.core.me.as_deref(), Some("ada-lovelace"));
+        assert!(cfg.tasks.collections.is_empty());
+        crate::domain::owner::validate_owner(&cfg, Some("ada-lovelace")).unwrap();
+
+        let table: toml::Table = made.contents.parse().unwrap();
+        assert_eq!(
+            table["core"]["vault_path"].as_str(),
+            Some(vault.to_str().unwrap())
+        );
+        let member = &table["members"].as_array().unwrap()[0];
+        assert_eq!(member["id"].as_str(), Some("ada-lovelace"));
+        assert_eq!(member["name"].as_str(), Some("Ada Lovelace"));
+        assert_eq!(member["kind"].as_str(), Some("human"));
+        for space in Space::ALL {
+            assert_eq!(
+                table["spaces"][space.name()].as_str(),
+                Some(space.default_dir())
+            );
+        }
+    }
+
+    #[test]
+    fn the_first_config_never_replaces_an_existing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg_path = dir.path().join("config.toml");
+        std::fs::write(&cfg_path, "not even toml [").unwrap();
+        let vault = dir.path().join("vault");
+        let err = create_first_config(&cfg_path, &vault, "Ada").unwrap_err();
+        assert!(err.to_string().contains("already exists"), "{err}");
+        assert_eq!(
+            std::fs::read_to_string(&cfg_path).unwrap(),
+            "not even toml ["
+        );
+        assert!(!vault.exists(), "a refused setup creates nothing");
+
+        let dangling = dir.path().join("link.toml");
+        std::os::unix::fs::symlink(dir.path().join("gone"), &dangling).unwrap();
+        create_first_config(&dangling, &vault, "Ada").unwrap_err();
+        assert!(!dir.path().join("gone").exists());
+    }
+
+    #[test]
+    fn a_name_is_escaped_and_cannot_add_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg_path = dir.path().join("config.toml");
+        let name = r#"Ada "The \ Countess" [core]"#;
+        let made = create_first_config(&cfg_path, &dir.path().join("v"), name).unwrap();
+        let table: toml::Table = made.contents.parse().unwrap();
+        assert_eq!(table["members"][0]["name"].as_str(), Some(name));
+        assert_eq!(made.member_id, "ada-the-countess-core");
+    }
+
+    #[test]
+    fn a_name_without_latin_letters_still_gets_an_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let made = create_first_config(
+            &dir.path().join("config.toml"),
+            &dir.path().join("v"),
+            "Мария",
+        )
+        .unwrap();
+        assert_eq!(made.member_id, "me");
+    }
+
+    #[test]
+    fn bad_names_and_folders_are_refused_before_anything_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg_path = dir.path().join("config.toml");
+        let vault = dir.path().join("v");
+        for name in ["", "   ", "Ada\nLovelace", "Ada\u{0}", "Ada\tL"] {
+            create_first_config(&cfg_path, &vault, name).unwrap_err();
+        }
+        let file = dir.path().join("a-file");
+        std::fs::write(&file, "x").unwrap();
+        for folder in [
+            PathBuf::new(),
+            PathBuf::from("relative/vault"),
+            dir.path().join("line\nbreak"),
+            file,
+        ] {
+            create_first_config(&cfg_path, &folder, "Ada").unwrap_err();
+        }
+        assert!(!cfg_path.exists());
+        assert!(!vault.exists());
+    }
+
+    fn left_behind(extra: &str) -> Vec<String> {
+        pinned_outside_vault(&format!("[core]\nvault_path = \"/v\"\n{extra}")).unwrap()
+    }
+
+    #[test]
+    fn a_plain_vault_can_move() {
+        for extra in [
+            "",
+            "[spaces]\nnotes = \".\"\ntasks = \"work/tasks\"\nscratch = false\nassets = true\nmemories = \"a/../memories\"\n",
+            "[sync]\n",
+            "[sync]\nhub = \"  \"\ndevice = \"abc\"\n",
+            "[todoist]\n",
+            "[todoist]\nbackground = false\nprojects = [\"Work\"]\n",
+            "[todoist]\ninterval_secs = 0\n",
+        ] {
+            assert_eq!(left_behind(extra), Vec::<String>::new(), "{extra}");
+        }
+    }
+
+    #[test]
+    fn links_and_outside_spaces_keep_a_vault_where_it_is() {
+        for (extra, named) in [
+            ("[sync]\nhub = \"https://hub.example\"\n", "[sync]"),
+            ("[todoist]\nprojects = []\n", "[todoist]"),
+            (
+                "[todoist]\nbackground = true\ninterval_secs = 300\n",
+                "[todoist]",
+            ),
+            ("[spaces]\nnotes = \"/elsewhere\"\n", "[spaces].notes"),
+            ("[spaces]\ntasks = \"/v/tasks\"\n", "[spaces].tasks"),
+            ("[spaces]\nassets = \"~/assets\"\n", "[spaces].assets"),
+            ("[spaces]\nscratch = \"../v/scratch\"\n", "[spaces].scratch"),
+            ("[spaces]\nmemories = \"a/../../m\"\n", "[spaces].memories"),
+        ] {
+            let found = left_behind(extra);
+            assert_eq!(found.len(), 1, "{extra}: {found:?}");
+            assert!(found[0].contains(named), "{extra}: {found:?}");
+        }
+        assert_eq!(
+            left_behind(
+                "[sync]\nhub = \"https://h\"\n[todoist]\nprojects = []\n[spaces]\nnotes = \"/n\"\n"
+            )
+            .len(),
+            3
+        );
+        pinned_outside_vault("[broken").unwrap_err();
     }
 
     #[test]
