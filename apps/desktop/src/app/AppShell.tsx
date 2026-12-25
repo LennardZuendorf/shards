@@ -119,7 +119,7 @@ function Header({ windowToolbar }: { windowToolbar: boolean }) {
   return (
     <header
       data-tauri-drag-region="deep"
-      className="titlebar-drag sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 bg-transparent px-3"
+      className="titlebar-drag sticky top-0 z-20 flex min-h-12 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 bg-transparent px-3 max-sm:py-2"
     >
       {!windowToolbar && <>
         <ToggleSidebarButton />
@@ -136,18 +136,21 @@ function Header({ windowToolbar }: { windowToolbar: boolean }) {
         )}
         <BreadcrumbTitle className="truncate font-semibold tracking-tight">{crumb.title}</BreadcrumbTitle>
       </nav>
-      <div className="ml-auto flex items-center gap-1">
-        <div id={HEADER_ACTIONS_ID} ref={setHeaderActionsEl} className="flex items-center gap-1" />
-        {!windowToolbar && (isMobile ? !openMobile : state === "collapsed") && (
-          <Button asChild variant="ghost" size="sm" className="gap-2 text-muted-foreground">
-            <Link to={paths.search()} aria-label="Search" aria-keyshortcuts="/">
-              <ShardsGlyph.search />
-              <span className="hidden sm:inline">Search</span>
-              <Kbd keys="/" className="hidden sm:inline-flex" />
-            </Link>
-          </Button>
-        )}
-        {!windowToolbar && <AddTaskButton />}
+      <div className="ml-auto flex items-center gap-1 max-sm:contents">
+        {/* Below 640px the view's actions take their own row, so the title keeps the first one. */}
+        <div id={HEADER_ACTIONS_ID} ref={setHeaderActionsEl} className="flex items-center gap-1 empty:hidden max-sm:order-last max-sm:basis-full max-sm:flex-wrap max-sm:justify-end" />
+        <div className="flex items-center gap-1 max-sm:ml-auto">
+          {!windowToolbar && (isMobile ? !openMobile : state === "collapsed") && (
+            <Button asChild variant="ghost" size="sm" className="gap-2 text-muted-foreground">
+              <Link to={paths.search()} aria-label="Search" aria-keyshortcuts="/">
+                <ShardsGlyph.search />
+                <span className="hidden sm:inline">Search</span>
+                <Kbd keys="/" className="hidden sm:inline-flex" />
+              </Link>
+            </Button>
+          )}
+          {!windowToolbar && <AddTaskButton />}
+        </div>
       </div>
     </header>
   );

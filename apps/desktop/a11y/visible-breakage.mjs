@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 /** Browser-only geometry for UI audit findings 2, 6 and 10: jsdom has no layout. */
 export async function runVisibleBreakage({ browser, baseUrl, fixtures: source, installFixtures, screenshotDir }) {
   const fixtures = structuredClone(source);
+  fixtures.scratch = [{ type: "scratch", name: "run-log", agent: "codex", tags: [], created: null, updated: "2026-10-19T09:00:00Z", bytes: 12, body: "cursor: 1" }];
   const failures = [];
   const check = async (name, { width = 1280, theme = "light", motion = "reduce", seed }, fn) => {
     const context = await browser.newContext({ viewport: { width, height: 820 }, colorScheme: theme, reducedMotion: motion });
@@ -62,6 +63,26 @@ export async function runVisibleBreakage({ browser, baseUrl, fixtures: source, i
       assert.ok(s.strips.length > 1, "no header cells");
       for (const bg of s.strips) assert.equal(bg, s.page);
     });
+  }
+  for (const width of [390, 720]) {
+    for (const [route, title] of [["agents", "Agents"], ["memories", "Memories"], ["scratch", "Scratchpads"]]) {
+      await check(`${route} header ${width}`, { width }, async (page) => {
+        await page.goto(`${baseUrl}/#/${route}`);
+        const header = page.locator("header", { has: page.getByRole("navigation", { name: "Breadcrumb" }) });
+        await header.locator("#shards-header-actions button").first().waitFor();
+        const label = header.getByRole("navigation", { name: "Breadcrumb" }).locator(".truncate");
+        assert.equal(await label.innerText(), title);
+        assert.ok(await label.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), "title is truncated");
+        const boxes = await header.locator("button, a[href], [data-slot=button]").evaluateAll((els) => els
+          .map((el) => { const r = el.getBoundingClientRect(); return { name: el.getAttribute("aria-label") || el.textContent.trim(), l: r.left, r: r.right, t: r.top, b: r.bottom }; })
+          .filter((b) => b.r - b.l > 1));
+        boxes.push(await label.evaluate((el) => { const r = el.getBoundingClientRect(); return { name: "title", l: r.left, r: r.right, t: r.top, b: r.bottom }; }));
+        for (const b of boxes) assert.ok(b.l >= 0 && b.r <= width + 1, `${b.name} outside viewport (${b.l}..${b.r})`);
+        for (const [i, a] of boxes.entries()) for (const b of boxes.slice(i + 1)) {
+          assert.ok(!(a.l < b.r - 1 && b.l < a.r - 1 && a.t < b.b - 1 && b.t < a.b - 1), `${a.name} overlaps ${b.name}`);
+        }
+      });
+    }
   }
 
   assert.equal(failures.length, 0, `\n${failures.join("\n")}`);
