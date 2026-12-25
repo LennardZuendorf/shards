@@ -2,20 +2,17 @@
  * Shared frame for task views: big title + subtitle, toolbar, loading skeleton, error and the
  * view-wide keyboard map (j/k, Enter, e/x, 1–4, t, r, ⌘⌫, ⌘⇧↑/↓, Tab/⇧Tab, v, s, l).
  */
-import { CloudOffIcon, RotateCwIcon, ShieldAlertIcon, TriangleAlertIcon } from "lucide-react";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useRoute } from "@/lib/router";
 import { canFocus, focusModeStore } from "@/app/focus-mode";
 import { FocusToggle } from "@/app/FocusControls";
-import { EmptyState } from "@/components/shared/EmptyState";
+import { ReadError } from "@/components/shared/ReadError";
 import { PageHeader } from "@/components/shared/PageHeader";
-import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { closeDetail, openTask, useDetail } from "@/app/detail";
 import { moveDueToDay } from "@/lib/dates";
 import { DETAIL_MODAL, useHotkey } from "@/lib/hotkeys";
-import { explainError } from "@/lib/errors";
 import type { Priority } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import type { ViewLayout } from "@/lib/view-state";
@@ -111,25 +108,7 @@ export function TaskListSkeleton({ rows = 7, groups = 1 }: { rows?: number; grou
 
 /** Error panel for a failed query: a plain-words title and next step, the raw message below. */
 export function TaskQueryError({ error, onRetry }: { error: unknown; onRetry: () => void }) {
-  const x = explainError(error, "tasks");
-  return (
-    <EmptyState
-      icon={x.kind === "offline" ? CloudOffIcon : x.kind === "forbidden" ? ShieldAlertIcon : TriangleAlertIcon}
-      tone="muted"
-      title={x.title}
-      description={
-        <>
-          <span className="block">{x.hint}</span>
-          {x.raw !== x.hint && <code className="mt-2 block font-mono text-xs break-words text-muted-foreground">{x.raw}</code>}
-        </>
-      }
-      action={
-        <Button variant="outline" size="sm" onClick={onRetry}>
-          <RotateCwIcon /> Retry
-        </Button>
-      }
-    />
-  );
+  return <ReadError error={error} what="tasks" onRetry={onRetry} />;
 }
 
 /**
