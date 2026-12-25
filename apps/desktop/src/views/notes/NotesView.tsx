@@ -3,15 +3,15 @@
  * other editors wrote alike. Writing happens in the operator's editor ("Open in", R41).
  */
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { PanelLeftCloseIcon, PanelLeftOpenIcon, TriangleAlertIcon, XIcon } from "lucide-react";
+import { PanelLeftCloseIcon, PanelLeftOpenIcon, XIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { isSpaceDisabled } from "@/components/agent/host-safe";
 import { ListSkeleton, useNow } from "@/components/agent/primitives";
 import { useNoteSearch } from "@/components/note/hooks";
 import { NoteFileReader } from "@/components/note/NoteFileReader";
 import "@/components/note/register";
 import { EmptyState } from "@/components/shared/EmptyState";
+import { ReadError } from "@/components/shared/ReadError";
 import { Kbd } from "@/components/shared/Kbd";
 import { usePersistentState } from "@/components/task/hooks";
 import { Button } from "@/components/ui/button";
@@ -215,7 +215,7 @@ export function NotesView() {
                   </button>
                 </span>
               ) : null}
-              {!(treeLabel && !text) && (
+              {files.data && !(treeLabel && !text) && (
                 <span data-testid="notes-count" className="ml-auto shrink-0 tabular-nums">
                   {countLabel}
                 </span>
@@ -227,12 +227,8 @@ export function NotesView() {
               <div className="p-1.5">
                 <ListSkeleton rows={8} />
               </div>
-            ) : files.error ? (
-              isSpaceDisabled(files.error) ? (
-                <EmptyState compact icon={ShardsGlyph.note} tone="muted" title="Notes are turned off in this vault" />
-              ) : (
-                <EmptyState compact icon={TriangleAlertIcon} tone="muted" title="Couldn’t load notes" description={(files.error as Error).message} />
-              )
+            ) : files.error && !files.data ? (
+              <ReadError compact error={files.error} what="notes" onRetry={() => void files.refetch()} />
             ) : all.length === 0 ? (
               <EmptyState
                 compact
@@ -250,6 +246,7 @@ export function NotesView() {
                 compact
 
                 title="No files match"
+                description={[text && `“${text}”`, treeLabel].filter(Boolean).join(" · ")}
                 action={
                   <Button variant="outline" size="sm" onClick={clearFilters}>
                     Clear filters
