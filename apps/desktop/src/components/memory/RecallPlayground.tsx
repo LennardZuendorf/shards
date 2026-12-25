@@ -10,6 +10,7 @@ import { Avatar } from "@/components/shared/Avatar";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { Kbd } from "@/components/shared/Kbd";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { memoryRecall, type MemoryRecallArgs } from "@/lib/api";
@@ -242,7 +243,7 @@ export function RecallPlayground({ all, onOpen }: { all: Memory[]; onOpen: (id: 
             ))}
           </div>
         ) : recall.error ? (
-          <EmptyState compact icon={CircleSlashIcon} tone="muted" title="Recall failed" description={(recall.error as Error).message} />
+          <EmptyState compact icon={CircleSlashIcon} tone="muted" title="Recall failed" description={(recall.error as Error).message} action={<Button variant="outline" size="sm" onClick={() => void recall.refetch()}>Retry</Button>} />
         ) : rows.length === 0 ? (
           <EmptyState
             compact

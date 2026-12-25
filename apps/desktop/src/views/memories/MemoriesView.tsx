@@ -2,12 +2,11 @@
  * Memories: facet rail · memory list · detail/editor (master/detail on `/memories/:id`),
  * plus the Recall playground tab (`?tab=recall`).
  */
-import { ArrowDownWideNarrowIcon, FilterIcon, SparklesIcon, TriangleAlertIcon } from "lucide-react";
+import { ArrowDownWideNarrowIcon, FilterIcon, SparklesIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { HeaderActions } from "@/app/header";
 import { useNow, ListSkeleton } from "@/components/agent/primitives";
-import { isSpaceDisabled } from "@/components/agent/host-safe";
 import { FilterRail, clearMemoryFilters, useMemoryFilters } from "@/components/memory/FilterRail";
 import { useAllMemories } from "@/components/memory/hooks";
 import { MemoryDetail } from "@/components/memory/MemoryDetail";
@@ -18,6 +17,7 @@ import { activeFilterCount, effectiveImportance, filterMemories } from "@/compon
 import "@/components/memory/register";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { Kbd } from "@/components/shared/Kbd";
+import { ReadError } from "@/components/shared/ReadError";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -105,6 +105,7 @@ export function MemoriesView() {
     { enabled: tab === "recall" || !!id, allowDefault: true },
   );
 
+  const pending = !memories.data;
   const total = all.length;
   const hidden = result.hiddenExpired + result.hiddenSuperseded;
   const showDetail = !!id && tab === "list";
@@ -120,7 +121,7 @@ export function MemoriesView() {
         </Button>
       </HeaderActions>
 
-      {tab === "list" && railWide && !listHidden && <FilterRail all={all} filters={filters} className="w-60 shrink-0 border-r bg-muted/20" />}
+      {tab === "list" && railWide && !listHidden && <FilterRail all={all} filters={filters} pending={pending} className="w-60 shrink-0 border-r bg-muted/20" />}
 
       {!listHidden && (
         <div className="@container/mlist flex min-w-0 flex-1 flex-col bg-muted/10">
@@ -145,10 +146,12 @@ export function MemoriesView() {
             </div>
             {tab === "list" && (
               <>
-                <span className="hidden shrink-0 text-xs whitespace-nowrap text-muted-foreground tabular-nums @2xl/mlist:inline">
-                  {result.items.length}
-                  {result.items.length !== total - hidden || activeFilterCount(filters) ? ` of ${total}` : ""} memories
-                </span>
+                {memories.data && (
+                  <span className="hidden shrink-0 text-xs whitespace-nowrap text-muted-foreground tabular-nums @2xl/mlist:inline">
+                    {result.items.length}
+                    {result.items.length !== total - hidden || activeFilterCount(filters) ? ` of ${total}` : ""} memories
+                  </span>
+                )}
                 <div className="ml-auto flex items-center gap-1">
                   {!railWide && (
                     <Popover>
@@ -159,7 +162,7 @@ export function MemoriesView() {
                         </Button>
                       </PopoverTrigger>
                       <PopoverContent align="end" className="max-h-[70vh] w-64 overflow-y-auto p-0">
-                        <FilterRail all={all} filters={filters} />
+                        <FilterRail all={all} filters={filters} pending={pending} />
                       </PopoverContent>
                     </Popover>
                   )}
@@ -189,12 +192,8 @@ export function MemoriesView() {
               <RecallPlayground all={all} onOpen={(mid) => goMemory(mid, new URLSearchParams())} />
             ) : memories.isLoading ? (
               <ListSkeleton rows={8} className="mx-auto max-w-3xl" />
-            ) : memories.error ? (
-              isSpaceDisabled(memories.error) ? (
-                <EmptyState icon={ShardsGlyph.memory} tone="muted" title="Memories are turned off in this vault" description="Enable the memories space in your Shards config to use agent memory." />
-              ) : (
-                <EmptyState icon={TriangleAlertIcon} tone="muted" title="Couldn’t load memories" description={(memories.error as Error).message} />
-              )
+            ) : memories.error && !memories.data ? (
+              <ReadError error={memories.error} what="memories" onRetry={() => void memories.refetch()} />
             ) : total === 0 ? (
               <EmptyState
                 title="No memories yet"
