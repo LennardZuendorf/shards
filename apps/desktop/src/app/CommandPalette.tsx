@@ -136,7 +136,7 @@ export function CommandPalette({ trigger }: { trigger?: ReactElement }) {
               <span>No results.</span>
               {needle && (
                 <button className="text-xs text-foreground underline-offset-2 hover:underline" onClick={run(() => navigate(paths.search(q.trim())))}>
-                  Search everywhere for “{q.trim()}”
+                  Search for “{q.trim()}”
                 </button>
               )}
             </div>
@@ -214,7 +214,7 @@ export function CommandPalette({ trigger }: { trigger?: ReactElement }) {
             {needle && (
               <CommandItem value={`search everywhere ${q}`} onSelect={run(() => navigate(paths.search(q.trim())))} className={ITEM}>
                 <ShardsGlyph.search />
-                Search everywhere for “{q.trim()}”
+                Search for “{q.trim()}”
                 <Cli cmd={PALETTE_CLI.searchEverywhere} />
               </CommandItem>
             )}

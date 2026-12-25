@@ -96,12 +96,12 @@ function WindowToolbar({ focus }: { focus: boolean }) {
         <Button
           variant="ghost"
           size="sm"
-          aria-label="Search Shards"
+          aria-label="Search"
           aria-haspopup="dialog"
           className="ml-auto h-7 w-48 max-w-[40vw] justify-start gap-2 rounded-md border border-(--sh-line-strong) bg-(--sh-frame) px-2 text-muted-foreground"
         >
           <ShardsGlyph.search />
-          <span>Search Shards</span>
+          <span>Search</span>
           <Kbd keys="mod+k" className="ml-auto" />
         </Button>
       )} />
