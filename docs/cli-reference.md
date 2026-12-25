@@ -331,7 +331,7 @@ when it is needed.
 |---|---|
 | `daemon status` | Shows whether it is running, without starting it |
 | `daemon start` | Starts it and keeps it running until you stop it |
-| `daemon stop` | Stops it, or tells you that it is busy |
+| `daemon stop` | Stops it. If it is still busy after 5 seconds, says so and leaves it running |
 
 After an upgrade, stop the daemon so that the next command starts the new version.
 

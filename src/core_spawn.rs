@@ -190,6 +190,10 @@ pub fn pin_daemon(handle: &CoreHandle) -> Result<(), CoreSpawnError> {
     Ok(handle.client().set_running(true, handle.pid())?)
 }
 
+fn is_busy(error: &CoreClientError) -> bool {
+    matches!(error, CoreClientError::Binding(message) if message.contains("daemon is busy"))
+}
+
 /// Only a core that says it is shutting down has done what a stop asks. A busy core keeps running,
 /// so its 503 must fail the stop.
 fn already_stopping(error: &CoreClientError) -> bool {
@@ -208,12 +212,20 @@ pub fn stop_daemon(handle: &CoreHandle, config: &Path) -> Result<(), CoreSpawnEr
         .ok_or_else(|| CoreClientError::Protocol("missing daemon runtime directory".into()))?;
     // A core that is already draining needs only the wait below, which proves retirement by the
     // lock. A busy core refused, and any other error fails the stop too.
-    match client.set_running(false, handle.pid()) {
-        Ok(()) => {}
-        Err(error) if already_stopping(&error) => {}
-        Err(error) => return Err(error.into()),
-    }
+    // Most calls end within moments, so a busy core is asked again for a while. It refused, so
+    // nothing is replayed.
     let budget = Duration::from_secs(5);
+    let asked = Instant::now();
+    loop {
+        match client.set_running(false, handle.pid()) {
+            Ok(()) => break,
+            Err(error) if already_stopping(&error) => break,
+            Err(error) if is_busy(&error) && asked.elapsed() < budget => {
+                std::thread::sleep(SPAWN_POLL);
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
     let started = Instant::now();
     loop {
         let remaining = budget.saturating_sub(started.elapsed());
@@ -582,7 +594,7 @@ mod tests {
     use std::net::TcpListener;
 
     #[test]
-    fn a_shutdown_acknowledgment_survives_a_closed_health_probe() {
+    fn a_stop_outlasts_a_busy_moment_and_a_closed_health_probe() {
         let dir = tempfile::tempdir().unwrap();
         let lock = SpawnLock::try_acquire(dir.path()).unwrap().unwrap();
         let config = dir.path().join("config.toml");
@@ -602,23 +614,28 @@ mod tests {
             log: dir.path().join(LOG_FILE),
         };
         let peer = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut reader = BufReader::new(&stream);
-            let mut line = String::new();
-            reader.read_line(&mut line).unwrap();
-            assert_eq!(line, "POST /api/shutdown HTTP/1.1\r\n");
-            loop {
-                line.clear();
-                assert_ne!(reader.read_line(&mut line).unwrap(), 0);
-                if line == "\r\n" {
-                    break;
+            let busy = r#"{"kind":"core_busy","message":"core has 1 call(s) in flight"}"#;
+            for (status, body) in [("503 Service Unavailable", busy), ("200 OK", "{}")] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(&stream);
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                assert_eq!(line, "POST /api/shutdown HTTP/1.1\r\n");
+                loop {
+                    line.clear();
+                    assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                    if line == "\r\n" {
+                        break;
+                    }
                 }
-            }
-            reader.read_exact(&mut [0; 2]).unwrap();
-            stream
-                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+                reader.read_exact(&mut [0; 2]).unwrap();
+                let length = body.len();
+                write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Length: {length}\r\n\r\n{body}"
+                )
                 .unwrap();
-            drop(stream);
+            }
 
             let (stream, _) = listener.accept().unwrap();
             let mut line = String::new();
