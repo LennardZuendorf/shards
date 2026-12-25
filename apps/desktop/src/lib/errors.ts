@@ -46,7 +46,7 @@ export function explainError(e: unknown, what = "this"): ExplainedError {
     return { kind: "outdated", title: `Couldn’t load ${what}`, hint: "This needs a newer Shards host. Update and restart it.", raw };
   }
   if (e instanceof CallError && e.kind === "validation" && /(disabled|not configured|space)/i.test(raw)) {
-    const subject = what === "scratchpads" ? "Scratch is" : `${what[0]?.toUpperCase() ?? ""}${what.slice(1)} are`;
+    const subject = what === "scratchpads" ? "Scratch is" : what === "this memory" ? "Memories are" : `${what[0]?.toUpperCase() ?? ""}${what.slice(1)} are`;
     return { kind: "disabled", title: `${subject} turned off in this vault`, hint: "Enable the space in your Shards config.", raw };
   }
   return { kind: "other", title: `Couldn’t load ${what}`, hint: raw, raw };

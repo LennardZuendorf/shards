@@ -93,7 +93,7 @@ export function MemoryDetail({ id, all = [], onClose, onNavigate, className }: M
             <Skeleton className="h-32 w-full" />
           </div>
         ) : failed ? (
-          <ReadError compact error={q.error} what="memories" onRetry={() => void q.refetch()} />
+          <ReadError compact error={q.error} what="this memory" onRetry={() => void q.refetch()} />
         ) : (
           <EmptyState compact icon={ShardsGlyph.memory} tone="muted" title="Memory not found" description={`${id} may have been forgotten or replaced.`} />
         )}

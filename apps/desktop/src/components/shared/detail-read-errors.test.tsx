@@ -71,7 +71,12 @@ describe("failed detail reads", () => {
   it("memory known from the list does not show an empty body editor", async () => {
     state.q = errored(fail);
     await mount(<MemoryDetail id="m-x" all={listed} onClose={() => {}} onNavigate={() => {}} />);
-    expect(host.textContent).toContain("Couldn’t load memories");
+    expect(host.textContent).toContain("Couldn’t load this memory");
+  });
+  it("a disabled memory space still reads as a sentence", async () => {
+    state.q = errored(new CallError("validation", "memories space is disabled"));
+    await mount(<MemoryDetail id="m-x" onClose={() => {}} onNavigate={() => {}} />);
+    expect(host.textContent).toContain("Memories are turned off in this vault");
   });
   it("note listed as a fallback but gone says so", async () => {
     state.q = errored(new CallError("not_found", "not found"));
