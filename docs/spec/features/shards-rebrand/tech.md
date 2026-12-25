@@ -3,7 +3,7 @@ type: feature-tech
 feature: shards-rebrand
 sibling: product.md
 parent: ../../tech/architecture/README.md
-updated: 2026-11-02
+updated: 2026-12-24
 ---
 
 # Feature: Shards Rebrand — Architecture
@@ -41,7 +41,7 @@ src/domain/notes.rs, src/domain/memories.rs   # is_mesh_stem → is_shards_stem;
 src/**                             # remaining copy: help, notices, doc comments
 plugins/mesh/** → plugins/shards/**          # .mcp.json {"shards":{"command":"shards-mcp"}}, hooks, skills/shards/SKILL.md
 .claude-plugin/marketplace.json    # plugin "shards", source ./plugins/shards
-scripts/smoke.sh, scripts/install.sh, .github/workflows/ci.yml, hooks/session_start.json
+scripts/install.sh, .github/workflows/ci.yml, hooks/session_start.json
 tests/**                           # cargo_bin("shards"), shards_* tool names, expected strings
 README.md, AGENTS.md, docs/concepts.md, config.example.toml
 ```
@@ -54,7 +54,6 @@ src/cli/admin.rs           # init writes canonical path; status `legacy` list   
 src/bin/shards-mcp.rs      # nothing: notices come from config load on stderr
 tests/common/mod.rs        # env_remove MESH_* as well as SHARDS_*                               ~6 LOC
 tests/compat_env_cli.rs    # NEW: CLI-level fallback + notice scenarios                          ~160 LOC
-scripts/smoke.sh           # unset MESH_* and SHARDS_INDEXED_TIMEOUT_MS                          ~2 LOC
 Cargo.toml, plugins/shards/.claude-plugin/plugin.json   # version 0.2.0 → 0.3.0
 README.md                  # "Upgrading from mesh" section (the migration note)
 ```
@@ -94,8 +93,8 @@ Resolution order, unchanged apart from the names:
 | `init` default vault | `home_path("vault")` |
 | Watch lock | `$XDG_RUNTIME_DIR/shards-<hash12>.watch.lock` → `~/.shards/run/…` (no fallback) |
 
-`SHARDS_BIN` is read only by `scripts/smoke.sh`, with no fallback. That is a developer tool, not
-product surface.
+`SHARDS_BIN` is read only by developer tooling (`scripts/demo-vault.sh`, the e2e harness), with
+no fallback. It is not product surface.
 
 ### Compat additions (open)
 
@@ -178,7 +177,6 @@ This gate is the only residue gate. The root plan's 14-DONE gate cites it and do
 `SHARDS_CONFIG_PATH`, `SHARDS_AGENT`, `SHARDS_VAULT` and `SHARDS_INDEXED_BIN`. With the fallback in
 place, an operator's `MESH_AGENT` or `MESH_VAULT` now leaks into every test. The fix: remove the
 `MESH_*` twin of each, plus `SHARDS_INDEXED_TIMEOUT_MS` and `MESH_INDEXED_TIMEOUT_MS`.
-`scripts/smoke.sh` line 33 gets the same list in its `unset`.
 
 ### Compat tests
 

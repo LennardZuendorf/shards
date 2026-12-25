@@ -1,6 +1,6 @@
 ---
 type: flow
-updated: 2026-11-20
+updated: 2026-12-24
 ---
 
 # plan-now: Now exit review
@@ -22,14 +22,14 @@ and does not by itself gate the word. The owning requirement for each row is in 
 | Upcoming | `apps/desktop/src/lib/dates.test.ts`; /22 P4 |
 | Project create, rename, colour and order | `apps/desktop/src/components/task/project-actions.test.ts`; /22 P5 |
 | Archive and delete a project | /22 P6 |
-| Sections | `tests/task_v2_cli.rs`; /22 P7 |
-| Subtasks | `tests/task_v2_cli.rs`; /22 P8 |
+| Sections | `tests/task_fields_cli.rs`; /22 P7 |
+| Subtasks | `tests/task_fields_cli.rs`; /22 P8 |
 | Labels | /22 P9 |
-| Four priorities | `tests/task_v2_cli.rs`; /22 P10 |
-| Due date with optional time | `tests/task_v2_cli.rs`; /22 P11 |
-| Deadline | `tests/task_v2_cli.rs`; /22 P12 |
-| Recurrence | `tests/task_v2_cli.rs`; /22 P13 |
-| Due-date filters | `tests/task_v2_cli.rs`; /22 P14 |
+| Four priorities | `tests/task_fields_cli.rs`; /22 P10 |
+| Due date with optional time | `tests/task_fields_cli.rs`; /22 P11 |
+| Deadline | `tests/task_fields_cli.rs`; /22 P12 |
+| Recurrence | `tests/task_fields_cli.rs`; /22 P13 |
+| Due-date filters | `tests/task_fields_cli.rs`; /22 P14 |
 | List and board layouts | /22 P15 |
 | Manual reorder by drag | /22 P16 |
 | Markdown task description | /22 P17 |

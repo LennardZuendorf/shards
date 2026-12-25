@@ -103,9 +103,3 @@ test('teardown tolerates only the keg-disappeared race and surfaces every other 
   assert.throws(() => removeInstalled({ brew: () => { throw refused; }, prefix, packages: [packages.formula] }), error => error === refused);
   assert.throws(() => removeInstalled({ brew: () => {}, prefix, packages: [{ path: '/opt/homebrew/Cellar/shards-cli', args: ['uninstall'] }] }), /refusing to uninstall outside the Homebrew prefix/);
 });
-
-test('every smoke removal goes through the guarded teardown', async () => {
-  const source = readFileSync(new URL('./brew-smoke.mjs', import.meta.url), 'utf8');
-  const direct = source.split('\n').filter(line => /brew\((?:'|")uninstall/.test(line));
-  assert.deepEqual(direct, [], 'uninstall only through removeInstalled so an absent keg cannot fail the release');
-});

@@ -1,6 +1,6 @@
 ---
 type: flow
-updated: 2026-12-10
+updated: 2026-12-24
 ---
 
 # plan: Feature Sequence (1/3)
@@ -20,14 +20,14 @@ pre-pivot plan. Their contracts live in [tech-core.md](../../tech/core/README.md
 | 5 | tasks-graph | Derived readiness, `block`/`unblock`, strict claim (exit 5), `task next` | `tests/task_dep_cli.rs` | DONE | — |
 | 6 | mesh-rebrand | Historical tree-wide rename to "mesh" (superseded by row 14) | — | DONE | — |
 | 7 | cli-toolset-rework | `graph`/`project` lenses, CI startup guard | `tests/lens_cli.rs` | DONE | — |
-| 8 | vault-agnostic | `[core].vault_path` + permanent aliases | `tests/foundation_cli.rs` | DONE | — |
+| 8 | vault-agnostic | `[core].vault_path` + permanent aliases | `tests/cli_contract.rs` | DONE | — |
 | 9 | core-hardening | Lock compare-and-swaps, structured errors | `tests/race.rs` | DONE | — |
 | 10 | team-awareness + agent-usability | Inbound mentions, `task append`/`release`, `session-start --team`, MCP instructions, `init` | `tests/mcp_cli.rs` | DONE | — |
 | 11 | rust-rewrite | Whole `src/` and `tests/` in Rust; five spaces; no daemon | `cargo test -p shards` | DONE | — |
 | 12 | note-adoption + project-envelope | `note adopt/claim/release`, `--mine`, envelope lens, `--project` filters, 40-tool parity | `tests/note_cli.rs`, `tests/mcp_cli.rs` | DONE | — |
 | 13 | dashboard-tui | Read-only live TUI dashboard | `tests/dashboard_cli.rs` | DONE | — |
 | 14 | shards-rebrand | Everything renamed, compat fallbacks, rewritten `docs/spec/`, README, AGENTS.md | `cargo test -p shards`, rename grep gate | ACTIVE (rename on main: `Cargo.toml` `name = "shards"` from 29fc017/#14. Open: `tests/compat_env_cli.rs` does not exist, the harness lists have no `MESH_*` twins, there is no deprecation notice or `status.legacy`, and the trademark knockout search is unrecorded. The planned 0.3.0 bump is moot — the workspace version is 0.2.0 and v0.2.0 is the latest tag (pre-release, 2026-11-20, no release assets)) | — |
-| 15 | task-model-v2 | v2 fields, recurrence, date/parent/section filters in CLI + MCP + schema | `cargo test -p shards`, `tests/task_v2_cli.rs` | ACTIVE (on main: `src/domain/recur.rs` and `tests/task_v2_cli.rs` are in the tree; units 1–2 DONE, 3–7 and 9 PARTIAL, 8 NOT STARTED) | after feature 14 completes |
+| 15 | task-model-v2 | v2 fields, recurrence, date/parent/section filters in CLI + MCP + schema | `cargo test -p shards`, `tests/task_fields_cli.rs` | ACTIVE (on main: `src/domain/recur.rs` and `tests/task_fields_cli.rs` are in the tree; units 1–2 DONE, 3–7 and 9 PARTIAL, 8 NOT STARTED) | after feature 14 completes |
 | 16 | desktop-app | `shards-host` + Tauri shell + UI prototype (Inbox, Today, Upcoming, Waiting on me, Completed, Projects list/board/table with project management, Table and Board layouts with multi-level grouping, multi-sort, filter queries and saved views (task-table-views: DONE, see [R43 and R44](../../features/desktop-app/product.md) and the [engine decision](../../decisions/task-views-engine.md)), Labels, Search, Agents, Memories, Scratchpads, Notes, ⌘K, quick add, detail pane, live refresh) | `cargo test -p shards-host`, `pnpm -C apps/desktop test` | ACTIVE (working prototype: `crates/shards-host` and `apps/desktop` are in the tree, units 34–41 landed in 29fc017/#14; the acceptance run desktop-app/22 has not been executed — its gate needs a task-model-v2 DONE core) | after feature 14 completes |
 | — | shared vault daemon | One packaged `shards-daemon` for UI, CLI and local MCP | [Cross-surface acceptance](plan-resident-core-rollout.md#local-delivery-gates) | STRATEGY APPROVED; resident-service code and partial CLI routing exist; full local milestone open | Build on the existing host, CLI and desktop paths. Hosted daemon forwarding follows local acceptance. |
 | 16p | private-remote-mcp | [Private MCP adapter + local Rust gateway](../../tech/surfaces/tech-surfaces-private-remote-mcp-1.md#private-remote-mcp), actor/space grants | [receipt](../../../research/private-remote-feasibility.md), [deployment acceptance](plan-private-mcp-deployment-acceptance.md#private-mcp-deployment-acceptance) | DONE (local source only) | After feature 13; real Vercel topology PASS before release |

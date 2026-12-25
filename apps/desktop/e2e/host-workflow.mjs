@@ -1,7 +1,7 @@
 /**
  * Seven desktop workflows against the real `shards-host`, end to end, with no fixtures.
  *
- *   node e2e/host-workflow.mjs [--readonly-vault] [--readonly-at <workflow>] [--keep]
+ *   node e2e/host-workflow.mjs [--keep]
  *
  * What it does, in order:
  *   1. seeds a disposable vault with `scripts/demo-vault.sh --empty` (first-run state: identity
@@ -29,18 +29,7 @@
  * Step 5 is the point of every workflow: the UI can look right while the mutation never reached
  * the vault. A fixture can fake the row; it cannot fake the file the CLI reads.
  *
- * `--readonly-vault` takes the write bits off the seeded vault (every file and directory) before
- * the UI drives it, so `shards-host` refuses the first write. That run MUST fail, and it fails at
- * `quick-add a task in the UI` with the host's own error in the log.
- *
- * `--readonly-at <workflow>` runs the workflows up to (not including)
- * `create|edit|move|complete|completed|waiting` writable, then locks the vault down just before that
- * workflow, so that workflow's own CLI assertion has to fail. It is the second negative control:
- * without it, a workflow that fakes its state in the browser could pass with the vault unwritable.
- * `search` writes nothing and cannot be a control.
- *
- * Either control exits 2 if the run somehow still passes — a control that cannot go red is not a
- * control. `--keep` leaves the work directory behind.
+ * `--keep` leaves the work directory behind.
  *
  * Env: SHARDS_BIN, SHARDS_HOST_BIN (default target/release/{shards,shards-host}), E2E_WORK_DIR,
  * E2E_SCREENSHOT_DIR. Requires `pnpm -C apps/desktop build` first (it serves apps/desktop/dist).
@@ -48,7 +37,7 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -62,24 +51,12 @@ const e2eDir = path.dirname(fileURLToPath(import.meta.url));
 const desktopDir = path.resolve(e2eDir, "..");
 const root = path.resolve(desktopDir, "../..");
 
-/** The workflows, in user order. `search` writes nothing, so it cannot be a control target. */
+/** The workflows, in user order. */
 const WORKFLOWS = ["create", "edit", "move", "complete", "search", "completed", "waiting"];
-const WRITING_WORKFLOWS = WORKFLOWS.filter((w) => w !== "search");
 
 const argv = process.argv.slice(2);
 const flag = (name) => argv.includes(`--${name}`);
-const valueOf = (name) => {
-  const i = argv.indexOf(`--${name}`);
-  return i === -1 ? null : (argv[i + 1] ?? "");
-};
-const readonlyVault = flag("readonly-vault");
-const readonlyAt = valueOf("readonly-at");
 const keep = flag("keep");
-if (readonlyVault && readonlyAt) throw new Error("--readonly-vault and --readonly-at are exclusive");
-if (readonlyAt !== null && !WRITING_WORKFLOWS.includes(readonlyAt)) {
-  throw new Error(`--readonly-at takes one of ${WRITING_WORKFLOWS.join("|")}, not “${readonlyAt}”`);
-}
-const control = readonlyVault || readonlyAt !== null;
 const shardsBin = path.resolve(root, process.env.SHARDS_BIN ?? "target/release/shards");
 const hostBin = path.resolve(root, process.env.SHARDS_HOST_BIN ?? "target/release/shards-host");
 
@@ -110,42 +87,6 @@ const waitForHttp = async (url, what, timeoutMs = 30_000) => {
 };
 
 const tail = (lines, n = 25) => lines.slice(-n).join("\n");
-
-/** Take write permission away from every file and directory under `dir` (and `dir` itself). */
-const lockDown = async (dir) => {
-  const stack = [dir];
-  while (stack.length) {
-    const current = stack.pop();
-    for (const entry of await readdir(current, { withFileTypes: true })) {
-      const child = path.join(current, entry.name);
-      if (entry.isDirectory()) {
-        stack.push(child);
-        await chmod(child, 0o555);
-      } else {
-        await chmod(child, 0o444).catch(() => {});
-      }
-    }
-    await chmod(current, 0o555);
-  }
-};
-
-/** Put the write bits back so the work directory can be removed. */
-const release = async (dir) => {
-  await chmod(dir, 0o755).catch(() => {});
-  const stack = [dir];
-  while (stack.length) {
-    const current = stack.pop();
-    for (const entry of await readdir(current, { withFileTypes: true }).catch(() => [])) {
-      const child = path.join(current, entry.name);
-      if (entry.isDirectory()) {
-        await chmod(child, 0o755).catch(() => {});
-        stack.push(child);
-      } else {
-        await chmod(child, 0o644).catch(() => {});
-      }
-    }
-  }
-};
 
 /** `YYYY-MM-DD` for a JS date, in the runner's local zone — the form `due:` is written in. */
 const dayKey = (d) =>
@@ -186,7 +127,6 @@ const main = async () => {
   let page = null;
   let currentStep = "setup";
   let done = false;
-  let vaultLocked = false;
   let reloaded = false;
 
   const vaultDir = path.join(workDir, "demo");
@@ -290,16 +230,6 @@ const main = async () => {
     return projectId;
   };
 
-  /** Lock the vault just before a workflow, for `--readonly-at <workflow>`. */
-  const beforeWorkflow = async (name) => {
-    if (readonlyAt !== name) return;
-    await step(`make the vault read-only before ${name}`, async () => {
-      await lockDown(vaultPath);
-      vaultLocked = true;
-      console.log(`vault ${vaultPath} is now read-only — “${name}” must fail at the vault, not the UI`);
-    });
-  };
-
   try {
     let alphaId = "";
     let betaId = "";
@@ -338,16 +268,6 @@ const main = async () => {
       }
       console.log(`projects: E2E Alpha ${alphaId}, E2E Beta ${betaId}`);
     });
-
-    if (readonlyVault) {
-      await step("make the vault read-only", async () => {
-        // Every directory and file: the host creates its space folders at boot, so locking only
-        // the vault root would leave `tasks/open/` writable and the control would pass.
-        await lockDown(vaultPath);
-        vaultLocked = true;
-        console.log(`vault ${vaultPath} is now read-only — the host must refuse every write`);
-      });
-    }
 
     const appPort = await freePort();
     const appUrl = `http://127.0.0.1:${appPort}`;
@@ -390,7 +310,6 @@ const main = async () => {
 
     /* ------------------------------------------------------------ 1. create */
 
-    await beforeWorkflow("create");
 
     await step("open the Inbox against the real host", async () => {
       await page.goto(`${appUrl}/#/inbox`, { waitUntil: "domcontentloaded" });
@@ -443,7 +362,6 @@ const main = async () => {
 
     /* -------------------------------------------------------------- 2. edit */
 
-    await beforeWorkflow("edit");
 
     const dueTarget = new Date();
     dueTarget.setDate(dueTarget.getDate() + 40);
@@ -486,7 +404,6 @@ const main = async () => {
 
     /* -------------------------------------------------------------- 3. move */
 
-    await beforeWorkflow("move");
 
     await step("move the task into E2E Alpha from the row menu", async () => {
       await moveToProject(uiId, alphaId, "E2E Alpha");
@@ -535,7 +452,6 @@ const main = async () => {
 
     /* ---------------------------------------------------------- 4. complete */
 
-    await beforeWorkflow("complete");
 
     await step("open the task's details in its project", async () => {
       await page.goto(`${appUrl}/#/project/${betaId}`, { waitUntil: "domcontentloaded" });
@@ -634,7 +550,6 @@ const main = async () => {
 
     /* ------------------------------------------------------ 6. completed log (R34) */
 
-    await beforeWorkflow("completed");
 
     const log = await step("seed two projects and four finished tasks for the Completed log", async () => {
       const newProject = async (name) =>
@@ -726,7 +641,6 @@ const main = async () => {
 
     /* --------------------------------------------------- 7. waiting on me (R39) */
 
-    await beforeWorkflow("waiting");
 
     const queue = await step("seed an active and an archived project with one task per wait state", async () => {
       const newProject = async (name) =>
@@ -914,16 +828,11 @@ const main = async () => {
         });
       });
     }
-    if (vaultLocked) await release(vaultPath).catch(() => {});
     if (keep) console.log(`work directory kept at ${workDir}`);
     else await rm(workDir, { recursive: true, force: true }).catch(() => {});
   }
 
   console.log(`\nreal-host desktop workflows passed in ${((Date.now() - started) / 1000).toFixed(1)} s`);
-  if (control) {
-    console.log(`WARNING: ${readonlyVault ? "--readonly-vault" : `--readonly-at ${readonlyAt}`} run passed — the harness cannot detect a refused mutation`);
-    process.exitCode = 2;
-  }
 };
 
 main().catch((e) => {

@@ -244,7 +244,7 @@ emitter is hand-written), `serde_json` with `preserve_order` + `indexmap` (order
 - Rust: `cargo fmt`, `cargo clippy`, `cargo test`, `assert_cmd` + `predicates` (integration
   tests drive the real binary), `tempfile`, `serial_test`, `cargo-llvm-cov` (coverage floor in
   CI).
-- `pre-commit`: local hooks that run the same commands CI runs.
+- `pre-commit`: local hooks for fmt, clippy and test. `task check` runs what CI runs.
 - Frontend: pnpm scripts in `apps/desktop`.
 
 ---
@@ -254,16 +254,19 @@ emitter is hand-written), `serde_json` with `preserve_order` + `indexmap` (order
 ### Common commands
 
 ```bash
+# what CI runs (scripts/changes.ts picks the parts; node 24)
+task check                                           # your changes; `task check -- --all` for everything
+task spec | task lint | task test | task e2e         # one kind of check, whole
+
 # core (lib + CLI + stdio MCP)
 cargo build -p shards -p shards-host --bins          # local client and daemon executables
 cargo build --release -p shards -p shards-host --bins # optimized clients and daemon
 cargo fmt --all --check                              # format gate (whole workspace)
 cargo clippy --all-targets --locked -- -D warnings   # lint gate (core; default-members = ["."])
-cargo clippy --workspace --exclude shards-desktop --all-targets --locked -- -D warnings  # CI check job
+cargo clippy --workspace --exclude shards-desktop --all-targets --locked -- -D warnings  # CI lint job
 cargo test -p shards                                 # the core suite
 cargo test -p shards --test note_cli                 # one integration file
-cargo llvm-cov --locked --fail-under-lines 80        # coverage gate (ratchets up, never down)
-./scripts/smoke.sh                                   # verb smoke test against a throwaway vault
+cargo llvm-cov --locked --fail-under-lines 80        # core coverage floor (ratchets up, never down)
 cargo run -q --bin shards -- --help                  # CLI help (three bins, no default-run)
 ./scripts/install.sh                                 # install matching clients and daemon
 
@@ -302,6 +305,20 @@ node scripts/release/desktop.mjs build aarch64-apple-darwin dist/release
   ordering is a composition of stable sorts.
 - New workspace crates mirror the same clippy denies.
 
+### CI and tests
+
+CI runs only what the changed files can affect. The contract is [docs/spec/tech/ci.md](docs/spec/tech/ci.md). Keep it that way:
+
+- **One pull request workflow.** Add a step or job to `ci.yml`, never a second workflow for pull requests. Scheduled checks go in
+  `weekly.yml`. `release.yml` calls `ci.yml`, so a release runs everything.
+- **Shared names only.** Jobs are `changes`, `spec`, `lint`, `test`, `test (macos)`, `e2e` and `ci`. `ci` is the one check a ruleset requires.
+- **The rules say what to skip.** They live in `scripts/changes.ts`. When you add a top-level folder, add a
+  rule and a case in `scripts/changes.test.ts`. A path without a rule runs everything.
+- **Tests have a place.** CLI and MCP behaviour goes in `tests/<verb>_cli.rs`, crate tests in
+  `crates/<crate>/tests/`, frontend tests next to the component, browser workflows in `apps/desktop/e2e/`. Name a test after the behaviour it covers.
+- **Test the product.** Do not add tests that pin docs wording, source text or the shape of CI.
+- **Run `task check` before you push.** It picks the same checks as a pull request.
+
 ### Git commit standards
 
 Format: **`type(scope): subject`**. Write it imperative and lowercase, at most 50 chars, with no
@@ -339,7 +356,7 @@ shards/
 ├── Cargo.toml, Cargo.lock, rust-toolchain.toml, rustfmt.toml, clippy.toml
 ├── config.example.toml  # every config key, documented; loaded by tests/bundle.rs
 ├── docs/screenshots/    # desktop prototype screenshots used by the README
-├── scripts/             # smoke.sh, install.sh, demo-vault.sh and the TypeScript
+├── scripts/             # check.ts + changes.ts (CI), install.sh, demo-vault.sh and the TypeScript
 │                        #   native agent-plugin packager/tests (Node build tooling only)
 ├── docs/spec/           # layered spec, managed through the `spec` skill
 │   ├── README.md AGENTS.md product.md tech.md design.md plan.md lessons.md
@@ -361,7 +378,7 @@ shards/
 │   ├── cli/                         # one file per verb family + globals, out, admin, watch, dashboard
 │   └── mcp/                         # stdio JSON-RPC server, schemas, the 43-tool table
 ├── tests/               # one integration file per verb family, plus compat_corpus, race,
-│                        #   bundle, foundation_cli, review_regressions
+│                        #   bundle, cli_contract, vault_invariants_cli
 ├── crates/              # added by desktop-app
 │   ├── shards-host/     # lib.rs (Host::call, watcher, identity), tools.rs (20 host_* names),
 │   │                    #   members.rs ([core].me, [[members]]), bin/shards-host.rs (axum

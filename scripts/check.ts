@@ -1,0 +1,164 @@
+// The checks CI and `task` run. Node 24.
+//
+//   node scripts/check.ts                       what a PR would run for your changes (`task check`)
+//   node scripts/check.ts --all                 everything
+//   node scripts/check.ts lint|test|e2e|macos|spec
+//
+// CI passes PARTS (from scripts/changes.ts) to narrow a job; without it a named check runs whole.
+// DESKTOP=false skips the desktop app, for a release that ships only the CLI.
+import { execFileSync, spawnSync } from 'node:child_process';
+import { resolve } from 'node:path';
+import { detect, jobsFor, PARTS, type Part } from './changes.ts';
+
+process.chdir(resolve(import.meta.dirname, '..'));
+
+const args = process.argv.slice(2);
+const command = args.find(arg => !arg.startsWith('--')) ?? 'check';
+const CI = Boolean(process.env.CI);
+const desktop = process.env.DESKTOP !== 'false';
+const parts: Part[] = process.env.PARTS !== undefined
+  ? (process.env.PARTS.split(',').filter(Boolean) as Part[])
+  : command === 'check' && !args.includes('--all') ? detect({}) : [...PARTS];
+const has = (...names: Part[]) => names.some(name => parts.includes(name));
+
+function run(program: string, argv: string[], env: NodeJS.ProcessEnv = {}) {
+  console.log(`$ ${program} ${argv.join(' ')}`);
+  const done = spawnSync(program, argv, { stdio: 'inherit', env: { ...process.env, ...env } });
+  if (done.status !== 0) {
+    console.error(`check failed: ${program} ${argv.join(' ')} (${done.error?.message ?? done.signal ?? done.status})`);
+    process.exit(1);
+  }
+}
+const found = (program: string) => !spawnSync(program, ['--version'], { stdio: 'ignore' }).error;
+const pnpm = (dir: string, ...argv: string[]) => run('pnpm', ['-C', dir, ...argv]);
+const install = (dir: string) => pnpm(dir, 'install', '--frozen-lockfile');
+const APP = 'apps/desktop';
+const REMOTE = 'services/shards-remote';
+
+function spec() {
+  const vibe = found('vibe') ? ['vibe', 'spec'] : ['vibe-spec'];
+  run(vibe[0], [...vibe.slice(1), 'validate', '--strict']);
+}
+
+// The CLI's cold-start budget depends on the core linking no async runtime and no UI
+// (docs/spec/tech.md).
+function coreDependencyGuard() {
+  const tree = execFileSync('cargo', ['tree', '-p', 'shards', '-e', 'normal', '--prefix', 'none', '--locked'], { encoding: 'utf8' });
+  const banned = tree.split('\n').filter(line => /^(tokio|axum|tauri) /.test(line));
+  if (banned.length) {
+    console.error(`check failed: the shards core links an async or UI crate:\n${banned.join('\n')}`);
+    process.exit(1);
+  }
+}
+
+function lint() {
+  if (has('rust', 'shell')) run('cargo', ['fmt', '--all', '--', '--check']);
+  if (has('rust')) {
+    run('cargo', ['clippy', '--workspace', '--exclude', 'shards-desktop', '--all-targets', '--locked', '--', '-D', 'warnings']);
+    coreDependencyGuard();
+  }
+  if (has('web', 'release')) install(APP);
+  if (has('web')) {
+    pnpm(APP, 'exec', 'tsc', '-b');
+    pnpm(APP, 'lint');
+  }
+  if (has('remote')) {
+    install(REMOTE);
+    pnpm(REMOTE, 'lint');
+  }
+  if (has('release')) {
+    run('node', ['scripts/release/version.mjs', 'check']);
+    // Explicit files from apps/desktop, which holds the compiler and the Node types.
+    pnpm(APP, 'exec', 'tsc', '--ignoreConfig', '--noEmit', '--strict', '--target', 'esnext', '--module', 'preserve',
+      '--moduleResolution', 'bundler', '--allowImportingTsExtensions', '--types', 'node', '--typeRoots', './node_modules/@types',
+      ...['package-agent-plugin.ts', 'package-agent-plugin.test.ts', 'changes.ts', 'changes.test.ts', 'check.ts',
+        'e2e-binaries.ts', 'release/daemon-soak.ts', 'release/daemon-upgrade.ts',
+        'release/daemon-upgrade-promotion.test.ts', 'release/daemon-upgrade-desktop.test.ts'].map(file => `../../scripts/${file}`));
+  }
+  if (has('all')) {
+    if (found('actionlint') || CI) run('actionlint', []);
+    else console.log('skipped: actionlint is not installed');
+  }
+}
+
+// One instrumented build runs every Rust test. The floor is measured after the core's own tests,
+// so host and gateway tests cannot raise it. 80 % lines: it ratchets up, never down.
+const COVERAGE = `set -euo pipefail
+source <(cargo llvm-cov show-env --sh)
+cargo llvm-cov clean --workspace
+cargo build --locked -p shards-host --bins
+cargo test --locked -p shards
+cargo llvm-cov report --package shards --fail-under-lines 80
+cargo test --locked --workspace --exclude shards-desktop --exclude shards
+`;
+// The remote service's end-to-end test drives the real Rust gateway.
+const REMOTE_TESTS = 'SHARDS_GATEWAY_BIN="$PWD/target/debug/shards-gateway" pnpm -C services/shards-remote test\n';
+
+function test() {
+  if (has('rust', 'remote')) {
+    install(REMOTE);
+    const build = has('rust') ? COVERAGE : 'set -euo pipefail\ncargo build --locked -p shards-host --bins -p shards-gateway\n';
+    run('bash', ['-c', build + REMOTE_TESTS]);
+  }
+  if (has('web')) {
+    install(APP);
+    pnpm(APP, 'test');
+  }
+  if (has('release')) {
+    run('bash', ['-c', 'node --test scripts/release/*.test.mjs scripts/release/*.test.ts scripts/package-agent-plugin.test.ts scripts/changes.test.ts']);
+  }
+}
+
+// macOS only: the platform's `cfg` paths and the Tauri shell, which needs a system webview.
+function macos(testedAlready = false) {
+  const shell = desktop && has('rust', 'shell', 'release');
+  if (shell) {
+    // Tauri's generate_context! needs apps/desktop/dist before any cargo command on the crate.
+    install(APP);
+    pnpm(APP, 'build');
+    run('node', ['scripts/release/desktop.mjs', 'stage']);
+  }
+  const scope = shell ? (has('rust') ? ['--workspace'] : ['-p', 'shards-desktop']) : ['--workspace', '--exclude', 'shards-desktop'];
+  if (!shell && !has('rust')) return;
+  run('cargo', ['clippy', ...scope, '--all-targets', '--locked', '--', '-D', 'warnings']);
+  if (testedAlready) {
+    if (shell) run('cargo', ['test', '-p', 'shards-desktop', '--locked']);
+    return;
+  }
+  if (has('rust')) run('cargo', ['build', '--locked', '-p', 'shards-host', '--bins']);
+  // The subprocess-race tests already launch many clients inside a single case.
+  run('cargo', ['test', ...scope, '--locked'], { RUST_TEST_THREADS: '3' });
+}
+
+function e2e() {
+  if (!has('rust', 'web')) return;
+  run('cargo', ['build', '--release', '--locked', '-p', 'shards', '-p', 'shards-host']);
+  if (desktop) {
+    install(APP);
+    pnpm(APP, 'build');
+    pnpm(APP, 'e2e');
+    run('node', ['apps/desktop/a11y/run.mjs']);
+  }
+  if (has('rust')) run('node', ['scripts/e2e-binaries.ts']);
+}
+
+const checks: Record<string, () => void> = { spec, lint, test, macos: () => macos(), e2e };
+
+if (command === 'check') {
+  const jobs = jobsFor(parts);
+  console.log(`changed parts: ${parts.join(', ') || 'none'}`);
+  if (jobs.spec) spec();
+  if (jobs.lint) lint();
+  if (jobs.test) test();
+  if (jobs.macos) {
+    if (process.platform === 'darwin') macos(jobs.test && has('rust'));
+    else console.log('skipped: test (macos) needs macOS');
+  }
+  if (jobs.e2e) e2e();
+  console.log('check passed');
+} else if (checks[command]) {
+  checks[command]();
+} else {
+  console.error(`unknown check: ${command} (spec, lint, test, macos, e2e)`);
+  process.exit(2);
+}

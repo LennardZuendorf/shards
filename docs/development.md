@@ -10,11 +10,22 @@ You need Rust 1.94+; `rustup` picks the pinned version.
 ```bash
 cargo build -p shards -p shards-host --bins   # CLI, MCP server and daemon
 cargo test -p shards                          # core tests
-./scripts/smoke.sh                            # every command against a temporary vault
 ./scripts/install.sh                          # install into ~/.cargo/bin
 ```
 
 Build the daemon together with the CLI. The CLI starts the `shards-daemon` that sits beside it.
+
+## Checks
+
+CI runs only what a change can affect, and [`task`](https://taskfile.dev) runs the same locally:
+
+```bash
+task check            # what a PR runs for your changes; `task check -- --all` for everything
+task spec             # the spec tree (needs `vibe` or `vibe-spec`)
+task lint             # format, clippy, types
+task test             # Rust with the coverage floor (needs cargo-llvm-cov), frontend, remote, release
+task e2e              # release binaries, desktop workflows, accessibility (needs Playwright Chromium)
+```
 
 ## Desktop app
 
@@ -62,7 +73,7 @@ Tests use a stand-in for `indexed`. To test the real one:
 SHARDS_INDEXED_BIN=/path/to/indexed cargo test --test indexed_conformance -- --nocapture
 ```
 
-Without a binary the test prints `skipped`. In CI, start the **Indexed conformance** workflow by hand.
+Without a binary the test prints `skipped`. The **Weekly** workflow runs it; you can also start it by hand.
 `scripts/record-indexed-envelope.sh` records a new fixture.
 
 ## Releases

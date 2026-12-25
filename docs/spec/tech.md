@@ -1,6 +1,6 @@
 ---
 type: hub
-updated: 2026-12-10
+updated: 2026-12-24
 ---
 
 # Shards — Tech
@@ -11,6 +11,7 @@ The [daemon design](tech/architecture/tech-resident-core-design.md) defines the 
 - [Resident core spec sets](decisions/resident-core-spec-sets.md): `tech-resident-core-*` is the one canonical set; `tech-core-service-*` was the folded draft.
 - [core](tech/core/README.md).
 - [surfaces](tech/surfaces/README.md).
+- [CI](tech/ci.md): checks, change rules and where tests go.
 
 Task views (desktop app):
 

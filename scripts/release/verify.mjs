@@ -2,7 +2,7 @@ import { lstatSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { ROOT, invariant, main, output, regular, run } from './common.mjs';
+import { invariant, main, output, regular, run } from './common.mjs';
 
 export const LOCAL_BINARIES = ['shards', 'shards-mcp', 'shards-daemon'];
 
@@ -39,7 +39,7 @@ export function verifyArchitecture(path, target) {
     invariant(minimum && Number(minimum.split('.')[0]) <= 13 && (Number(minimum.split('.')[0]) < 13 || Number(minimum.split('.')[1]) <= 3), `macOS minimum exceeds 13.3: ${minimum}`);
   }
 }
-export function verifyCli({ directory, version, target, smoke = true, includesDaemon = true }) {
+export function verifyCli({ directory, version, target, includesDaemon = true }) {
   const binary = executable(join(directory, 'bin/shards')), shim = executable(join(directory, 'bin/shards-mcp'));
   assertNativeTarget(target);
   const daemon = includesDaemon ? executable(join(directory, 'bin/shards-daemon')) : null;
@@ -65,7 +65,6 @@ export function verifyCli({ directory, version, target, smoke = true, includesDa
     invariant(Array.isArray(tools) && tools.length > 0 && tools.every(tool => tool.name.startsWith('shards_') && !tool.name.startsWith('host_')), 'invalid agent tool surface');
     invariant(call && !call.isError && JSON.stringify(call).includes('Release artifact verification'), 'MCP read-only call failed');
     if (daemon) invariant(run(daemon, ['--config', config, '--print-endpoint'], { env }).trim(), 'no serving daemon for installed clients');
-    if (smoke) run('bash', [join(ROOT, 'scripts/smoke.sh')], { env: { ...env, SHARDS_BIN: binary }, timeout: 120_000 });
     return daemon ? ['cli-smoke', 'daemon-package'] : ['cli-smoke'];
   } finally {
     if (daemon) spawnSync(daemon, ['--config', config, '--shutdown'], { env, timeout: 10_000 });

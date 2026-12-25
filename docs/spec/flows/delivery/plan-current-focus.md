@@ -1,6 +1,6 @@
 ---
 type: flow
-updated: 2026-12-10
+updated: 2026-12-24
 ---
 
 # plan: Current Focus
@@ -14,7 +14,7 @@ The following delivery snapshot is dated 2026-11-30.
 - **On `main` at that snapshot:** the rename to `shards` (`Cargo.toml` package `shards`, **now 0.2.0**; the
   rename itself landed at 0.1.0, #14);
   task model v2 fields, recurrence and the v2 filters in CLI, MCP and schema (`src/model/task.rs`,
-  `src/domain/recur.rs`, `tests/task_v2_cli.rs`); the app, `crates/shards-host` and the Flint slice
+  `src/domain/recur.rs`, `tests/task_fields_cli.rs`); the app, `crates/shards-host` and the Flint slice
   (`apps/desktop/src/styles/flint.css`, [verification](../../../design/flint-verification.md),
   #45/#57/#73/#80/#81/#86); the private MCP local source (`crates/shards-gateway`,
   `services/shards-remote`, #64) with one loopback run recorded (#69).
@@ -54,7 +54,7 @@ MCP deployment gates release, not the dogfood.
   enrollment wait on operator approval, and every check in
   [sequence 2](plan-feature-sequence-2.md#local-harness-activation-follow-up) is still open.
 - **Merge queue.** #87, #88 (v0.2.0), #89 (re-stamp) here, plus vibe#98, which unblocks
-  `fetch-depth: 0` in `quality / release-tools`: that shallow checkout
-  (`.github/workflows/quality.yml`) never runs SF29, the `updated:` rule.
+  `fetch-depth: 0` in the `spec` job: its shallow checkout
+  (`.github/workflows/ci.yml`) never runs SF29, the `updated:` rule.
 
 Parent: [Section index](README.md).

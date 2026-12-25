@@ -1,0 +1,19 @@
+# The same checks CI runs. https://taskfile.dev; each task is `node scripts/check.ts <name>`.
+version: '3'
+
+tasks:
+  check:
+    desc: What a PR runs for your changes (`task check -- --all` for everything)
+    cmd: node scripts/check.ts {{.CLI_ARGS}}
+  spec:
+    desc: Validate the spec tree
+    cmd: node scripts/check.ts spec
+  lint:
+    desc: Format, clippy, dependency guard, types, workflow syntax
+    cmd: node scripts/check.ts lint
+  test:
+    desc: Rust (with the coverage floor), frontend, remote service and release tooling tests
+    cmd: node scripts/check.ts test
+  e2e:
+    desc: The built binaries, the desktop workflows and the accessibility scan
+    cmd: node scripts/check.ts e2e
