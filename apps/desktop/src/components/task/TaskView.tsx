@@ -301,7 +301,7 @@ function useTaskKeyboard() {
     },
     { description: "Lift subtask out of its parent", group, allowDefault: true },
   );
-  const picker = (kind: "project" | "date" | "labels") => () => {
+  const picker = (kind: "project" | "date" | "labels" | "assign") => () => {
     const t = current();
     if (!t) return;
     select(t.id, { scroll: true });
@@ -310,4 +310,5 @@ function useTaskKeyboard() {
   useTaskKey("v", picker("project"), { description: "Move to project", group });
   useTaskKey("s", picker("date"), { description: "Schedule…", group });
   useTaskKey("l", picker("labels"), { description: "Labels", group });
+  useTaskKey("a", picker("assign"), { description: "Assign…", group });
 }

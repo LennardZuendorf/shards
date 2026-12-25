@@ -18,11 +18,22 @@ vi.mock("@/lib/hooks", () => ({
 vi.mock("@/app/detail", () => ({
   openTask: vi.fn(),
   closeDetail: vi.fn(),
+  registerDetailRenderer: () => () => {},
   useDetail: () => ({ isOpen: () => false, target: null }),
 }));
 vi.mock("./TaskMenu", () => ({ TaskMenuItems: () => null, default: () => null }));
+type PickerProps = { value: string | null | undefined; onPick: (id: string) => void };
+const h = vi.hoisted(() => ({ member: null as PickerProps | null, setOwner: vi.fn() }));
+vi.mock("./actions", async (load) => {
+  const real = await load<typeof import("./actions")>();
+  return { ...real, useTaskActions: () => ({ ...real.useTaskActions(), setOwner: h.setOwner }) };
+});
 vi.mock("./pickers", () => ({
   LabelPickerContent: () => null,
+  MemberPickerContent: (props: PickerProps) => {
+    h.member = props;
+    return <div data-member-picker="" />;
+  },
   PriorityItems: () => null,
   ProjectPickerContent: () => null,
   ScheduleContent: () => null,
@@ -31,6 +42,7 @@ vi.mock("./TaskComposer", () => ({ TaskComposer: () => null }));
 
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { type TaskGroupSpec, TaskList } from "./TaskList";
+import { TaskView } from "./TaskView";
 import { clearMulti, extendSelection, moveSelection, multiIds, rowTask, select, selectedId, toggleMulti, visibleRowIds } from "./selection";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -56,24 +68,31 @@ const task = (id: string, order: number, extra: Partial<Task> = {}): Task => ({
 let host: HTMLDivElement | null = null;
 let root: ReturnType<typeof createRoot> | null = null;
 
-function Harness({ groups }: { groups: TaskGroupSpec[] }) {
+/** `keys` wraps the list in a TaskView, which registers the task keys. */
+function Harness({ groups, keys }: { groups: TaskGroupSpec[]; keys?: boolean }) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   return (
     <QueryClientProvider client={client}>
       <TooltipProvider>
         <div id="main">
-          <TaskList groups={groups} storageKey="ttv8" />
+          {keys ? (
+            <TaskView title="t">
+              <TaskList groups={groups} storageKey="ttv8" />
+            </TaskView>
+          ) : (
+            <TaskList groups={groups} storageKey="ttv8" />
+          )}
         </div>
       </TooltipProvider>
     </QueryClientProvider>
   );
 }
 
-async function mount(groups: TaskGroupSpec[]) {
+async function mount(groups: TaskGroupSpec[], keys = false) {
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
-  await act(async () => root!.render(<Harness groups={groups} />));
+  await act(async () => root!.render(<Harness groups={groups} keys={keys} />));
 }
 
 async function unmount() {
@@ -169,5 +188,19 @@ describe("ttv/8 TaskList registers its visible order", () => {
     await act(async () => toggle!.click());
     expect(visibleRowIds()).toEqual(["q1"]);
     expect(rendered()).toEqual(["q1"]);
+  });
+});
+
+describe("assign key", () => {
+  it("opens the member picker on the selected row and assigns the pick", async () => {
+    const t = task("p1", 1024);
+    await mount([group("a", [t])], true);
+    act(() => select("p1"));
+    await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "a", code: "KeyA", bubbles: true })));
+    expect(document.querySelector("[data-member-picker]")).not.toBeNull();
+    expect(h.member?.value).toBe("lennard");
+    await act(async () => h.member!.onPick("claude"));
+    expect(h.setOwner).toHaveBeenCalledWith(t, "claude");
+    expect(document.querySelector("[data-member-picker]")).toBeNull();
   });
 });

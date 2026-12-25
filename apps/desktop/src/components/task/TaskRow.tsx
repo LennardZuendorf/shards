@@ -44,7 +44,7 @@ import { cn } from "@/lib/utils";
 import { useTaskActions, type TaskActions } from "./actions";
 import { useActingMe } from "./hooks";
 import { descriptionPreview } from "./model";
-import { LabelPickerContent, PriorityItems, ProjectPickerContent, ScheduleContent } from "./pickers";
+import { LabelPickerContent, MemberPickerContent, PriorityItems, ProjectPickerContent, ScheduleContent } from "./pickers";
 import { TaskMenuItems } from "./TaskMenu";
 import {
   completeAnimated,
@@ -584,6 +584,15 @@ function RowPickerPopover({ task, actions }: { task: Task; actions: TaskActions 
           />
         )}
         {kind === "labels" && <LabelPickerContent value={task.tags} onChange={(l) => actions.setLabels(task, l)} />}
+        {kind === "assign" && (
+          <MemberPickerContent
+            value={task.owner}
+            onPick={(id) => {
+              close();
+              actions.setOwner(task, id);
+            }}
+          />
+        )}
       </PopoverContent>
     </Popover>
   );

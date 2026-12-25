@@ -84,6 +84,7 @@ const REFERENCE: { group: string; items: [string, string][] }[] = [
       ["enter", "Open details"],
       ["e", "Complete"],
       ["x", "Select"],
+      ["a", "Assign"],
       ["1|2|3|4", "Set priority"],
       ["t", "Due today"],
       ["shift+t", "Due tomorrow"],

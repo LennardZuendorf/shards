@@ -292,10 +292,10 @@ export const rowPlace = (id: string | null) => (id ? (places.get(id) ?? null) : 
 
 /* ----------------------------------------------------------- row pickers */
 
-export type RowPicker = "project" | "date" | "labels";
+export type RowPicker = "project" | "date" | "labels" | "assign";
 let picker: { id: string; kind: RowPicker } | null = null;
 
-/** Open a picker anchored on a row (keyboard `v`, `s`, `l`). `null` closes it. */
+/** Open a picker anchored on a row (keyboard `v`, `s`, `l`, `a`). `null` closes it. */
 export function openRowPicker(next: { id: string; kind: RowPicker } | null) {
   picker = next;
   emit();
