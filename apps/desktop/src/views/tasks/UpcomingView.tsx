@@ -18,6 +18,7 @@ import { useOthersGroup } from "@/components/task/others-group";
 import { ScopeToggle } from "@/components/task/ScopeToggle";
 import { cn } from "@/lib/utils";
 import { useTodayKey } from "@/lib/now";
+import { scrollBehavior } from "@/lib/scroll-behavior";
 
 const DAY_GAP = 8;
 
@@ -87,7 +88,7 @@ export function UpcomingView() {
       const group = document.getElementById(`day-${key}`)?.closest("header");
       if (!el || !strip || !group) return;
       const top = el.scrollTop + group.getBoundingClientRect().top - el.getBoundingClientRect().top - strip.offsetHeight - DAY_GAP;
-      el.scrollTo({ top, behavior: "smooth" });
+      el.scrollTo({ top, behavior: scrollBehavior() });
     });
   };
 

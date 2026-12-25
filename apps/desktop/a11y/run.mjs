@@ -261,6 +261,31 @@ const overlays = [
       return problems;
     },
   },
+  {
+    name: "reduced-motion",
+    hash: "#/settings",
+    context: { reducedMotion: "reduce" },
+    init: () => {
+      window.__scrolls = [];
+      const scroll = Element.prototype.scrollIntoView;
+      Element.prototype.scrollIntoView = function (options) { window.__scrolls.push(options?.behavior); return scroll.call(this, options); };
+    },
+    ready: (page) => page.getByRole("navigation", { name: "Settings sections" }),
+    skipAxe: true,
+    check: async (page) => {
+      await page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Keyboard" }).click();
+      return page.evaluate(() => {
+        const problems = window.__scrolls.includes("smooth") ? ["smooth scroll under reduced motion"] : [];
+        for (const name of ["animate-pulse", "animate-ping", "animate-spin", "animate-pulse-dot"]) {
+          const el = document.body.appendChild(document.createElement("div"));
+          el.className = name;
+          if (getComputedStyle(el).animationIterationCount !== "1") problems.push(`${name} still loops`);
+          el.remove();
+        }
+        return problems;
+      });
+    },
+  },
 ];
 const collected = [];
 const zoomCollected = [];

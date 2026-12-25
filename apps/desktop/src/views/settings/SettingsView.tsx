@@ -23,6 +23,7 @@ import { runtime } from "@/lib/transport";
 import type { SpaceName } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { availableTargets, pickDefault, setOpenPreference, useOpenPreference, type DefaultOpenTarget } from "@/lib/open";
+import { scrollBehavior } from "@/lib/scroll-behavior";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { PAGE_WIDTH } from "@/components/shared/page-width";
 import { Row, Section } from "./parts";
@@ -245,7 +246,7 @@ export function SettingsView() {
           <button
             key={id}
             type="button"
-            onClick={() => document.getElementById(`settings-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" })}
+            onClick={() => document.getElementById(`settings-${id}`)?.scrollIntoView({ behavior: scrollBehavior(), block: "start" })}
             className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-[13px] text-muted-foreground hover:bg-muted hover:text-foreground"
           >
             <Icon className="size-3.5" /> {label}
