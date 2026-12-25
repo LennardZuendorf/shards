@@ -14,11 +14,13 @@ Order set with the owner on 2026-12-25. The [hosted hub](../../decisions/hosted-
    account. Local memory use (about 170 MB above idle) is over the 128 MB limit per isolate.
 2. **Release 0.8.0** from `main`.
 3. **Use it daily.** The hub's seven-day check (hub/8) is the start of the 30 dogfood days.
-4. **`shards setup`** (hub/6).
-5. **Agent UI** (16a): design first, build after daily use shows which tasks to hand to an agent.
+4. **Polish** (17): friction, onboarding, signed app and updater.
+5. **Memory** (16c): evals, instructions, separation, hub sync.
+6. **Workspaces** (16d): replaces flat scratchpads and adds the agent folders.
+7. **Agent UI** (16a), after workspaces.
 
-Alongside, as small separate changes: flaky tests
-([#251](https://github.com/LennardZuendorf/shards/issues/251),
+Running alongside: plugin MCP registration and `shards setup` (hub/6), then the wakeup steps
+(16e); security alerts, flaky tests ([#251](https://github.com/LennardZuendorf/shards/issues/251),
 [#263](https://github.com/LennardZuendorf/shards/issues/263),
 [#265](https://github.com/LennardZuendorf/shards/issues/265)), the id allocation defect
 ([#258](https://github.com/LennardZuendorf/shards/issues/258)) and the hub's missing CI steps.
