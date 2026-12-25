@@ -1,6 +1,6 @@
 # Agent onboarding implementation plan
 
-Spec: [design](../specs/2026-12-25-agent-onboarding-design.md)
+**Spec:** [design](../specs/2026-12-25-agent-onboarding-design.md)
 
 Branch `claude/agent-onboarding`. No pull request, no merge.
 
