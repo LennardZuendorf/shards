@@ -218,7 +218,7 @@ Override it with `pnpm -C apps/desktop dev --port N --strictPort`, with no `--`:
 
 - `tauri ~2.12`; plugins: `single-instance` (registered first; a second launch focuses `main`),
   `window-state`, `dialog`, `opener`. No `plugin-fs`, no global shortcut, no tray.
-- Commands (capability grants `allow-shards-call` and `allow-shards-open`): `shards_call(tool, args)` (async + `spawn_blocking`; `SHARDS_DESKTOP_TRACE=1` logs one
+- Commands (each granted in `capabilities/default.json`): `shards_call(tool, args)` (async + `spawn_blocking`; `SHARDS_DESKTOP_TRACE=1` logs one
   stderr line per call), `shards_open(path, with)` (R41: `with` = `obsidian` →
   `obsidian://open?path=<percent-encoded absolute path>`, `default` → `open_path`, `reveal` →
   `reveal_item_in_dir`, all through the opener plugin's Rust API after the path is canonicalised
@@ -227,7 +227,8 @@ Override it with `pnpm -C apps/desktop dev --port N --strictPort`, with no `--`:
   config, never over an existing file), `shards_pick_folder` (system folder dialog) and
   `host_pick_vault` ("Change folder…": writes `core.vault_path`, rebinds, restores the old file
   if the rebind fails). It refuses when the config links the vault to something outside the
-  folder (sync, Todoist, or a space outside the vault) or `$SHARDS_VAULT` is set.
+  folder (sync, Todoist, `[search].collection`, or a space outside the vault) or `$SHARDS_VAULT`
+  is set.
 - Startup: `$SHARDS_CONFIG_PATH`; vault = `$SHARDS_VAULT`, else the config. The app no longer
   reads or writes `desktop.json`.
 - Capability `capabilities/default.json` and CSP: root [tech.md](../../tech/architecture/README.md) § Security Model.

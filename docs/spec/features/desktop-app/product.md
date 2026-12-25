@@ -561,7 +561,7 @@ existing config that cannot be read or is invalid keeps its error message and MU
 overwritten. Setup writes the vault folder, the operator's identity (`[core].me`, made from the
 name) and one human member carrying the name. The first-run screen is desktop only. Changing the
 vault folder MUST be refused while the configuration links the vault to something outside it
-(sync, Todoist, a space stored elsewhere) or `SHARDS_VAULT` overrides it.
+(sync, Todoist, a search index collection, a space stored elsewhere) or `SHARDS_VAULT` overrides it.
 
 #### Scenario: A broken config is left alone
 

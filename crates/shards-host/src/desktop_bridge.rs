@@ -60,8 +60,6 @@ fn domain(message: impl Into<String>) -> CallError {
     }
 }
 
-/// `$SHARDS_VAULT` beats the config file, so a choice of another folder would not show up in
-/// this app. Refuse it and say why.
 /// `$SHARDS_VAULT` (or its legacy spelling) for this process.
 pub fn env_vault() -> Option<String> {
     shards::config::env_var(shards::config::ENV_VAULT)
@@ -72,12 +70,20 @@ pub fn default_vault() -> PathBuf {
     shards::config::home_path("vault")
 }
 
+/// `$SHARDS_VAULT` beats the config file, so a choice of another folder would not show up in
+/// this app. Refuse it and say why.
 fn follows_env(folder: &Path, env_vault: Option<&str>) -> Result<(), CallError> {
     let Some(pinned) = env_vault else {
         return Ok(());
     };
-    let real = |path: PathBuf| std::fs::canonicalize(&path).unwrap_or(path);
-    if real(shards::spaces::expand_user(pinned)) == real(folder.to_path_buf()) {
+    let real = |path: &str| {
+        let path = shards::spaces::expand_user(path);
+        std::fs::canonicalize(&path).unwrap_or(path)
+    };
+    if folder
+        .to_str()
+        .is_some_and(|folder| real(folder) == real(pinned))
+    {
         return Ok(());
     }
     Err(domain(format!(
@@ -461,5 +467,22 @@ impl DesktopBridge {
         let result = session.client.ui_open_path(path);
         self.check_selection(generation)?;
         result.map_err(client_error)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shards_vault_and_the_chosen_folder_match_however_home_is_written() {
+        let short = "~/no-such-shards-vault";
+        let full = shards::spaces::expand_user(short);
+        let full = full.to_str().unwrap();
+        for (folder, env_vault) in [(short, short), (short, full), (full, short)] {
+            follows_env(Path::new(folder), Some(env_vault)).unwrap();
+        }
+        follows_env(Path::new("~/another"), Some(short)).unwrap_err();
     }
 }

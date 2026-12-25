@@ -742,7 +742,7 @@ pub fn render_config_toml(opts: &InitOptions) -> String {
 }
 
 /// What a change of `[core].vault_path` would not take along: a link to a hub or to Todoist,
-/// and spaces that live by their own path. Empty when the whole vault moves with that one key.
+/// a search index of the old folder, and spaces that live by their own path. Empty when the whole vault moves with that one key.
 pub fn pinned_outside_vault(config_text: &str) -> Result<Vec<String>> {
     let table: toml::Table = config_text
         .parse()
@@ -755,15 +755,21 @@ pub fn pinned_outside_vault(config_text: &str) -> Result<Vec<String>> {
     {
         pinned.push("[sync] links it to a hub".to_string());
     }
+    // A bare table syncs too: `background` defaults to true.
     if section("todoist").is_some_and(|todoist| {
-        !todoist.is_empty()
-            && todoist.get("background").and_then(toml::Value::as_bool) != Some(false)
+        todoist.get("background").and_then(toml::Value::as_bool) != Some(false)
             && todoist
                 .get("interval_secs")
                 .and_then(toml::Value::as_integer)
                 != Some(0)
     }) {
         pinned.push("[todoist] syncs it with Todoist".to_string());
+    }
+    if section("search")
+        .and_then(|search| table_str(search, "collection"))
+        .is_some_and(|collection| !collection.trim().is_empty())
+    {
+        pinned.push("[search].collection is an index of this folder".to_string());
     }
     for space in Space::ALL {
         let path = section("spaces").and_then(|spaces| table_str(spaces, space.name()));
@@ -808,6 +814,7 @@ pub struct FirstConfig {
 }
 
 /// Longest id made from a name; it also names files (scratch, locks).
+#[cfg(not(target_family = "wasm"))]
 const MAX_MEMBER_ID_CHARS: usize = 64;
 
 /// Set up a machine with no config: create the vault folder and write what `shards init` writes,
@@ -1245,7 +1252,8 @@ mod tests {
             "[spaces]\nnotes = \".\"\ntasks = \"work/tasks\"\nscratch = false\nassets = true\nmemories = \"a/../memories\"\n",
             "[sync]\n",
             "[sync]\nhub = \"  \"\ndevice = \"abc\"\n",
-            "[todoist]\n",
+            "[search]\nhybrid = true\n",
+            "[search]\ncollection = \"  \"\n",
             "[todoist]\nbackground = false\nprojects = [\"Work\"]\n",
             "[todoist]\ninterval_secs = 0\n",
         ] {
@@ -1257,7 +1265,9 @@ mod tests {
     fn links_and_outside_spaces_keep_a_vault_where_it_is() {
         for (extra, named) in [
             ("[sync]\nhub = \"https://hub.example\"\n", "[sync]"),
+            ("[todoist]\n", "[todoist]"),
             ("[todoist]\nprojects = []\n", "[todoist]"),
+            ("[search]\ncollection = \"brain\"\n", "[search].collection"),
             (
                 "[todoist]\nbackground = true\ninterval_secs = 300\n",
                 "[todoist]",
