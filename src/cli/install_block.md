@@ -1,7 +1,8 @@
 <!-- shards:instructions:start -->
 ## Shards: shared tasks and memory
 
-This workspace uses Shards. Use the `shards_*` tools, or `shards --json` without them.
+This workspace uses Shards. Use the `shards_*` tools. Without them, run
+`SHARDS_AGENT=<claude-code|codex> shards --json`, so the work is recorded as yours and not the person's.
 Load the `shards` skill before your first write.
 
 | When | Do |

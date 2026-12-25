@@ -402,17 +402,21 @@ pub(crate) fn folders_present(cfg: &Config) -> bool {
 
 /// Every task file, `open/` then `done/`, non-recursively — the canonical scope.
 pub(crate) fn task_files(cfg: &Config) -> Vec<PathBuf> {
+    all_task_files(cfg)
+        .into_iter()
+        .filter(|p| crate::mcp::remote::visible_path(cfg, p))
+        .collect()
+}
+
+/// [`task_files`] without the caller's visibility filter. Only the allocator uses this.
+fn all_task_files(cfg: &Config) -> Vec<PathBuf> {
     let Ok(base) = root(cfg) else {
         return Vec::new();
     };
-    let mut out: Vec<PathBuf> = Vec::new();
-    for sub in TASK_SUBDIRS {
-        out.extend(
-            iter_md(&base.join(sub), false, &[])
-                .filter(|p| crate::mcp::remote::visible_path(cfg, p)),
-        );
-    }
-    out
+    TASK_SUBDIRS
+        .iter()
+        .flat_map(|sub| iter_md(&base.join(sub), false, &[]))
+        .collect()
 }
 
 /// Id-only resolution: the file in `open/` or `done/` whose stem is exactly `id`.
@@ -458,9 +462,18 @@ fn near_ids(cfg: &Config, target: &str) -> Vec<String> {
 
 /// Whether any task file already carries this id.
 pub(crate) fn id_taken(cfg: &Config, candidate: &str) -> bool {
-    task_files(cfg)
+    all_task_files(cfg)
         .iter()
         .any(|p| p.file_stem().and_then(|s| s.to_str()) == Some(candidate))
+        // A file the walk skips (oversized or not UTF-8) still holds its name.
+        || root(cfg).is_ok_and(|base| {
+            TASK_SUBDIRS.iter().any(|sub| {
+                base.join(sub)
+                    .join(format!("{candidate}.md"))
+                    .symlink_metadata()
+                    .is_ok()
+            })
+        })
 }
 
 /// A validated view, or not-found — the corrupt-entity rule, in one place.
@@ -2286,6 +2299,42 @@ mod tests {
         let dir = folder(cfg, "open").unwrap();
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    fn alice() -> crate::mcp::remote::Principal {
+        use crate::mcp::remote::{Principal, RemoteMember};
+        let member = |id: &str| RemoteMember {
+            id: id.into(),
+            kind: "human".into(),
+            sponsor: None,
+        };
+        Principal::new(
+            "alice",
+            &["tasks:write".to_string()],
+            &[member("alice"), member("bob")],
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn the_allocator_reserves_an_id_a_private_task_already_holds() {
+        let (_dir, mut cfg) = vault();
+        let text = "---\nid: t-BOB1\ntype: task\ntitle: secret\nowner: bob\nscope: private\n---\n";
+        // This root sits under the memories root, so the private rule reaches it.
+        cfg.spaces = crate::spaces::Spaces::resolve(
+            cfg.vault(),
+            &[(
+                crate::spaces::Space::Tasks,
+                crate::spaces::SpaceSetting::Path("memories/tasks".to_string()),
+            )],
+        )
+        .unwrap();
+        std::fs::write(open_dir(&cfg).join("t-BOB1.md"), text).unwrap();
+        cfg.spaces.set_principal(Some(alice()));
+
+        assert!(task_files(&cfg).is_empty(), "alice cannot see it");
+        assert!(id_taken(&cfg, "t-BOB1"));
+        assert!(!id_taken(&cfg, "t-FREE"));
     }
 
     #[test]
