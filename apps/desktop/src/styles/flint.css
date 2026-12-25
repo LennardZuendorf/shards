@@ -22,6 +22,7 @@
   --sh-sheet:       #FFFFFF;
   --sh-line:        #E2DED7;  /* hairlines (decorative)               */
   --sh-line-strong: #D3CEC5;  /* selected ring, chip outline          */
+  --sh-skeleton: #D3CEC5;
   --sh-input:       #716D66;  /* control boundaries                   */
 
   /* text */
@@ -76,6 +77,7 @@
   --sh-sheet:       #24211D;
   --sh-line:        #2C2A27;
   --sh-line-strong: #514C46;
+  --sh-skeleton: #38342F;
   --sh-input:       #918B82;
 
   --sh-fg:          #ECE9E3;
