@@ -20,8 +20,14 @@ pnpm wrangler secret put ADMIN_SECRET   # paste a long random secret when asked
 ```
 
 `pnpm run deploy` prints the hub's address. The vault is kept in the EU. To change that, edit
-`VAULT_JURISDICTION` in `wrangler.jsonc` before the first deployment; later changes start an empty
-vault.
+`VAULT_JURISDICTION` in the repository's `wrangler.jsonc` before the first deployment; later changes start
+an empty vault.
+
+### From GitHub, in the Cloudflare dashboard
+
+Connect the repository to a Worker named `shards-hub` and keep the default settings: no build command,
+and `npx wrangler deploy` as the deploy command. `wrangler.jsonc` installs what the build needs and
+runs it. Then add `ADMIN_SECRET` under **Settings → Variables and Secrets**.
 
 Make the secret with a password manager and keep it there: at least 32 letters, digits and symbols,
 without spaces or accents.
