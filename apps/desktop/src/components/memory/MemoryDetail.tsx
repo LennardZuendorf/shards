@@ -402,7 +402,7 @@ export function ProjectSelect({ value, onChange }: { value: string | null; onCha
 function ExpiryEditor({ memory, now, onSet }: { memory: Memory; now: Date; onSet: (v: string) => void }) {
   const [custom, setCustom] = useState(false);
   return (
-    <div className="flex items-center gap-1.5 px-1">
+    <div className="flex flex-wrap items-center gap-1.5 px-1">
       {memory.expires ? <ExpiryBadge expires={memory.expires} now={now} /> : <span className="text-xs text-muted-foreground">Never</span>}
       {custom ? (
         <InlineInput
