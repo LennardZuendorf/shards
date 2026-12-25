@@ -91,6 +91,7 @@ export function TagEditor({
           <button
             type="button"
             onClick={() => setEditing(true)}
+            aria-label={placeholder}
             className="inline-flex h-5 items-center gap-0.5 rounded-md px-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
           >
             <ShardsGlyph.add className="size-3" />

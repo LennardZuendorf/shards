@@ -227,6 +227,8 @@ const overlays = [
   { name: "search-hits", hash: "#/search?q=accessibility", data: auditData, ready: (page) => page.getByRole("heading", { name: "Notes & memories" }), check: placeholderProblems },
   { name: "scratch-list", hash: "#/scratch", data: auditData, ready: (page) => page.getByText("empty-pad").first() },
   { name: "harness-row", data: auditData, ready: (page) => page.getByText("self-reported").first() },
+  { name: "memory-detail", hash: "#/memories/m-a11y1", ready: (page) => page.getByRole("button", { name: "Supersede" }) },
+  { name: "add-memory", hash: "#/memories", open: (page) => page.getByRole("button", { name: /Add memory/ }).first().click(), ready: (page) => page.getByRole("dialog", { name: "Add memory" }) },
 ];
 const collected = [];
 const zoomCollected = [];

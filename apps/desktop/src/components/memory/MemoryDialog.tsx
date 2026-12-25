@@ -180,7 +180,7 @@ export function MemoryDialog({
               <div>
                 <FieldLabel>Author</FieldLabel>
                 <Select value={owner} onValueChange={setOwner}>
-                  <SelectTrigger size="sm" className="w-full">
+                  <SelectTrigger aria-label="Author" size="sm" className="w-full">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -196,7 +196,7 @@ export function MemoryDialog({
               <div>
                 <FieldLabel>Project</FieldLabel>
                 <Select value={project} onValueChange={setProject}>
-                  <SelectTrigger size="sm" className="w-full">
+                  <SelectTrigger aria-label="Project" size="sm" className="w-full">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -213,7 +213,7 @@ export function MemoryDialog({
                 <FieldLabel>Expires</FieldLabel>
                 <div className="flex gap-1.5">
                   <Select value={expiry} onValueChange={setExpiry}>
-                    <SelectTrigger size="sm" className="w-full">
+                    <SelectTrigger aria-label="Expires" size="sm" className="w-full">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>

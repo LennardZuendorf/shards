@@ -200,7 +200,7 @@ export function MemoryDetail({ id, all = [], onClose, onNavigate, className }: M
           <div className="space-y-0.5 rounded-2xl border border-border/70 bg-muted/30 px-3 py-2.5">
             <PropRow label="Kind" icon={ShapesIcon}>
               <Select value={memory.kind} onValueChange={(v) => set({ kind: v as MemoryKind })}>
-                <SelectTrigger size="sm" className="h-7 w-full max-w-48 border-transparent bg-transparent px-1.5 shadow-none hover:bg-muted dark:bg-transparent">
+                <SelectTrigger aria-label="Kind" size="sm" className="h-7 w-full max-w-48 border-transparent bg-transparent px-1.5 shadow-none hover:bg-muted dark:bg-transparent">
                   <SelectValue>
                     <span className={cn("inline-flex items-center gap-1.5", kindMeta(memory.kind).text)}>
                       {(() => {
@@ -372,7 +372,7 @@ export function ProjectSelect({ value, onChange }: { value: string | null; onCha
   const title = projects.find((p) => p.id === value)?.title ?? value;
   return (
     <Select value={value ?? NONE} onValueChange={(v) => v !== NONE && onChange(v)}>
-      <SelectTrigger size="sm" className="h-7 w-full max-w-56 border-transparent bg-transparent px-1.5 shadow-none hover:bg-muted dark:bg-transparent">
+      <SelectTrigger aria-label="Project" size="sm" className="h-7 w-full max-w-56 border-transparent bg-transparent px-1.5 shadow-none hover:bg-muted dark:bg-transparent">
         <SelectValue>{value ? title : <span className="text-muted-foreground">No project</span>}</SelectValue>
       </SelectTrigger>
       <SelectContent>
