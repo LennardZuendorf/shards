@@ -19,7 +19,7 @@ export function ShortcutsDialog() {
           <DialogTitle>Keyboard shortcuts</DialogTitle>
           <DialogDescription>Shards is built to be driven from the keyboard.</DialogDescription>
         </DialogHeader>
-        <div className="grid max-h-[60vh] gap-5 overflow-y-auto pr-1 sm:grid-cols-2">
+        <div data-shortcuts="" className="grid max-h-[60vh] gap-5 overflow-y-auto pr-1 sm:grid-cols-2">
           {[...groups.entries()].map(([g, items]) => (
             <section key={g}>
               <h3 className="mb-1.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{g}</h3>

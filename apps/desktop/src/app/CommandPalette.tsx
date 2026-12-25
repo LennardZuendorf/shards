@@ -92,7 +92,7 @@ export function CommandPalette({ trigger }: { trigger?: ReactElement }) {
       title="Command menu"
       description="Navigate, create and search"
     >
-      <Command loop filter={(value, search, keywords) => defaultFilter(value, search, keywords) * (value.startsWith("handoff:") ? 1 : 0.5)} className="min-h-0 **:data-[slot=command-input-wrapper]:shrink-0 **:data-[slot=command-input-wrapper]:p-2">
+      <Command data-palette="" loop filter={(value, search, keywords) => defaultFilter(value, search, keywords) * (value.startsWith("handoff:") ? 1 : 0.5)} className="min-h-0 **:data-[slot=command-input-wrapper]:shrink-0 **:data-[slot=command-input-wrapper]:p-2">
         <CommandInput placeholder="Type a command or search tasks…" value={q} onValueChange={setQ} />
         <CommandList className="min-h-0 max-h-[min(60svh,440px)] scroll-py-1.5">
           <CommandEmpty>

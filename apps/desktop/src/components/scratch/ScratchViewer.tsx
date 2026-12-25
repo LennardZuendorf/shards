@@ -29,7 +29,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
-import { useHotkey } from "@/lib/hotkeys";
+import { DETAIL_MODAL, useHotkey } from "@/lib/hotkeys";
 import { useMemberMap } from "@/lib/hooks";
 import type { Scratch } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -70,9 +70,9 @@ export function ScratchViewer({ agent, name, onClose }: { agent: string; name: s
     lastUpdated.current = u;
   }, [s?.updated]);
 
-  useHotkey("e", () => s && setEditing({ draft: s.body ?? "", base: s.updated }), { description: "Edit scratchpad", group: "Scratchpads", enabled: !!s && !editing });
-  useHotkey("v", () => setRaw((r) => !r), { description: "Toggle raw / rendered", group: "Scratchpads", enabled: !!s && !editing });
-  useHotkey("a", () => document.getElementById("scratch-append")?.focus(), { description: "Leave a note for the agent", group: "Scratchpads", enabled: !!s && !editing });
+  useHotkey("e", () => s && setEditing({ draft: s.body ?? "", base: s.updated }), { description: "Edit scratchpad", group: "Scratchpads", enabled: !!s && !editing, modal: DETAIL_MODAL });
+  useHotkey("v", () => setRaw((r) => !r), { description: "Toggle raw / rendered", group: "Scratchpads", enabled: !!s && !editing, modal: DETAIL_MODAL });
+  useHotkey("a", () => document.getElementById("scratch-append")?.focus(), { description: "Leave a note for the agent", group: "Scratchpads", enabled: !!s && !editing, modal: DETAIL_MODAL });
 
   const scratchBody = s?.body;
   const prefill = useMemo(

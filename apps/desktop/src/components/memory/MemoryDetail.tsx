@@ -27,7 +27,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { tagSpec, type MemoryUpdateArgs } from "@/lib/api";
 import { selectableProjects } from "@/lib/archive";
-import { useHotkey } from "@/lib/hotkeys";
+import { DETAIL_MODAL, useHotkey } from "@/lib/hotkeys";
 import { useMemberMap, useProjects } from "@/lib/hooks";
 import { MEMORY_KINDS, type Memory, type MemoryKind } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -66,9 +66,9 @@ export function MemoryDetail({ id, all = [], onClose, onNavigate, className }: M
   const forget = useForgetMemory({ onDone: onClose });
   const [supersedeOpen, setSupersedeOpen] = useState(false);
 
-  useHotkey("e", () => document.getElementById("memory-edit-body")?.click(), { description: "Edit memory body", group: "Memories", enabled: !!memory });
-  useHotkey("shift+s", () => setSupersedeOpen(true), { description: "Supersede memory", group: "Memories", enabled: !!memory });
-  useHotkey("mod+backspace", () => memory && forget.mutate(memory), { description: "Forget memory", group: "Memories", enabled: !!memory, allowInInput: false });
+  useHotkey("e", () => document.getElementById("memory-edit-body")?.click(), { description: "Edit memory body", group: "Memories", enabled: !!memory, modal: DETAIL_MODAL });
+  useHotkey("shift+s", () => setSupersedeOpen(true), { description: "Supersede memory", group: "Memories", enabled: !!memory, modal: DETAIL_MODAL });
+  useHotkey("mod+backspace", () => memory && forget.mutate(memory), { description: "Forget memory", group: "Memories", enabled: !!memory, allowInInput: false, modal: DETAIL_MODAL });
 
   if (!memory) {
     return (

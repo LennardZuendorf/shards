@@ -38,7 +38,7 @@ export function AssignTaskDialog({ member, open, onOpenChange, onSetup }: { memb
     // Non-modal, so the assignment's Undo toast stays clickable. Focus returning to the page as
     // the picker closes must not dismiss it.
     <Dialog open modal={false} onOpenChange={(o) => !o && setAssigned(null)}>
-      <DialogContent onFocusOutside={(e) => e.preventDefault()}>
+      <DialogContent data-nonmodal="" onFocusOutside={(e) => e.preventDefault()}>
         <DialogTitle>Assigned to {assigned.member.name}</DialogTitle>
         {assigned.vault ? <>
           <DialogDescription>Assigned in this vault. Open your AI app to start.</DialogDescription>

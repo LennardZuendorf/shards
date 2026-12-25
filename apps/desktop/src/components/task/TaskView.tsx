@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { closeDetail, openTask, useDetail } from "@/app/detail";
 import { moveDueToDay } from "@/lib/dates";
-import { useHotkey } from "@/lib/hotkeys";
+import { DETAIL_MODAL, useHotkey } from "@/lib/hotkeys";
 import { explainError } from "@/lib/errors";
 import type { Priority } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -145,6 +145,11 @@ export function WorkingSetPending({ projects, children }: { projects: Pick<UseQu
 
 const PRI: Record<string, Priority> = { "1": "urgent", "2": "high", "3": "normal", "4": "low" };
 
+/** A task key: it also works inside the detail sheet, which is a modal on narrow windows. */
+function useTaskKey(keys: string, handler: (e: KeyboardEvent) => void, opts: Parameters<typeof useHotkey>[2]) {
+  useHotkey(keys, handler, { ...opts, modal: DETAIL_MODAL });
+}
+
 function useTaskKeyboard() {
   const actions = useTaskActions();
   const { target } = useDetail();
@@ -169,18 +174,18 @@ function useTaskKeyboard() {
     if (id && detailTask && id !== detailTask) openTask(id);
   };
 
-  useHotkey("shift+j", () => !overlayOpen() && extendSelection(1), { description: "Extend selection down", group });
-  useHotkey("shift+k", () => !overlayOpen() && extendSelection(-1), { description: "Extend selection up", group });
-  useHotkey("shift+arrowdown", () => !overlayOpen() && extendSelection(1), { group });
-  useHotkey("shift+arrowup", () => !overlayOpen() && extendSelection(-1), { group });
+  useTaskKey("shift+j", () => !overlayOpen() && extendSelection(1), { description: "Extend selection down", group });
+  useTaskKey("shift+k", () => !overlayOpen() && extendSelection(-1), { description: "Extend selection up", group });
+  useTaskKey("shift+arrowdown", () => !overlayOpen() && extendSelection(1), { group });
+  useTaskKey("shift+arrowup", () => !overlayOpen() && extendSelection(-1), { group });
   const multiCount = useMultiCount();
-  useHotkey("escape", () => clearMulti(), { description: "Clear selection", group, enabled: multiCount > 0, allowDefault: true });
+  useTaskKey("escape", () => clearMulti(), { description: "Clear selection", group, enabled: multiCount > 0, allowDefault: true });
   useEffect(() => clearMulti, []);
-  useHotkey("j", () => move(1), { description: "Next task", group });
-  useHotkey("k", () => move(-1), { description: "Previous task", group });
-  useHotkey("arrowdown", () => move(1), { group });
-  useHotkey("arrowup", () => move(-1), { group });
-  useHotkey(
+  useTaskKey("j", () => move(1), { description: "Next task", group });
+  useTaskKey("k", () => move(-1), { description: "Previous task", group });
+  useTaskKey("arrowdown", () => move(1), { group });
+  useTaskKey("arrowup", () => move(-1), { group });
+  useTaskKey(
     "enter",
     (e) => {
       // Enter on a focused control keeps its native meaning.
@@ -199,8 +204,8 @@ function useTaskKeyboard() {
     if (t.status === "done" || t.status === "cancelled") actions.reopen(t);
     else completeAnimated(t, actions.complete);
   };
-  useHotkey("e", complete, { description: "Complete task", group });
-  useHotkey(
+  useTaskKey("e", complete, { description: "Complete task", group });
+  useTaskKey(
     "x",
     () => {
       const t = current();
@@ -212,11 +217,11 @@ function useTaskKeyboard() {
     const t = current();
     if (t) actions.setPriority(t, PRI[k]);
   };
-  useHotkey("1", pri("1"), { description: "Priority 1–4", group });
-  useHotkey("2", pri("2"), { group });
-  useHotkey("3", pri("3"), { group });
-  useHotkey("4", pri("4"), { group });
-  useHotkey(
+  useTaskKey("1", pri("1"), { description: "Priority 1–4", group });
+  useTaskKey("2", pri("2"), { group });
+  useTaskKey("3", pri("3"), { group });
+  useTaskKey("4", pri("4"), { group });
+  useTaskKey(
     "t",
     () => {
       const t = current();
@@ -224,7 +229,7 @@ function useTaskKeyboard() {
     },
     { description: "Schedule for today", group },
   );
-  useHotkey(
+  useTaskKey(
     "shift+t",
     () => {
       const t = current();
@@ -232,7 +237,7 @@ function useTaskKeyboard() {
     },
     { description: "Schedule for tomorrow", group },
   );
-  useHotkey(
+  useTaskKey(
     "r",
     () => {
       const t = current();
@@ -247,8 +252,8 @@ function useTaskKeyboard() {
     if (detailTask === t.id) closeDetail();
     actions.remove(t);
   };
-  useHotkey("mod+backspace", del, { description: "Delete task", group, allowInInput: false });
-  useHotkey("mod+delete", del, { group, allowInInput: false });
+  useTaskKey("mod+backspace", del, { description: "Delete task", group, allowInInput: false });
+  useTaskKey("mod+delete", del, { group, allowInInput: false });
 
   // Structure edits: reorder, indent, outdent. They write `order` / `parent` through the same
   // patch a drag uses, and only in manually ordered lists (a date-sorted view has no order).
@@ -276,11 +281,11 @@ function useTaskKeyboard() {
     patchMany.mutate(writes.map((w) => ({ task: s.place.siblings.find((x) => x.id === w.id) ?? s.t, args: { order: w.order } })));
     select(s.t.id, { scroll: true, focus: true });
   };
-  useHotkey("mod+shift+arrowup", reorder(-1), { description: "Move task up", group, allowInInput: false });
-  useHotkey("mod+shift+arrowdown", reorder(1), { description: "Move task down", group, allowInInput: false });
+  useTaskKey("mod+shift+arrowup", reorder(-1), { description: "Move task up", group, allowInInput: false });
+  useTaskKey("mod+shift+arrowdown", reorder(1), { description: "Move task down", group, allowInInput: false });
   // ⌥↑/⌥↓ (design § Project: list layout) take the same path.
-  useHotkey("alt+arrowup", reorder(-1), { group, allowInInput: false });
-  useHotkey("alt+arrowdown", reorder(1), { group, allowInInput: false });
+  useTaskKey("alt+arrowup", reorder(-1), { group, allowInInput: false });
+  useTaskKey("alt+arrowdown", reorder(1), { group, allowInInput: false });
   // Tab keeps its focus meaning unless it actually indents a focused task row: a sorted list,
   // the first sibling or a top-level row leave the key to the browser.
   const onRow = (e: KeyboardEvent) => !!(e.target as HTMLElement | null)?.closest?.("[data-task-row]");
@@ -290,7 +295,7 @@ function useTaskKeyboard() {
     const place = t ? rowPlace(t.id) : null;
     return t && place?.manual ? { t, place } : null;
   };
-  useHotkey(
+  useTaskKey(
     "tab",
     (e) => {
       const s = structureTarget(e);
@@ -303,7 +308,7 @@ function useTaskKeyboard() {
     },
     { description: "Make subtask of the task above", group, allowDefault: true },
   );
-  useHotkey(
+  useTaskKey(
     "shift+tab",
     (e) => {
       const s = structureTarget(e);
@@ -323,7 +328,7 @@ function useTaskKeyboard() {
     select(t.id, { scroll: true });
     openRowPicker({ id: t.id, kind });
   };
-  useHotkey("v", picker("project"), { description: "Move to project", group });
-  useHotkey("s", picker("date"), { description: "Schedule…", group });
-  useHotkey("l", picker("labels"), { description: "Labels", group });
+  useTaskKey("v", picker("project"), { description: "Move to project", group });
+  useTaskKey("s", picker("date"), { description: "Schedule…", group });
+  useTaskKey("l", picker("labels"), { description: "Labels", group });
 }

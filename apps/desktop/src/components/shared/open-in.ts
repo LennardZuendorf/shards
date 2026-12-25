@@ -3,7 +3,7 @@ import { toast } from "sonner";
 import { copied } from "@/lib/copy";
 import { taskGet } from "@/lib/api";
 import { useHostStatus } from "@/lib/hooks";
-import { useHotkey } from "@/lib/hotkeys";
+import { DETAIL_MODAL, useHotkey } from "@/lib/hotkeys";
 import { availableTargets, OPEN_TARGET_LABEL, openFile, pickDefault, useOpenPreference, type OpenTarget } from "@/lib/open";
 import { runtime } from "@/lib/transport";
 
@@ -52,7 +52,7 @@ export function useOpenHotkey(absPath: string | null | undefined) {
     () => {
       if (absPath && primary) void openWith(absPath, primary);
     },
-    { description: "Open in external editor", group: "Files" },
+    { description: "Open in external editor", group: "Files", modal: DETAIL_MODAL },
   );
 }
 

@@ -13,7 +13,7 @@ import { Separator } from "@/components/ui/separator";
 import { SidebarInset, SidebarProvider, SidebarTrigger, useSidebar } from "@/components/ui/sidebar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { useHotkey } from "@/lib/hotkeys";
+import { DETAIL_MODAL, useHotkey } from "@/lib/hotkeys";
 import { readSidebarOpen, writeSidebarOpen } from "@/lib/nav";
 import { useProjects, useTasks } from "@/lib/hooks";
 import { runLastUndo, useVaultEvents } from "@/lib/query";
@@ -292,11 +292,11 @@ function NavHotkey({ name }: { name: RouteName }) {
 function GlobalHotkeys() {
   const { toggleSidebar } = useSidebar();
   const { target } = useDetail();
-  useHotkey("mod+k", () => paletteStore.toggle(), { description: "Command menu", group: "General" });
-  useHotkey("shift+?", () => shortcutsStore.toggle(), { description: "Keyboard shortcuts", group: "General" });
+  useHotkey("mod+k", () => paletteStore.toggle(), { description: "Command menu", group: "General", modal: `[data-palette], ${DETAIL_MODAL}` });
+  useHotkey("shift+?", () => shortcutsStore.toggle(), { description: "Keyboard shortcuts", group: "General", modal: `[data-shortcuts], ${DETAIL_MODAL}` });
   useHotkey("/", () => navigate(paths.search()), { description: "Search", group: "Navigation" });
-  useHotkey("mod+z", () => runLastUndo(), { description: "Undo last action", group: "General", allowInInput: false });
-  useHotkey("[", toggleSidebar, { description: "Toggle sidebar", group: "General" });
+  useHotkey("mod+z", () => runLastUndo(), { description: "Undo last action", group: "General", allowInInput: false, modal: DETAIL_MODAL });
+  useHotkey("[", toggleSidebar, { description: "Toggle sidebar", group: "General", modal: '[data-mobile="true"]' });
   useHotkey(
     "escape",
     () => {
