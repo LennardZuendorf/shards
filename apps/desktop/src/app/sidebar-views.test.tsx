@@ -267,8 +267,8 @@ describe("ttv/13 sidebar Views group", () => {
 });
 
 describe("sidebar navigation names", () => {
-  it("names the palette button Command menu separately from Search", () => {
+  it("names the palette button Search", () => {
     render();
-    expect(host.querySelector('button[aria-label="Command menu"]')).not.toBeNull();
+    expect(host.querySelector('button[aria-label="Search"]')).not.toBeNull();
   });
 });

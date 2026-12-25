@@ -78,7 +78,7 @@ export function useBulkActions() {
       if (files.length)
         toastWithUndo(`Deleted ${n(files.length)}`, async () => {
           for (const f of files) await hostRestore(f);
-        });
+        }, { deletion: true });
     },
     onError: (e) => toast.error(`Couldn’t delete: ${errorText(e)}`),
     onSettled: invalidate,

@@ -44,7 +44,7 @@ function SlidingNumberRoller({
     return () => clearTimeout(timeoutId);
   }, [targetNumber, animatedValue, delay]);
 
-  const [measureRef, { height }] = useMeasure();
+  const [measureRef, { height }] = useMeasure({ offsetSize: true });
 
   return (
     <span

@@ -1,4 +1,5 @@
 /** One identity on the delegation board: state, claimed work, waiting items, queue, activity. */
+import type { Unread } from "./hooks";
 import { toast } from "sonner";
 import { queueHandoff } from "./handoff";
 import { ArrowRightLeftIcon, CircleDotIcon, MoreHorizontalIcon, UserPlusIcon } from "lucide-react";
@@ -185,11 +186,12 @@ export interface AgentCardProps {
   projectTitle: (id: string | null) => string | null;
   expanded?: boolean;
   isMe?: boolean;
+  unread?: Unread;
   onAssign: (m: Member) => void;
   onSetup?: (m: Member) => void;
 }
 
-export function AgentCard({ card, now, readyIds, projectTitle, expanded, isMe, onAssign, onSetup }: AgentCardProps) {
+export function AgentCard({ card, now, readyIds, projectTitle, expanded, isMe, unread, onAssign, onSetup }: AgentCardProps) {
   const m = card.member;
   const vault = useHostStatus().data?.vault;
   const agent = m.kind === "agent";
@@ -244,10 +246,10 @@ export function AgentCard({ card, now, readyIds, projectTitle, expanded, isMe, o
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem onSelect={() => navigate(`${paths.memories()}?owner=${encodeURIComponent(m.id)}`)}>
-                <ShardsGlyph.memory /> Memories ({card.memories})
+                <ShardsGlyph.memory /> Memories ({unread?.has("memories") ? "—" : card.memories})
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => navigate(paths.scratch(m.id))}>
-                <ShardsGlyph.scratch /> Scratchpads ({card.scratch})
+                <ShardsGlyph.scratch /> Scratchpads ({unread?.has("scratch") ? "—" : card.scratch})
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -296,7 +298,7 @@ export function AgentCard({ card, now, readyIds, projectTitle, expanded, isMe, o
             </div>
           )
         )}
-        {(expanded || card.activity.length > 0) && (
+        {(expanded || card.activity.length > 0) && !unread?.has("activity") && (
           <div className="px-2 pt-1">
             <div className="pb-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase" title="Recent changes to work this identity owns or holds, by anyone">
               Activity on its work
@@ -309,15 +311,15 @@ export function AgentCard({ card, now, readyIds, projectTitle, expanded, isMe, o
       {expanded && agent && <div className="flex flex-wrap gap-2 px-4 pb-3"><Button size="sm" variant="outline" disabled={!vault} onClick={() => void navigator.clipboard.writeText(queueHandoff(m.id, vault)).then(() => toast.success("Copied"), () => toast.error("Couldn’t copy"))}>Copy queue instructions</Button>{onSetup && <Button size="sm" variant="outline" onClick={() => onSetup(m)}>Set up agent</Button>}</div>}
       <footer className="mt-auto flex items-center gap-3 border-t px-4 py-2.5 text-xs text-muted-foreground">
         <Link to={`${paths.memories()}?owner=${encodeURIComponent(m.id)}`} className="inline-flex items-center gap-1 hover:text-foreground">
-          <ShardsGlyph.memory className="size-3.5" /> <span className="tabular-nums">{card.memories}</span> memories
+          <ShardsGlyph.memory className="size-3.5" /> <span className="tabular-nums">{unread?.has("memories") ? "—" : card.memories}</span> memories
         </Link>
-        {(agent || card.scratch > 0) && (
+        {(agent || card.scratch > 0 || unread?.has("scratch")) && (
           <Link to={paths.scratch(m.id)} className="inline-flex items-center gap-1 hover:text-foreground">
-            <ShardsGlyph.scratch className="size-3.5" /> <span className="tabular-nums">{card.scratch}</span> scratch
+            <ShardsGlyph.scratch className="size-3.5" /> <span className="tabular-nums">{unread?.has("scratch") ? "—" : card.scratch}</span> scratch
           </Link>
         )}
         <span className="inline-flex items-center gap-1">
-          <ShardsGlyph.done className="size-3.5 text-status-done" /> <span className="tabular-nums">{card.doneToday}</span> today
+          <ShardsGlyph.done className="size-3.5 text-status-done" /> <span className="tabular-nums">{unread?.has("done") ? "—" : card.doneToday}</span> today
         </span>
         <Button size="xs" variant="ghost" className="ml-auto text-muted-foreground" onClick={() => onAssign(m)}>
           <UserPlusIcon /> Assign

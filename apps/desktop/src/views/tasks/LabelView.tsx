@@ -72,7 +72,7 @@ export function LabelView() {
       layout={layout}
       toolbar={toolbar}
       below={<FilterChips filters={vo.options.filters} onChange={vo.setFilters} />}
-      subtitle={q.data && ws.ready ? <span>{visible.length ? `${visible.length} open task${visible.length > 1 ? "s" : ""}` : "No open tasks"}</span> : null}
+      subtitle={q.data && ws.ready && visible.length ? <span>{`${visible.length} open task${visible.length > 1 ? "s" : ""}`}</span> : null}
     >
       {q.isLoading ? (
         <TaskListSkeleton />

@@ -45,7 +45,7 @@ export function ColumnMenu<T>({ table, columns }: ColumnMenuProps<T>) {
         <EyeIcon className="size-4" />
       </PopoverTrigger>
       <PopoverContent align="end" className="w-72 p-1.5" aria-label="Columns">
-        <div className="px-2 pt-1 pb-1.5 font-mono text-[11px] tracking-[0.08em] text-muted-foreground uppercase">Columns</div>
+        <div className="px-2 pt-1 pb-1.5 font-mono text-xs tracking-[0.08em] text-muted-foreground uppercase">Columns</div>
         <ul className="flex flex-col" aria-label="Columns">
           {ids.map((id) => {
             const spec = columnSpec(id);

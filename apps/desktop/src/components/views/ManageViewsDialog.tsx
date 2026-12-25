@@ -17,6 +17,7 @@ import type { ViewLayout } from "@/lib/view-state";
 import { openNewView } from "./dialog-store";
 import { useViewQueryContext } from "./use-view-query";
 import { ViewDialogs, ViewMenuItems, type ViewDialog } from "./ViewMenu";
+import { useUnsaved } from "@/lib/unsaved";
 
 const LAYOUT_ICON: Record<ViewLayout, LucideIcon> = { list: ListIcon, table: TableIcon, board: ColumnsIcon };
 
@@ -30,6 +31,7 @@ export function ManageViewsDialog({ open, onOpenChange }: { open: boolean; onOpe
   const [transfer, setTransfer] = useState<Transfer | null>(null);
   const [result, setResult] = useState<ImportResult | null>(null);
   const file = useRef<HTMLInputElement>(null);
+  useUnsaved("import-views", open && transfer?.mode === "import" && !result?.ok && transfer.text.trim() !== "");
 
   const rows = useMemo(
     () =>

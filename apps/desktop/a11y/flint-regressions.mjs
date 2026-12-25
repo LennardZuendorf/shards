@@ -64,7 +64,7 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
     try {
       const strip = page.locator('header[aria-label="Window toolbar"]');
       const trigger = strip.getByRole("button", { name: "Toggle Sidebar" });
-      const search = strip.getByRole("button", { name: "Search Shards" });
+      const search = strip.getByRole("button", { name: "Search", exact: true });
       const add = strip.getByRole("button", { name: "Add task" });
       await expect(strip).toHaveAttribute("data-tauri-drag-region", "");
       assert.equal((await strip.boundingBox()).height, 40);
@@ -128,7 +128,7 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
     const loadGate = new Promise(resolve => { finishLoading = resolve; });
     try {
       const toolbar = page.locator('header[aria-label="Window toolbar"]');
-      const search = toolbar.getByRole("button", { name: "Search Shards" });
+      const search = toolbar.getByRole("button", { name: "Search", exact: true });
       // Hold the lazy Search view until after Escape returns focus to the toolbar.
       // Loading a route must not steal focus from an interaction that happened afterward.
       await page.route("**/assets/SearchView-*.js", async route => {
@@ -260,7 +260,7 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
       const detail = page.getByRole("separator", { name: "Resize details" });
       const panel = page.locator("aside [data-task-detail]");
       await panel.getByRole("button", { name: "More open options" }).waitFor();
-      const search = page.getByRole("button", { name: "Search Shards", exact: true });
+      const search = page.locator('header[aria-label="Window toolbar"]').getByRole("button", { name: "Search", exact: true });
       const add = page.locator('header button[aria-label="Add task"]');
       const bounds = locator => locator.evaluate(el => {
         const r = el.getBoundingClientRect();
@@ -439,7 +439,7 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
           await expect(search).toHaveCount(1);
           await expect(search).toBeVisible();
           if (detail || collapsed) await page.keyboard.press(`${mod}+k`);
-          else await page.getByRole("button", { name: "Command menu", exact: true }).click();
+          else await page.getByRole("button", { name: "Search", exact: true }).click();
           const palette = page.getByRole("dialog", { name: "Command menu" });
           await expect(palette.getByRole("combobox")).toBeFocused();
           const box = await palette.boundingBox();

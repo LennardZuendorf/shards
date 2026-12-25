@@ -9,6 +9,7 @@ import { useAllMemories } from "@/components/memory/hooks";
 import { useScratchList } from "@/components/scratch/hooks";
 import { Avatar } from "@/components/shared/Avatar";
 import { Kbd } from "@/components/shared/Kbd";
+import { ReadError } from "@/components/shared/ReadError";
 import { ShardsLogo } from "@/components/shared/ShardsLogo";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useHotkeyList } from "@/lib/hotkeys";
@@ -22,6 +23,7 @@ import { runtime } from "@/lib/transport";
 import type { SpaceName } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { availableTargets, pickDefault, setOpenPreference, useOpenPreference, type DefaultOpenTarget } from "@/lib/open";
+import { scrollBehavior } from "@/lib/scroll-behavior";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { PAGE_WIDTH } from "@/components/shared/page-width";
 import { Row, Section } from "./parts";
@@ -53,6 +55,8 @@ const REFERENCE: { group: string; items: [string, string][] }[] = [
     items: [
       ["mod+k", "Command menu"],
       ["q", "Add task"],
+      ["mod+n", "Quick add (desktop app)"],
+      ["mod+,", "Settings (desktop app)"],
       ["/", "Search"],
       ["mod+z", "Undo last action"],
       ["mod+b|[", "Toggle sidebar"],
@@ -80,6 +84,7 @@ const REFERENCE: { group: string; items: [string, string][] }[] = [
       ["enter", "Open details"],
       ["e", "Complete"],
       ["x", "Select"],
+      ["a", "Assign"],
       ["1|2|3|4", "Set priority"],
       ["t", "Due today"],
       ["shift+t", "Due tomorrow"],
@@ -208,6 +213,8 @@ export function SettingsView() {
   // An older host has no Todoist tools: no panel, so no nav entry either.
   const hasTodoist = todoistDisplay(useTodoistStatus().data, false) !== "unsupported";
   const s = status.data;
+  // A failed read is not the same as a host without host_status (null).
+  const statusFailed = !!status.error && !status.data;
 
   const allMembers = useMemo(
     () => collectMembers({ members: members.data ?? [], me, open: open.data ?? [], done: [], memories: memories.data, scratch: scratch.data }),
@@ -229,7 +236,7 @@ export function SettingsView() {
 
   return (
     <div className={PAGE_WIDTH.wide}>
-    <PageHeader title="Settings" subtitle={<span>Vault, identity, members, appearance and shortcuts</span>} />
+    <PageHeader title="Settings" subtitle={<span className="font-sans">Vault, identity, members, appearance and shortcuts</span>} />
     <div className="mb-4 min-[1200px]:hidden">
       <label className="flex items-center gap-2 text-sm">Section
         <select aria-label="Settings section" defaultValue="" onChange={(event) => { const section = document.getElementById(`settings-${event.target.value}`); section?.scrollIntoView({ block: "start" }); section?.focus({ preventScroll: true }); event.target.value = ""; }} className="min-w-0 rounded-md border bg-background px-2 py-1">
@@ -244,7 +251,7 @@ export function SettingsView() {
           <button
             key={id}
             type="button"
-            onClick={() => document.getElementById(`settings-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" })}
+            onClick={() => document.getElementById(`settings-${id}`)?.scrollIntoView({ behavior: scrollBehavior(), block: "start" })}
             className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-[13px] text-muted-foreground hover:bg-muted hover:text-foreground"
           >
             <Icon className="size-3.5" /> {label}
@@ -261,12 +268,17 @@ export function SettingsView() {
             </div>
           ) : (
             <>
-              <Row label="Vault folder" mono copyValue={s?.vault}>
-                {s?.vault ?? <span className="font-sans text-muted-foreground">Not reported by this host</span>}
-              </Row>
-              <Row label="Config file" mono copyValue={s?.config_path}>
-                {s?.config_path ?? <span className="font-sans text-muted-foreground">{s ? "Defaults (no file)" : "Not reported by this host"}</span>}
-              </Row>
+              {statusFailed && <ReadError compact error={status.error} what="vault" onRetry={() => void status.refetch()} />}
+              {!statusFailed && (
+                <>
+                  <Row label="Vault folder" mono copyValue={s?.vault}>
+                    {s?.vault ?? <span className="font-sans text-muted-foreground">Not reported by this host</span>}
+                  </Row>
+                  <Row label="Config file" mono copyValue={s?.config_path}>
+                    {s?.config_path ?? <span className="font-sans text-muted-foreground">{s ? "Defaults (no file)" : "Not reported by this host"}</span>}
+                  </Row>
+                </>
+              )}
               <Row label="Runtime">
                 <span className="inline-flex items-center gap-2">
                   {runtime() === "tauri" ? <MonitorIcon className="size-3.5" /> : <ServerIcon className="size-3.5" />}
@@ -279,10 +291,14 @@ export function SettingsView() {
                   {conn === "live" ? "Connected — changes from agents appear instantly" : conn === "connecting" ? "Connecting…" : "Offline"}
                 </span>
               </Row>
-              <Row label="Open Markdown in">
-                <OpenInChoice obsidianVault={s?.obsidian_vault ?? null} />
-              </Row>
-              <Row label="Version">{s?.version ? `shards ${s.version}` : <span className="text-muted-foreground">Unknown (host_status not available)</span>}</Row>
+              {!statusFailed && (
+                <>
+                  <Row label="Open Markdown in">
+                    <OpenInChoice obsidianVault={s?.obsidian_vault ?? null} />
+                  </Row>
+                  <Row label="Version">{s?.version ? `shards ${s.version}` : <span className="text-muted-foreground">Unknown (host_status not available)</span>}</Row>
+                </>
+              )}
             </>
           )}
           <div className="grid grid-cols-2 gap-px border-t bg-border @md:grid-cols-3 @3xl:grid-cols-5">
@@ -295,7 +311,7 @@ export function SettingsView() {
                   <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
                     <M.icon className="size-3.5 shrink-0" /> <span className="truncate">{M.label}</span>
                   </div>
-                  <div className={cn("mt-1 text-lg font-semibold tabular-nums", disabled && "text-muted-foreground")}>{disabled ? "Off" : (counts[sp] ?? "–")}</div>
+                  <div className={cn("mt-1 text-lg font-semibold tabular-nums", disabled && "text-muted-foreground")}>{status.isLoading ? <Skeleton className="h-6 w-8" /> : disabled ? "Off" : (counts[sp] ?? "–")}</div>
                   {root && <div className="truncate font-mono text-xs text-muted-foreground">{root.split("/").slice(-2).join("/")}</div>}
                 </div>
               );
@@ -304,35 +320,45 @@ export function SettingsView() {
         </Section>
 
         <Section id="identity" title="Identity" icon={ShardsGlyph.human} description="Who you act as. Set by [core].me in the config; agents use SHARDS_AGENT.">
-          <div className="flex items-center gap-3 px-4 py-4">
-            <Avatar
-              id={me ?? "you"}
-              kind="human"
-              name={allMembers.find((m) => m.id === me)?.name ?? me ?? "You"}
-              color={allMembers.find((m) => m.id === me)?.color}
-              avatar={allMembers.find((m) => m.id === me)?.avatar}
-              size="lg"
-            />
-            <div>
-              <div className="text-[14px] font-semibold">{allMembers.find((m) => m.id === me)?.name ?? me ?? "Unknown"}</div>
-              <div className="text-xs text-muted-foreground">
-                {me ? (
-                  <>
-                    <span className="font-mono">{me}</span> · human · writes you make use this id as the acting identity
-                  </>
-                ) : (
-                  "This host does not report an identity yet (host_status). Writes use the vault’s configured default."
-                )}
+          {status.isLoading ? (
+            <div className="p-4">
+              <Skeleton className="h-10 w-1/2" />
+            </div>
+          ) : statusFailed ? (
+            <ReadError compact error={status.error} what="identity" onRetry={() => void status.refetch()} />
+          ) : (
+            <div className="flex items-center gap-3 px-4 py-4">
+              <Avatar
+                id={me ?? "you"}
+                kind="human"
+                name={allMembers.find((m) => m.id === me)?.name ?? me ?? "You"}
+                color={allMembers.find((m) => m.id === me)?.color}
+                avatar={allMembers.find((m) => m.id === me)?.avatar}
+                size="lg"
+              />
+              <div>
+                <div className="text-[14px] font-semibold">{allMembers.find((m) => m.id === me)?.name ?? me ?? "Unknown"}</div>
+                <div className="text-xs text-muted-foreground">
+                  {me ? (
+                    <>
+                      <span className="font-mono">{me}</span> · human · writes you make use this id as the acting identity
+                    </>
+                  ) : (
+                    "This host does not report an identity yet (host_status). Writes use the vault’s configured default."
+                  )}
+                </div>
               </div>
             </div>
-          </div>
+          )}
         </Section>
 
         <Section id="members" title="Members" icon={UsersIcon} description="Humans and agents seen in this vault. Configure names and kinds with [[members]] in the config.">
-          {members.isLoading ? (
+          {members.isPending && !members.isError ? (
             <div className="p-4">
               <Skeleton className="h-4 w-1/2" />
             </div>
+          ) : members.isError && !members.data ? (
+            <ReadError compact error={members.error} what="members" onRetry={() => void members.refetch()} />
           ) : allMembers.length === 0 ? (
             <p className="px-4 py-4 text-[13px] text-muted-foreground">Nobody yet.</p>
           ) : (

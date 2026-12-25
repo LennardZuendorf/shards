@@ -65,7 +65,7 @@ export function CompletedView() {
       subtitle={
         done.data ? (
           <span>
-            {entries.length ? `${entries.length} task${entries.length > 1 ? "s" : ""}` : "Nothing finished"} · last 30 days
+            {entries.length > 0 && `${entries.length} task${entries.length > 1 ? "s" : ""} · `}last 30 days
           </span>
         ) : null
       }

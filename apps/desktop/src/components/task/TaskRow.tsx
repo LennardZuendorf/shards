@@ -44,7 +44,7 @@ import { cn } from "@/lib/utils";
 import { useTaskActions, type TaskActions } from "./actions";
 import { useActingMe } from "./hooks";
 import { descriptionPreview } from "./model";
-import { LabelPickerContent, PriorityItems, ProjectPickerContent, ScheduleContent } from "./pickers";
+import { LabelPickerContent, MemberPickerContent, PriorityItems, ProjectPickerContent, ScheduleContent } from "./pickers";
 import { TaskMenuItems } from "./TaskMenu";
 import {
   completeAnimated,
@@ -63,6 +63,7 @@ import {
   toggleMulti,
   useIsMultiSelected,
 } from "./selection";
+import { useUnsaved } from "@/lib/unsaved";
 
 export interface DragHandle {
   ref?: Ref<HTMLElement>;
@@ -113,6 +114,7 @@ function Chip({ children, className, title }: { children: ReactNode; className?:
 
 function InlineTitle({ task, actions, onDone }: { task: Task; actions: TaskActions; onDone: () => void }) {
   const [value, setValue] = useState(task.title);
+  useUnsaved("row-title", value !== task.title);
   const ref = useRef<HTMLInputElement>(null);
   const finished = useRef(false);
   useEffect(() => {
@@ -365,7 +367,7 @@ function TaskRowImpl({
         !card && (selected || open || picked ? "bg-(--task-row-selected)" : "hover:bg-(--task-row-hover)"),
         card && (selected || open || picked) && "bg-(--task-row-selected) ring-2 ring-ring",
         drag?.isDragging && "opacity-40",
-        drag?.isOverlay && (card ? "rotate-[1.5deg] shadow-lg" : "rounded-xl border bg-background shadow-lg"),
+        drag?.isOverlay && (card ? "rotate-[1.5deg] ring-1 ring-(--sh-line-strong)" : "rounded-xl border bg-background ring-1 ring-(--sh-line-strong)"),
         (completing || done) && "text-muted-foreground",
         completing && !task.recur && "animate-out fade-out-0 fill-mode-forwards [animation-delay:250ms] [animation-duration:350ms]",
       )}
@@ -476,7 +478,7 @@ function TaskRowImpl({
             onDoubleClick={(e) => e.stopPropagation()}
             className={cn(
               "flex shrink-0 items-center gap-0.5 transition-opacity duration-100",
-              card ? "absolute top-1.5 right-1.5 rounded-md bg-card/95 shadow-xs" : "justify-end self-start rounded-md @max-sm/task-row:col-start-4 @max-sm/task-row:row-start-1",
+              card ? "absolute top-1.5 right-1.5 rounded-md bg-card/95 ring-1 ring-border" : "justify-end self-start rounded-md @max-sm/task-row:col-start-4 @max-sm/task-row:row-start-1",
               menuOpen || dateOpen ? "opacity-100" : "opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100",
               selected && !card && "opacity-100",
             )}
@@ -541,20 +543,21 @@ function TaskRowImpl({
 
 export const TaskRow = memo(TaskRowImpl);
 
-/** The picker the keyboard opened on this row (`v` project, `s` date, `l` labels). */
-function RowPickerPopover({ task, actions }: { task: Task; actions: TaskActions }) {
+/** The picker the keyboard opened on this row (`v` project, `s` date, `l` labels, `a` assign). */
+export function RowPickerPopover({ task, actions, anchor = "right-24 bottom-0 h-px w-px", align = "end" }: { task: Task; actions: TaskActions; anchor?: string; align?: "start" | "end" }) {
   const kind = useRowPicker(task.id);
   const close = () => openRowPicker(null);
   if (!kind) return null;
   return (
     <Popover open onOpenChange={(o) => !o && close()}>
       <PopoverAnchor asChild>
-        <span aria-hidden className="pointer-events-none absolute right-24 bottom-0 h-px w-px" />
+        <span aria-hidden data-picker-anchor="" className={cn("pointer-events-none absolute", anchor)} />
       </PopoverAnchor>
       <PopoverContent
-        align="end"
-        className="w-auto p-0"
+        align={align}
+        className="max-h-(--radix-popover-content-available-height) w-auto overflow-y-auto p-0"
         onClick={(e) => e.stopPropagation()}
+        onDoubleClick={(e) => e.stopPropagation()}
         onCloseAutoFocus={(e) => {
           // Back to the row, so j/k and the next shortcut keep working.
           e.preventDefault();
@@ -582,6 +585,15 @@ function RowPickerPopover({ task, actions }: { task: Task; actions: TaskActions 
           />
         )}
         {kind === "labels" && <LabelPickerContent value={task.tags} onChange={(l) => actions.setLabels(task, l)} />}
+        {kind === "assign" && (
+          <MemberPickerContent
+            value={task.owner}
+            onPick={(id) => {
+              close();
+              actions.setOwner(task, id);
+            }}
+          />
+        )}
       </PopoverContent>
     </Popover>
   );

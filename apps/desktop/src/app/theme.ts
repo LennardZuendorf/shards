@@ -2,7 +2,10 @@
  * Theme: `.dark` class on <html>, following the system by default, with a manual override
  * persisted in localStorage (`shards-theme`). index.html applies the class before first paint.
  */
+import { isTauri } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useSyncExternalStore } from "react";
+import { windowTheme } from "@/lib/window-chrome";
 
 export const THEME_STORAGE_KEY = "shards-theme";
 
@@ -32,6 +35,7 @@ function apply() {
   root.classList.toggle("dark", dark);
   root.style.colorScheme = dark ? "dark" : "light";
   requestAnimationFrame(() => root.classList.remove("theme-switching"));
+  if (isTauri()) void getCurrentWindow().setTheme(windowTheme(mode)).catch(() => {});
   listeners.forEach((l) => l());
 }
 

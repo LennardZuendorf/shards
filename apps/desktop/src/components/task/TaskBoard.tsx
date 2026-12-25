@@ -40,6 +40,7 @@ import { descendantCount, ORDER_STEP, openBlockers, type BoardStatus, type TaskN
 import { completeAnimated, KEYBOARD_DRAG, setKeyboardDrag } from "./selection";
 import { TaskComposer } from "./TaskComposer";
 import { TaskRow } from "./TaskRow";
+import { useUnsaved } from "@/lib/unsaved";
 
 export interface TaskBoardProps {
   /** The project the board belongs to; `null` on other lists, whose default columns are status. */
@@ -360,6 +361,7 @@ function AddSectionColumn({ existing, onAdd }: { existing: string[]; onAdd: (nam
     setName("");
     setEditing(false);
   };
+  useUnsaved("new-section", editing && name.trim() !== "");
   if (!editing) {
     return (
       <button

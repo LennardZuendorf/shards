@@ -18,3 +18,14 @@ it("puts Undo and the second action on one toast, and Undo clears both", async (
   expect(undo).toHaveBeenCalledOnce();
   expect(h.toast.loading.mock.calls[0][1]).toMatchObject({ id: 7, action: undefined, cancel: undefined });
 });
+
+it("keeps a deletion's Undo for ten seconds, and others for seven", () => {
+  const duration = (opts?: Parameters<typeof toastWithUndo>[2]) => {
+    h.toast.mockClear();
+    toastWithUndo("x", () => {}, opts);
+    return h.toast.mock.calls[0][1].duration;
+  };
+  expect(duration()).toBe(7000);
+  expect(duration({ deletion: true })).toBe(10_000);
+  expect(duration({ secondary: { label: "Copy", onClick: () => {} } })).toBe(10_000);
+});

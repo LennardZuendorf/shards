@@ -34,8 +34,14 @@ import type { TaskGroupSpec } from "../TaskList";
 import { useTaskViewModel, type ViewStatePatch } from "../useTaskTable";
 import { ariaLevels, copyRows, keyboardResize, moveColumn, pinnedOffsets, rollup, rowState } from "./table-state";
 import { TaskTable } from "./TaskTable";
+import { openRowPicker } from "../selection";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
 
 const FX = Object.fromEntries(buildViewFixtures().map((f) => [f.id, f])) as Record<ViewFixture["id"], ViewFixture>;
 
@@ -305,6 +311,14 @@ describe("ttv/15 TaskTable columns", () => {
 });
 
 describe("ttv/15 TaskTable rows and selection", () => {
+  it("anchors the row picker in the title cell", () => {
+    const m = mount();
+    const id = rowIds(m.host)[0] ?? "";
+    act(() => openRowPicker({ id, kind: "assign" }));
+    const anchor = q(m.host, `tr[data-task-row="${id}"] [data-picker-anchor]`);
+    expect(anchor?.closest("td")?.dataset.cell).toBe("title");
+    act(() => openRowPicker(null));
+  });
   it("puts data-task-row on <tr> and registers the visible order", () => {
     const { host } = mount();
     const rows = qa(host, "tbody tr[data-task-row]");

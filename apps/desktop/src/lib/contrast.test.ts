@@ -100,3 +100,20 @@ for (const dark of [false, true]) {
     });
   });
 }
+
+describe("skeleton visibility", () => {
+  for (const dark of [false, true]) it(dark ? "dark" : "light", () => {
+    const resolve = palette(dark);
+    for (const surface of ["sh-card", "sh-tray", "sh-frame", "sh-sheet"])
+      expect(contrast(resolve, "sh-skeleton", surface), surface).toBeGreaterThanOrEqual(1.25);
+    // animate-pulse drops to 50% opacity: the trough must still beat the old dark block (1.12:1).
+    const card = toRgb(resolve("--sh-card"), "--sh-card");
+    const bar = toRgb(resolve("--sh-skeleton"), "--sh-skeleton");
+    const mid = card.map((c, i) => (c + bar[i]) / 2) as Rgb;
+    const [hi, lo] = [luminance(mid), luminance(card)].sort((a, b) => b - a);
+    expect((hi + 0.05) / (lo + 0.05)).toBeGreaterThanOrEqual(1.12);
+  });
+  it("is what Skeleton paints", () => {
+    expect(readFileSync(new URL("../components/ui/skeleton.tsx", import.meta.url), "utf8")).toContain("bg-(--sh-skeleton)");
+  });
+});

@@ -3,6 +3,7 @@ import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/rea
 import { toast } from "sonner";
 import { describeError } from "@/components/agent/host-safe";
 import { hostRestore, hostScratchClear, scratchAppend, scratchGet, scratchListAll, scratchSet } from "@/lib/api";
+import { isNotFound } from "@/lib/errors";
 import { qk, toastWithUndo } from "@/lib/query";
 import type { Member, Scratch } from "@/lib/types";
 
@@ -54,7 +55,11 @@ export function useSetScratch() {
     meta: { silent: true },
     mutationFn: async ({ agent, name, body, expectUpdated }: { agent: string; name: string; body: string; expectUpdated?: string | null }) => {
       if (expectUpdated !== undefined) {
-        const latest = await scratchGet(name, agent).catch(() => null);
+        // Only a missing pad skips the check; any other failed read must not overwrite newer text.
+        const latest = await scratchGet(name, agent).catch((e: unknown) => {
+          if (isNotFound(e)) return null;
+          throw e;
+        });
         if (latest && latest.updated !== expectUpdated) throw new ScratchConflict(latest);
       }
       return scratchSet(name, body, agent);
@@ -106,7 +111,7 @@ export function useClearScratch(opts: { onDone?: () => void } = {}) {
     },
     onSuccess: (file, s) => {
       opts.onDone?.();
-      toastWithUndo(`Cleared ${s.agent}/${s.name}`, () => hostRestore(file));
+      toastWithUndo(`Cleared ${s.agent}/${s.name}`, () => hostRestore(file), { deletion: true });
     },
     onSettled: () => void client.invalidateQueries({ queryKey: qk.scratch.all }),
   });

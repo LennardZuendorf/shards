@@ -18,6 +18,7 @@ import { navigate, paths } from "@/lib/router";
 import { PART_LABEL, SAVED_VIEW_PARTS, cleanViewName, mergeQueries, savedViews, scopeQueryFor, summarizeViewState, type SavedViewPart } from "@/lib/saved-views";
 import type { ViewId } from "@/lib/ui-contract";
 import type { ViewStateV2 } from "@/lib/view-state";
+import { useUnsaved } from "@/lib/unsaved";
 
 function defaultName(view: ViewId, projectTitle: (id: string) => string | undefined): string {
   if (view === "inbox" || view === "today" || view === "upcoming") return view[0].toUpperCase() + view.slice(1);
@@ -32,6 +33,8 @@ export function SaveViewPopover({ view, state }: { view: ViewId; state: ViewStat
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [icon, setIcon] = useState<ProjectIcon | null>(null);
+  const [openedName, setOpenedName] = useState("");
+  useUnsaved("save-view", open && name.trim() !== openedName.trim());
   const [keep, setKeep] = useState<Record<SavedViewPart, boolean>>({ layout: true, grouping: true, sorting: true, columns: true, density: true });
   const ids = useId();
   const summary = summarizeViewState(state);
@@ -40,7 +43,9 @@ export function SaveViewPopover({ view, state }: { view: ViewId; state: ViewStat
 
   const onOpenChange = (next: boolean) => {
     if (next) {
-      setName(defaultName(view, projectTitle));
+      const suggested = defaultName(view, projectTitle);
+      setName(suggested);
+      setOpenedName(suggested);
       setIcon(null);
       setKeep({ layout: true, grouping: true, sorting: true, columns: true, density: true });
     }

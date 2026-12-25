@@ -20,6 +20,7 @@ import { TOKEN_CLS } from "@/lib/quickadd/token-tone";
 import { describeRecur } from "@/lib/recur";
 import type { Priority, Project } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { useUnsaved } from "@/lib/unsaved";
 
 export interface ComposerDefaults {
   project?: string | null;
@@ -97,6 +98,7 @@ export function TaskComposer({ defaults = {}, label = "Add task", autoOpen, onCl
 function Editor({ defaults, onClose, className, indent }: { defaults: ComposerDefaults; onClose: () => void; className?: string; indent?: number }) {
   const [text, setText] = useState("");
   const [desc, setDesc] = useState("");
+  useUnsaved("composer", (text + desc).trim() !== "");
   const ref = useRef<HTMLTextAreaElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const projects = useProjects().data ?? [];
@@ -238,7 +240,7 @@ function Editor({ defaults, onClose, className, indent }: { defaults: ComposerDe
                 onClose();
               }
             }}
-            className="relative block w-full resize-none overflow-hidden bg-transparent break-words whitespace-pre-wrap text-transparent caret-foreground outline-none selection:bg-primary/25 placeholder:font-normal placeholder:text-muted-foreground/70"
+            className="relative block w-full resize-none overflow-hidden bg-transparent break-words whitespace-pre-wrap text-transparent caret-foreground outline-none selection:bg-primary/25 placeholder:font-normal placeholder:text-muted-foreground"
           />
         </div>
         <textarea
@@ -254,7 +256,7 @@ function Editor({ defaults, onClose, className, indent }: { defaults: ComposerDe
             }
           }}
           placeholder="Description"
-          className="mt-0.5 block w-full resize-none bg-transparent text-[13px] leading-5 text-foreground/85 outline-none placeholder:text-muted-foreground/60"
+          className="mt-0.5 block w-full resize-none bg-transparent text-[13px] leading-5 text-foreground/85 outline-none placeholder:text-muted-foreground"
         />
         <div className="mt-1.5 flex min-h-6 flex-wrap items-center gap-1.5">
           {chips.length ? chips : <span className="text-xs text-muted-foreground">tomorrow 5pm · p1 · @label · #project · /section · every mon · {"{deadline}"}</span>}
