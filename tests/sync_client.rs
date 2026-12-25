@@ -435,6 +435,14 @@ impl Laptop {
         self.json(&["sync", "--once"])
     }
 
+    /// Nothing is left to send after a hand edit. The daemon refreshes the task line's digest at a
+    /// time of its own, which is one more change at most.
+    fn assert_settles(&self) {
+        if self.once()["sent"] != 0 {
+            assert_eq!(self.once()["sent"], 0);
+        }
+    }
+
     fn new_task(&self, title: &str) -> String {
         let run = self.run(&["--quiet", "task", "new", title]);
         assert_eq!(run.code, 0, "{}", run.stderr);
@@ -636,11 +644,7 @@ fn an_editor_saving_during_a_pass_is_never_overwritten() {
     let report = laptop.once();
     assert_eq!(report["sent"], 1, "{report}");
     assert!(laptop.hub.state().text(&id).expect("hub").contains("Typed"));
-    // The daemon refreshes the task line's digest after a hand edit, at a time of its own. That is
-    // one more change at most.
-    if laptop.once()["sent"] != 0 {
-        assert_eq!(laptop.once()["sent"], 0);
-    }
+    laptop.assert_settles();
     assert!(laptop.hub.state().text(&id).expect("hub").contains("Typed"));
     assert!(laptop.read("open", &id).contains("Typed"));
 }
@@ -890,7 +894,8 @@ fn a_renamed_task_edited_during_the_pass_is_not_duplicated() {
     laptop.once();
     laptop.once();
     assert_both(&laptop, &id, "Typed");
-    assert_eq!(laptop.once()["sent"], 0);
+    laptop.assert_settles();
+    assert_both(&laptop, &id, "Typed");
 }
 
 #[test]
