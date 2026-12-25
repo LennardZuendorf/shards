@@ -1085,7 +1085,8 @@ mod tests {
                 "core",
                 "spaces",
                 "search",
-                "tasks"
+                "tasks",
+                "agents"
             ]
         );
         assert_eq!(payload["core"]["agent"], Json::String("test-agent".into()));

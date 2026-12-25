@@ -2311,6 +2311,7 @@ mod tests {
                 "memory",
                 "scratch",
                 "asset",
+                "agent",
                 "init",
                 "status",
                 "reindex",
