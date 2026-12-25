@@ -92,6 +92,11 @@ in vault content.
 - `skills/shards` gains `+needs-input` / `+agent-error` with a test (#276), loses "shards has no daemon",
   and lists `install`, `sync` and `todoist`.
 
+- **Memory needs no adoption** (owner, 2026-12-25). Where Shards is connected, agents save and recall
+  lasting preferences, corrections and decisions without being asked, in coding repositories too. Saving
+  routine work is a failure. The [memory adoption](https://github.com/LennardZuendorf/shards/tree/claude/memory-adoption)
+  work owns this text after `shards install` lands.
+
 ## Public marketplace
 
 The source plugin starts `shards-mcp` from `PATH`, gains `.codex-plugin/plugin.json`, and no longer
