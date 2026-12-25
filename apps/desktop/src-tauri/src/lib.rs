@@ -9,19 +9,111 @@
 )]
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use serde_json::{json, Value};
 use shards_host::desktop_bridge::{BridgeEvent, DesktopBridge};
 use shards_host::CallError;
-use tauri::{AppHandle, Emitter, Manager};
-use tauri_plugin_dialog::DialogExt;
+use tauri::menu::{Menu, MenuItem};
+use tauri::{AppHandle, Emitter, Manager, Window, WindowEvent};
+use tauri_plugin_dialog::{
+    DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult,
+};
 use tauri_plugin_opener::OpenerExt;
 
 /// The picked vault survives restarts in this file under the app config dir.
 const PREFS_FILE: &str = "desktop.json";
 
 struct AppState(Arc<DesktopBridge>);
+
+const QUIT_ITEM: &str = "shards-quit";
+
+/// Whether the webview holds typed text that closing would lose, and whether we are asking.
+#[derive(Default)]
+struct Unsaved {
+    dirty: AtomicBool,
+    asking: AtomicBool,
+}
+
+#[derive(Debug, PartialEq)]
+enum OnClose {
+    Allow,
+    Ask,
+    Wait,
+}
+
+fn on_close(dirty: bool, asking: bool) -> OnClose {
+    match (dirty, asking) {
+        (false, _) => OnClose::Allow,
+        (true, false) => OnClose::Ask,
+        (true, true) => OnClose::Wait,
+    }
+}
+
+#[tauri::command]
+fn shards_set_unsaved(state: tauri::State<'_, Unsaved>, dirty: bool) {
+    state.dirty.store(dirty, Ordering::SeqCst);
+}
+
+/// Non-blocking: this runs on the main thread. The safe answer is the Enter and Escape default.
+fn ask_to_discard(window: &Window) {
+    let dialog = window
+        .dialog()
+        .message("Closing now discards text you have not saved.")
+        .title("Discard unsaved text?")
+        .kind(MessageDialogKind::Warning)
+        .parent(window);
+    let target = window.clone();
+    // `destroy` sends no second close request.
+    let answer = move |discard: bool| {
+        target
+            .state::<Unsaved>()
+            .asking
+            .store(false, Ordering::SeqCst);
+        if discard {
+            let _ = target.destroy();
+        }
+    };
+    // The first button is the Enter default (NSAlert and GTK both) and Escape answers with the
+    // last one, so both ends keep the text and only the middle button discards it.
+    dialog
+        .buttons(MessageDialogButtons::YesNoCancelCustom(
+            "Keep editing".into(),
+            "Discard".into(),
+            "Cancel".into(),
+        ))
+        .show_with_result(move |result| {
+            answer(matches!(result, MessageDialogResult::Custom(label) if label == "Discard"))
+        });
+}
+
+/// Cmd+Q in the default macOS menu calls `terminate:`, which cannot be vetoed. Swap it for an
+/// item that closes the window, so the close request above runs.
+fn replace_quit_item(app: &AppHandle) -> tauri::Result<()> {
+    let menu = Menu::default(app)?;
+    if let Some(first) = menu.items()?.first().and_then(|item| item.as_submenu()) {
+        if let Some(last) = first.items()?.len().checked_sub(1) {
+            first.remove_at(last)?;
+            first.append(&MenuItem::with_id(
+                app,
+                QUIT_ITEM,
+                "Quit Shards",
+                true,
+                Some("CmdOrCtrl+Q"),
+            )?)?;
+        }
+    }
+    app.set_menu(menu)?;
+    app.on_menu_event(|app, event| {
+        if event.id() == QUIT_ITEM {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.close();
+            }
+        }
+    });
+    Ok(())
+}
 
 fn unknown(message: impl Into<String>) -> CallError {
     CallError::Unknown {
@@ -151,6 +243,23 @@ pub fn run() {
         .plugin(tauri_plugin_window_state::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .manage(Unsaved::default())
+        .on_window_event(|window, event| {
+            let WindowEvent::CloseRequested { api, .. } = event else {
+                return;
+            };
+            let state = window.state::<Unsaved>();
+            let dirty = state.dirty.load(Ordering::SeqCst);
+            match on_close(dirty, state.asking.load(Ordering::SeqCst)) {
+                OnClose::Allow => {}
+                OnClose::Wait => api.prevent_close(),
+                OnClose::Ask => {
+                    api.prevent_close();
+                    state.asking.store(true, Ordering::SeqCst);
+                    ask_to_discard(window);
+                }
+            }
+        })
         .setup(move |app| {
             let handle = app.handle().clone();
             // An explicit $SHARDS_VAULT wins; otherwise the last vault picked in the app.
@@ -167,13 +276,32 @@ pub fn run() {
                 eprintln!("vault daemon connection: {error:?}");
             }
             app.manage(AppState(bridge));
+            if cfg!(target_os = "macos") {
+                if let Err(error) = replace_quit_item(app.handle()) {
+                    eprintln!("quit menu item: {error}");
+                }
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             shards_call,
             shards_open,
-            host_pick_vault
+            host_pick_vault,
+            shards_set_unsaved
         ])
         .run(tauri::generate_context!())
         .unwrap_or_else(|e| eprintln!("tauri: {e}"));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn close_asks_once_and_only_with_unsaved_text() {
+        assert_eq!(on_close(false, false), OnClose::Allow);
+        assert_eq!(on_close(true, false), OnClose::Ask);
+        assert_eq!(on_close(true, true), OnClose::Wait);
+        assert_eq!(on_close(false, true), OnClose::Allow);
+    }
 }

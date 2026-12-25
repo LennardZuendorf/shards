@@ -1,13 +1,17 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { isTauri } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import "./index.css";
 import App from "./App.tsx";
+import { startUnsavedSync } from "./lib/unsaved";
 
 // Only the macOS overlay title bar draws native window controls on top of the webview.
 if (isTauri() && navigator.platform.startsWith("Mac")) {
   document.documentElement.dataset.macosTitlebar = "overlay";
 }
+
+// The first call also resets the shell's flag after a webview reload.
+if (isTauri()) startUnsavedSync((dirty) => void invoke("shards_set_unsaved", { dirty }).catch(() => {}));
 
 const root = document.getElementById("root");
 if (!root) throw new Error("#root missing from index.html");
