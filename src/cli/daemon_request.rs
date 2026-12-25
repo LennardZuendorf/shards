@@ -8,8 +8,8 @@ use serde_json::{json, Value};
 use super::globals::GlobalOpts;
 use super::style::Caps;
 use super::{
-    memory, note, scratch, sync, todoist, AssetSub, Command, MemorySub, NoteSub, ScratchSub,
-    SyncSub, SyncTokenSub, TaskSub, TodoistSub,
+    memory, note, scratch, sync, todoist, AgentSub, AssetSub, Command, MemorySub, NoteSub,
+    ScratchSub, SyncSub, SyncTokenSub, TaskSub, TodoistSub,
 };
 use crate::config::Config;
 use crate::ctx::Ctx;
@@ -51,6 +51,7 @@ pub fn local(command: &Command) -> bool {
         Command::Memory(a) => a.sub.is_none(),
         Command::Scratch(a) => a.sub.is_none(),
         Command::Asset(a) => a.sub.is_none(),
+        Command::Agent(a) => a.sub.is_none(),
         Command::Todoist(a) => matches!(a.sub, None | Some(TodoistSub::Token { .. })),
         Command::Watch(a) => !a.once,
         Command::Sync(a) => a.sub.is_none() && !a.once,
@@ -186,6 +187,7 @@ impl Invocation {
                 a.sub,
                 Some(ScratchSub::Get { .. } | ScratchSub::List { .. })
             ),
+            Command::Agent(a) => matches!(a.sub, Some(AgentSub::New { .. })),
             Command::Asset(a) => !matches!(
                 a.sub,
                 Some(

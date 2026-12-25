@@ -5,7 +5,7 @@ the version you have installed. Back to the [README](../README.md).
 
 - [Basics](#basics): options, identity, output
 - [`task`](#shards-task) · [dependencies](#dependencies) · [agent loop](#an-agent-loop)
-- [`note`](#shards-note) · [`memory`](#shards-memory) · [`scratch`](#shards-scratch) · [`asset`](#shards-asset)
+- [`note`](#shards-note) · [`memory`](#shards-memory) · [`scratch`](#shards-scratch) · [`asset`](#shards-asset) · [`agent`](#shards-agent)
 - [`search`](#shards-search) · [`todoist`](#shards-todoist) · [overviews and admin](#overviews-and-admin) · [`daemon`](#shards-daemon)
 - [Errors](#errors) · [deleting](#deleting)
 
@@ -236,6 +236,17 @@ ready to pass to another program. `attach` embeds the asset in a note, task or m
 
 `remove` deletes the file for good, and refuses if something still uses it unless you pass `--force`. `gc`
 reports leftover files, and removes them with `--apply`.
+
+## `shards agent`
+
+```
+agent list
+agent show NAME
+agent new  NAME
+```
+
+Agent folders live in `agents/` beside the spaces. `new` creates the standard files that are missing and
+overwrites nothing. See [Workspaces](workspaces.md).
 
 ## `shards search`
 

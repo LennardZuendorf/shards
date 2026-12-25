@@ -110,6 +110,13 @@ memories = "memories"
 scratch = "scratch"
 assets = "assets"
 
+[agents]
+# Where agent folders live: a path relative to vault_path (may not leave it), an
+# absolute path, or false. A folder in it that holds AGENTS.md or CLAUDE.md is an
+# agent; its name can own tasks even when [tasks].collections does not list it.
+# Default: "agents".
+dir = "agents"
+
 [search]
 # The `indexed` collection name this vault is registered under. Optional —
 # leave it unset and `indexed` is never invoked at all: search uses the

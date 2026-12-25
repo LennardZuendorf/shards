@@ -138,6 +138,7 @@ Keyword search works out of the box. To search by meaning, connect
 - [MCP reference](docs/mcp-reference.md): tools, permissions and the agent plugin
 - [Configuration](docs/configuration.md): spaces, search, identity and existing vaults
 - [Concepts](docs/concepts.md): how the spaces, claims and dependencies behave
+- [Workspaces](docs/workspaces.md): one folder for notes, tasks and your agents
 - [Development](docs/development.md): build and run everything from source
 
 Contributing? Start with [AGENTS.md](AGENTS.md) and the [specification](docs/spec/README.md).

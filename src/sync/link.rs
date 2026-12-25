@@ -294,7 +294,16 @@ pub fn setup(
         .flatten()
         .filter_map(|name| name.as_str().map(str::to_string))
         .collect();
-    for name in cfg.tasks.collections.iter().map(String::as_str) {
+    // Agent folders own tasks, so the hub must know them too. It accepts slugs only.
+    let folders = crate::domain::agents::names(cfg);
+    let folders = folders.iter().filter(|n| slugify(n) == **n);
+    for name in cfg
+        .tasks
+        .collections
+        .iter()
+        .chain(folders)
+        .map(String::as_str)
+    {
         match members.iter_mut().find(|m| slugify(m) == slugify(name)) {
             Some(stored) => *stored = name.to_string(),
             None => members.push(name.to_string()),
