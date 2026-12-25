@@ -225,6 +225,10 @@ describe("assign key in the table", () => {
     act(() => select("m"));
     await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "a", code: "KeyA", bubbles: true })));
     expect(document.querySelectorAll("[data-member-picker]")).toHaveLength(1);
+    // A double-click in the portal picker must not start a title edit on the row behind it.
+    await act(async () => void document.querySelector("[data-member-picker]")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+    expect(document.querySelector('[aria-label="Task name"]')).toBeNull();
+    expect(document.querySelectorAll("[data-member-picker]")).toHaveLength(1);
     await act(async () => h.member!.onPick("claude"));
     expect(h.setOwner).toHaveBeenCalledWith(expect.objectContaining({ id: "m" }), "claude");
     expect(document.querySelector("[data-member-picker]")).toBeNull();

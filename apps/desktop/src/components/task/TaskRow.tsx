@@ -557,6 +557,7 @@ export function RowPickerPopover({ task, actions }: { task: Task; actions: TaskA
         align="end"
         className="w-auto p-0"
         onClick={(e) => e.stopPropagation()}
+        onDoubleClick={(e) => e.stopPropagation()}
         onCloseAutoFocus={(e) => {
           // Back to the row, so j/k and the next shortcut keep working.
           e.preventDefault();
