@@ -242,6 +242,25 @@ const overlays = [
       return (await list.evaluate((el) => el.scrollTop)) > 0 ? [] : ["shortcut list did not scroll by keyboard"];
     },
   },
+  {
+    name: "assign-menu",
+    hash: "#/agents",
+    open: (page) => page.getByRole("button", { name: "Assign to agent" }).click(),
+    ready: (page) => page.getByRole("menu"),
+    // The modal menu traps focus, so the aria-hidden page behind it is unreachable; check() proves that.
+    disableRules: ["aria-hidden-focus"],
+    check: async (page) => {
+      const problems = [];
+      for (let i = 0; i < 4; i++) {
+        await page.keyboard.press("Tab");
+        if (!(await page.evaluate(() => Boolean(document.activeElement?.closest('[role="menu"]'))))) problems.push("Tab left the assign menu");
+      }
+      await page.keyboard.press("Escape");
+      await page.getByRole("menu").waitFor({ state: "hidden" });
+      if (await page.locator("main[aria-hidden]").count()) problems.push("main stays aria-hidden after the menu closes");
+      return problems;
+    },
+  },
 ];
 const collected = [];
 const zoomCollected = [];
