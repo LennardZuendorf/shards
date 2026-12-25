@@ -818,38 +818,102 @@ fn roster_notes(ctx: &Ctx, path: &Path, names: &[&str], dry_run: bool) -> Vec<St
                 added.join(", "),
                 path.display()
             )];
-            notes.extend(stop_daemon_note(ctx, path, dry_run));
+            notes.extend(stop_daemon_notes(ctx, path, dry_run));
             notes
         }
         Err(e) => vec![format!("roster not checked: {e}")],
     }
 }
 
-/// A running daemon is bound to the old roster and refuses every call after the change, so
-/// stop it; the next call starts a new one.
-fn stop_daemon_note(ctx: &Ctx, path: &Path, dry_run: bool) -> Option<String> {
-    use crate::core_spawn::{running_daemon, stop_daemon};
+/// A running daemon is bound to the old roster and refuses every call after the change. The
+/// generated server uses the config's own vault; an override on this run may have another.
+fn stop_daemon_notes(ctx: &Ctx, path: &Path, dry_run: bool) -> Vec<String> {
+    let own = own_vault(path);
+    let mut configs: Vec<config::Config> = Vec::new();
+    let mut notes = Vec::new();
+    for vault in [own.as_deref(), ctx.g.vault.as_deref()] {
+        match config::load_config(Some(path), vault) {
+            Ok(config) if configs.iter().any(|c| c.vault() == config.vault()) => {}
+            Ok(config) => configs.push(config),
+            Err(e) => notes.push(format!(
+                "could not look for a daemon ({e}): run `shards daemon stop`"
+            )),
+        }
+    }
+    for config in configs.iter().filter(|c| c.vault().is_dir()) {
+        notes.extend(stop_daemon_note(config, path, dry_run));
+    }
+    notes
+}
 
-    let by_hand = |why: String| {
+/// `[core].vault_path` as the file has it, which a flag or `$SHARDS_VAULT` cannot replace.
+fn own_vault(path: &Path) -> Option<PathBuf> {
+    let table: toml::Table = std::fs::read_to_string(path).ok()?.parse().ok()?;
+    let core = table.get("core")?;
+    ["vault_path", "path", "tolaria_path"]
+        .iter()
+        .find_map(|key| core.get(key)?.as_str())
+        .map(PathBuf::from)
+}
+
+/// Stop the daemon of one vault. One that was meant to stay up is started again.
+fn stop_daemon_note(config: &config::Config, path: &Path, dry_run: bool) -> Option<String> {
+    use crate::core_spawn::{ensure_core, pin_daemon, running_daemon, stop_daemon};
+
+    let command = |verb: &str| {
         format!(
-            "could not stop the daemon ({why}): run `shards daemon stop`; the desktop app may \
-             need a restart"
+            "shards --config {} --vault {} daemon {verb}",
+            quoted(path),
+            quoted(config.vault())
         )
     };
-    let config = match config::load_config(Some(path), ctx.g.vault.as_deref()) {
-        Ok(config) => config,
+    let by_hand = |why: String| {
+        format!(
+            "could not stop the daemon ({why}): run `{}`; the desktop app may need a restart",
+            command("stop")
+        )
+    };
+    let daemon = match running_daemon(config.vault(), path) {
+        Ok(Some(daemon)) => daemon,
+        Ok(None) => return None,
         Err(e) => return Some(by_hand(e.to_string())),
     };
-    match running_daemon(config.vault(), path) {
-        Ok(None) => None,
-        Ok(Some(_)) if dry_run => Some("would stop the running daemon".to_string()),
-        Ok(Some(daemon)) => Some(match stop_daemon(&daemon, path) {
-            Ok(()) => "stopped the daemon so it reads the new roster; restart the desktop app \
-                       if it is open"
-                .to_string(),
-            Err(e) => by_hand(e.to_string()),
-        }),
-        Err(e) => Some(by_hand(e.to_string())),
+    // No idle exit means someone pinned it, or it is linked to a hub.
+    let keep = daemon.health().is_ok_and(|h| h.idle_exit_in == 0)
+        || config.sync.hub.is_some()
+        || config.core.network.tailnet;
+    if dry_run {
+        let verb = if keep { "restart" } else { "stop" };
+        return Some(format!("would {verb} the running daemon"));
+    }
+    if let Err(e) = stop_daemon(&daemon, path) {
+        return Some(by_hand(e.to_string()));
+    }
+    let desktop = "restart the desktop app if it is open";
+    if !keep {
+        return Some(format!(
+            "stopped the daemon so it reads the new roster; {desktop}"
+        ));
+    }
+    Some(
+        match ensure_core(config.vault(), Some(path)).and_then(|d| pin_daemon(&d)) {
+            Ok(()) => format!("restarted the daemon so it reads the new roster; {desktop}"),
+            Err(e) => format!(
+                "stopped the daemon but could not start it again ({e}): run `{}`",
+                command("start")
+            ),
+        },
+    )
+}
+
+/// A path as one shell word.
+fn quoted(path: &Path) -> String {
+    let text = path.display().to_string();
+    let plain = |c: char| c.is_alphanumeric() || "/._-".contains(c);
+    if text.chars().all(plain) {
+        text
+    } else {
+        format!("'{}'", text.replace('\'', "'\\''"))
     }
 }
 

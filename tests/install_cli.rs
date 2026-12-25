@@ -1,6 +1,7 @@
 //! `shards install` and `shards install --local`, against fake `claude` and `codex` CLIs.
 //!
-//! The command runs locally in the CLI process, so no test starts a daemon.
+//! The command runs locally in the CLI process. Only the tests under "with a running daemon"
+//! start one.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -646,8 +647,8 @@ fn json_reports_each_agent() {
 
 // --- with a running daemon -----------------------------------------------------------------
 
-#[test]
-fn a_roster_change_restarts_the_daemon_so_the_next_call_works() {
+/// A vault with a restricted roster, a fake `codex`, and a daemon already serving it.
+fn served_vault() -> common::VaultFixture {
     let f = common::VaultFixture::with(
         "[core]\nvault_path = \"{VAULT}\"\nagent = \"test-agent\"\n\n\
          [tasks]\ncollections = [\"test-agent\"]\n",
@@ -659,22 +660,70 @@ fn a_roster_change_restarts_the_daemon_so_the_next_call_works() {
         &CODEX.replace("__STATE__", &state.to_string_lossy()),
     );
     f.cmd().args(["task", "list"]).assert().success();
-    let pid = |f: &common::VaultFixture| {
-        let (code, out, err) = output(f.cmd().args(["daemon", "status", "--json"]));
-        assert_eq!(code, 0, "{err}");
-        serde_json::from_str::<Value>(&out).unwrap()["pid"].clone()
-    };
-    assert!(pid(&f).is_u64(), "the daemon must be running first");
+    assert!(daemon_pid(&f).is_u64(), "the daemon must be running first");
+    f
+}
 
-    let (code, out, err) = output(f.cmd().args(["install", "--agents", "codex"]));
-    assert_eq!(code, 0, "{out}{err}");
+/// The fixture's command without the developer's own host profiles.
+fn served(f: &common::VaultFixture, args: &[&str]) -> String {
+    let (code, out, err) = output(
+        f.cmd()
+            .env_remove("CODEX_HOME")
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .args(args),
+    );
+    assert_eq!(code, 0, "{args:?}\n{out}{err}");
+    out
+}
+
+fn daemon_pid(f: &common::VaultFixture) -> Value {
+    let out = served(f, &["daemon", "status", "--json"]);
+    serde_json::from_str::<Value>(&out).unwrap()["pid"].clone()
+}
+
+fn assert_new_roster_works(f: &common::VaultFixture) {
+    served(f, &["task", "list"]);
+    served(f, &["task", "new", "after install", "--owner", "codex"]);
+}
+
+#[test]
+fn a_roster_change_stops_an_idle_daemon_so_the_next_call_works() {
+    let f = served_vault();
+    let out = served(&f, &["install", "--agents", "codex"]);
     assert!(out.contains("stopped the daemon"), "{out}");
+    assert!(daemon_pid(&f).is_null(), "nothing kept it running before");
+    assert_new_roster_works(&f);
+}
 
-    f.cmd().args(["task", "list"]).assert().success();
-    f.cmd()
-        .args(["task", "new", "after install", "--owner", "codex"])
-        .assert()
-        .success();
+#[test]
+fn a_roster_change_restarts_a_daemon_that_was_kept_running() {
+    let f = served_vault();
+    served(&f, &["daemon", "start"]);
+    let before = daemon_pid(&f);
+    let out = served(&f, &["install", "--agents", "codex"]);
+    assert!(out.contains("restarted the daemon"), "{out}");
+    let after = daemon_pid(&f);
+    assert!(after.is_u64() && after != before, "{before} {after}");
+    assert_new_roster_works(&f);
+}
+
+#[test]
+fn a_vault_override_still_stops_the_daemon_of_the_configs_own_vault() {
+    let f = served_vault();
+    let other = f.dir.path().join("other-vault");
+    std::fs::create_dir_all(&other).unwrap();
+    let out = served(
+        &f,
+        &[
+            "--vault",
+            other.to_str().unwrap(),
+            "install",
+            "--agents",
+            "codex",
+        ],
+    );
+    assert!(out.contains("stopped the daemon"), "{out}");
+    assert_new_roster_works(&f);
 }
 
 // --- --local ------------------------------------------------------------------------------
@@ -755,6 +804,42 @@ fn local_keeps_the_users_text_and_line_endings_and_undo_restores_them() {
         assert_eq!(read(&dir.join("AGENTS.md")), original);
         assert_eq!(read(&dir.join("CLAUDE.md")), original);
     }
+}
+
+#[test]
+fn local_undo_restores_a_file_without_a_final_newline_byte_for_byte() {
+    let env = Env::new(&[]);
+    let dir = project(&env);
+    for original in ["# Mine", "# Mine\nlast", "a\r\nb", "\u{feff}one", "x\n\n y"] {
+        std::fs::write(dir.join("AGENTS.md"), original).unwrap();
+        std::fs::write(dir.join("CLAUDE.md"), original).unwrap();
+        assert_eq!(local(&env, &[]).0, 0);
+        let before = snapshot(&dir);
+        assert_eq!(local(&env, &[]).0, 0);
+        assert_eq!(snapshot(&dir), before, "{original:?}");
+        assert_eq!(local(&env, &["--undo"]).0, 0);
+        assert_eq!(read(&dir.join("AGENTS.md")), original);
+        assert_eq!(read(&dir.join("CLAUDE.md")), original);
+    }
+}
+
+#[test]
+fn local_undo_refuses_a_block_hidden_by_an_unclosed_fence() {
+    for file in ["AGENTS.md", "CLAUDE.md"] {
+        let env = Env::new(&[]);
+        let dir = project(&env);
+        std::fs::write(dir.join(file), format!("```\n{START}\nx\n{END}\n")).unwrap();
+        let before = snapshot(&dir);
+        let (code, out, err) = local(&env, &["--undo"]);
+        assert_eq!(code, 2, "{file}: {out}{err}");
+        assert!(err.contains("unclosed code fence"), "{err}");
+        assert_eq!(snapshot(&dir), before);
+    }
+    // With no marker there is nothing to take back.
+    let env = Env::new(&[]);
+    let dir = project(&env);
+    std::fs::write(dir.join("AGENTS.md"), "```\nopen\n").unwrap();
+    assert_eq!(local(&env, &["--undo"]).0, 0);
 }
 
 #[test]

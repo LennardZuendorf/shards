@@ -364,7 +364,8 @@ install --local [DIR] [--dry-run] [--undo]
 - The plugin it installs has no hooks. The guarded plugin is built separately; see [MCP reference](mcp-reference.md#local-agent-harness).
 - If an entry named `shards` already exists in the agent and install did not create it, install leaves it alone and says so.
 - When a config exists, the agent's identity is added to `[tasks].collections`. `--undo` does not remove it.
-  A running daemon is stopped so that it reads the new list. Restart the desktop app if it is open.
+  A running daemon is stopped so that it reads the new list, and started again if it was kept running or serves a
+  hub or the network. Restart the desktop app if it is open.
 - `--undo` unregisters the plugin and deletes its marketplace folder. With `--local`, it removes the marked blocks,
   and deletes a file that is left empty.
 - `--local` writes the block between `<!-- shards:instructions:start -->` and `<!-- shards:instructions:end -->`.

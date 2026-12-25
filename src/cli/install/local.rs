@@ -214,7 +214,8 @@ fn plan(
     let head = |a: usize| body.get(..a).unwrap_or_default();
     let tail = |b: usize| body.get(b..).unwrap_or_default();
 
-    if !undo && span.is_none() && prose(body).1 {
+    // An open fence would swallow an appended block, and may be hiding one from undo.
+    if span.is_none() && prose(body).1 && (!undo || body.lines().any(|line| line == START)) {
         return Err(refuse(name, "it has an unclosed code fence"));
     }
     // A file without a final newline gets a block without one, so undo can tell.
