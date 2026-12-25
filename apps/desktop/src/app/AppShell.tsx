@@ -125,7 +125,7 @@ function Header({ windowToolbar }: { windowToolbar: boolean }) {
         <ToggleSidebarButton />
         <Separator orientation="vertical" className="mr-1 h-4! self-center!" />
       </>}
-      <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-sm">
+      <nav aria-label="Breadcrumb" className="flex min-w-0 flex-1 items-center gap-1.5 text-sm">
         {crumb.parent ? (
           <>
             <span className="hidden text-muted-foreground sm:inline">{crumb.parent}</span>

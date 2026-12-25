@@ -10,14 +10,14 @@ export async function runVisibleBreakage({ browser, baseUrl, fixtures: source, i
     { ...base, id: "t-a11y4", title: "Ship the report", status: "claimed", claimed_by: "codex", tags: [], order: 4 },
   );
   const failures = [];
-  const check = async (name, { width = 1280, theme = "light", motion = "reduce", seed }, fn) => {
+  const check = async (name, { width = 1280, theme = "light", motion = "reduce", seed, data = fixtures }, fn) => {
     const context = await browser.newContext({ viewport: { width, height: 820 }, colorScheme: theme, reducedMotion: motion });
     const page = await context.newPage();
     await page.addInitScript(([mode, entries]) => {
       localStorage.setItem("shards-theme", mode);
       for (const [key, value] of Object.entries(entries)) localStorage.setItem(key, value);
     }, [theme, seed ?? {}]);
-    await installFixtures(page, { data: fixtures });
+    await installFixtures(page, { data });
     try { await fn(page); console.log(`Visible breakage PASS ${name}`); }
     catch (error) { failures.push(`${name}: ${error.message}`); }
     // Before and after evidence, also for a failing check.
@@ -89,6 +89,25 @@ export async function runVisibleBreakage({ browser, baseUrl, fixtures: source, i
         }
       });
     }
+    const long = structuredClone(fixtures);
+    long.project.title = "Accessibility review of every surface before the autumn release cut";
+    await check(`long project title header ${width}`, { width, data: long }, async (page) => {
+      await page.goto(`${baseUrl}/#/project/n-project1`);
+      const header = page.locator("header", { has: page.getByRole("navigation", { name: "Breadcrumb" }) });
+      const label = header.getByRole("navigation", { name: "Breadcrumb" }).locator(".truncate");
+      await label.filter({ hasText: long.project.title }).waitFor();
+      const centre = async (l) => { const b = await l.boundingBox(); return b.y + b.height / 2; };
+      const toggle = await centre(header.locator('[data-sidebar="trigger"]'));
+      for (const [name, l] of [["breadcrumb", label], ["Add", header.getByRole("button", { name: "Add task" })]]) {
+        assert.ok(Math.abs(await centre(l) - toggle) < 4, `${name} is not on the toggle's row`);
+      }
+      assert.ok(await label.evaluate((el) => el.scrollWidth > el.clientWidth), "long title is not truncated");
+      // One title row; below 640px the view's own actions may add a second row.
+      const actions = await header.locator("#shards-header-actions").boundingBox();
+      const extra = width < 640 && actions ? actions.height : 0;
+      const height = (await header.boundingBox()).height;
+      assert.ok(height - extra <= 60, `header is ${height}px (actions row ${extra}px)`);
+    });
     await check(`note header ${width}`, { width }, async (page) => {
       await page.goto(`${baseUrl}/#/notes?p=notes%2Fplan.md`);
       const title = page.getByRole("heading", { level: 2, name: "Accessibility plan" });
