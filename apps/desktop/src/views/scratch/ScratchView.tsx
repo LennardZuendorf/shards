@@ -2,12 +2,11 @@
  * Scratchpads: every agent's working state, grouped by agent (board of cards), with a live
  * viewer on `/scratch/:agent/:name`.
  */
-import { ArrowLeftIcon, TriangleAlertIcon } from "lucide-react";
+import { ArrowLeftIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { HeaderActions } from "@/app/header";
-import { isSpaceDisabled } from "@/components/agent/host-safe";
 import { LiveDot, RelTime, useNow } from "@/components/agent/primitives";
 import { useScratchBodies, useScratchList } from "@/components/scratch/hooks";
 import "@/components/scratch/register";
@@ -16,6 +15,7 @@ import { ScratchViewer } from "@/components/scratch/ScratchViewer";
 import { byteLength, formatBytes, liveness } from "@/components/scratch/scratch-utils";
 import { MemberAvatar } from "@/components/shared/Avatar";
 import { EmptyState } from "@/components/shared/EmptyState";
+import { ReadError } from "@/components/shared/ReadError";
 import { Kbd } from "@/components/shared/Kbd";
 import { Link } from "@/components/shared/Link";
 import { Button } from "@/components/ui/button";
@@ -96,7 +96,7 @@ export function ScratchView() {
 
   const viewing = !!agent && !!name;
   const boardHidden = viewing && !wide;
-  const empty = list.data !== undefined && !list.error && scopedPads.length === 0;
+  const empty = list.data !== undefined && scopedPads.length === 0;
   const showEmptyAction = empty && !boardHidden;
   const addScratchpad = (
     <Button size="sm" variant={showEmptyAction ? "outline" : "ghost"} onClick={() => setNewOpen(true)}>
@@ -145,12 +145,8 @@ export function ScratchView() {
                   <Skeleton key={i} className="h-28 rounded-xl" />
                 ))}
               </div>
-            ) : list.error ? (
-              isSpaceDisabled(list.error) ? (
-                <EmptyState icon={ShardsGlyph.scratch} tone="muted" title="Scratch is turned off in this vault" />
-              ) : (
-                <EmptyState icon={TriangleAlertIcon} tone="muted" title="Couldn’t load scratchpads" description={(list.error as Error).message} />
-              )
+            ) : list.error && !list.data ? (
+              <ReadError error={list.error} what="scratchpads" onRetry={() => void list.refetch()} />
             ) : empty ? (
               <EmptyState
                 compact
@@ -159,7 +155,16 @@ export function ScratchView() {
                 action={addScratchpad}
               />
             ) : groups.length === 0 ? (
-              <EmptyState compact title="No scratchpads match" />
+              <EmptyState
+                compact
+                title="No scratchpads match"
+                description={[text && `“${text}”`, hideStale && "Hide stale"].filter(Boolean).join(" · ")}
+                action={
+                  <Button variant="outline" size="sm" onClick={() => { setText(""); setHideStale(false); }}>
+                    Clear filters
+                  </Button>
+                }
+              />
             ) : (
               <div className={cn("space-y-8 px-5 py-6", !viewing && "mx-auto w-full max-w-[1180px] sm:px-10")}>
                 {groups.map((g) => (
