@@ -177,7 +177,7 @@ export function CommandPalette({ trigger }: { trigger?: ReactElement }) {
             </CommandItem>
             <CommandItem value="add memory create new" keywords={["new", "memory", "remember"]} onSelect={run(() => navigate(`${paths.memories()}?new=1`))} className={ITEM}>
               <ShardsGlyph.memory />
-              New memory
+              Add memory
             </CommandItem>
             <CommandItem value="recall playground" keywords={["recall", "search", "memory"]} onSelect={run(() => navigate(`${paths.memories()}?tab=recall`))} className={ITEM}>
               <ShardsGlyph.memory />
