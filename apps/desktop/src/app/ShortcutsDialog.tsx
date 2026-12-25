@@ -7,10 +7,14 @@ import { shortcutsStore } from "./ui-store";
 export function ShortcutsDialog() {
   const open = shortcutsStore.use();
   const list = useHotkeyList();
-  const groups = new Map<string, typeof list>();
+  // One row per action: an action bound to two keys shows both.
+  const groups = new Map<string, Map<string, string[]>>();
   for (const h of list) {
     const g = h.group ?? "General";
-    groups.set(g, [...(groups.get(g) ?? []), h]);
+    const items = groups.get(g) ?? new Map<string, string[]>();
+    const description = h.description ?? "";
+    items.set(description, [...(items.get(description) ?? []), h.keys]);
+    groups.set(g, items);
   }
   return (
     <Dialog open={open} onOpenChange={shortcutsStore.set}>
@@ -24,10 +28,14 @@ export function ShortcutsDialog() {
             <section key={g}>
               <h3 className="mb-1.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{g}</h3>
               <ul className="space-y-1">
-                {items.map((h) => (
-                  <li key={h.keys} className="flex items-center justify-between gap-3 text-sm">
-                    <span className="text-foreground/90">{h.description}</span>
-                    <Kbd keys={h.keys} />
+                {[...items].map(([description, keys]) => (
+                  <li key={description} className="flex items-center justify-between gap-3 text-sm">
+                    <span className="text-foreground/90">{description}</span>
+                    <span className="inline-flex shrink-0 items-center gap-2">
+                      {keys.map((k) => (
+                        <Kbd key={k} keys={k} />
+                      ))}
+                    </span>
                   </li>
                 ))}
               </ul>
