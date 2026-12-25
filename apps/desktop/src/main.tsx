@@ -3,12 +3,15 @@ import { createRoot } from "react-dom/client";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import "./index.css";
 import App from "./App.tsx";
+import { installContextMenuGuard } from "./lib/context-menu";
 import { startUnsavedSync } from "./lib/unsaved";
 
 // Only the macOS overlay title bar draws native window controls on top of the webview.
 if (isTauri() && navigator.platform.startsWith("Mac")) {
   document.documentElement.dataset.macosTitlebar = "overlay";
 }
+
+if (isTauri()) installContextMenuGuard();
 
 // The first call also resets the shell's flag after a webview reload.
 if (isTauri()) startUnsavedSync((dirty) => void invoke("shards_set_unsaved", { dirty }).catch(() => {}));

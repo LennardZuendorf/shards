@@ -153,6 +153,11 @@
   }
 }
 
+/* The main pane takes focus on route changes; a ring around the whole page is noise. */
+#main:focus-visible {
+  outline: none;
+}
+
 /* The macOS overlay places its traffic lights at (16, 20). Reserve one drag
  * strip above the app, including sheets that render outside the shell. */
 .titlebar-drag {

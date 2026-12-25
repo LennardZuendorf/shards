@@ -296,6 +296,10 @@ function NavHotkey({ name }: { name: RouteName }) {
 function GlobalHotkeys() {
   const { toggleSidebar } = useSidebar();
   const { target } = useDetail();
+  const desktop = runtime() === "tauri";
+  // Not while typing: navigating unmounts editors and would drop their text.
+  useHotkey("mod+,", () => navigate(paths.settings()), { description: "Open settings", group: "General", enabled: desktop, allowInInput: false, modal: DETAIL_MODAL });
+  useHotkey("mod+n", () => openQuickAdd(), { description: "Quick add", group: "General", enabled: desktop, modal: DETAIL_MODAL });
   useHotkey("mod+k", () => paletteStore.toggle(), { description: "Command menu", group: "General", modal: `[data-palette], ${DETAIL_MODAL}` });
   useHotkey("shift+?", () => shortcutsStore.toggle(), { description: "Keyboard shortcuts", group: "General", modal: `[data-shortcuts], ${DETAIL_MODAL}` });
   useHotkey("/", () => navigate(paths.search()), { description: "Search", group: "Navigation" });

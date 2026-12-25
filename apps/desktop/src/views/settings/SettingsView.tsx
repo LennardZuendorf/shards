@@ -55,6 +55,8 @@ const REFERENCE: { group: string; items: [string, string][] }[] = [
     items: [
       ["mod+k", "Command menu"],
       ["q", "Add task"],
+      ["mod+n", "Quick add (desktop app)"],
+      ["mod+,", "Settings (desktop app)"],
       ["/", "Search"],
       ["mod+z", "Undo last action"],
       ["mod+b|[", "Toggle sidebar"],
