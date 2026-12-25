@@ -21,7 +21,7 @@ vi.mock("@/lib/hooks", async (orig) => ({
 }));
 vi.mock("@/components/memory/hooks", async (orig) => ({ ...(await orig<object>()), useAllMemories: () => s.memories }));
 vi.mock("@/components/scratch/hooks", async (orig) => ({ ...(await orig<object>()), useScratchList: () => s.scratch }));
-vi.mock("@/lib/api", async (orig) => ({ ...(await orig<object>()), recentActivity: async () => [] }));
+vi.mock("@/lib/api", async (orig) => ({ ...(await orig<object>()), recentActivity: async () => { if (s.activityFails) throw fail; return []; } }));
 vi.mock("@/app/header", () => ({ HeaderActions: () => null, useHeaderTitle: () => {} }));
 
 import { AgentsView } from "@/views/agents/AgentsView";
@@ -35,13 +35,13 @@ beforeEach(() => {
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   refetch.mockClear();
-  Object.assign(s, { open: ok(), members: ok(), memories: ok(), scratch: ok() });
+  Object.assign(s, { activityFails: false, open: ok(), members: ok(), memories: ok(), scratch: ok() });
 });
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
 });
-const mount = () => act(async () => root.render(<QueryClientProvider client={new QueryClient()}><AgentsView /></QueryClientProvider>));
+const mount = () => act(async () => root.render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><AgentsView /></QueryClientProvider>));
 const click = (label: string) => act(async () => [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === label)!.click());
 
 describe("agent board states", () => {
@@ -77,6 +77,30 @@ describe("agent board states", () => {
     await mount();
     expect(host.textContent).toContain("Crew");
     expect(host.textContent).not.toContain("Couldn’t load");
+  });
+  it("does not call failed memories an empty memory list", async () => {
+    s.memories = bad(fail);
+    await mount();
+    expect(host.textContent).toContain("Couldn’t load memories");
+    expect(host.textContent).not.toContain("No memories yet");
+    expect(host.textContent).not.toContain("0 memories");
+  });
+  it("does not call failed activity a quiet week on a member page", async () => {
+    window.location.hash = "#/agents/bot";
+    s.members = ok([{ id: "bot", name: "Bot", kind: "agent" }]);
+    s.activityFails = true;
+    await mount();
+    await vi.waitFor(() => expect(host.textContent).toContain("Couldn’t load activity"));
+    expect(host.textContent).not.toContain("No activity in the last 7 days");
+  });
+  it("does not count failed memories and scratch as zero on a member page", async () => {
+    window.location.hash = "#/agents/bot";
+    s.members = ok([{ id: "bot", name: "Bot", kind: "agent" }]);
+    s.memories = bad(fail);
+    s.scratch = bad(fail);
+    await mount();
+    expect(host.textContent).toContain("Couldn’t load memories");
+    expect(host.textContent).not.toMatch(/0 (memories|scratch)/);
   });
   it("keeps cached tasks when a re-read fails", async () => {
     s.open = bad(fail, []);

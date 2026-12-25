@@ -32,7 +32,7 @@ import type { Member } from "@/lib/types";
 export function AgentsView() {
   const { id } = useRouteParams<{ id?: string }>();
   const now = useNow();
-  const { board, me, loading, error, partial, memories } = useBoard(now);
+  const { board, me, loading, error, partial, unread, memories } = useBoard(now);
   const ready = useTasks({ ...READY_ARGS });
   const readyIds = useMemo(() => (ready.data ? new Set(ready.data.map((t) => t.id)) : undefined), [ready.data]);
   const projects = useProjects().data ?? [];
@@ -57,10 +57,11 @@ export function AgentsView() {
         <Link to={paths.agents()} className="mb-4 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
           <ArrowLeftIcon className="size-3.5" /> All agents & people
         </Link>
+        {partial && <ReadError compact error={partial.error} what={partial.what} onRetry={partial.retry} />}
         {loading ? (
           <Skeleton className="h-80 rounded-xl" />
         ) : focused ? (
-          <AgentCard card={focused} now={now} readyIds={readyIds} projectTitle={projectTitle} expanded isMe={focused.member.id === me} onAssign={setAssignTo} onSetup={(m) => { setSetupMember(m); setSetupOpen(true); }} />
+          <AgentCard card={focused} unread={unread} now={now} readyIds={readyIds} projectTitle={projectTitle} expanded isMe={focused.member.id === me} onAssign={setAssignTo} onSetup={(m) => { setSetupMember(m); setSetupOpen(true); }} />
         ) : (
           <EmptyState compact icon={ShardsGlyph.agent} tone="muted" title={`No one called “${id}”`} description="They may not own or have touched anything in this vault yet." />
         )}
@@ -132,13 +133,13 @@ export function AgentsView() {
             </div>
           ) : (
             <div className="overflow-hidden rounded-xl border bg-card">
-              {board.agents.map((card) => <AgentCrewRow key={card.member.id} card={card} onAssign={setAssignTo} />)}
+              {board.agents.map((card) => <AgentCrewRow key={card.member.id} card={card} unread={unread} onAssign={setAssignTo} />)}
             </div>
           )}
         </section>
 
         {!loading && <PeopleSection people={board.humans} me={me} />}
-        {!loading && <RecentMemoriesSection memories={memories} />}
+        {!loading && !unread.has("memories") && <RecentMemoriesSection memories={memories} />}
 
         {!loading && board.agents.length > 0 && (
           <section aria-labelledby="agent-details-heading">

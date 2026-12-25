@@ -27,6 +27,15 @@ function failure(reads: [BoardFailure["what"], Read][], skip: (e: unknown) => bo
   return found ? { error: found[1].error, what: found[0], retry: () => void found[1].refetch() } : null;
 }
 
+/** Reads behind the board's counts and timelines; a failed one is unknown, not empty. */
+export type Unread = ReadonlySet<"memories" | "scratch" | "activity">;
+
+/** Nothing to show and a failure behind it, retries included (a retry clears `error`). */
+function unreadable(q: { data: unknown; error: unknown; errorUpdateCount?: number }): boolean {
+  if (q.data) return false;
+  return q.error ? !isSpaceDisabled(q.error) : (q.errorUpdateCount ?? 0) > 0;
+}
+
 export function useBoard(now: Date) {
   const me = useMe();
   const members = useMembers();
@@ -57,6 +66,9 @@ export function useBoard(now: Date) {
   return {
     board,
     me,
+    unread: new Set(
+      ([["memories", memories], ["scratch", scratch], ["activity", activity]] as const).filter(([, q]) => unreadable(q)).map(([k]) => k),
+    ) as Unread,
     memories: memories.data ?? [],
     loading: open.isLoading || members.isLoading || memories.isLoading || scratch.isLoading,
     error: failure([["tasks", open], ["members", members]]),
