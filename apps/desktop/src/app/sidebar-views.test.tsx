@@ -30,6 +30,7 @@ const mk = (id: string, over: Partial<Task>): Task =>
   }) as Task;
 
 const tasks = vi.hoisted(() => ({ list: [] as unknown[] }));
+const labels = vi.hoisted(() => ({ list: [] as { name: string; count: number }[] }));
 const members: Member[] = [{ id: "lennard", name: "Lennard", kind: "human" }];
 
 vi.mock("@/lib/hooks", () => ({
@@ -37,7 +38,7 @@ vi.mock("@/lib/hooks", () => ({
   useTaskCounts: () => ({ inbox: 0, today: 0, overdue: 0, waiting: 0 }),
   useProjects: () => ({ data: [], isLoading: false, isError: false, error: null }),
   useProjectCounts: () => null,
-  useLabels: () => [],
+  useLabels: () => labels.list,
   useHostStatus: () => ({ data: { me: "lennard", vault: "/v" } }),
   useMembers: () => ({ data: members, isFetched: true }),
   useMemberMap: () => new Map(members.map((m) => [m.id, m])),
@@ -110,6 +111,7 @@ beforeEach(() => {
     disconnect() {}
   } as typeof ResizeObserver;
   tasks.list = [mk("a", { priority: "urgent" }), mk("b", { priority: "urgent", status: "claimed", claimed_by: "claude" }), mk("c", { priority: "low" }), mk("d", { priority: "urgent", status: "done" })];
+  labels.list = [{ name: "ops", count: 1 }];
 });
 
 afterEach(() => {
@@ -263,6 +265,38 @@ describe("ttv/13 sidebar Views group", () => {
     press("v");
     expect(window.location.hash).toBe(`#/view/${first}`);
     act(() => probe.unmount());
+  });
+});
+
+describe("sidebar Labels and Projects rows", () => {
+  const labelsTrigger = () => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === "Labels") as HTMLElement;
+  const labelRow = () => document.querySelector('a[href="#/label/ops"]');
+
+  it("starts the Labels group collapsed when nothing was saved", () => {
+    render();
+    expect(labelsTrigger().getAttribute("data-state")).toBe("closed");
+    expect(labelRow()).toBeNull();
+  });
+
+  it("honours a saved open choice for Labels", () => {
+    localStorage.setItem("shards.sidebar.labels", "1");
+    render();
+    expect(labelsTrigger().getAttribute("data-state")).toBe("open");
+    expect(labelRow()).not.toBeNull();
+  });
+
+  it("opening Labels persists the choice and it stays open on the next render", () => {
+    render();
+    click(labelsTrigger());
+    expect(labelRow()).not.toBeNull();
+    expect(localStorage.getItem("shards.sidebar.labels")).toBe("1");
+  });
+
+  it("labels the empty projects row \"Add project\" and no longer says \"Create your first project\"", () => {
+    render();
+    const text = document.querySelector("[data-sidebar]")?.textContent ?? document.body.textContent ?? "";
+    expect(text).toContain("Add project");
+    expect(text).not.toContain("Create your first project");
   });
 });
 

@@ -79,6 +79,12 @@ export function anyPrefix(cands: Candidate[], query: string): boolean {
   return cands.some((c) => [c.label, c.insert, ...(c.aliases ?? [])].some((n) => fold(n).startsWith(q)));
 }
 
+/** True when the typed query is already the candidate's insert or one of its aliases. */
+export function namesCandidate(query: string, c: Candidate): boolean {
+  const q = fold(query.trim());
+  return [c.insert, ...(c.aliases ?? [])].some((n) => fold(n) === q);
+}
+
 /**
  * Replace the trigger (sigil + query, plus the rest of a word the caret is inside) with the
  * chosen candidate. Returns the new text and caret position.
