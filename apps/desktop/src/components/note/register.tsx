@@ -9,7 +9,7 @@ import { NoteFileReader } from "./NoteFileReader";
 function NotePane({ id, onClose }: DetailRendererProps) {
   const files = useNoteFiles();
   const file = files.data?.find((f) => f.id === id);
-  if (!file && files.error && !files.data) {
+  if (!file && files.error) {
     return <ReadError compact error={files.error} what="notes" onRetry={() => void files.refetch()} />;
   }
   if (!file) {

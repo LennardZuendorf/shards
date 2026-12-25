@@ -310,6 +310,8 @@ export function SettingsView() {
             <div className="p-4">
               <Skeleton className="h-10 w-1/2" />
             </div>
+          ) : status.error && !status.data ? (
+            <ReadError compact error={status.error} what="identity" onRetry={() => void status.refetch()} />
           ) : (
             <div className="flex items-center gap-3 px-4 py-4">
               <Avatar

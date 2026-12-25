@@ -61,4 +61,13 @@ describe("settings load states", () => {
     await click("Retry");
     expect(refetch).toHaveBeenCalled();
   });
+  it("retries a failed identity read instead of blaming the host", async () => {
+    s.status = { data: undefined, isLoading: false, error: fail, refetch };
+    s.members = { data: [], isPending: false, isLoading: false, isError: false, refetch };
+    await mount();
+    expect(host.textContent).toContain("Couldn’t load identity");
+    expect(host.textContent).not.toContain("does not report an identity");
+    await click("Retry");
+    expect(refetch).toHaveBeenCalled();
+  });
 });

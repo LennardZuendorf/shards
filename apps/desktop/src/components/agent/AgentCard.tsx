@@ -319,7 +319,7 @@ export function AgentCard({ card, now, readyIds, projectTitle, expanded, isMe, u
           </Link>
         )}
         <span className="inline-flex items-center gap-1">
-          <ShardsGlyph.done className="size-3.5 text-status-done" /> <span className="tabular-nums">{card.doneToday}</span> today
+          <ShardsGlyph.done className="size-3.5 text-status-done" /> <span className="tabular-nums">{unread?.has("done") ? "—" : card.doneToday}</span> today
         </span>
         <Button size="xs" variant="ghost" className="ml-auto text-muted-foreground" onClick={() => onAssign(m)}>
           <UserPlusIcon /> Assign

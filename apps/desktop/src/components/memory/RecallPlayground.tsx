@@ -242,7 +242,7 @@ export function RecallPlayground({ all, onOpen }: { all: Memory[]; onOpen: (id: 
               <Skeleton key={i} className="h-20 w-full rounded-xl" />
             ))}
           </div>
-        ) : recall.error ? (
+        ) : recall.error && !recall.data ? (
           <EmptyState compact icon={CircleSlashIcon} tone="muted" title="Recall failed" description={(recall.error as Error).message} action={<Button variant="outline" size="sm" onClick={() => void recall.refetch()}>Retry</Button>} />
         ) : rows.length === 0 ? (
           <EmptyState

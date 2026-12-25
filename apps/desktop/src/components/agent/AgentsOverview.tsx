@@ -94,7 +94,7 @@ export function AgentCrewRow({ card, unread, isMe, onAssign }: { card: IdentityC
   );
 }
 
-export function PeopleSection({ people, me }: { people: IdentityCard[]; me: string | null }) {
+export function PeopleSection({ people, unread, me }: { people: IdentityCard[]; unread?: Unread; me: string | null }) {
   if (!people.length) return null;
   return (
     <section aria-labelledby="people-heading">
@@ -108,7 +108,7 @@ export function PeopleSection({ people, me }: { people: IdentityCard[]; me: stri
             <Avatar id={card.member.id} kind="human" name={card.member.name} color={card.member.color} avatar={card.member.avatar} size="md" />
             <span className="max-w-40 truncate font-medium">{card.member.name}</span>
             {card.member.id === me && <span className="text-xs text-muted-foreground">You</span>}
-            <span className="font-mono text-xs text-muted-foreground">{card.doneToday} today</span>
+            <span className="font-mono text-xs text-muted-foreground">{unread?.has("done") ? "—" : card.doneToday} today</span>
           </Link>
         ))}
       </div>

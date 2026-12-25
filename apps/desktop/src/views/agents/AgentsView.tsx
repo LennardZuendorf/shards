@@ -138,7 +138,7 @@ export function AgentsView() {
           )}
         </section>
 
-        {!loading && <PeopleSection people={board.humans} me={me} />}
+        {!loading && <PeopleSection people={board.humans} unread={unread} me={me} />}
         {!loading && !unread.has("memories") && <RecentMemoriesSection memories={memories} />}
 
         {!loading && board.agents.length > 0 && (

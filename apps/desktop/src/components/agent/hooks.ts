@@ -28,13 +28,15 @@ function failure(reads: [BoardFailure["what"], Read][], skip: (e: unknown) => bo
 }
 
 /** Reads behind the board's counts and timelines; a failed one is unknown, not empty. */
-export type Unread = ReadonlySet<"memories" | "scratch" | "activity">;
+export type Unread = ReadonlySet<"memories" | "scratch" | "activity" | "done">;
 
 /** Nothing to show and a failure behind it, retries included (a retry clears `error`). */
 function unreadable(q: { data: unknown; error: unknown; errorUpdateCount?: number }): boolean {
   if (q.data) return false;
   return q.error ? !isSpaceDisabled(q.error) : (q.errorUpdateCount ?? 0) > 0;
 }
+
+const firstLoad = (q: { isLoading: boolean; errorUpdateCount?: number }) => q.isLoading && !q.errorUpdateCount;
 
 export function useBoard(now: Date) {
   const me = useMe();
@@ -67,11 +69,12 @@ export function useBoard(now: Date) {
     board,
     me,
     unread: new Set(
-      ([["memories", memories], ["scratch", scratch], ["activity", activity]] as const).filter(([, q]) => unreadable(q)).map(([k]) => k),
+      ([["memories", memories], ["scratch", scratch], ["activity", activity], ["done", done]] as const).filter(([, q]) => unreadable(q)).map(([k]) => k),
     ) as Unread,
     memories: memories.data ?? [],
-    loading: open.isLoading || members.isLoading || memories.isLoading || scratch.isLoading,
+    // A retried side read keeps the board; only its first load holds it back.
+    loading: open.isLoading || members.isLoading || firstLoad(memories) || firstLoad(scratch),
     error: failure([["tasks", open], ["members", members]]),
-    partial: failure([["memories", memories], ["scratchpads", scratch], ["activity", activity]], isSpaceDisabled),
+    partial: failure([["memories", memories], ["scratchpads", scratch], ["activity", activity], ["tasks", done], ["tasks", ready]], isSpaceDisabled),
   };
 }
