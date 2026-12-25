@@ -83,6 +83,13 @@ export async function runVisibleBreakage({ browser, baseUrl, fixtures: source, i
         }
       });
     }
+    await check(`note header ${width}`, { width }, async (page) => {
+      await page.goto(`${baseUrl}/#/notes?p=notes%2Fplan.md`);
+      const title = page.getByRole("heading", { level: 2, name: "Accessibility plan" });
+      await title.waitFor();
+      const box = await title.boundingBox();
+      assert.ok(box.width >= 250, `note title column is ${box.width}px`);
+    });
   }
 
   assert.equal(failures.length, 0, `\n${failures.join("\n")}`);
