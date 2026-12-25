@@ -16,6 +16,12 @@ const baselinePath = path.join(root, "a11y-baseline.json");
 const fixtures = JSON.parse(await readFile(path.join(a11yDir, "fixtures.json"), "utf8"));
 const updateBaseline = process.argv.includes("--update-baseline");
 const statesOnly = process.argv.includes("--states-only");
+const partialFlag = ["--states-only", "--flint-only", "--visual-only", "--breakage-only"].find((flag) => process.argv.includes(flag));
+// A partial run sees only part of the violations, so writing it out would drop the rest of the baseline.
+if (updateBaseline && partialFlag) {
+  console.error(`--update-baseline cannot be combined with ${partialFlag}`);
+  process.exit(1);
+}
 // Audit finding 9: data the route list does not reach. fixtures.json stays as the other suites expect it.
 const auditData = structuredClone(fixtures);
 Object.assign(auditData.tasks[0], { status: "claimed", claim_harness: "other-tool", claim_session: "abcdef123456", claim_label: "session" });
@@ -228,6 +234,7 @@ const overlays = [
   { name: "scratch-list", hash: "#/scratch", data: auditData, ready: (page) => page.getByText("empty-pad").first() },
   { name: "harness-row", data: auditData, ready: (page) => page.getByText("self-reported").first() },
   { name: "memory-detail", hash: "#/memories/m-a11y1", ready: (page) => page.getByRole("button", { name: "Supersede" }) },
+  { name: "recall-playground", hash: "#/memories?tab=recall", ready: (page) => page.getByPlaceholder("What would an agent recall for…") },
   { name: "add-memory", hash: "#/memories", open: (page) => page.getByRole("button", { name: /Add memory/ }).first().click(), ready: (page) => page.getByRole("dialog", { name: "Add memory" }) },
   {
     name: "shortcuts",
@@ -276,6 +283,7 @@ const overlays = [
       await page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Keyboard" }).click();
       return page.evaluate(() => {
         const problems = window.__scrolls.includes("smooth") ? ["smooth scroll under reduced motion"] : [];
+        if (!window.__scrolls.length) problems.push("the section button did not scroll");
         for (const name of ["animate-pulse", "animate-ping", "animate-spin", "animate-pulse-dot"]) {
           const el = document.body.appendChild(document.createElement("div"));
           el.className = name;

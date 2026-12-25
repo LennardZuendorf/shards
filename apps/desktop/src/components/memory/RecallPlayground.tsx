@@ -149,7 +149,7 @@ export function RecallPlayground({ all, onOpen }: { all: Memory[]; onOpen: (id: 
 
       <div className="mt-3 flex flex-wrap items-center gap-2 text-[13px]">
         <Select value={owner} onValueChange={setOwner}>
-          <SelectTrigger size="sm" className="h-7 gap-1 text-xs">
+          <SelectTrigger size="sm" aria-label="Author" className="h-7 gap-1 text-xs">
             <span className="text-muted-foreground">Author</span>
             <SelectValue />
           </SelectTrigger>
@@ -163,7 +163,7 @@ export function RecallPlayground({ all, onOpen }: { all: Memory[]; onOpen: (id: 
           </SelectContent>
         </Select>
         <Select value={kind} onValueChange={setKind}>
-          <SelectTrigger size="sm" className="h-7 gap-1 text-xs">
+          <SelectTrigger size="sm" aria-label="Kind" className="h-7 gap-1 text-xs">
             <span className="text-muted-foreground">Kind</span>
             <SelectValue />
           </SelectTrigger>
@@ -177,7 +177,7 @@ export function RecallPlayground({ all, onOpen }: { all: Memory[]; onOpen: (id: 
           </SelectContent>
         </Select>
         <Select value={threshold} onValueChange={setThreshold}>
-          <SelectTrigger size="sm" className="h-7 gap-1 text-xs">
+          <SelectTrigger size="sm" aria-label="Threshold" className="h-7 gap-1 text-xs">
             <span className="text-muted-foreground">Threshold</span>
             <SelectValue />
           </SelectTrigger>
@@ -191,7 +191,7 @@ export function RecallPlayground({ all, onOpen }: { all: Memory[]; onOpen: (id: 
           </SelectContent>
         </Select>
         <Select value={limit} onValueChange={setLimit}>
-          <SelectTrigger size="sm" className="h-7 gap-1 text-xs">
+          <SelectTrigger size="sm" aria-label="Top" className="h-7 gap-1 text-xs">
             <span className="text-muted-foreground">Top</span>
             <SelectValue />
           </SelectTrigger>
