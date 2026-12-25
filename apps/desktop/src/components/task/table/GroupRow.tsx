@@ -61,24 +61,26 @@ export function GroupRow({ row, colSpan, level, top, aria, onToggle }: GroupRowP
           <div className="sticky left-0 flex h-(--task-gh1-pill-h) max-w-[100cqw] min-w-0 items-center gap-2.5 rounded-xl bg-(--sh-tray) pr-4 pl-2.5">
             {heading}
             <span className="ml-auto flex shrink-0 items-center gap-4 font-mono text-xs">
-              {r && r.overdue > 0 && (
-                <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-                  <span aria-hidden className="size-1.5 rounded-full bg-current" />
-                  {r.overdue} overdue
-                </span>
-              )}
-              {r && r.working > 0 && (
-                <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-                  <span aria-hidden className="size-1 rounded-full bg-current" />
-                  {r.working} working
-                </span>
-              )}
-              {r && r.needs > 0 && (
-                <span className="inline-flex items-center gap-1 text-muted-foreground">
-                  <ShardsGlyph.waiting aria-hidden className="size-3" />
-                  {r.needs} needs you
-                </span>
-              )}
+              <span className="hidden items-center gap-4 @[30rem]/tt:flex">
+                {r && r.overdue > 0 && (
+                  <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                    <span aria-hidden className="size-1.5 rounded-full bg-current" />
+                    {r.overdue} overdue
+                  </span>
+                )}
+                {r && r.working > 0 && (
+                  <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                    <span aria-hidden className="size-1 rounded-full bg-current" />
+                    {r.working} working
+                  </span>
+                )}
+                {r && r.needs > 0 && (
+                  <span className="inline-flex items-center gap-1 text-muted-foreground">
+                    <ShardsGlyph.waiting aria-hidden className="size-3" />
+                    {r.needs} needs you
+                  </span>
+                )}
+              </span>
               {def?.actions}
             </span>
           </div>

@@ -4,6 +4,11 @@ import assert from "node:assert/strict";
 export async function runVisibleBreakage({ browser, baseUrl, fixtures: source, installFixtures, screenshotDir }) {
   const fixtures = structuredClone(source);
   fixtures.scratch = [{ type: "scratch", name: "run-log", agent: "codex", tags: [], created: null, updated: "2026-10-19T09:00:00Z", bytes: 12, body: "cursor: 1" }];
+  const base = fixtures.tasks[0];
+  fixtures.tasks.push(
+    { ...base, id: "t-a11y3", title: "Wait for rate limit answer", status: "claimed", claimed_by: "codex", tags: ["needs-input"], order: 3 },
+    { ...base, id: "t-a11y4", title: "Ship the report", status: "claimed", claimed_by: "codex", tags: [], order: 4 },
+  );
   const failures = [];
   const check = async (name, { width = 1280, theme = "light", motion = "reduce", seed }, fn) => {
     const context = await browser.newContext({ viewport: { width, height: 820 }, colorScheme: theme, reducedMotion: motion });
@@ -64,6 +69,7 @@ export async function runVisibleBreakage({ browser, baseUrl, fixtures: source, i
       for (const bg of s.strips) assert.equal(bg, s.page);
     });
   }
+
   for (const width of [390, 720]) {
     for (const [route, title] of [["agents", "Agents"], ["memories", "Memories"], ["scratch", "Scratchpads"]]) {
       await check(`${route} header ${width}`, { width }, async (page) => {
@@ -90,7 +96,13 @@ export async function runVisibleBreakage({ browser, baseUrl, fixtures: source, i
       const box = await title.boundingBox();
       assert.ok(box.width >= 250, `note title column is ${box.width}px`);
     });
+    await check(`table group name ${width}`, { width, seed: table }, async (page) => {
+      await page.goto(`${baseUrl}/#/project/n-project1`);
+      const names = page.locator("[data-task-table] [data-group-row] th span.min-w-0.truncate");
+      await names.first().waitFor();
+      const clipped = await names.evaluateAll((els) => els.filter((el) => el.scrollWidth > el.clientWidth + 1 || el.clientWidth < 1).map((el) => el.textContent));
+      assert.deepEqual(clipped, []);
+    });
   }
-
   assert.equal(failures.length, 0, `\n${failures.join("\n")}`);
 }
