@@ -3,7 +3,7 @@ type: feature-design
 feature: desktop-app
 sibling: product.md
 parent: ../../tech/design-system/README.md
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 # Feature: Desktop App — Design
@@ -92,12 +92,12 @@ launcher sizes. Generated sizes come from one repository-owned vector source.
 
 Memories retains filters, scope/kind/importance/expiry, correction, superseding, forget and recall.
 Scratchpads retains grouped agents, live/stale state, preview, append/edit/clear and warnings.
-Settings exposes mode and stone beside current settings and a representative preview. Existing
-project colors remain editable metadata; project navigation uses monochrome shape identities.
+Settings exposes mode beside current settings and a representative preview. Project icons are
+editable; project navigation uses monochrome shape identities.
 
 ### Accessibility and verification coverage
 
-All eight stone/mode pairs preserve readable metadata, controls and focus. Keyboard navigation
+Both light and dark modes preserve readable metadata, controls and focus. Keyboard navigation
 and screen-reader names describe the actual action and identity. At narrow widths and 200%
 zoom, trays become a drawer, properties wrap and overlays fit the viewport. Reduced motion
 shows static state. Test empty, single-item and large lists, long names/paths, unknown members,
@@ -116,7 +116,8 @@ malformed saved preferences, external updates and errors as well as the illustra
 - **The file is never hidden.** Every detail sheet ends with the path and "Reveal in folder".
 - **Undo instead of confirm.** Single actions never ask. Only these confirm: bulk forget, bulk
   clear, bulk delete of two or more tasks, deleting a project that still has open tasks (the
-  dialog names the count), and taking work back from an agent.
+  dialog names the count), taking work back from an agent, and closing the window or quitting
+  while the app holds unsaved text.
 - **Motion is optional.** Under `prefers-reduced-motion` the change flash and drag animations do
   not play; nothing conveys state by motion alone.
 
@@ -520,9 +521,9 @@ malformed saved preferences, external updates and errors as well as the illustra
 
 ```
             ┌───────────────────────────────────────────────┐
-            │ ⌕ deleg                                        │
+            │ ⌕ hand                                         │
             │ ON SELECTION — "Ship release"                  │
-            │   ⇄ Delegate to…                        a ›    │
+            │   ⇄ Hand off to claude                         │
             │ NAVIGATE                                       │
             │   ◈ Agents                              g a    │
             │ AGENTS & MEMORY                                │
@@ -532,7 +533,8 @@ malformed saved preferences, external updates and errors as well as the illustra
 
 - ⌘K; 560px, lg shadow. Groups: On selection (only with a selection), Navigate, Create, Agents
   & memory, Items (tasks, notes, memories by title). Each entry shows its shortcut as a key cap.
-- Sub-pages (Delegate to… › agent list) push in place with a back chevron; Esc pops, then closes.
+- Handing off the selected task has one "Hand off to <member>" entry per member, with no sub-page.
+  Esc closes.
 
 ---
 
@@ -737,7 +739,7 @@ Read-only. Shards is for tasks; notes are context, written in the operator's own
 | Pattern | Use When | Notes |
 |---|---|---|
 | Sheet for every item | Opening a task, memory, note or pad | Enter opens, Esc closes, `j`/`k` keeps moving the list selection and the sheet follows |
-| Optimistic write + toast | Any single change | Row updates at once; toast bottom-left: "Completed · Undo" (6s), deletions 10s |
+| Optimistic write + toast | Any single change | Row updates at once; toast bottom-left: "Completed · Undo" (seven seconds; ten with a second action), deletions ten |
 | Assignee drop | Unowned task dropped on a named assignee | Toast "Moved to Ann" with no Undo: the core cannot clear `owner`, so no inverse exists |
 | Undo shortcut | After a change, within 30 s (delivered: one slot) | ⌘Z replays the latest inverse. Planned: a session stack and a refusal toast naming who changed the item |
 | Popover editors | Every property | Opened by click or the property's key (`s` due, `l` labels, `a` assign, `1`–`4` priority) |

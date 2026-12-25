@@ -3,7 +3,7 @@ type: feature-product
 feature: desktop-app
 sibling: tech.md
 parent: ../../concepts/product/README.md
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 # Feature: Desktop App — Product
@@ -30,7 +30,7 @@ behavior across the existing desktop surfaces. It adds no host tool or core task
 
 | | |
 |---|---|
-| **Owns** | The desktop app and its local host; UI-only operator actions (delete to the OS Trash with undo, body edits, restore); the human operator identity setting; the edit-conflict error; project management (create, rename, colour, order, archive, delete) and sections; the completed log; multi-select and bulk actions; the "Waiting on me" queue; reminders while the app window is open; accessibility and locale settings; the change feed; the agent signalling contract (how an agent asks for input or reports an error); the read-only notes browser with its folder and tag trees and "Open in" an external Markdown editor; per-view group, sort, density and filter options for task lists (pulled forward from app-polish AP10 and a first slice of AP3 on 2026-10-16, approved by the owner 2026-10-16); a seeded demo vault; CI coverage for the app and host |
+| **Owns** | The desktop app and its local host; UI-only operator actions (delete to the OS Trash with undo, body edits, restore); the human operator identity setting; the edit-conflict error; project management (create, rename, icon, order, archive, delete) and sections; the completed log; multi-select and bulk actions; the "Waiting on me" queue; reminders while the app window is open; accessibility and locale settings; the change feed; the agent signalling contract (how an agent asks for input or reports an error); the read-only notes browser with its folder and tag trees and "Open in" an external Markdown editor; per-view group, sort, density and filter options for task lists (pulled forward from app-polish AP10 and a first slice of AP3 on 2026-10-16, approved by the owner 2026-10-16); a seeded demo vault; CI coverage for the app and host |
 | **Does not own** | Task model v2 fields, recurrence roll-forward, list filters and the `[[members]]` config table (task-model-v2); the 40-tool agent MCP surface, which this feature leaves unchanged; tray, reminders while the window is closed, global quick-add window, task links, calendar, full onboarding, importers and signed builds (app-polish); sync and the remote server (sync, remote-mcp); design tokens (root design.md); the rename (shards-rebrand) |
 
 ---
@@ -343,10 +343,11 @@ project, the Upcoming day, or today from Today.
 
 A command palette SHALL open with the palette shortcut and offer, in one fuzzy list: navigation to
 every view, project and label; actions (new task, new memory, toggle theme, open settings, recall
-playground); entities by title (tasks, notes, memories); and, when a task is selected, actions on
-it (complete, set priority, set due, assign, move, duplicate, delete). Duplicate MUST create a new open task with a new id and the same title, description,
-priority, due, deadline, recurrence, labels, project and section, placed right after the
-original; it copies no subtasks, blockers, claim or activity, and offers undo.
+playground); entities by title (tasks, notes, memories); and, when a task is selected, actions on it
+(complete, set priority, set due, assign, move, duplicate, delete). Duplicate MUST create a new open
+task with a new id and the same title, description, priority, due, deadline, recurrence, labels,
+project and section, placed right after the original; it copies no subtasks, blockers, claim or
+activity, and offers undo.
 
 #### Scenario: Duplicate a task
 
@@ -560,13 +561,14 @@ notifications are unavailable, views MUST refresh when the window regains focus.
 
 Every change the operator makes in the app SHALL be undoable from its toast (seven seconds; ten for
 deletions and for toasts that carry a second action) and with the undo shortcut for the rest of the
-session, most recent first. Undo MUST restore the exact prior file content. If someone else changed the item after the operator's change, undo MUST
-refuse and name who changed it, rather than overwrite their work. Blocker changes undo by
-reversing only the links that change added or removed. A change that wrote nothing offers no undo,
-and a change that cannot be reversed exactly says "Can't undo" in its toast. Every delete from the
-app (task, note, memory forget, scratchpad clear) MUST move the file to the operating system's
-Trash rather than unlink it, so it stays restorable from the OS Trash after the app quits. When
-the move to the Trash fails, the delete MUST be refused with the reason and nothing is removed.
+session, most recent first. Undo MUST restore the exact prior file content. If someone else changed
+the item after the operator's change, undo MUST refuse and name who changed it, rather than
+overwrite their work. Blocker changes undo by reversing only the links that change added or removed.
+A change that wrote nothing offers no undo, and a change that cannot be reversed exactly says "Can't
+undo" in its toast. Every delete from the app (task, note, memory forget, scratchpad clear) MUST
+move the file to the operating system's Trash rather than unlink it, so it stays restorable from the
+OS Trash after the app quits. When the move to the Trash fails, the delete MUST be refused with the
+reason and nothing is removed.
 
 > **Delivered (2026-10-16):** one undo slot, reachable from the toast (7 s) or ⌘Z within 30 s.
 > Deletes restore the exact bytes and refuse when the path was re-created. Field edits undo by
@@ -769,7 +771,7 @@ order surviving a restart; archive and unarchive it; and delete it.
   count; on confirmation those tasks move to the Inbox and the project note is deleted (R25: to
   the OS Trash). One undo restores the project note and puts the moved tasks back in the project.
 
-> **Delivered (2026-10-16):** create (`AddProjectDialog`), rename, icon, archive with "Show
+> **Delivered (2026-10-16):** create (`AddProjectDialog`), rename, colour, archive with "Show
 > archived" in the sidebar, and delete that confirms with the open-task count, moves those tasks to
 > the Inbox and offers undo.
 > **Delivered (2026-11-13, #57):** the archived-project exclusion — Today, Upcoming, the label views
@@ -779,8 +781,9 @@ order surviving a restart; archive and unarchive it; and delete it.
 > `host_project_update`; `app/project-order.test.ts`, `app/project-drag.test.tsx`,
 > `crates/shards-host/tests/host_tools.rs`) and the palette entry — labelled "Add project" per the
 > copy rule in [design.md](design.md) § Copy — which creates the project and opens its empty view
-> (`app/project-dialog-store.ts`, `palette-selection.test.tsx`). The dialog offers the eight icons
-> and writes the icon in a second step (`components/task/add-project-dialog.test.tsx`).
+> (`app/project-dialog-store.ts`, `palette-selection.test.tsx`).
+> **Delivered (2026-12-05):** project icons replace colour in the app. The add dialog offers the
+> eight icons and writes the icon in a second step (`components/task/add-project-dialog.test.tsx`).
 
 #### Scenario: Create from the palette
 
@@ -969,9 +972,10 @@ Every task and every file in the Notes view SHALL offer "Open in", which opens t
 Markdown file outside Shards. When the vault (or a folder above it) is an Obsidian vault, the
 default target MUST be Obsidian, opened on that exact file. The menu MUST also offer the system
 default app and "Show in <file manager>" (Finder on macOS, File Explorer on Windows, "file manager"
-elsewhere) in the desktop app, and "Copy path" everywhere. Settings MUST let the operator choose the default target (Obsidian or the system default app). `⌘⇧O` opens the
-selected task or file with the default target. The app MUST refuse to open a path outside the
-vault's enabled space roots. In browser mode only the Obsidian link and "Copy path" are offered.
+elsewhere) in the desktop app, and "Copy path" everywhere. Settings MUST let the operator choose the
+default target (Obsidian or the system default app). `⌘⇧O` opens the selected task or file with the
+default target. The app MUST refuse to open a path outside the vault's enabled space roots. In
+browser mode only the Obsidian link and "Copy path" are offered.
 
 #### Scenario: Jump to Obsidian from a task
 
@@ -1155,13 +1159,13 @@ Browser and native app icons SHALL use the solid Flint shard and its carnelian f
 
 #### Scenario: Appearance survives a restart
 
-- **Given** a saved light, dark or system mode and a valid stone
+- **Given** a saved light, dark or system mode
 - **When** the operator restarts Shards
-- **Then** the first visible frame uses that mode and stone without a flash of the other mode
+- **Then** the first visible frame uses that mode without a flash of the other mode
 
 #### Scenario: Invalid preference
 
-- **Given** a missing or unrecognized stone, or blocked preference storage
+- **Given** a missing or unrecognized mode, or blocked preference storage
 - **When** the app opens or the operator changes appearance
 - **Then** Flint is the fallback and the app remains usable for the session
 
