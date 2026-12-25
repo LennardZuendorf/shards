@@ -17,7 +17,7 @@ export function HarnessChip({ task, className }: { task: Parameters<typeof harne
       <span className="sr-only">{b.slug}</span>
       {b.label && <span className="min-w-0 max-w-32 truncate">{b.label}</span>}
       {b.sessionShort && <span className="shrink-0 font-mono">{b.sessionShort}</span>}
-      {b.selfReported && <span className="shrink-0 text-muted-foreground/60 italic">self-reported</span>}
+      {b.selfReported && <span className="shrink-0 italic">self-reported</span>}
     </span>
   );
 }

@@ -15,6 +15,12 @@ const root = path.resolve(a11yDir, "..");
 const baselinePath = path.join(root, "a11y-baseline.json");
 const fixtures = JSON.parse(await readFile(path.join(a11yDir, "fixtures.json"), "utf8"));
 const updateBaseline = process.argv.includes("--update-baseline");
+const statesOnly = process.argv.includes("--states-only");
+// Audit finding 9: data the route list does not reach. fixtures.json stays as the other suites expect it.
+const auditData = structuredClone(fixtures);
+Object.assign(auditData.tasks[0], { status: "claimed", claim_harness: "other-tool", claim_session: "abcdef123456", claim_label: "session" });
+auditData.scratch = [{ type: "scratch", name: "empty-pad", agent: "codex", tags: [], created: "2026-10-01T00:00:00Z", updated: "2026-10-01T00:00:00Z", body: "" }];
+auditData.search = [...fixtures.search, { id: "m-a11y1", type: "memory", title: "Keyboard accessibility notes", score: 0.8, path: "memories/m-a11y1.md", tags: [], owner: "codex", updated: "2026-10-19T09:00:00Z", snippet: "Keyboard accessibility matters", space: "memories" }];
 const screenshotDir = process.env.A11Y_SCREENSHOT_DIR;
 if (screenshotDir) await mkdir(screenshotDir, { recursive: true });
 const rules = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
@@ -211,6 +217,9 @@ const overlays = [
     },
     ready: (page) => page.getByRole("dialog", { name: "Quick add task" }),
   },
+  { name: "search-hits", hash: "#/search?q=accessibility", data: auditData, ready: (page) => page.getByRole("heading", { name: "Notes & memories" }) },
+  { name: "scratch-list", hash: "#/scratch", data: auditData, ready: (page) => page.getByText("empty-pad").first() },
+  { name: "harness-row", data: auditData, ready: (page) => page.getByText("self-reported").first() },
 ];
 const collected = [];
 const zoomCollected = [];
@@ -223,11 +232,13 @@ try {
   await waitForApp();
   browser = await chromium.launch({ headless: true, ...(process.env.A11Y_CHROMIUM_PATH ? { executablePath: process.env.A11Y_CHROMIUM_PATH } : {}) });
   const suites = [];
-  if (!process.argv.includes("--visual-only")) suites.push(runFlintRegressions);
-  if (!process.argv.includes("--flint-only")) suites.push(runFlintVisualQa);
-  if (!process.argv.some(arg => arg === "--flint-only" || arg === "--visual-only")) suites.push(runSplitLayout);
-  if (process.argv.includes("--breakage-only")) suites.splice(0, suites.length, runVisibleBreakage);
-  else if (!process.argv.some(arg => arg === "--flint-only" || arg === "--visual-only")) suites.push(runVisibleBreakage);
+  if (!statesOnly) {
+    if (!process.argv.includes("--visual-only")) suites.push(runFlintRegressions);
+    if (!process.argv.includes("--flint-only")) suites.push(runFlintVisualQa);
+    if (!process.argv.some(arg => arg === "--flint-only" || arg === "--visual-only")) suites.push(runSplitLayout);
+    if (process.argv.includes("--breakage-only")) suites.splice(0, suites.length, runVisibleBreakage);
+    else if (!process.argv.some(arg => arg === "--flint-only" || arg === "--visual-only")) suites.push(runVisibleBreakage);
+  }
   for (const runSuite of suites) {
     try {
       await runSuite({ browser, baseUrl, fixtures, installFixtures, screenshotDir });
@@ -241,7 +252,7 @@ try {
     const zoomPage = await zoomContext.newPage();
     await zoomPage.addInitScript((mode) => { localStorage.setItem("shards-theme", mode); localStorage.setItem("shards.project.n-project1.layout", '"board-section"'); }, theme);
     await installFixtures(zoomPage);
-    for (const route of routes) {
+    for (const route of statesOnly ? [] : routes) {
       console.log(`Axe scan: ${route.name}/${theme}`);
       const context = await browser.newContext({ colorScheme: theme, viewport: { width: 1440, height: 1000 } });
       const page = await context.newPage();
@@ -281,20 +292,24 @@ try {
     }
     await zoomContext.close();
     for (const overlay of overlays) {
-      const context = await browser.newContext({ colorScheme: theme, viewport: { width: 1440, height: 1000 } });
+      const context = await browser.newContext({ colorScheme: theme, viewport: { width: 1440, height: 1000 }, ...overlay.context });
       const page = await context.newPage();
       await page.addInitScript((mode) => localStorage.setItem("shards-theme", mode), theme);
-      await installFixtures(page);
-      await page.goto(`${baseUrl}/#/today`);
-      await page.getByText("Review accessibility evidence", { exact: false }).first().waitFor({ state: "visible", timeout: 15_000 });
+      if (overlay.init) await page.addInitScript(overlay.init);
+      await installFixtures(page, { data: overlay.data ?? fixtures });
+      await page.goto(`${baseUrl}/${overlay.hash ?? "#/today"}`);
+      if (!overlay.hash) await page.getByText("Review accessibility evidence", { exact: false }).first().waitFor({ state: "visible", timeout: 15_000 });
       await page.getByRole("navigation", { name: "Breadcrumb" }).waitFor({ state: "visible" });
       await settleForAxe(page);
-      await overlay.open(page);
+      await overlay.open?.(page);
       await overlay.ready(page).waitFor({ state: "visible" });
       await settleForAxe(page);
       if (screenshotDir) await page.screenshot({ path: path.join(screenshotDir, `${overlay.name}-${theme}.png`), fullPage: true });
-      const results = await new AxeBuilder({ page }).withTags(rules).analyze();
-      for (const violation of results.violations) for (const node of violation.nodes) collected.push({ view: overlay.name, theme, rule: violation.id, target: normalizeTarget(node.target), impact: violation.impact, help: violation.help, detail: node.failureSummary, html: node.html });
+      if (!overlay.skipAxe) {
+        const results = await new AxeBuilder({ page }).withTags(rules).disableRules(overlay.disableRules ?? []).analyze();
+        for (const violation of results.violations) for (const node of violation.nodes) collected.push({ view: overlay.name, theme, rule: violation.id, target: normalizeTarget(node.target), impact: violation.impact, help: violation.help, detail: node.failureSummary, html: node.html });
+      }
+      for (const problem of (await overlay.check?.(page)) ?? []) collected.push({ view: overlay.name, theme, rule: "state-check", target: problem, impact: "serious", help: problem, detail: "", html: "" });
       await context.close();
     }
   }

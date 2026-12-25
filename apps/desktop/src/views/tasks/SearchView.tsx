@@ -37,7 +37,7 @@ function Hl({ text, query }: { text: string; query: string }) {
     <>
       {highlight(text, query).map((p, i) =>
         p.hit ? (
-          <mark key={i} className="rounded-[3px] bg-foreground/15 px-px text-inherit">
+          <mark key={i} className="rounded-[3px] bg-foreground/15 px-px text-foreground">
             {p.text}
           </mark>
         ) : (
@@ -242,7 +242,7 @@ function OtherHit({ hit, query }: { hit: SearchHit; query: string }) {
               <Hl text={snippet} query={query} />
             </p>
           )}
-          {hit.updated && <p className="mt-0.5 text-xs text-muted-foreground/70">Updated {relativeTime(hit.updated)}</p>}
+          {hit.updated && <p className="mt-0.5 text-xs text-muted-foreground">Updated {relativeTime(hit.updated)}</p>}
         </div>
       </button>
     </li>
