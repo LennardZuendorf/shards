@@ -128,7 +128,7 @@ export function SearchView({ focusAtEntry }: RouteViewProps) {
             }}
             placeholder="Search tasks, notes and memories…"
             aria-label="Search"
-            className="h-full min-w-0 flex-1 bg-transparent text-[15px] outline-none placeholder:text-muted-foreground/70"
+            className="h-full min-w-0 flex-1 bg-transparent text-[15px] outline-none placeholder:text-muted-foreground"
           />
           {text && (
             <button type="button" aria-label="Clear" onClick={() => setText("")} className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground">

@@ -415,7 +415,7 @@ export function QuickAddForm({ defaults, onDone }: { defaults: QuickAddDefaults;
                   void submit(intent.keepOpen);
                 }
               }}
-              className="relative block w-full resize-none overflow-hidden bg-transparent break-words whitespace-pre-wrap text-transparent caret-foreground outline-none selection:bg-primary/25 selection:text-transparent placeholder:font-normal placeholder:text-muted-foreground/70"
+              className="relative block w-full resize-none overflow-hidden bg-transparent break-words whitespace-pre-wrap text-transparent caret-foreground outline-none selection:bg-primary/25 selection:text-transparent placeholder:font-normal placeholder:text-muted-foreground"
             />
           </div>
           </div>
@@ -448,7 +448,7 @@ export function QuickAddForm({ defaults, onDone }: { defaults: QuickAddDefaults;
               }
             }}
             placeholder="Description"
-            className="mt-1 block w-full resize-none bg-transparent text-sm text-foreground/90 outline-none placeholder:text-muted-foreground/70"
+            className="mt-1 block w-full resize-none bg-transparent text-sm text-foreground/90 outline-none placeholder:text-muted-foreground"
           />
         ) : (
           <button

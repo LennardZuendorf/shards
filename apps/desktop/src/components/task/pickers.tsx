@@ -107,7 +107,7 @@ export function ScheduleContent({ due, onPick, recur, recurFrom, onRecur, onDone
             }
           }}
           placeholder={onRecur ? "Type a date… e.g. fri 9am, every mon" : "Type a date… e.g. next fri 9am"}
-          className="h-8 w-full rounded-md border bg-transparent px-2 text-sm outline-none placeholder:text-muted-foreground/70 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring"
+          className="h-8 w-full rounded-md border bg-transparent px-2 text-sm outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring"
         />
         {parsed && (
           <div className="mt-1.5 flex min-h-5 items-center gap-2 px-0.5 text-xs">
@@ -240,7 +240,7 @@ export function RecurList({ recur, recurFrom, onPick }: { recur: string | null; 
           }
         }}
         placeholder="every 3 days, every mon, wed…"
-        className="mb-1 h-7 rounded-md border bg-transparent px-2 text-xs outline-none placeholder:text-muted-foreground/70 focus-visible:border-ring"
+        className="mb-1 h-7 rounded-md border bg-transparent px-2 text-xs outline-none placeholder:text-muted-foreground focus-visible:border-ring"
       />
       {text.trim() && (
         <div className="mb-1 px-1 text-xs text-muted-foreground">

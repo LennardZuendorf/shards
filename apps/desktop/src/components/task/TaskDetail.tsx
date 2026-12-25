@@ -1101,7 +1101,7 @@ export function Activity({ task }: { task: Task }) {
           placeholder="Add a comment…"
           aria-label="Add a comment"
           data-detail-field="comment"
-          className="min-h-6 flex-1 resize-none bg-transparent text-[13px] leading-6 outline-none placeholder:text-muted-foreground/70"
+          className="min-h-6 flex-1 resize-none bg-transparent text-[13px] leading-6 outline-none placeholder:text-muted-foreground"
         />
         <Tooltip>
           <TooltipTrigger asChild>

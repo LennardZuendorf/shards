@@ -203,6 +203,12 @@ const routes = [
 ];
 const writeSeed = (seed) => { for (const [key, value] of Object.entries(seed)) localStorage.setItem(key, value); };
 const clearSeed = (keys) => { for (const key of keys) localStorage.removeItem(key); };
+// Axe does not measure placeholders. A translucent one serialises with an alpha channel.
+const placeholderProblems = (page) => page.evaluate(() => [...document.querySelectorAll("input[placeholder], textarea[placeholder]")]
+  .filter((el) => el.getClientRects().length)
+  .map((el) => [el.getAttribute("placeholder"), getComputedStyle(el, "::placeholder").color])
+  .filter(([, color]) => color.includes("/") || color.startsWith("rgba("))
+  .map(([text, color]) => `dim placeholder "${text}": ${color}`));
 const overlays = [
   {
     name: "command-palette",
@@ -216,8 +222,9 @@ const overlays = [
       await page.getByPlaceholder("e.g. Review PR #project p1 tomorrow 5pm @label +agent").waitFor({ state: "visible" });
     },
     ready: (page) => page.getByRole("dialog", { name: "Quick add task" }),
+    check: placeholderProblems,
   },
-  { name: "search-hits", hash: "#/search?q=accessibility", data: auditData, ready: (page) => page.getByRole("heading", { name: "Notes & memories" }) },
+  { name: "search-hits", hash: "#/search?q=accessibility", data: auditData, ready: (page) => page.getByRole("heading", { name: "Notes & memories" }), check: placeholderProblems },
   { name: "scratch-list", hash: "#/scratch", data: auditData, ready: (page) => page.getByText("empty-pad").first() },
   { name: "harness-row", data: auditData, ready: (page) => page.getByText("self-reported").first() },
 ];

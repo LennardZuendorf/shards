@@ -452,7 +452,7 @@ function InlineInput({ value, placeholder, onSave, autoFocus }: { value: string;
           setDraft(null);
         }
       }}
-      className="h-7 w-full min-w-0 rounded-md border border-transparent bg-transparent px-1.5 text-[13px] outline-none placeholder:text-muted-foreground/70 hover:bg-muted focus:border-ring focus:bg-background"
+      className="h-7 w-full min-w-0 rounded-md border border-transparent bg-transparent px-1.5 text-[13px] outline-none placeholder:text-muted-foreground hover:bg-muted focus:border-ring focus:bg-background"
     />
   );
 }
