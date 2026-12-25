@@ -801,6 +801,7 @@ pub mod test_support {
             daemon_pid: None,
             trash_policy: None,
             spaces,
+            agents_dir: Some(crate::storage::realpath(vault).join("agents")),
         }
     }
 }
