@@ -168,6 +168,10 @@ html[data-macos-titlebar="overlay"] {
   --sh-window-titlebar: 40px;
   --sh-window-content-top: calc(var(--sh-window-titlebar) + 0.5rem);
 }
+/* Unlayered, so it beats the toolbar's traffic-light padding. */
+html[data-fullscreen] [data-window-toolbar] {
+  padding-left: 12px;
+}
 html[data-macos-titlebar="overlay"] [data-slot="sidebar-wrapper"] {
   padding-top: var(--sh-window-content-top);
 }

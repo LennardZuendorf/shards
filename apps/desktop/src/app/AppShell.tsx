@@ -88,6 +88,7 @@ function WindowToolbar({ focus }: { focus: boolean }) {
       aria-label="Window toolbar"
       aria-hidden={focus || undefined}
       data-tauri-drag-region=""
+      data-window-toolbar=""
       className="titlebar-drag fixed inset-x-0 top-0 z-30 flex h-(--sh-window-titlebar) items-center gap-2 border-b border-border bg-(--sh-tray) pr-3 pl-[84px]"
     >
       {!focus && <ToggleSidebarButton />}

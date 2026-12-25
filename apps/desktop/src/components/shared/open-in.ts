@@ -4,11 +4,11 @@ import { copied } from "@/lib/copy";
 import { taskGet } from "@/lib/api";
 import { useHostStatus } from "@/lib/hooks";
 import { DETAIL_MODAL, useHotkey } from "@/lib/hotkeys";
-import { availableTargets, OPEN_TARGET_LABEL, openFile, pickDefault, useOpenPreference, type OpenTarget } from "@/lib/open";
+import { availableTargets, fileManagerName, OPEN_TARGET_LABEL, openFile, pickDefault, useOpenPreference, type OpenTarget } from "@/lib/open";
 import { runtime } from "@/lib/transport";
 
 
-export const openLabel = (t: OpenTarget) => (t === "reveal" ? "Show in Finder" : `Open in ${OPEN_TARGET_LABEL[t]}`);
+export const openLabel = (t: OpenTarget) => (t === "reveal" ? `Show in ${fileManagerName()}` : `Open in ${OPEN_TARGET_LABEL[t]}`);
 
 /** The targets this vault and runtime offer, and the one the main button uses. */
 export function useOpenTargets() {

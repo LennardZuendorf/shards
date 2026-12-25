@@ -1,14 +1,17 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import "./index.css";
 import App from "./App.tsx";
 import { installContextMenuGuard } from "./lib/context-menu";
 import { startUnsavedSync } from "./lib/unsaved";
+import { syncFullscreen } from "./lib/window-chrome";
 
 // Only the macOS overlay title bar draws native window controls on top of the webview.
 if (isTauri() && navigator.platform.startsWith("Mac")) {
   document.documentElement.dataset.macosTitlebar = "overlay";
+  syncFullscreen(getCurrentWindow(), document.documentElement);
 }
 
 if (isTauri()) installContextMenuGuard();

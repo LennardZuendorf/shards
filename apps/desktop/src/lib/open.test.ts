@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { availableTargets, obsidianUrl, pickDefault } from "./open";
+import { availableTargets, fileManagerName, obsidianUrl, pickDefault } from "./open";
 
 describe("obsidianUrl", () => {
   it("percent-encodes like the Rust side", () => {
@@ -22,5 +22,13 @@ describe("targets", () => {
     expect(pickDefault(["default", "reveal"], "obsidian")).toBe("default");
     expect(pickDefault(["obsidian"], "default")).toBe("obsidian");
     expect(pickDefault([], "obsidian")).toBeNull();
+  });
+});
+
+describe("fileManagerName", () => {
+  it("names the platform's file manager", () => {
+    expect(fileManagerName("MacIntel")).toBe("Finder");
+    expect(fileManagerName("Win32")).toBe("File Explorer");
+    expect(fileManagerName("Linux x86_64")).toBe("file manager");
   });
 });
