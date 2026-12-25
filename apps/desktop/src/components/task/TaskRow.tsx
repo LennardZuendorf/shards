@@ -544,18 +544,18 @@ function TaskRowImpl({
 export const TaskRow = memo(TaskRowImpl);
 
 /** The picker the keyboard opened on this row (`v` project, `s` date, `l` labels, `a` assign). */
-export function RowPickerPopover({ task, actions }: { task: Task; actions: TaskActions }) {
+export function RowPickerPopover({ task, actions, anchor = "right-24 bottom-0 h-px w-px", align = "end" }: { task: Task; actions: TaskActions; anchor?: string; align?: "start" | "end" }) {
   const kind = useRowPicker(task.id);
   const close = () => openRowPicker(null);
   if (!kind) return null;
   return (
     <Popover open onOpenChange={(o) => !o && close()}>
       <PopoverAnchor asChild>
-        <span aria-hidden className="pointer-events-none absolute right-24 bottom-0 h-px w-px" />
+        <span aria-hidden data-picker-anchor="" className={cn("pointer-events-none absolute", anchor)} />
       </PopoverAnchor>
       <PopoverContent
-        align="end"
-        className="w-auto p-0"
+        align={align}
+        className="max-h-(--radix-popover-content-available-height) w-auto overflow-y-auto p-0"
         onClick={(e) => e.stopPropagation()}
         onDoubleClick={(e) => e.stopPropagation()}
         onCloseAutoFocus={(e) => {

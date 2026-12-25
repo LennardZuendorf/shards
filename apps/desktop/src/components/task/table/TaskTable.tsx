@@ -362,13 +362,14 @@ const TableTaskRow = memo(function TableTaskRow({ row, columns, compact, copy, t
           );
         }
         return (
-          <td key={c.id} data-cell={c.id} style={style} className={cn(tdClass, pad, "overflow-hidden", sticky && "z-[5] bg-(--sh-frame)", raised && sticky && "bg-(--task-row-selected)")}>
+          <td key={c.id} data-cell={c.id} style={style} className={cn(tdClass, pad, "relative overflow-hidden", sticky && "z-[5] bg-(--sh-frame)", raised && sticky && "bg-(--task-row-selected)")}>
             <Cell id={c.id} ctx={ctx} />
+            {/* The anchor fills the title cell, so the picker opens below or above the row, never on it. */}
+            {c.id === "title" && !copy && <RowPickerPopover task={task} actions={actions} anchor="inset-0" align="start" />}
           </td>
         );
       })}
-      <td className={cn(tdClass, "relative pr-2 text-right")}>
-        {!copy && <RowPickerPopover task={task} actions={actions} />}
+      <td className={cn(tdClass, "pr-2 text-right")}>
         <div onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} className={cn("inline-flex opacity-0 transition-opacity group-hover/tr:opacity-100 group-focus-within/tr:opacity-100", (menuOpen || selected) && "opacity-100")}>
           <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
             <DropdownMenuTrigger
