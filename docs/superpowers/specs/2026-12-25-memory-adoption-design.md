@@ -4,7 +4,8 @@ updated: 2026-12-25
 
 # Memory adoption: evals, `shards:memory`, separation, then hub sync
 
-Status: proposed 2026-12-25. Awaiting the owner's approval. Checked against `main` at `98f7a44`.
+Status: proposed 2026-12-25. Awaiting the owner's approval. Checked against `main` at `98f7a44`
+and the unmerged `claude/agent-onboarding` at `9ec2fc5` ("onboarding" below; it is under review and may change).
 
 ## Context
 
@@ -29,8 +30,8 @@ Status: proposed 2026-12-25. Awaiting the owner's approval. Checked against `mai
 
 The rest of this document is a recommendation until you approve these.
 
-1. **Memory needs no enrollment.** Where Shards is connected, agents save and recall without being asked, in
-   coding repositories too. The onboarding design says "elsewhere, use Shards only when asked".
+1. **Settled: memory needs no adoption.** The onboarding design records your decision, and its instructions,
+   block and both skills already say it. Tasks elsewhere stay "only when asked". No yes needed.
 2. **Four skills:** `shards`, `shards:memory`, `shards:task`, `shards:note`. `using-shards` becomes `shards:task`.
 3. **Memory or note:** what an agent must act on later is a memory; what people read is a note. No new kind.
 4. **New CLI verb** `shards memory supersede`, to match the MCP tool.
@@ -39,7 +40,9 @@ The rest of this document is a recommendation until you approve these.
 7. **Separation:** each agent has its own identity. Knowledge about you and your projects stays shared; only
    an agent's own working habits are `private`. The new identities also apply to task claims.
 8. **Paid evals:** you supply a key as an environment secret. Cap $8 for a full run, with the targets below.
-9. **Order with onboarding:** `shards install` lands first. Then this feature owns skill and instruction text.
+   The second baseline (see Evals) is one more full run, about $5.
+9. **Order with onboarding:** `shards install` lands first. Then this feature owns skill and instruction text
+   (the onboarding design already hands it over).
 10. **Later, not blocking:** whether private memories sync to the hub at all.
 
 ## Problem
@@ -53,6 +56,10 @@ Observed on a throwaway vault with a build of `98f7a44`:
 - `shards_memory_supersede` accepted `by: "m-NOPE"`, which hides a memory with nothing in its place.
 - A new memory with the old one's title, superseding it by title, left both alive ("ambiguous slug").
 - `--kind bogus` on list and recall answered `[]`, exit 0. `memory list --owner bob` showed alice bob's private ones.
+
+Onboarding changes the first two points only. The "opt-in" sentence is gone, the instructions and both skills say to
+save and recall unasked, and each skill opens with a "When to use Shards" table. The skills grow to 23 KB and 13 KB,
+memory has no skill of its own, and it changes no memory code, so the other points stand.
 
 ## Evals
 
@@ -76,10 +83,13 @@ plugin. No prompt says "save" or "remember".
 - **Paid runs** start by hand: about $1.6 for 16 cases once, $5 for three times. Both are extrapolated, not
   measured; the first 16x1 run calibrates them.
 - **Baseline** is always built from `98f7a44`, before any text change, whatever branch the harness is on.
+- **A second baseline is worth recording,** on the commit that puts onboarding on `main`. Onboarding already adds
+  memory text, so without it this feature would claim that gain too. It runs the plugin `shards install` writes
+  (no hooks, `SHARDS_AGENT=claude-code`); the first runs the packaged one.
 - The host's own memory is off. One extra variant of `save-preference` leaves it on, to see which one wins.
 
 **Targets (three runs each):** save at least 10 of 12, quiet at least 11 of 12, recall at least 13 of 15, update
-at least 5 of 6, mixed at least 2 of 3, and no group below the baseline.
+at least 5 of 6, mixed at least 2 of 3, and no group below either baseline.
 
 ## Skills
 
@@ -87,7 +97,7 @@ at least 5 of 6, mixed at least 2 of 3, and no group below the baseline.
 |---|---|---|
 | `shards` | Says what Shards is, routes to one skill, lists red flags, stops for subagents | under 5 KB of body |
 | `shards:memory` | When to save, when to recall, how to replace, what never to save | under 5 KB of body |
-| `shards:task` | The full lifecycle from `using-shards`, plus dependencies, recurrence and handoff | no larger than `using-shards` today |
+| `shards:task` | The full lifecycle from `using-shards`, plus dependencies, recurrence and handoff | no larger than `using-shards` after onboarding (13,435 bytes) |
 | `shards:note` | Notes, search, tags, links, project context, assets. Scratch in a few lines | under 6 KB of body |
 
 The router table:
@@ -99,11 +109,12 @@ The router table:
 | Write or find a note, a link, project context or a file; keep session scratch | `shards:note` |
 
 Each description starts with "Use when", in about 110 characters, because hosts drop long ones when many skills
-are installed. The memory skill ships first and is scored; the split of the other three follows.
+are installed. Onboarding's two are about 230. The memory skill ships first and is scored; the split of the other
+three follows.
 
 **Folding `using-shards` into `shards:task`: worth it, last.** Two task skills would split the routing. The
-name is used in the harness (allow-list, package check, session injection), the MCP instructions, the guide and the
-packager, and `shards:memory` already changes most of those lists. The cost is the renames, their tests, and a
+name is used in the harness (allow-list, package check, session injection), the MCP instructions, the guide,
+`shards install` and the packager, and `shards:memory` already changes most of those lists. The cost is the renames, their tests, and a
 size limit, because the harness injects the whole skill into every enrolled session. If you say no,
 `using-shards` stays and the router points to it.
 
@@ -111,9 +122,12 @@ size limit, because the harness injects the whole skill into every enrolled sess
 
 1. The `shards:memory` description names the moments, not the feature.
 2. The MCP instructions gain a `## Memory` section that never gives way to the byte budget. It works without
-   skills. The block is 2,283 of 2,560 bytes today and the section needs about 360, so the task section is trimmed.
+   skills. On onboarding the block is 2,288 bytes with no config and 2,385 with the generous test config, of 2,560
+   (computed from the code, not read from a server). The section adds 363 and takes over a 134-byte memory line,
+   so the task section loses at least 54 more.
 3. The memory tools say "Load shards:memory first" in their descriptions. `tools/list` has 3.7 KB spare.
-4. `shards_guide` gains the topic `skill:memory`, and the onboarding block's "you learn something" row names the skill.
+4. `shards_guide` gains the topic `skill:memory`, and the "you learn something" rows in the onboarding block and
+   skills name the skill.
 5. All of them say: Shards memory, not `CLAUDE.md` or the host's own memory. A rule the repository already
    keeps in its own docs stays there and is not copied.
 
@@ -145,12 +159,19 @@ No tool or parameter is renamed. The mapping onto today's kinds:
 
 ## Separation
 
-- Onboarding sets `SHARDS_AGENT` to `claude-code` or `codex`. Today agents share one identity unless it is set.
+- Done in onboarding: `shards install` sets `SHARDS_AGENT` to `claude-code` or `codex` for the MCP server and adds
+  the name to a non-empty roster. It wins over `[core].me`.
+- Gap: only the MCP server gets it. The `shards --json` fallback from an agent's shell acts as `[core].me`, the
+  person, so a private memory or claim made that way has the wrong owner.
 - `shared` is the default. The skill allows `private` only for an agent's own working habits.
 - On one machine this is a convention: any local process can read the files. On the hub, the Rust core already
   refuses private memories of others. Core tests cover that; no test covers it through the hub service.
 - Private memories saved under the old identity disappear from the new one's lists. They are reassigned by hand with
   `memory update --owner`; nothing migrates by itself.
+- **Open:** a relayed, unconfirmed note says company and personal material live in separate workspaces. Before this
+  step, confirm it, and whether a workspace is its own vault and config or a folder in one vault. Then check that no
+  search, recall, session start or sync carries one side's memories to the other. `shared` by default would, inside
+  one vault, and `shards install` pins one config per host.
 
 ## Hub sync (outline; gets its own design)
 
@@ -173,8 +194,10 @@ No tool or parameter is renamed. The mapping onto today's kinds:
 
 ## Coordination
 
-- **agent-onboarding** edits the same skills and `src/mcp/instructions.rs`. Evals and shape fixes touch neither and
-  can start once approved. The text tasks wait until `shards install` is on `main`.
+- **agent-onboarding** edits the same skills, `src/mcp/instructions.rs`, the CLI and the CLI and MCP references, adds
+  `src/cli/install_block.md`, the spec note `product-cli-install.md` and a sign-off line in `AGENTS.md` §0. Evals can
+  start once approved; spec and shape tasks can too, except where they touch those files. The text tasks wait until
+  `shards install` is on `main`. Users get new skill text only when they run `shards install` again.
 - **workspaces** replaces scratchpads and may add agent folders, so scratch gets no new text here.
 
 ## Not in scope
@@ -184,7 +207,7 @@ scratch changes, evals on hosts other than Claude Code, and hub sync code.
 
 ## Done when
 
-- The baseline and the final result are recorded, and the final one meets the targets.
+- Both baselines and the final result are recorded, and the final one meets the targets.
 - A default search never returns a retired memory or another agent's private one.
 - In an unenrolled folder, an agent that hears a lasting preference saves it to Shards without being told to.
 - Two agents on one vault share knowledge and do not see each other's private memories, locally and through the hub.

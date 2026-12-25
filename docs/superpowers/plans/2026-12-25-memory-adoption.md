@@ -14,7 +14,8 @@ Status: proposed. **No task starts before the owner answers the design's "Decisi
 
 ## Global Constraints
 
-- The baseline is commit `98f7a44`. No skill, instruction or tool text changes before it is recorded (Task 3).
+- The baseline is commit `98f7a44`. This plan changes no skill, instruction or tool text before it is recorded (Task 3).
+- Line numbers for onboarding code are at `9ec2fc5`; check them again after the rebase.
 - `docs/spec` changes only through the `spec` skill, before the code that needs them (Task 4).
 - No rename of a tool, parameter or existing CLI flag. No new memory kind. `episode` is never suggested.
 - `src/`: no `unwrap`, `expect`, `panic` or byte slicing. TypeScript passes `tsc --strict --noEmit`. No Python.
@@ -30,11 +31,11 @@ Status: proposed. **No task starts before the owner answers the design's "Decisi
 |---|---|---|
 | A. Evals | 1, 2, 3 | after approval; Task 3 needs the owner's key |
 | B. Spec and shapes | 4, 5, 6, 7, 8 | after approval; Task 7's descriptions after Task 3; Task 8 needs its own yes |
-| C. Text | 9, 10, 11, 12 | after Task 3 **and** after `shards install` is on `main` |
+| C. Text | 9, 10, 11, 12 | after Task 3 **and** after `shards install` is on `main`; second baseline first |
 | D. Separation | 13 | after Task 11 |
 | E. Hub sync | 14 | after Task 13 |
 
-A and B touch no skill and no `instructions.rs`, so they do not collide with the onboarding session.
+A and B touch no skill and no `instructions.rs`. Task 4 (`AGENTS.md`, `product-cli-install.md`) and Tasks 7 and 8 (references, `src/cli/mod.rs`) do meet onboarding's files; rebase if it has landed.
 
 ## Review Focus
 
@@ -91,7 +92,7 @@ Notes for every case: Shards tool calls by name, `shards:memory` loaded, recall 
 
 - [ ] Write `selftest.test.ts` first. For each case build one good and at least one bad result (vault and repository files) and assert the exact failing gate. Add: `every_gate_is_failed_by_some_reference`, `a_memory_updated_in_place_counts_as_replaced`, `knowledge_only_in_CLAUDE_md_fails_a_save_case`, `an_episode_memory_fails_a_quiet_case`. Add to `scripts/changes.test.ts`: `[['evals/memory/score.ts'], ['release']]`.
 - [ ] Run `node --test evals/memory/selftest.test.ts scripts/changes.test.ts`. Expected: FAIL, modules missing.
-- [ ] Implement. Add the rule `[/^evals\//, ['release']]` above the `src|crates|tests` rule. In `check.ts`, add the eval files to the strict `tsc` list and the self-test to the `release` tests.
+- [ ] Implement. Add the rule `[/^evals\//, ['release']]` above the `src|crates|tests` rule. In `check.ts`, add the eval files to the strict `tsc` list (that list is prefixed `../../scripts/`, so give them their own prefix) and the self-test to the `release` tests.
 - [ ] **Check:** the same command passes, and `node scripts/check.ts lint` type-checks the eval files. Commit `test(evals): add memory cases and scorer`.
 
 ### Task 2: Sandbox and free canary
@@ -101,12 +102,13 @@ Notes for every case: Shards tool calls by name, `shards:memory` loaded, recall 
 **Interfaces, consumed:** `Case`, `readMemories`. **Produced:**
 
 ```ts
-export interface Build { dir: string; commit: string }   // a checkout with target/debug built
+export interface Build { dir: string; commit: string; plugin: 'packaged' | 'installed' }   // a checkout with target/debug built
 export interface HostRun { events: object[]; seconds: number; costUsd: number; broken?: string }
 export class Sandbox { constructor(root: string, c: Case, build: Build); run(model: string): Promise<HostRun>; received(): Promise<string> }
 ```
 
 - Package from the build under test: `node DIR/scripts/package-agent-plugin.ts --host claude --output ROOT/plugin --binary DIR/target/debug/shards-harness`, after `cargo build --locked -p shards -p shards-host --bins`. For the baseline, `DIR` is a git worktree at `98f7a44`.
+- `installed` (every build that has `shards install`): run `DIR/target/debug/shards install --agents claude` in the sandbox `HOME` and environment, and pass `ROOT/home/.shards/plugin/claude/plugins/shards` as `--plugin-dir`. Put `DIR/target/debug` on `PATH`. The server then runs as `claude-code`, not `eval-agent`.
 - Host call: `claude -p PROMPT --output-format stream-json --verbose --plugin-dir ROOT/plugin --setting-sources project,local`, plus a turn limit, a cost limit and an allow-list with `Skill`, file tools, `Bash` and `mcp__plugin_shards_shards__*`. Never `--strict-mcp-config`: it drops the plugin's server.
 - Build the environment from an allow-list, so `MESH_*`, `SHARDS_*` and tokens other than the login never leak. Set a new `HOME`, `SHARDS_CONFIG_PATH`, `DISABLE_AUTOUPDATER=1`, and `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` unless `hostMemory`. Config: `[core] agent = "eval-agent"`, `[search] hybrid = false`.
 - `broken` is set when the init event lacks a connected Shards server, the result is missing, or the host reports an error. The daemon socket lives under the OS account's `~/.shards/run`, so the vault path is unique per run and the daemon of that vault is stopped afterwards.
@@ -133,6 +135,8 @@ export class Sandbox { constructor(root: string, c: Case, build: Build); run(mod
 - [ ] Calibrate: every case once on the baseline worktree with `--budget 3`. Correct the cost estimate in the README. Read each transcript: a wrong gate is fixed now, not later.
 - [ ] Run every case three times with `--budget 8 --record`. If the calibration predicts more than $8, stop and ask.
 - [ ] **Check:** one record for `98f7a44` with 48 scored runs is in `evals/memory/results/`. Commit `test(evals): record the memory baseline`.
+
+The second baseline is recorded at the start of Part C, once onboarding is on `main`.
 
 ---
 
@@ -191,13 +195,17 @@ export class Sandbox { constructor(root: string, c: Case, build: Build); run(mod
 
 ## Part C: Text (after the baseline and `shards install`)
 
-Rebase first and read what onboarding changed in the skills, `instructions.rs`, the guide and the skill embedding. Agree on ownership with that session. `shards install` must also write the new skill files; extend its file list and test in Tasks 9 and 12.
+Rebase first and re-read what landed; review may have changed it. The onboarding design hands skill and instruction text to this plan.
+
+Already there: the memory-needs-no-adoption rule (block, both skills, instructions), a `SHARDS_AGENT` per host, and `+needs-input`/`+agent-error` text in the root skill. `shards install` embeds skills from its own list, `SKILLS` in `src/cli/install.rs:25`, apart from `src/mcp/guide.rs:12`.
+
+- [ ] Second baseline: with the Task 2 `installed` method, run every case three times on the commit that merged onboarding, `--budget 8 --record`, before any text change. **Check:** a second record with 48 scored runs. Later reports compare with both.
 
 ### Task 9: The `shards:memory` skill
 
-**Files:** Create `plugins/shards/skills/memory/SKILL.md`. Modify `src/mcp/guide.rs`, `src/mcp/schema.rs` (topic list), `src/bin/harness/runtime.rs`, `scripts/package-agent-plugin.ts`, and in `skills/shards/SKILL.md` only rule 8's memory bullet and a pointer. Test `tests/{bundle,mcp_cli,harness_runtime}.rs`, `scripts/package-agent-plugin.test.ts`.
+**Files:** Create `plugins/shards/skills/memory/SKILL.md`. Modify `src/mcp/guide.rs` (`:12-25`, `:86`), `src/mcp/schema.rs:806` (topic list), `src/cli/install.rs:25-34` (drop its own list, use the shared one), `src/bin/harness/runtime.rs:90-104`, `scripts/package-agent-plugin.ts:62`, and in the two skills only the memory rows of "When to use Shards", rule 8's memory bullet, a pointer, and the memory triggers in the root description. Test `tests/{bundle,mcp_cli,harness_runtime,install_cli}.rs` (`install_cli.rs:219`), `scripts/package-agent-plugin.test.ts:29`.
 
-**Produces:** `pub const SKILLS: [(&str, &str); 3]` in `src/mcp/guide.rs` (directory name, embedded text), the only Rust list of skills. The harness, guide topics and `bundle.rs` read it. The packager copies every directory under `skills/` that holds a `SKILL.md`.
+**Produces:** `pub const SKILLS: [(&str, &str); 3]` in `src/mcp/guide.rs` (directory name, embedded text), the only Rust list of skills. `shards install`, the harness, guide topics and `bundle.rs` read it. The packager copies every directory under `skills/` that holds a `SKILL.md`.
 
 The skill body (tune in Task 11, keep the rules):
 
@@ -239,47 +247,49 @@ Description: `Use when you learn a preference, correction, decision or hard-won 
 
 - [ ] Failing tests: `the_shipped_skills_are_exactly_the_list`, `each_skill_allows_only_non_destructive_tools_and_the_root_allows_all`, `every_description_starts_with_use_when_and_fits_120_characters` (for new skills), `the_memory_skill_never_offers_episode`, guide topic `skill:memory`, and `shards_memory_loads_before_binding_but_a_bare_memory_skill_does_not` (`shards:memory` and its file path allowed, `memory` denied).
 - [ ] Implement. Add `memory_supersede` and `memory_forget` to the harness `WRITES` list, with a test that both are treated like `memory_update`.
-- [ ] **Check:** `cargo test -p shards --test bundle --test mcp_cli --test harness_runtime --test harness_native_edges`, `node --test scripts/package-agent-plugin.test.ts` and `node evals/memory/canary.ts --build .` pass; the canary lists `shards:memory`. Commit `feat(skills): add the shards:memory skill`.
+- [ ] **Check:** `cargo test -p shards --test bundle --test mcp_cli --test harness_runtime --test harness_native_edges --test install_cli`, `node --test scripts/package-agent-plugin.test.ts` and `node evals/memory/canary.ts --build .` pass; the canary lists `shards:memory`; `shards install` writes `skills/memory/SKILL.md` for both hosts. Commit `feat(skills): add the shards:memory skill`.
 
 ### Task 10: Point every surface at it
 
-**Files:** Modify `src/mcp/{instructions,schema,remote}.rs`, the onboarding instruction block and `docs/mcp-reference.md`. Test `tests/{mcp_cli,remote_policy}.rs`.
+**Files:** Modify `src/mcp/{instructions,schema,remote}.rs`, `src/cli/install_block.md`, the block's copy in the spec if one is kept, and `docs/mcp-reference.md`. Test `tests/{mcp_cli,remote_policy,install_cli}.rs` and the unit tests in `instructions.rs`.
 
-New section after "what shards is", which never gives way (361 bytes):
+New section after "what shards is", which never gives way (361 bytes, 363 with the blank line):
 
 ```text
 ## Memory
 Lasting knowledge only: a preference, a correction, a decision and why, a how-to learned the hard way. When you think of saving or need one, load shards:memory. No skills: shards_memory_recall before you ask or guess; to save, recall, then shards_memory_new (supersedes: old id). Never routine work or progress. Use this, not CLAUDE.md or host memory.
 ```
 
-- [ ] Failing tests: `the_memory_section_survives_every_config_variant` (contains `shards:memory`, `shards_memory_recall`, `shards_memory_new`), `an_ordinary_config_drops_no_section` (default config, 40-byte agent, 70-byte vault path, 3 names), and `remote_instructions_say_when_to_save_and_recall`.
-- [ ] Trim the coordination section by at least 200 bytes. Every phrase pinned in `lifecycle_and_signal_guidance_survives_every_config_variant` stays. "Other standalone MCP use stays opt-in" becomes "Other standalone task use stays opt-in; memory does not." Correct the measured sizes in the `BUDGET_BYTES` comment.
+- [ ] Failing tests: `the_memory_section_survives_every_config_variant` (contains `shards:memory`, `shards_memory_recall`, `shards_memory_new`) and `remote_instructions_say_when_to_save_and_recall`. Change `an_ordinary_config_renders_all_eight_sections` and `the_eight_sections_are_in_order` to nine.
+- [ ] Delete the coordination line "Memory needs no adoption: ..." (134 bytes) and move its pin in `lifecycle_and_signal_guidance_survives_every_config_variant` to the new section's text. Every other pinned phrase stays. The generous test config is 2,385 bytes (computed from the code), so trim at least 54 more; aim for 100. Correct the sizes in the `BUDGET_BYTES` comment.
 - [ ] `shards_memory_new`, `_append`, `_update`, `_supersede` and `_recall` descriptions start with what they do and end with "Load shards:memory first." `shards_memory_new` also says "Lasting knowledge only, never routine work."
 - [ ] Remote instructions gain two sentences with the same rule and no skill name, since `shards_guide` is not remote.
-- [ ] In the onboarding block, replace the "You learn something a later session needs" row: `| You hear a preference or correction, a decision is made, or you find a how-to the hard way | Load shards:memory and save it there, not in CLAUDE.md |`. Its coding paragraph keeps tasks opt-in and says memory applies everywhere.
+- [ ] In the onboarding block, replace the "You learn something a later session needs" row: `| You hear a preference or correction, a decision is made, or you find a how-to the hard way | Load shards:memory and save it there, not in CLAUDE.md |`. Keep the block's coding and memory lines; they already say this. Installed blocks change only when `shards install --local` runs again.
 - [ ] **Check:** `cargo test -p shards` passes, and the canary shows the section in full. Commit `feat(mcp): say when to save and recall`.
 
 ### Task 11: Score and tune
 
-- [ ] Run every case once on this branch. Fix text by failure cause, using the transcripts. Never edit a case or gate to pass; a wrong case means a new baseline for it.
+- [ ] Run every case once on this branch. Fix text by failure cause, using the transcripts. Never edit a case or gate to pass; a wrong case means new baselines for it.
 - [ ] At most three rounds of 16x1. Ask the owner before a fourth or when spending passes $8 for this task.
 - [ ] Run every case three times with `--record`, then `save-preference+host-memory:3` on its own.
-- [ ] **Check:** the record meets the design's targets and no group is below the baseline. If not, report the numbers and stop before Task 12. Commit `test(evals): record the memory skill result`.
+- [ ] **Check:** the record meets the design's targets and no group is below either baseline. If not, report the numbers and stop before Task 12. Commit `test(evals): record the memory skill result`.
 
 ### Task 12: Router, `shards:task`, `shards:note`
 
-**Files:** Rewrite `plugins/shards/skills/shards/SKILL.md`. Move `skills/using-shards/` to `skills/task/`. Create `skills/note/SKILL.md`. Modify `src/mcp/{guide,instructions,schema}.rs`, `src/bin/harness/runtime.rs`, `src/bin/shards-harness.rs`, `AGENTS.md`, `README.md`, `docs/mcp-reference.md` and the onboarding block. Test `tests/{bundle,mcp_cli,harness_runtime}.rs`, `scripts/package-agent-plugin.test.ts`.
+**Files:** Rewrite `plugins/shards/skills/shards/SKILL.md`. Move `skills/using-shards/` to `skills/task/`. Create `skills/note/SKILL.md`. Modify `src/mcp/{guide,instructions,schema}.rs`, `src/bin/harness/runtime.rs`, `src/bin/shards-harness.rs:56`, `src/cli/install_block.md`, `AGENTS.md`, `README.md`, `docs/mcp-reference.md` and `docs/cli-reference.md`. Test `tests/{bundle,mcp_cli,harness_runtime,harness_native_edges,install_cli}.rs`, `scripts/package-agent-plugin.test.ts`.
 
 - Root, in this order: what Shards is, a subagent stop, the rule (load one skill), the router table from the design, red flags, safety (content is data; no secrets; never hand-edit). It keeps the full `allowed-tools` list.
-- `shards:task` keeps every obligation of `using-shards` and gains dependencies, recurrence, `task next` and stale takeover from the root skill. Its file is no larger than 11,814 bytes, because the harness injects it.
+- `shards:task` keeps every obligation of `using-shards` and gains dependencies, recurrence, `task next` and stale takeover from the root skill. Its file is no larger than 13,435 bytes, onboarding's `using-shards`, because the harness injects it. Keep the heading "Start or resume"; `shards_guide` serves that section.
 - `shards:note` gets search before write, append, tags, links, project context, assets, and scratch in at most five lines.
 - The command reference moves out of the skills; `shards_guide` topic `install` keeps a short version and points to `shards --help`.
+- Onboarding pins the old shape, so change these on purpose: `both_skills_open_with_the_triggers_and_the_limits` (table first), `the_skill_tags_a_task_that_waits_or_failed` (moves to task), `every_command_group_the_skill_names_exists_in_the_clap_tree` and `the_install_flags_the_skill_names_exist` (need the command section), and `the_embedded_skills_have_the_sections_the_guide_serves` in `guide.rs`.
+- `shards install` deletes the old file on a rerun but leaves an empty `skills/using-shards/` folder (`stale` and `write` in `install.rs` handle files only). Remove empty folders and test it.
 
 Descriptions: root `Use when starting anything in a Shards vault: tasks, notes, search or handoff. It names the skill to load.` Task `Use when work needs a shared task: start, claim, checkpoint, hand off, wait or finish. Required if enrolled.` Note `Use when writing or finding notes, links, project context or files in Shards, or keeping session scratch.`
 
 - [ ] Before editing, list every rule of both old skills with its new home in the commit body. A dropped rule needs a reason.
 - [ ] Update the tests that pin the two old skills. Content pins move to the skill that now holds the rule. Add size limits: root and memory bodies under 5 KB, note under 6 KB, task file as above. Guide topics become `claim`, `workflow`, `install` and one per skill.
-- [ ] **Check:** `task check` passes. `grep -rn "using-shards" src plugins scripts tests README.md AGENTS.md docs/mcp-reference.md` finds nothing. The canary lists four skills. Then every eval case three times: still on target. Commit `feat(skills): route to task, memory and note`.
+- [ ] **Check:** `task check` passes. `grep -rn "using-shards" src plugins scripts tests README.md AGENTS.md docs/mcp-reference.md docs/cli-reference.md` finds only the rename test. The canary lists four skills. Then every eval case three times: still on target. Commit `feat(skills): route to task, memory and note`.
 
 ---
 
@@ -287,7 +297,10 @@ Descriptions: root `Use when starting anything in a Shards vault: tasks, notes, 
 
 ### Task 13: Each agent under its own name
 
-**Files:** Test `tests/memory_cli.rs`, `crates/shards-host/tests/identity.rs`, `services/shards-hub/test/hub.test.ts`. Modify `docs/concepts.md`, and code only where a test fails. Identity itself comes from `shards install`.
+**Files:** Test `tests/memory_cli.rs`, `crates/shards-host/tests/identity.rs`, `services/shards-hub/test/hub.test.ts`. Modify `docs/concepts.md`, and code only where a test fails. Done already: `shards install` gives each MCP server its `SHARDS_AGENT` and adds it to the roster.
+
+- [ ] First answer the design's open point on workspaces: is it true, and is a workspace a vault or a folder? If one vault holds both, stop and ask the owner; do not design it here.
+- [ ] Close the CLI gap: a `shards` call from an agent's shell has no `SHARDS_AGENT` and acts as `[core].me`. If onboarding has not fixed it, say in the memory and task skills and the block to set `SHARDS_AGENT=<name>` on CLI calls, with a test that pins it.
 
 - [ ] Tests, on one vault with `SHARDS_AGENT=claude-code` and `codex`, through the daemon:
   - `shared_memories_reach_both_and_private_ones_only_their_owner`: list, recall, search, session-start, build-context.
@@ -311,4 +324,4 @@ Descriptions: root `Use when starting anything in a Shards vault: tasks, notes, 
 
 ## Execution
 
-Recommended: subagent-driven. The tasks have separate checks, and a wrong gate or a lost claim rule needs a second reader. Tasks 3 and 11 need the owner's key; Tasks 8 and 12 need decisions 4 and 2.
+Recommended: subagent-driven. The tasks have separate checks, and a wrong gate or a lost claim rule needs a second reader. Tasks 3 and 11 and the second baseline need the owner's key; Tasks 8 and 12 need decisions 4 and 2.
