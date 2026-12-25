@@ -67,7 +67,8 @@ export function ProjectView() {
   const completed = useMemo(() => (done.data ?? []).filter((t) => t.project === id), [done.data, id]);
   const store = useSectionStore(id, tasks);
   const sections = store.sections;
-  const title = project?.title ?? "";
+  // A deleted project's note is gone, so the list titles it with its raw id: never show that.
+  const title = project && project.title !== id ? project.title : projects.isPending ? "" : "Project";
   const table = useSectionedModel({
     project: id,
     tasks,
@@ -110,7 +111,7 @@ export function ProjectView() {
   const known = !!project || tasks.length > 0 || completed.length > 0;
   // Both reads answered and neither knows the id; pending and failed reads stay in the view below.
   const missing = !known && !!projects.data && !!q.data;
-  useHeaderTitle(missing ? "Project not found" : project?.title ?? null);
+  useHeaderTitle(missing ? "Project not found" : title || null);
   const topCount = countTopLevel(tasks);
 
   if (missing) {
@@ -124,7 +125,7 @@ export function ProjectView() {
       title={title}
       icon={<ProjectDot id={id} className="size-4" />}
       subtitle={
-        q.data ? (
+        q.data && (topCount > 0 || project?.archived) ? (
           <span>
             {project?.archived && (
               <button

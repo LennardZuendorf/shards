@@ -16,12 +16,13 @@ const s = vi.hoisted(() => ({ projects: {} }) as Record<string, unknown>);
 vi.mock("@/lib/hooks", async (orig) => ({
   ...(await orig<object>()),
   useProjects: () => s.projects,
-  useTasks: () => ({ data: [], isLoading: false, error: null, refetch: () => {} }),
+  useTasks: () => ({ data: s.tasks ?? [], isLoading: false, error: null, refetch: () => {} }),
 }));
 vi.mock("@/components/task/hooks", async (orig) => ({ ...(await orig<object>()), useViewOptions: () => ({ stored: undefined, state: { layout: "list", grouping: ["section"] }, setState: () => {}, options: { filters: {} }, set: () => {}, setFilters: () => {}, ctx: {} }) }));
 vi.mock("@/components/task/section-store", () => ({ useSectionStore: () => ({ sections: [], setOrder: () => {}, ensurePersisted: () => {} }) }));
 vi.mock("./layout", () => ({ useSectionedModel: () => ({ delivered: [], model: null }) }));
-vi.mock("@/components/task/TaskView", async (orig) => ({ ...(await orig<object>()), TaskView: ({ children }: { children?: React.ReactNode }) => <div>{children}</div> }));
+vi.mock("@/components/task/TaskView", async (orig) => ({ ...(await orig<object>()), TaskView: ({ title, subtitle, children }: { title: string; subtitle?: React.ReactNode; children?: React.ReactNode }) => <div><h1>{title}</h1>{subtitle != null && <p data-subtitle>{subtitle}</p>}{children}</div> }));
+vi.mock("@/components/task/SectionedList", () => ({ SectionedList: () => null }));
 vi.mock("@/components/task/TaskComposer", () => ({ TaskComposer: () => null }));
 vi.mock("@/app/header", () => ({ HeaderActions: () => null, useHeaderTitle: () => {} }));
 
@@ -33,6 +34,7 @@ beforeEach(() => {
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   refetch.mockClear();
+  s.tasks = undefined;
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -57,5 +59,33 @@ describe("project load states", () => {
     expect(host.textContent).not.toContain("No such project");
     await click("Retry");
     expect(refetch).toHaveBeenCalled();
+  });
+
+  const heading = () => host.querySelector("h1")?.textContent;
+  const openTask = { id: "t-1", title: "Left behind", project: "p-x", status: "open" };
+  const settled = (data: unknown[]) => ({ data, isPending: false, isLoading: false, isError: false, refetch });
+
+  it("heads a failed project read with Project", async () => {
+    s.projects = { data: undefined, isPending: false, isLoading: false, isError: true, error: fail, refetch };
+    await mount();
+    expect(heading()).toBe("Project");
+  });
+  it("heads a project the list does not know with Project", async () => {
+    s.projects = settled([]);
+    s.tasks = [openTask];
+    await mount();
+    expect(heading()).toBe("Project");
+  });
+  it("does not head a deleted project with its raw id", async () => {
+    s.projects = settled([{ id: "p-x", title: "p-x", open_count: 1 }]);
+    s.tasks = [openTask];
+    await mount();
+    expect(heading()).toBe("Project");
+  });
+  it("has no subtitle without open tasks or an archive badge", async () => {
+    s.projects = settled([{ id: "p-x", title: "Garden", open_count: 0 }]);
+    await mount();
+    expect(heading()).toBe("Garden");
+    expect(host.querySelector("[data-subtitle]")).toBeNull();
   });
 });
