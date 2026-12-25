@@ -15,7 +15,7 @@ use crate::error::{Result, ShardsError};
 use crate::fm::{Doc, Meta, Value};
 use crate::model::common::ts_value;
 use crate::model::task::{is_terminal, Task, TASK_FIELDS};
-use crate::storage::{entity_lock, safe_resolve};
+use crate::storage::safe_resolve;
 use crate::timefmt::now_utc;
 use crate::todoist::model::{Desired, Snapshot};
 
@@ -209,12 +209,26 @@ fn non_empty(raw: &str) -> Option<String> {
     (!raw.is_empty()).then(|| raw.to_string())
 }
 
+/// Take the Todoist link off a task, under its entity lock; every other field stays.
+pub fn unlink(cfg: &Config, id: &str) -> Result<()> {
+    let _guard = tasks::lock_entity(cfg, id)?;
+    let (path, mut doc, current) = load_current(cfg, id)?;
+    for key in ["todoist_id", "todoist_project", "todoist_digest"] {
+        doc.meta.shift_remove(key);
+    }
+    doc.meta.insert("updated".into(), ts_value(&now_utc()));
+    let meta = TASK_FIELDS.reorder(&doc.meta);
+    tasks::validated(&meta, &current.id)?;
+    doc.meta = meta;
+    tasks::persist(cfg, &path, &doc, cfg.agent())
+}
+
 /// Apply the Todoist-owned fields onto an existing task.
 ///
 /// The digest is checked again under the entity lock, so an edit that landed between the scan
 /// and the write is a divergence, never an overwrite.
 pub fn apply(cfg: &Config, vault: &VaultTask, desired: &Desired) -> Result<Applied> {
-    let _guard = entity_lock(tasks::root(cfg)?, &vault.id)?;
+    let _guard = tasks::lock_entity(cfg, &vault.id)?;
     let (path, mut doc, current) = load_current(cfg, &vault.id)?;
     if current.task.todoist_id.as_deref() != Some(desired.todoist_id.as_str())
         || !is_local_baseline(&current)
@@ -390,5 +404,53 @@ pub fn display_title(title: &str) -> String {
         format!("{}…", trimmed.chars().take(59).collect::<String>())
     } else {
         trimmed.to_string()
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use crate::config::test_support::config_for;
+
+    #[test]
+    fn apply_waits_for_the_entity_lock_and_sees_what_was_written_under_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = config_for(dir.path());
+        let mut desired = Desired {
+            todoist_id: "101".into(),
+            project_name: "Work".into(),
+            snapshot: Snapshot {
+                title: "Pulled".into(),
+                body: String::new(),
+                tags: Vec::new(),
+                priority: "normal".into(),
+                due: String::new(),
+                deadline: String::new(),
+                section: String::new(),
+                project: "Work".into(),
+                parent: String::new(),
+                state: "open".into(),
+            },
+            completed_at: None,
+            unsupported: Vec::new(),
+        };
+        let id = create(&cfg, &desired).unwrap();
+        let vault = index(&cfg).remove(0);
+        desired.snapshot.title = "Renamed in Todoist".into();
+
+        let held = tasks::lock_entity(&cfg, &id).unwrap();
+        let applied = std::thread::scope(|scope| {
+            let writer = scope.spawn(|| apply(&cfg, &vault, &desired));
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            let mut text = std::fs::read_to_string(&vault.path).unwrap();
+            text.push_str("typed meanwhile\n");
+            std::fs::write(&vault.path, text).unwrap();
+            drop(held);
+            writer.join().unwrap()
+        });
+        assert_eq!(applied.unwrap(), Applied::Diverged);
+        let text = std::fs::read_to_string(&vault.path).unwrap();
+        assert!(text.contains("typed meanwhile") && !text.contains("Renamed in Todoist"));
     }
 }

@@ -1175,3 +1175,172 @@ fn a_failed_base_removal_is_a_per_task_failure_not_a_run_abort() {
     assert!(!base_path(&f, "202").exists());
     assert_eq!(ids.len(), 2);
 }
+
+fn mark_path(f: &VaultFixture, todoist_id: &str) -> std::path::PathBuf {
+    f.vault
+        .join(".shards")
+        .join("todoist")
+        .join("deleted")
+        .join(format!("{todoist_id}.json"))
+}
+
+/// What a sync merge or an undo does: the deleted task's text is back, with its link fields.
+fn bring_back(f: &VaultFixture, path: &str, text: &str) {
+    std::fs::write(f.vault.join(path), text).expect("bring the file back");
+}
+
+/// The daemon's watcher refreshes `line_digest` some time after a file is edited from outside.
+fn without_line_digest(text: &str) -> String {
+    text.lines()
+        .filter(|line| !line.starts_with("line_digest: "))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn assert_unlinked(text: &str) {
+    for key in ["todoist_id", "todoist_project", "todoist_digest"] {
+        assert!(!text.contains(key), "{key} is still there: {text}");
+    }
+}
+
+#[test]
+fn a_task_back_after_a_todoist_delete_loses_its_link_and_stays() {
+    let fake = FakeTodoist::new();
+    let (f, id) = seeded(&fake, r#"["Work"]"#);
+    let file = task_path(&f, &id);
+    let edited = f.read(&file).replace("Ship it", "Edited elsewhere");
+    fake.state().tasks.clear();
+    sync_json(&f);
+    assert!(
+        mark_path(&f, "101").exists(),
+        "a Todoist delete leaves a mark"
+    );
+    assert!(!base_path(&f, "101").exists());
+    bring_back(&f, &file, &edited);
+    let mark = std::fs::read(mark_path(&f, "101")).expect("mark");
+
+    let (stdout, stderr, code) = sync(&f, &["--dry-run", "--json"]);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert!(stdout.contains("would drop its Todoist link"), "{stdout}");
+    assert_eq!(
+        without_line_digest(&f.read(&file)),
+        without_line_digest(&edited),
+        "a dry run writes nothing"
+    );
+    assert_eq!(std::fs::read(mark_path(&f, "101")).expect("mark"), mark);
+
+    // An item with no mark is imported as ever, in the same run.
+    fake.state().tasks =
+        vec![json!({ "id": "102", "content": "New one", "project_id": "p1", "priority": 1 })];
+    let report = sync_json(&f);
+    assert_eq!(report["pulled"]["counts"]["created"], 1, "{report}");
+    assert!(
+        report["notes"]
+            .to_string()
+            .contains("dropped its Todoist link"),
+        "{report}"
+    );
+    assert_eq!(report["removed"], json!([]), "{report}");
+    for report in [report, sync_json(&f)] {
+        let text = f.read(&file);
+        assert!(text.contains("Edited elsewhere"), "{report} {text}");
+        assert_unlinked(&text);
+    }
+    assert_eq!(trashed(&f).len(), 1, "not trashed a second time");
+    assert!(!base_path(&f, "101").exists());
+    assert!(fake.state().posts.is_empty(), "{:?}", fake.state().posts);
+}
+
+#[test]
+fn a_task_restored_after_its_item_was_closed_is_local_and_never_imported_again() {
+    let fake = FakeTodoist::new();
+    let (f, id) = seeded(&fake, r#"["Work"]"#);
+    let file = task_path(&f, &id);
+    let before = f.read(&file);
+    delete_locally(&f, &id);
+    sync_json(&f);
+    complete_in_fake(&fake);
+    bring_back(&f, &file, &before);
+
+    sync_json(&f);
+    let text = f.read(&file);
+    assert_unlinked(&text);
+    assert!(text.contains("status: open"), "not closed here: {text}");
+    assert_eq!(closes(&fake).len(), 1, "{:?}", fake.state().posts);
+
+    // Reopened and changed in Todoist: the mark of a returned task still holds.
+    {
+        let mut state = fake.state();
+        let mut back = state.completed.remove(0);
+        back["checked"] = json!(false);
+        back["is_completed"] = json!(false);
+        back["updated_at"] = json!("2026-12-01T09:00:00Z");
+        back.as_object_mut().expect("object").remove("completed_at");
+        state.tasks.push(back);
+    }
+    let report = sync_json(&f);
+    assert_eq!(report["pulled"]["counts"]["created"], 0, "{report}");
+    assert!(
+        report["pulled"]["tasks"]
+            .to_string()
+            .contains("not imported again"),
+        "{report}"
+    );
+    assert_eq!(open_files(&f), 1, "{:?}", f.files());
+    assert_eq!(fake.state().posts.len(), 1, "{:?}", fake.state().posts);
+}
+
+#[test]
+fn an_undo_before_the_sync_hears_of_the_delete_keeps_the_link() {
+    let fake = FakeTodoist::new();
+    let (f, id) = seeded(&fake, r#"["Work"]"#);
+    let file = task_path(&f, &id);
+    let before = f.read(&file);
+    delete_locally(&f, &id);
+    bring_back(&f, &file, &before);
+
+    sync_json(&f);
+    assert_eq!(f.read(&file), before);
+    assert!(base_path(&f, "101").exists());
+    assert!(!mark_path(&f, "101").exists());
+    assert!(fake.state().posts.is_empty(), "{:?}", fake.state().posts);
+}
+
+#[test]
+fn a_crash_between_the_mark_and_the_trash_still_trashes() {
+    let fake = FakeTodoist::new();
+    let (f, id) = seeded(&fake, r#"["Work"]"#);
+    let file = task_path(&f, &id);
+    std::fs::create_dir_all(mark_path(&f, "101").parent().expect("dir")).expect("mkdir");
+    std::fs::write(mark_path(&f, "101"), r#"{"todoist_id":"101"}"#).expect("mark");
+    fake.state().tasks.clear();
+
+    let report = sync_json(&f);
+    assert_eq!(report["removed"][0]["action"], "trashed", "{report}");
+    assert!(!f.vault.join(&file).exists());
+    assert!(!base_path(&f, "101").exists());
+}
+
+#[test]
+fn a_pull_drops_the_link_of_a_returned_task_instead_of_updating_it() {
+    let fake = FakeTodoist::new();
+    let (f, id) = seeded(&fake, r#"["Work"]"#);
+    let file = task_path(&f, &id);
+    let before = f.read(&file);
+    delete_locally(&f, &id);
+    sync_json(&f);
+    complete_in_fake(&fake);
+    bring_back(&f, &file, &before);
+
+    let output = f
+        .cmd()
+        .env("TODOIST_API_TOKEN", TOKEN)
+        .args(["todoist", "pull", "--json"])
+        .output()
+        .expect("pull");
+    assert!(output.status.success(), "{output:?}");
+    let text = f.read(&file);
+    assert_unlinked(&text);
+    assert!(text.contains("status: open"), "{text}");
+    assert_eq!(open_files(&f), 1, "{:?}", f.files());
+}

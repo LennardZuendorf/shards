@@ -1,6 +1,6 @@
 //! Wikilink derivation: `[[target]]` in a body becomes `related` ids. Bodies are never rewritten.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::config::Config;
 use crate::fm::read_meta_only;
@@ -46,6 +46,7 @@ pub fn resolve_wikilinks(cfg: &Config, body: &str) -> Vec<String> {
     }
     let mut index: Option<HashMap<String, String>> = None;
     let mut related: Vec<String> = Vec::new();
+    let mut seen = HashSet::new();
     for target in targets {
         let resolved = if is_id_form(&target) {
             target
@@ -58,7 +59,7 @@ pub fn resolve_wikilinks(cfg: &Config, body: &str) -> Vec<String> {
                 None => continue,
             }
         };
-        if !related.contains(&resolved) {
+        if seen.insert(resolved.clone()) {
             related.push(resolved);
         }
     }

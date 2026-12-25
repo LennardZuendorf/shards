@@ -732,9 +732,17 @@ const main = async () => {
     });
 
     await step("the row names the agent, the question it asked and how long it waited", async () => {
-      const text = await rowOf(queue.ask).innerText();
+      // The question is in the body, which the row asks for after it has appeared.
+      const text = await poll(
+        "read the waiting row",
+        async () => {
+          const shown = await rowOf(queue.ask).innerText();
+          if (!shown.includes(queue.question)) throw new Error(`the waiting row does not carry the question “${queue.question}”: ${shown}`);
+          return shown;
+        },
+        20_000,
+      );
       if (!text.includes(queue.title)) throw new Error(`the waiting row does not name “${queue.title}”: ${text}`);
-      if (!text.includes(queue.question)) throw new Error(`the waiting row does not carry the question “${queue.question}”: ${text}`);
       if (!text.includes("Claude Code")) throw new Error(`the waiting row does not name the agent that asked (Claude Code): ${text}`);
       if (!/waiting (just now|\d+[mhd] ago)/.test(text)) throw new Error(`the waiting row carries no wait age: ${text}`);
       // The archived project's question is nowhere on the page, not merely absent from the rows.

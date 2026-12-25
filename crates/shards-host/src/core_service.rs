@@ -277,6 +277,12 @@ impl Manifest {
 mod tests {
     use super::*;
 
+    /// The first look at the account's home starts `getent`, which holds a copy of every open
+    /// lock and socket until it execs. Do it before a test opens one that it then closes.
+    fn find_home_first() {
+        let _ = default_run_dir();
+    }
+
     fn mode(p: &Path) -> u32 {
         std::fs::metadata(p).unwrap().permissions().mode() & 0o777
     }
@@ -378,6 +384,7 @@ mod tests {
 
     #[test]
     fn dropping_the_lock_clears_the_state_it_owns() {
+        find_home_first();
         let tmp = tempfile::tempdir().unwrap();
         let lock = CoreLock::try_acquire(tmp.path()).unwrap().unwrap();
         assert_eq!(mode(&tmp.path().join(LOCK_FILE)), 0o600);
@@ -398,6 +405,7 @@ mod tests {
 
     #[test]
     fn the_lock_removes_a_stale_socket_and_only_its_own_bound_one() {
+        find_home_first();
         let _env = crate::uds::SOCKET_ENV_LOCK
             .lock()
             .unwrap_or_else(|e| e.into_inner());

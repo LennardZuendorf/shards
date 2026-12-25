@@ -2,6 +2,8 @@
 //!
 //! The library half: domain logic, storage primitives, the CLI tree and the MCP server. The
 //! `shards` binary is a thin `parse → dispatch → map error → exit` shell over it.
+//!
+//! On `wasm32-wasip1` (the hosted hub) only the domain, search, MCP dispatcher and Todoist sync are built.
 
 #![forbid(unsafe_code)]
 #![deny(
@@ -12,15 +14,20 @@
     clippy::string_slice
 )]
 
+#[cfg(not(target_family = "wasm"))]
 pub mod cli;
 pub mod config;
+#[cfg(not(target_family = "wasm"))]
 pub mod core_client;
+#[cfg(not(target_family = "wasm"))]
 pub mod core_connection;
+#[cfg(not(target_family = "wasm"))]
 pub mod core_spawn;
 pub mod ctx;
 pub mod domain;
 pub mod error;
 pub mod fm;
+pub mod globals;
 pub mod ids;
 pub mod mcp;
 pub mod model;
@@ -28,6 +35,8 @@ pub mod render;
 pub mod search;
 pub mod spaces;
 pub mod storage;
+pub mod style;
+pub mod sync;
 pub mod text;
 pub mod timefmt;
 pub mod todoist;

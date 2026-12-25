@@ -2091,3 +2091,20 @@ fn daemon_clock_reindex_waits_for_one_successful_slow_ingest() {
         "index update test-vault\n"
     );
 }
+
+#[test]
+fn an_overlong_query_is_refused_by_search_and_recall_counting_characters() {
+    let f = seeded();
+    // Two bytes each: 1,000 characters pass although they are 2,000 bytes.
+    let longest = "é".repeat(1000);
+    let over = "é".repeat(1001);
+    for verb in [&["search"][..], &["memory", "recall"]] {
+        f.cmd().args(verb).arg(&longest).assert().success();
+        f.cmd()
+            .args(verb)
+            .arg(&over)
+            .assert()
+            .code(2)
+            .stderr(predicates::str::contains("over 1000 characters"));
+    }
+}

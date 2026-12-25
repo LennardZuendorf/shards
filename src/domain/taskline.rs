@@ -22,7 +22,7 @@ use chrono::{DateTime, NaiveDate, TimeZone, Utc};
 use crate::domain::recur::{self, Due, Rule};
 use crate::fm::{Meta, Value};
 use crate::model::common::{meta_str, meta_time, ts_value};
-use crate::timefmt::{now_utc, today_local};
+use crate::timefmt::now_utc;
 
 /// Due date signifier (Obsidian Tasks `📅`).
 pub const DUE_MARK: &str = "📅";
@@ -301,7 +301,7 @@ fn is_linked(meta: &Meta) -> bool {
 /// `finish` takes for a series: the due date moves, a pinned rule and the deadline follow it, and
 /// the task stays open with the completion stamped. The managed line is then re-rendered
 /// unchecked from the moved frontmatter, so the tick cannot be consumed a second time.
-pub fn advance_on_tick(meta: &mut Meta, at: DateTime<Utc>) -> bool {
+pub fn advance_on_tick(meta: &mut Meta, at: DateTime<Utc>, today: NaiveDate) -> bool {
     if is_linked(meta) {
         return false;
     }
@@ -314,7 +314,7 @@ pub fn advance_on_tick(meta: &mut Meta, at: DateTime<Utc>) -> bool {
     };
     let current = meta.get("due").and_then(Due::from_value);
     let from_completion = meta_str(meta, "recur_from") == Some("completion");
-    let Ok(step) = recur::advance(&rule, from_completion, current, today_local()) else {
+    let Ok(step) = recur::advance(&rule, from_completion, current, today) else {
         return false;
     };
     meta.insert("due".into(), step.due.to_value());
@@ -502,7 +502,7 @@ mod tests {
         task.insert("due".into(), Due::parse("2026-11-05").unwrap().to_value());
         task.insert("recur".into(), Value::str("FREQ=DAILY"));
         let at = tick_instant(None);
-        assert!(advance_on_tick(&mut task, at));
+        assert!(advance_on_tick(&mut task, at, at.date_naive()));
         let next = task
             .get("due")
             .and_then(Due::from_value)
@@ -520,7 +520,11 @@ mod tests {
     fn a_task_with_no_rule_never_advances_on_a_tick() {
         let mut task = open_task();
         task.insert("due".into(), Due::parse("2026-11-05").unwrap().to_value());
-        assert!(!advance_on_tick(&mut task, tick_instant(None)));
+        assert!(!advance_on_tick(
+            &mut task,
+            tick_instant(None),
+            now_utc().date_naive()
+        ));
         assert_eq!(
             task.get("due").and_then(Due::from_value),
             Due::parse("2026-11-05").ok()

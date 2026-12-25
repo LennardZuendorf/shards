@@ -1,17 +1,22 @@
 //! `build-context` and `graph`: BFS over `related`, plus the inbound index.
 
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde_json::Value as Json;
 
 use crate::config::Config;
 use crate::error::{Result, ShardsError};
+use crate::fm::read_meta_only;
 use crate::model::asset::ASSET_FIELDS;
+use crate::model::common::meta_str;
 use crate::model::memory::MEMORY_FIELDS;
 use crate::model::note::NOTE_FIELDS;
 use crate::model::task::TASK_FIELDS;
 use crate::render;
 use crate::spaces::Space;
+use crate::storage::iter_md;
+use crate::text::is_id_form;
 
 /// The three edge directions `graph --direction` accepts.
 pub const DIRECTIONS: [&str; 3] = ["out", "in", "both"];
@@ -242,6 +247,28 @@ fn neighbour_candidates(
     }
 }
 
+/// The names and ids of every file, from one scan. Looking up an id that no file has reads the
+/// whole vault, and a body can name tens of thousands of those.
+pub(crate) fn known_ids(cfg: &Config) -> HashSet<String> {
+    let mut known = HashSet::new();
+    for root in Space::ALL
+        .into_iter()
+        .filter_map(|s| cfg.spaces.root(s).ok())
+    {
+        for path in iter_md(root, true, &[]) {
+            known.extend(
+                path.file_stem()
+                    .and_then(|s| s.to_str())
+                    .map(str::to_string),
+            );
+            if let Some(meta) = read_meta_only(&path) {
+                known.extend(meta_str(&meta, "id").map(str::to_string));
+            }
+        }
+    }
+    known
+}
+
 /// The shared traversal. `direction` is validated **before** the seed is resolved, so a bad
 /// direction on a missing seed is exit 2, not exit 3.
 fn bfs(
@@ -287,6 +314,8 @@ fn bfs(
     seen.insert(resolved_seed);
     seen.insert(seed_id.to_string());
 
+    let known = OnceCell::new();
+
     let mut queue: VecDeque<(Json, i64)> = VecDeque::new();
     queue.push_back((seed, 0));
     while let Some((entry, hop)) = queue.pop_front() {
@@ -300,6 +329,9 @@ fn bfs(
         for (key, reversed) in candidates {
             // Marked seen BEFORE resolution, so a dangling id is attempted exactly once.
             if !seen.insert(key.clone()) {
+                continue;
+            }
+            if is_id_form(&key) && !known.get_or_init(|| known_ids(cfg)).contains(&key) {
                 continue;
             }
             let Some(neighbour) = resolve_entry(cfg, &key, spaces) else {

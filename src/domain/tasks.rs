@@ -8,6 +8,7 @@ use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, Utc};
 use crate::config::Config;
 use crate::domain::claim_session::{held_from_meta, ClaimSession, HeldSession};
 use crate::domain::recur::{self, Due, Rule};
+use crate::domain::select::SortKey;
 use crate::domain::taskline;
 use crate::domain::{deps, validate_owner, AppendOpts, Filter};
 use crate::error::{Result, ShardsError};
@@ -22,7 +23,7 @@ use crate::storage::{create_lock, entity_lock, hold, iter_md, safe_resolve};
 use crate::text::{
     append_to_end, append_under_section, edit_distance, format_block, format_stamp, slugify,
 };
-use crate::timefmt::{iso_seconds_z, iso_z, now_local, now_utc, parse_since, today_local};
+use crate::timefmt::{iso_seconds_z, iso_z, now_local, now_utc, parse_since, today_local, Zone};
 
 /// The two folders a task can live in, walked in this order and never recursively.
 pub const TASK_SUBDIRS: [&str; 2] = ["open", "done"];
@@ -343,9 +344,9 @@ fn project_task(
     }
 }
 
-pub(crate) fn desktop_readiness(rows: &[Row]) -> DesktopReadiness {
+pub(crate) fn desktop_readiness(zone: Zone, rows: &[Row]) -> DesktopReadiness {
     let graph = deps::readiness_all(rows);
-    let today = today_local();
+    let today = today_local(zone);
     rows.iter()
         .filter_map(|row| {
             let id = meta_str(&row.meta, "id")?;
@@ -354,14 +355,31 @@ pub(crate) fn desktop_readiness(rows: &[Row]) -> DesktopReadiness {
         .collect()
 }
 
-pub(crate) fn desktop_task_readiness(rows: &[Row], id: &str) -> Option<DesktopTaskReadiness> {
+pub(crate) fn desktop_task_readiness(
+    zone: Zone,
+    rows: &[Row],
+    id: &str,
+) -> Option<DesktopTaskReadiness> {
     let row = rows
         .iter()
         .rev()
         .find(|row| meta_str(&row.meta, "id") == Some(id))?;
     let graph = deps::readiness_all(rows);
-    Some(project_task(row, id, &graph, today_local()))
+    Some(project_task(row, id, &graph, today_local(zone)))
 }
+
+/// The sort keys `task list` accepts.
+pub const TASK_SORT_KEYS: [SortKey; 6] = [
+    SortKey::Updated,
+    SortKey::Created,
+    SortKey::Title,
+    SortKey::Priority,
+    SortKey::Due,
+    SortKey::Order,
+];
+
+/// The stderr line `task next` prints when the queue is empty.
+pub const NO_READY_TASK: &str = "no ready task";
 
 /// The tasks space root, or the disabled-space validation error.
 pub(crate) fn root(cfg: &Config) -> Result<&Path> {
@@ -374,6 +392,7 @@ pub(crate) fn folder(cfg: &Config, sub: &str) -> Result<PathBuf> {
 }
 
 /// Whether the tasks space resolves and at least one of its `open/` or `done/` folders exists.
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
 pub(crate) fn folders_present(cfg: &Config) -> bool {
     let Ok(base) = root(cfg) else {
         return false;
@@ -771,6 +790,24 @@ fn apply_edits(meta: &mut Meta, edits: Vec<Edit>) {
 /// here: `create` writes it once.
 pub(crate) fn persist(cfg: &Config, path: &Path, doc: &Doc, actor: Option<&str>) -> Result<()> {
     keep_editor_version(cfg, path, doc)?;
+    write_doc(&cfg.spaces, path, &stamped(doc, actor))
+}
+
+/// [`persist`] for a write nobody asked for: it gives way when the file is no longer the one
+/// `doc` was read from, so a delete or a newer edit wins. `false` means nothing was written.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn persist_unchanged(
+    cfg: &Config,
+    path: &Path,
+    doc: &Doc,
+    actor: Option<&str>,
+) -> Result<bool> {
+    let seen = doc.origin.as_deref();
+    crate::fm::replace_doc(&cfg.spaces, path, &stamped(doc, actor), seen)
+}
+
+/// The document as Shards writes it: canonical line and digest, and who wrote it.
+fn stamped(doc: &Doc, actor: Option<&str>) -> Doc {
     let (line, body) = taskline::canonical(&doc.meta, &doc.body);
     let mut meta = doc.meta.clone();
     match actor.filter(|actor| !actor.is_empty()) {
@@ -784,11 +821,7 @@ pub(crate) fn persist(cfg: &Config, path: &Path, doc: &Doc, actor: Option<&str>)
     if let Some(line) = line {
         meta.insert("line_digest".into(), Value::str(taskline::digest(&line)));
     }
-    write_doc(
-        &cfg.spaces,
-        path,
-        &ordered(&TASK_FIELDS, &Doc::new(meta, body)),
-    )
+    ordered(&TASK_FIELDS, &Doc::new(meta, body))
 }
 
 /// The sha256 of a description, lowercase hex — the token a caller passes back to refuse a
@@ -861,6 +894,11 @@ fn free_archive_path(dir: &Path, base: &str) -> PathBuf {
     dir.join(format!("{base}-{ARCHIVE_SLOTS}.md"))
 }
 
+/// `<tasks-root>/.conflicts/`, where every losing version is kept.
+pub(crate) fn conflicts_dir(cfg: &Config) -> Result<PathBuf> {
+    Ok(root(cfg)?.join(".conflicts"))
+}
+
 /// Keep the draft this write was refused for, as the file it would have landed as.
 ///
 /// `<tasks>/.conflicts/` is dot-prefixed, so the walk never sees it and it is never an entity:
@@ -873,7 +911,7 @@ fn keep_refused_draft(
     body: &str,
     actor: Option<&str>,
 ) -> Result<PathBuf> {
-    let dir = root(cfg)?.join(".conflicts");
+    let dir = conflicts_dir(cfg)?;
     std::fs::create_dir_all(&dir)?;
     let stamp = iso_z(&now_utc()).replace(':', "-");
     let dest = free_archive_path(&dir, &format!("{id}.{stamp}"));
@@ -914,8 +952,7 @@ fn keep_editor_version(cfg: &Config, path: &Path, doc: &Doc) -> Result<()> {
 
 /// Copy `content` to `<tasks-root>/.conflicts/<id>.<stamp>.md` and return the new path.
 fn copy_to_conflicts(cfg: &Config, id: &str, content: &str) -> Result<PathBuf> {
-    let base = root(cfg)?;
-    let dir = base.join(".conflicts");
+    let dir = conflicts_dir(cfg)?;
     std::fs::create_dir_all(&dir)?;
     let stamp = iso_z(&now_utc()).replace(':', "-");
     let dest = free_archive_path(&dir, &format!("{id}.{stamp}"));
@@ -925,6 +962,7 @@ fn copy_to_conflicts(cfg: &Config, id: &str, content: &str) -> Result<PathBuf> {
 }
 
 /// Keep the current bytes of one task file in `.conflicts/` before a sync replaces them.
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
 pub(crate) fn keep_conflict_copy(cfg: &Config, path: &Path, id: &str) -> Result<PathBuf> {
     let current = std::fs::read_to_string(path)?;
     copy_to_conflicts(cfg, id, &current)
@@ -944,30 +982,42 @@ pub(crate) fn keep_conflict_copy(cfg: &Config, path: &Path, id: &str) -> Result<
 /// line names another task keeps its frontmatter untouched — identity is the frontmatter id.
 pub(crate) fn read_task_doc(cfg: &Config, path: &Path) -> Option<Doc> {
     let mut doc = crate::mcp::remote::read_doc(cfg, path)?;
-    let id = meta_str(&doc.meta, "id")?.to_string();
-    let first = doc.body.lines().next().unwrap_or_default().to_string();
-    let Some(line) = taskline::managed(&doc.body, &id) else {
-        return Some(doc);
+    meta_str(&doc.meta, "id")?;
+    fold_editor_line(&mut doc, None, today_local(cfg.zone()));
+    Some(doc)
+}
+
+/// Fold an editor's rewrite of the managed line into the frontmatter, in memory.
+///
+/// `done_on` dates a tick that carries no `✅`; `None` means now. A sync merge passes the edit's
+/// own date, so that merging the same change twice gives the same text.
+pub(crate) fn fold_editor_line(doc: &mut Doc, done_on: Option<NaiveDate>, today: NaiveDate) {
+    let Some(id) = meta_str(&doc.meta, "id") else {
+        return;
+    };
+    let first = doc.body.lines().next().unwrap_or_default();
+    let Some(mut line) = taskline::managed(&doc.body, id) else {
+        return;
     };
     let stale = meta_str(&doc.meta, "line_digest")
-        .is_some_and(|known| known != taskline::digest(&first).as_str());
+        .is_some_and(|known| known != taskline::digest(first).as_str());
     if !stale {
-        return Some(doc);
+        return;
     }
+    line.done_on = line.done_on.or(done_on);
     let had_completed = doc.meta.get("completed").is_some();
     taskline::reconcile(&mut doc.meta, &line);
     if line.checked && !line.cancelled && !had_completed {
         doc.pending =
-            taskline::advance_on_tick(&mut doc.meta, taskline::tick_instant(line.done_on));
+            taskline::advance_on_tick(&mut doc.meta, taskline::tick_instant(line.done_on), today);
     }
-    Some(doc)
 }
 
 /// Move a terminal file into `done/` when it is not already there, creating the folder.
 ///
 /// `finish`/`cancel` write in place and then move, so a crash between the two strands a
 /// terminal file in `open/`; the idempotent branch calls this and heals it.
-fn move_if_needed(src: &Path, dest: &Path) -> Result<()> {
+pub(crate) fn move_if_needed(src: &Path, dest: &Path) -> Result<()> {
     if src == dest {
         return Ok(());
     }
@@ -1027,7 +1077,12 @@ pub(crate) fn create_imported(
     // due default can add a key here, so re-emitting it from the plan keeps `v2` complete.
     let mut planned = Meta::new();
     apply_edits(&mut planned, v2.clone());
-    recur_rules(&mut planned, false, set(&o.recur).is_some(), today_local())?;
+    recur_rules(
+        &mut planned,
+        false,
+        set(&o.recur).is_some(),
+        today_local(cfg.zone()),
+    )?;
     if let Some(due) = planned.get("due") {
         if !v2.iter().any(|(key, _)| *key == "due") {
             v2.push(("due", Some(due.clone())));
@@ -1047,7 +1102,8 @@ pub(crate) fn create_imported(
     let task = {
         // The allocator lock spans id allocation AND the write.
         let _guard = hold(&create_lock(root(cfg)?))?;
-        let id = generate_id("t-", &iso_z(&now), title, &|c| id_taken(cfg, c));
+        let device = cfg.sync.device.as_deref();
+        let id = generate_id("t-", &iso_z(&now), title, device, &|c| id_taken(cfg, c));
 
         // A new node plus its proposed edges must not close a cycle.
         deps::check_acyclic(
@@ -1174,7 +1230,12 @@ pub fn update(cfg: &Config, id: &str, o: UpdateTask) -> Result<Task> {
     {
         let mut planned = row.meta.clone();
         apply_edits(&mut planned, edits.clone());
-        recur_rules(&mut planned, due_cleared, recur_written, today_local())?;
+        recur_rules(
+            &mut planned,
+            due_cleared,
+            recur_written,
+            today_local(cfg.zone()),
+        )?;
     }
 
     let task = {
@@ -1228,7 +1289,12 @@ pub fn update(cfg: &Config, id: &str, o: UpdateTask) -> Result<Task> {
         }
         // The same rules on the map actually read under the lock, so a file that moved between
         // the pre-lock scan and here is still refused before it is written.
-        recur_rules(&mut doc.meta, due_cleared, recur_written, today_local())?;
+        recur_rules(
+            &mut doc.meta,
+            due_cleared,
+            recur_written,
+            today_local(cfg.zone()),
+        )?;
         // No-op detection, before `updated` and before `persist`: an update that changes nothing
         // writes nothing, so the file stays byte-identical and both `updated` and `updated_by`
         // keep the values the last real write gave them.
@@ -1348,8 +1414,21 @@ pub fn claim_session_with(
     takeover: bool,
     session: Option<&ClaimSession>,
 ) -> Result<(Task, Vec<String>)> {
+    claim_session_confirmed(cfg, id, claimer, strict, takeover, session)
+        .map(|(task, blockers, _)| (task, blockers))
+}
+
+/// [`claim_session_with`] that also says whether the claim is only tentative.
+pub(crate) fn claim_session_confirmed(
+    cfg: &Config,
+    id: &str,
+    claimer: &str,
+    strict: bool,
+    takeover: bool,
+    session: Option<&ClaimSession>,
+) -> Result<(Task, Vec<String>, bool)> {
     claim_view(cfg, id, claimer, strict, takeover, session)
-        .map(|(view, blockers)| (view.item, blockers))
+        .map(|(view, blockers, tentative)| (view.item, blockers, tentative))
 }
 
 /// The frontmatter keys a session-owned claim adds beside `claimed_by`.
@@ -1394,8 +1473,28 @@ fn held_owner_label(actor: &str, held: &HeldSession) -> String {
     }
 }
 
-/// Retain the exact authorized document used by the claim for body-returning callers.
+/// [`claim_locked`], then on a linked vault put the claim to the hub. Every surface claims through
+/// here. The flag is `true` when the hub did not answer and the claim is only tentative.
 pub(crate) fn claim_view(
+    cfg: &Config,
+    id: &str,
+    claimer: &str,
+    strict: bool,
+    takeover: bool,
+    session: Option<&ClaimSession>,
+) -> Result<(View<Task>, Vec<String>, bool)> {
+    // The entity lock is released when this returns: the pass needs it.
+    let (view, blockers) = claim_locked(cfg, id, claimer, strict, takeover, session)?;
+    #[cfg(not(target_family = "wasm"))]
+    if cfg.sync.hub.is_some() && !is_terminal(&view.item.status) {
+        let tentative = crate::sync::claim::confirm(cfg, id, claimer)?;
+        return Ok((view, blockers, tentative));
+    }
+    Ok((view, blockers, false))
+}
+
+/// Retain the exact authorized document used by the claim for body-returning callers.
+fn claim_locked(
     cfg: &Config,
     id: &str,
     claimer: &str,
@@ -1767,7 +1866,7 @@ pub fn terminate_with(
         } else if let Some(rule) = recurrence {
             let now = now_utc();
             let from_completion = meta_str(&doc.meta, "recur_from") == Some("completion");
-            let step = recur::advance(&rule, from_completion, current, today_local())?;
+            let step = recur::advance(&rule, from_completion, current, today_local(cfg.zone()))?;
             doc.meta.insert("due".into(), step.due.to_value());
             if let Some(pinned) = &step.rule {
                 doc.meta
@@ -1890,11 +1989,11 @@ pub(crate) fn list_with_projection(
         }
     }
     root(cfg)?;
-    let now = now_local();
+    let now = now_local(cfg.zone());
     // Readiness is judged against the whole graph: an undated blocker must still block a
     // dated task, so the snapshot is taken before the predicates narrow the rows.
     let snapshot = graph_rows(cfg);
-    let projection = project.then(|| desktop_readiness(&snapshot));
+    let projection = project.then(|| desktop_readiness(cfg.zone(), &snapshot));
     let all: Vec<Row> = snapshot
         .iter()
         .filter(|r| {
@@ -1914,7 +2013,7 @@ pub(crate) fn list_with_projection(
             // One graph build for the whole slice: readiness is a property of the scan, not of
             // the row, so asking `deps::readiness` per row rebuilt the index O(n) times.
             let readiness = deps::readiness_all(&snapshot);
-            let today = today_local();
+            let today = today_local(cfg.zone());
             all.into_iter()
                 .filter(|r| {
                     is_available(&r.meta)
@@ -2913,7 +3012,7 @@ mod tests {
     #[test]
     fn resting_recurring_tasks_leave_ready_but_stay_in_every_other_list() {
         let (_d, cfg) = vault();
-        let today = today_local();
+        let today = today_local(Zone::System);
         let tomorrow = recur::date_text(recur::shift_days(today, 1));
         let daily = |due: String| NewTask {
             due: Some(due),
@@ -2979,7 +3078,7 @@ mod tests {
     #[test]
     fn next_skips_a_resting_recurring_task_and_takes_the_same_task_without_recur() {
         let (_d, cfg) = vault();
-        let tomorrow = recur::date_text(recur::shift_days(today_local(), 1));
+        let tomorrow = recur::date_text(recur::shift_days(today_local(Zone::System), 1));
         new_task(
             &cfg,
             "daily tomorrow",
@@ -3176,7 +3275,7 @@ mod tests {
     #[test]
     fn a_rule_without_due_starts_on_the_first_occurrence_on_or_after_today() {
         let (_d, cfg) = vault();
-        let today = today_local();
+        let today = today_local(Zone::System);
         let t = new_task(
             &cfg,
             "Review",
@@ -3636,7 +3735,7 @@ mod tests {
     #[test]
     fn finishing_a_recurring_task_advances_due_and_deadline_in_place() {
         let (_d, cfg) = vault();
-        let today = today_local();
+        let today = today_local(Zone::System);
         let past = recur::shift_days(today, -10);
         let t = new_task(
             &cfg,
@@ -3682,7 +3781,10 @@ mod tests {
             &cfg,
             "Standup",
             NewTask {
-                due: Some(recur::date_text(recur::shift_days(today_local(), -2))),
+                due: Some(recur::date_text(recur::shift_days(
+                    today_local(Zone::System),
+                    -2,
+                ))),
                 recur: Some("FREQ=DAILY".into()),
                 body: "Template body.".into(),
                 ..NewTask::default()
@@ -3720,7 +3822,10 @@ mod tests {
             &cfg,
             "Plain",
             NewTask {
-                due: Some(recur::date_text(recur::shift_days(today_local(), -2))),
+                due: Some(recur::date_text(recur::shift_days(
+                    today_local(Zone::System),
+                    -2,
+                ))),
                 recur: Some("FREQ=DAILY".into()),
                 body: "Template body.".into(),
                 ..NewTask::default()
@@ -3799,7 +3904,10 @@ mod tests {
             &cfg,
             "B",
             NewTask {
-                due: Some(recur::date_text(recur::shift_days(today_local(), -1))),
+                due: Some(recur::date_text(recur::shift_days(
+                    today_local(Zone::System),
+                    -1,
+                ))),
                 blocked_by: vec![a.id.clone()],
                 ..NewTask::default()
             },
@@ -3824,7 +3932,7 @@ mod tests {
     #[test]
     fn due_filters_compare_calendar_days() {
         let (_d, cfg) = vault();
-        let today = today_local();
+        let today = today_local(Zone::System);
         let mk = |title: &str, due: Option<NaiveDate>| {
             new_task(
                 &cfg,

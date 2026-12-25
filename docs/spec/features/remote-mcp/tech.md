@@ -4,10 +4,12 @@ feature: remote-mcp
 status: planned
 sibling: product.md
 parent: ../../tech/architecture/README.md
-updated: 2026-12-10
+updated: 2026-12-22
 ---
 
 # Feature: Remote MCP — Architecture
+
+**Superseded for the single-owner release:** the [hosted hub decision](../../decisions/hosted-hub.md) replaces the reachable-daemon boundary below.
 
 Future `shards-server` authenticates and scopes the call, then routes it to the selected vault’s reachable `shards-daemon`. The daemon enforces authorization before executing the shared Rust verb. A disconnected vault returns an availability error. Sync and export are separate features. See the [daemon design](../../tech/architecture/tech-resident-core-design.md).
 

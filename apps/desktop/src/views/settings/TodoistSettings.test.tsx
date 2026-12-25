@@ -296,6 +296,62 @@ describe("TodoistSettings token field", () => {
   });
 });
 
+describe("TodoistSettings on a linked vault", () => {
+  const linked: Partial<TodoistStatus> = {
+    source: "hub",
+    hub_reported: false,
+    state: "idle",
+    last_ok: null,
+    last_report: null,
+    token: { present: false, source: "none" },
+    config: { configured: false, interval_secs: 300, background: true, allow_list: [] },
+  };
+  // Everything that would send the person to a field or a local setting the screen does not have.
+  const LOCAL = ["Save a token", "Saving a token", "Not set up", "[todoist]", "background run"];
+
+  it("without a [todoist] section: says Todoist is managed on the hub, and nothing else", async () => {
+    await mount(linked);
+    expect(text()).toContain("Managed on the hub");
+    expect(text()).toContain("This vault syncs through the hub, and Todoist is managed there.");
+    for (const words of LOCAL) expect(text()).not.toContain(words);
+    expect(text()).not.toContain("syncs with Todoist");
+    expect(byLabel("Todoist API token")).toBeNull();
+    expect(btn("Sync now")?.hasAttribute("disabled")).toBe(true);
+  });
+
+  it("with a [todoist] section but no run from the hub: does not claim the hub syncs", async () => {
+    await mount({ ...linked, config: { configured: true, interval_secs: 300, background: true, allow_list: ["Work"] } });
+    expect(text()).toContain("This vault syncs through the hub. Todoist is managed there.");
+    expect(text()).not.toContain("syncs with Todoist");
+    for (const words of LOCAL) expect(text()).not.toContain(words);
+  });
+
+  it("once the hub has run it: Status and Token rows both show that, and Sync now asks the hub", async () => {
+    wire.state.replies.host_todoist_sync = () => Promise.resolve({ busy: false, report: null });
+    await mount({ ...linked, hub_reported: true, last_ok: "2026-11-30T11:58:00Z" });
+    expect(text()).toContain("Synced 2 min ago");
+    expect(text()).toContain("The linked hub holds the token and syncs with Todoist.");
+    for (const words of LOCAL) expect(text()).not.toContain(words);
+    await act(async () => btn("Sync now")?.click());
+    await settle();
+    expect(host.querySelector('[role="status"]')?.textContent).toContain("Asked the hub to sync with Todoist.");
+  });
+
+  it("when the hub reports no token: both rows say so", async () => {
+    await mount({ ...linked, hub_reported: true, state: "no_token" });
+    expect(text()).toContain("No token");
+    expect(text()).toContain("The linked hub reports that it has no Todoist token.");
+    expect(text()).not.toContain("holds the token");
+  });
+
+  it("when Todoist is switched off on the hub: no row claims that it syncs", async () => {
+    await mount({ ...linked, hub_reported: true, state: "off" });
+    expect(text()).toContain("Sync off");
+    expect(text()).toContain("Todoist sync is switched off on the linked hub.");
+    expect(text()).not.toContain("syncs with Todoist");
+  });
+});
+
 describe("TodoistSettings Sync now", () => {
   it("syncs and reports the counts inline", async () => {
     wire.state.replies.host_todoist_sync = () => Promise.resolve({ busy: false, report: { pulled: 2, pushed: 0, conflicts: 0, failed: 0 } });
