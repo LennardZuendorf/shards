@@ -1,6 +1,6 @@
 # Polish for daily use: plan
 
-**Spec:** ../specs/2026-12-25-polish-daily-use-design.md
+**Spec:** `docs/superpowers/specs/2026-12-25-polish-daily-use-design.md`
 
 plan approved: yes (owner's standing approval of 2026-12-25, conditional on review)
 

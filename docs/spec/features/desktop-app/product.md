@@ -559,7 +559,9 @@ single "Choose your vault and name" screen instead of an error.
 Amended 2026-12-25 (app-polish): "no vault is configured" means the config file does not exist. An
 existing config that cannot be read or is invalid keeps its error message and MUST NOT be
 overwritten. Setup writes the vault folder, the operator's identity (`[core].me`, made from the
-name) and one human member carrying the name. The first-run screen is desktop only.
+name) and one human member carrying the name. The first-run screen is desktop only. Changing the
+vault folder MUST be refused while the configuration links the vault to something outside it
+(sync, Todoist, a space stored elsewhere) or `SHARDS_VAULT` overrides it.
 
 #### Scenario: A broken config is left alone
 

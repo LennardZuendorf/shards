@@ -185,8 +185,7 @@ retries only `offline` errors, twice).
   deepest matching root, so `.locks/` and `.shards/` never fire.
 - One `VaultChange` per tick: absolute paths, deduplicated, each mapped to the space whose root
   prefixes it. Observer only: never takes the `shards watch` lock, never reconciles.
-- Tauri restarts the watcher when `host_pick_vault` switches the vault and emits an all-spaces
-  event.
+- A vault switch (`host_pick_vault`) rebinds the desktop bridge and emits an all-spaces event.
 
 ### HTTP binary
 
@@ -223,10 +222,14 @@ Override it with `pnpm -C apps/desktop dev --port N --strictPort`, with no `--`:
   stderr line per call), `shards_open(path, with)` (R41: `with` = `obsidian` →
   `obsidian://open?path=<percent-encoded absolute path>`, `default` → `open_path`, `reveal` →
   `reveal_item_in_dir`, all through the opener plugin's Rust API after the path is canonicalised
-  and checked against the host's space roots) and `host_pick_vault` (folder picker that switches
-  the vault and saves it to `desktop.json` in the app config dir; registered, not granted by the
-  capability, no UI).
-- Startup: `$SHARDS_CONFIG_PATH`; vault = `$SHARDS_VAULT`, else the saved pick, else the config.
+  and checked against the host's space roots),
+  `shards_set_unsaved`, `shards_setup_status` and `shards_setup` (first run: write the first
+  config, never over an existing file), `shards_pick_folder` (system folder dialog) and
+  `host_pick_vault` ("Change folder…": writes `core.vault_path`, rebinds, restores the old file
+  if the rebind fails). It refuses when the config links the vault to something outside the
+  folder (sync, Todoist, or a space outside the vault) or `$SHARDS_VAULT` is set.
+- Startup: `$SHARDS_CONFIG_PATH`; vault = `$SHARDS_VAULT`, else the config. The app no longer
+  reads or writes `desktop.json`.
 - Capability `capabilities/default.json` and CSP: root [tech.md](../../tech/architecture/README.md) § Security Model.
 - `tauri.conf.json`: identifier `app.shards.desktop`; window `main` 1280×820, min 760×520,
   `titleBarStyle: "Overlay"`, `hiddenTitle`, traffic lights at (16, 20); devUrl
