@@ -61,12 +61,17 @@ fn stem(path: &Path) -> Option<&str> {
     path.file_stem().and_then(|s| s.to_str())
 }
 
-/// Every sidecar path in the assets space, sorted.
-fn sidecar_paths(cfg: &Config) -> Vec<PathBuf> {
+/// Every sidecar path in the assets space, whoever may read it. Only the allocator uses this.
+fn all_sidecar_paths(cfg: &Config) -> std::vec::IntoIter<PathBuf> {
     let Ok(root) = root(cfg) else {
-        return Vec::new();
+        return Vec::new().into_iter();
     };
     iter_md(root, true, cfg.spaces.exclusions_for(Space::Assets))
+}
+
+/// Every sidecar path the caller may read, sorted.
+fn sidecar_paths(cfg: &Config) -> Vec<PathBuf> {
+    all_sidecar_paths(cfg)
         .filter(|p| crate::mcp::remote::visible_path(cfg, p))
         .collect()
 }
@@ -279,12 +284,18 @@ fn store(
     title: &str,
     o: &NewAsset,
 ) -> Result<AssetSidecar> {
-    let taken: Vec<String> = sidecar_paths(cfg)
-        .iter()
-        .filter_map(|p| stem(p))
-        .map(str::to_string)
+    // A hidden sidecar's id is still taken. The existence check also covers a file the walk
+    // skips (oversized or not UTF-8), which the write below would otherwise replace.
+    let taken: Vec<String> = all_sidecar_paths(cfg)
+        .filter_map(|p| stem(&p).map(str::to_string))
         .collect();
-    let id = content_id(bytes, &|candidate| taken.iter().any(|t| t == candidate));
+    let id = content_id(bytes, &|candidate| {
+        taken.iter().any(|t| t == candidate)
+            || root
+                .join(format!("{candidate}.md"))
+                .symlink_metadata()
+                .is_ok()
+    });
     let ext = blob_extension(filename);
     let blob = blob_name(&id, ext.as_deref());
     // The media type follows the source's own extension: a `.md` source keeps `text/markdown`
@@ -778,6 +789,55 @@ mod tests {
 
     fn assets_root(v: &Vault) -> PathBuf {
         v.cfg.root(Space::Assets).unwrap().to_path_buf()
+    }
+
+    fn alice() -> crate::mcp::remote::Principal {
+        use crate::mcp::remote::{Principal, RemoteMember};
+        let member = |id: &str| RemoteMember {
+            id: id.into(),
+            kind: "human".into(),
+            sponsor: None,
+        };
+        Principal::new(
+            "alice",
+            &["assets:write".to_string(), "memories:write".to_string()],
+            &[member("alice"), member("bob")],
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn the_allocator_never_mints_an_id_a_private_asset_already_holds() {
+        // In an empty vault this is the id these bytes get; a sidecar bob owns occupies it.
+        let bob_id = content_id(b"payload", &|_| false);
+        let v = vault();
+        let mut cfg = v.cfg.clone();
+        // This root sits under the memories root, so the private rule reaches it.
+        cfg.spaces = crate::spaces::Spaces::resolve(
+            cfg.vault(),
+            &[(
+                crate::spaces::Space::Assets,
+                crate::spaces::SpaceSetting::Path("memories/assets".to_string()),
+            )],
+        )
+        .unwrap();
+        let text = format!(
+            "---\nid: {bob_id}\ntype: asset\ntitle: secret\nowner: bob\nscope: private\n---\n\nsecret\n"
+        );
+        let sidecar = cfg
+            .root(Space::Assets)
+            .unwrap()
+            .join(format!("{bob_id}.md"));
+        std::fs::create_dir_all(cfg.root(Space::Assets).unwrap()).unwrap();
+        std::fs::write(&sidecar, &text).unwrap();
+
+        cfg.spaces.set_principal(Some(alice()));
+        let added = add(&cfg, &source(&v, "p.bin", b"payload"), NewAsset::default())
+            .unwrap()
+            .asset;
+
+        assert_ne!(added.id, bob_id);
+        assert_eq!(std::fs::read_to_string(sidecar).unwrap(), text);
     }
 
     #[test]
