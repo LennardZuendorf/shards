@@ -1,0 +1,21 @@
+{
+  "name": "shards",
+  "description": "Coordinate notes, tasks, memories, scratch and assets over one shared Markdown vault with MCP tools and workflow skills.",
+  "version": "0.7.0",
+  "author": {
+    "name": "Lennard Zundorf"
+  },
+  "license": "SEE LICENSE IN LICENSE",
+  "repository": "https://github.com/LennardZuendorf/shards",
+  "keywords": [
+    "mcp",
+    "notes",
+    "tasks",
+    "memory",
+    "multi-agent",
+    "markdown",
+    "coordination"
+  ],
+  "mcpServers": "./mcp.json",
+  "skills": "./skills/"
+}
