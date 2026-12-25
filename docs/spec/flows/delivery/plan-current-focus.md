@@ -14,7 +14,7 @@ Order set with the owner on 2026-12-25. The [hosted hub](../../decisions/hosted-
    account. Local memory use (about 170 MB above idle) is over the 128 MB limit per isolate.
 2. **Release 0.8.0** from `main`.
 3. **Use it daily.** The hub's seven-day check (hub/8) is the start of the 30 dogfood days.
-4. **Polish** (17): friction, onboarding, signed app and updater.
+4. **Polish** (17): friction, onboarding and updater; Mac builds stay unsigned.
 5. **Memory** (16c): evals, instructions, separation, hub sync.
 6. **Workspaces** (16d): replaces flat scratchpads and adds the agent folders.
 7. **Agent UI** (16a), after workspaces.
