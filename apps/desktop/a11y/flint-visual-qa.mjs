@@ -453,6 +453,8 @@ export async function runFlintVisualQa({ browser, baseUrl, fixtures, installFixt
     const data = structuredClone(fixtures);
     const names = ["whole", "scar", "split", "flake", "facet", "cluster", "edge", "chip"];
     data.projects = names.map(icon => ({ ...data.project, id: `n-${icon}`, title: `Project ${icon}`, icon }));
+    // An empty view carries no count, so the project under test needs a task.
+    data.tasks = data.tasks.map((task, index) => (index ? task : { ...task, project: "n-chip" }));
     const savedView = { id: "v-facet", name: "Saved facet", icon: "facet", state: { v: 2, query: "" } };
     const storage = { "shards.views": JSON.stringify({ v: 1, order: [savedView.id], views: [savedView] }) };
     const { context, page } = await create({ mode, data, hash: "#/project/n-chip", storage });
@@ -484,7 +486,7 @@ export async function runFlintVisualQa({ browser, baseUrl, fixtures, installFixt
           const area = await heading.boundingBox();
           assert.ok(Math.abs(area.x - titleBox.x) <= 1, "label titles align with the content gutter");
         }
-        const subtitle = heading.locator("..").getByText(/^(No|\d+) open tasks?$/);
+        const subtitle = heading.locator("..").getByText(/^\d+ open tasks?$/);
         const count = await subtitle.boundingBox();
         assert.ok(count && Math.abs(count.x - titleBox.x) <= 1, "the count belongs directly below the title text");
         await heading.locator("..").screenshot({ path: path.join(output, `${hash.split("/")[1]}-heading-${mode}.png`) });
