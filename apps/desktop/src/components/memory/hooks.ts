@@ -149,7 +149,7 @@ export function useForgetMemory(opts: { onDone?: () => void } = {}) {
     },
     onSuccess: (file, m) => {
       opts.onDone?.();
-      toastWithUndo(`Forgot “${m.title}”`, () => hostRestore(file));
+      toastWithUndo(`Forgot “${m.title}”`, () => hostRestore(file), { deletion: true });
     },
     onSettled: settle(client),
   });

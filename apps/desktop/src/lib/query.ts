@@ -211,6 +211,8 @@ export interface UndoToastOptions {
   description?: string;
   /** A second button beside Undo. Only one toast is visible, so two toasts would hide each other. */
   secondary?: { label: string; onClick: () => void };
+  /** The Undo restores something deleted: it stays longer. */
+  deletion?: boolean;
 }
 
 /** Show a toast with an Undo action. The latest undo is also reachable via ⌘Z (`runLastUndo`). */
@@ -223,7 +225,7 @@ export function toastWithUndo(message: string, undo?: UndoFn, opts: UndoToastOpt
   lastUndo = entry;
   entry.toastId = toast(message, {
     description: opts.description,
-    duration: opts.secondary ? 10_000 : 7000,
+    duration: opts.secondary || opts.deletion ? 10_000 : 7000,
     action: {
       label: "Undo",
       onClick: () => void runUndo(entry),
@@ -424,7 +426,7 @@ export function useDeleteTask() {
     mutationFn: (t: Task) => hostTaskDelete(t.id),
     onMutate: async (t) => ({ snap: await patchTaskCaches(client, t.id, () => null) }),
     onError: (_e, _t, ctx) => restore(client, ctx?.snap),
-    onSuccess: (file, t) => toastWithUndo(`Deleted “${t.title}”`, () => hostRestore(file)),
+    onSuccess: (file, t) => toastWithUndo(`Deleted “${t.title}”`, () => hostRestore(file), { deletion: true }),
     onSettled: settle(client),
   });
 }

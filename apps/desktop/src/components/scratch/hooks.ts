@@ -111,7 +111,7 @@ export function useClearScratch(opts: { onDone?: () => void } = {}) {
     },
     onSuccess: (file, s) => {
       opts.onDone?.();
-      toastWithUndo(`Cleared ${s.agent}/${s.name}`, () => hostRestore(file));
+      toastWithUndo(`Cleared ${s.agent}/${s.name}`, () => hostRestore(file), { deletion: true });
     },
     onSettled: () => void client.invalidateQueries({ queryKey: qk.scratch.all }),
   });
