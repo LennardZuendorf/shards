@@ -112,7 +112,7 @@ export function SearchView({ focusAtEntry }: RouteViewProps) {
 
   return (
     <TaskView title="Search">
-      <div className="sticky top-0 z-10 -mx-2 mb-4 bg-background px-2 pb-3">
+      <div className="sticky top-0 z-10 -mx-2 mb-4 bg-(--sh-frame) px-2 pb-3">
         <div className="flex h-11 items-center gap-2.5 rounded-xl border bg-background px-3  focus-within:border-foreground/20 focus-within:ring-3 focus-within:ring-ring">
           <ShardsGlyph.search className="size-4 text-muted-foreground" />
           <input

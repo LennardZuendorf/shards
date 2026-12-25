@@ -8,6 +8,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { runFlintRegressions } from "./flint-regressions.mjs";
 import { runFlintVisualQa } from "./flint-visual-qa.mjs";
 import { runSplitLayout } from "./split-layout.mjs";
+import { runVisibleBreakage } from "./visible-breakage.mjs";
 
 const a11yDir = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(a11yDir, "..");
@@ -225,6 +226,8 @@ try {
   if (!process.argv.includes("--visual-only")) suites.push(runFlintRegressions);
   if (!process.argv.includes("--flint-only")) suites.push(runFlintVisualQa);
   if (!process.argv.some(arg => arg === "--flint-only" || arg === "--visual-only")) suites.push(runSplitLayout);
+  if (process.argv.includes("--breakage-only")) suites.splice(0, suites.length, runVisibleBreakage);
+  else if (!process.argv.some(arg => arg === "--flint-only" || arg === "--visual-only")) suites.push(runVisibleBreakage);
   for (const runSuite of suites) {
     try {
       await runSuite({ browser, baseUrl, fixtures, installFixtures, screenshotDir });
@@ -233,7 +236,7 @@ try {
       process.exitCode = 1;
     }
   }
-  for (const theme of process.argv.includes("--flint-only") || process.argv.includes("--visual-only") ? [] : ["light", "dark"]) {
+  for (const theme of process.argv.some(arg => ["--flint-only", "--visual-only", "--breakage-only"].includes(arg)) ? [] : ["light", "dark"]) {
     const zoomContext = await browser.newContext({ colorScheme: theme, viewport: ZOOM_VIEWPORT });
     const zoomPage = await zoomContext.newPage();
     await zoomPage.addInitScript((mode) => { localStorage.setItem("shards-theme", mode); localStorage.setItem("shards.project.n-project1.layout", '"board-section"'); }, theme);
