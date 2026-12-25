@@ -14,6 +14,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useHostStatus, useTask } from "@/lib/hooks";
 import { statusLabel } from "@/lib/status";
 import { cn } from "@/lib/utils";
+import { focusCursorRow } from "@/components/task/selection";
 import { useDetail, useDetailRenderer, type DetailKind, type DetailRendererProps } from "./detail";
 
 /**
@@ -172,7 +173,15 @@ function ResponsiveDetailPane() {
           className="flint-sheet border-0 p-0 outline-none focus-visible:outline-none data-[side=right]:w-full data-[side=right]:sm:max-w-none data-[side=right]:md:w-[372px] data-[side=right]:md:max-w-[372px]"
           data-detail-root=""
           showCloseButton={false}
-          onCloseAutoFocus={(e) => { if (drafts?.isRelocating() || window.matchMedia("(min-width: 1100px)").matches) e.preventDefault(); }}
+          // A task sheet closes back onto the cursor row: focusing the row it was opened from
+          // would reselect it, and the next task key would act on the wrong task. Without a
+          // row, the shared focus return takes over.
+          onCloseAutoFocus={(e) => {
+            if (drafts?.isRelocating() || window.matchMedia("(min-width: 1100px)").matches) return e.preventDefault();
+            // Focus already moved into another overlay (palette → Quick add): leave it there.
+            if (document.activeElement?.closest('[role="dialog"], [role="alertdialog"]')) return;
+            if (shown?.kind === "task" && focusCursorRow(shown.id)) e.preventDefault();
+          }}
           // Focus the first control (title field, close button …), not the panel itself, so the
           // focus ring lands on something the user can act on.
           onOpenAutoFocus={(e) => {

@@ -12,7 +12,13 @@ const origins = new WeakMap<Element, HTMLElement[]>();
 function candidates(el: Element | null): HTMLElement[] {
   if (!(el instanceof HTMLElement) || el === document.body) return [];
   const menu = el.closest('[role="menu"]');
-  if (menu) return candidates(document.getElementById(menu.getAttribute("aria-labelledby") ?? ""));
+  if (menu) {
+    // A context menu names no trigger (Radix sets no aria-labelledby): take the open one.
+    const opener =
+      document.getElementById(menu.getAttribute("aria-labelledby") ?? "") ??
+      document.querySelector('[data-slot="context-menu-trigger"][data-state="open"]');
+    return candidates(opener);
+  }
   const overlay = el.closest(OVERLAY);
   return [el, ...((overlay && origins.get(overlay)) || [])];
 }
@@ -36,11 +42,17 @@ export function useFocusReturn(onCloseAutoFocus?: (e: Event) => void) {
     onCloseAutoFocus: (e: Event) => {
       onCloseAutoFocus?.(e);
       if (e.defaultPrevented) return;
-      const target = origin.find((el) => el.isConnected);
-      if (!target) return;
-      e.preventDefault();
+      const live = origin.filter((el) => el.isConnected);
+      if (!live.length) return;
       // Focus already moved into another overlay (palette → Quick add): leave it there.
-      if (!document.activeElement?.closest(OVERLAY)) target.focus({ preventScroll: true });
+      // Otherwise take the first candidate that accepts it: a disabled or hidden one does not.
+      const kept =
+        !!document.activeElement?.closest(OVERLAY) ||
+        live.some((el) => {
+          el.focus({ preventScroll: true });
+          return document.activeElement === el;
+        });
+      if (kept) e.preventDefault();
     },
   };
 }

@@ -22,6 +22,7 @@ try {
   browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   const calls = [];
+  let tasks = fixtures.tasks;
   await page.route("**/api/**", (route) => {
     const url = new URL(route.request().url());
     calls.push(url.pathname.split("/").at(-1));
@@ -29,7 +30,7 @@ try {
     if (url.pathname === "/api/health") return route.fulfill({ json: { status: "ok" } });
     if (url.pathname === "/api/events") return route.fulfill({ status: 204 });
     const tool = url.pathname.split("/").at(-1);
-    const value = tool === "shards_task_list" ? fixtures.tasks
+    const value = tool === "shards_task_list" ? tasks
       : tool === "shards_task_get" ? fixtures.tasks[0]
       : tool === "host_projects" ? [fixtures.project]
       : tool === "host_members" ? fixtures.members
@@ -98,6 +99,33 @@ try {
   assert.equal(await page.getByRole("dialog", { name: "Quick add task" }).count(), 0);
   assert.ok(calls.includes("shards_task_update"), "priority key did nothing inside the detail sheet");
   console.log("ok detail sheet keys");
+
+  await page.getByRole("dialog", { name: "Details" }).getByRole("button", { name: "Close" }).click();
+  await page.getByRole("dialog", { name: "Details" }).waitFor({ state: "detached" });
+
+  // Finding 4: j inside the sheet moves the cursor; closing returns to that task, not the origin.
+  tasks = [fixtures.tasks[0], { ...fixtures.tasks[0], id: "t-a11y3", title: "Second row", subtasks: undefined, parent: undefined }];
+  await page.goto(`${base}/#/all`);
+  await page.reload();
+  await page.locator('[data-task-row="t-a11y3"]').waitFor();
+  await row.first().focus();
+  await page.keyboard.press("Enter");
+  await page.getByRole("dialog", { name: "Details" }).waitFor();
+  await page.waitForTimeout(500);
+  await page.getByRole("dialog", { name: "Details" }).getByRole("button", { name: "Close" }).focus();
+  await page.keyboard.press("j");
+  await page.waitForTimeout(500);
+  await page.waitForURL(/t-a11y3/);
+  await page.waitForTimeout(500);
+  await page.keyboard.press("Escape");
+  await page.getByRole("dialog", { name: "Details" }).waitFor({ state: "detached" });
+  await page.waitForTimeout(100);
+  const at = await page.evaluate(() => [
+    document.activeElement?.getAttribute("data-task-row"),
+    document.querySelector("[data-task-row][data-selected]")?.getAttribute("data-task-row"),
+  ]);
+  assert.deepEqual(at, ["t-a11y3", "t-a11y3"]);
+  console.log("ok sheet close keeps the cursor");
 
   await page.goto(`${base}/#/search`);
   const field = page.getByRole("main").locator("input").first();

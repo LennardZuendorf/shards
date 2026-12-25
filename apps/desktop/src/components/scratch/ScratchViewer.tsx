@@ -320,7 +320,17 @@ export function ScratchViewer({ agent, name, onClose }: { agent: string; name: s
       )}
 
       <AlertDialog open={!!conflict} onOpenChange={(o) => !o && setConflict(null)}>
-        <AlertDialogContent className="data-[size=default]:sm:max-w-lg">
+        <AlertDialogContent
+          className="data-[size=default]:sm:max-w-lg"
+          // Save disables itself, so the dialog has no origin to return to. Body focus would let
+          // page hotkeys discard the draft.
+          onCloseAutoFocus={(e) => {
+            const editor = document.querySelector<HTMLElement>('[data-detail-field="scratch-body"]');
+            if (!editor) return;
+            e.preventDefault();
+            editor.focus({ preventScroll: true });
+          }}
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>{who} wrote to this file since you started editing</AlertDialogTitle>
             <AlertDialogDescription>

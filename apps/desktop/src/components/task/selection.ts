@@ -189,6 +189,18 @@ function rowElement(id: string): HTMLElement | null {
 }
 
 /**
+ * Hands focus back to the cursor row after an overlay closes: the selected row, else `shown`.
+ * False when neither row can take focus.
+ */
+export function focusCursorRow(shown: string): boolean {
+  return [selected, shown].some((id) => {
+    const el = id ? rowElement(id) : null;
+    el?.focus({ preventScroll: true });
+    return !!el && document.activeElement === el;
+  });
+}
+
+/**
  * Drops repeated ids, keeping the first. Label grouping shows a multi-label task under each of
  * its labels; `rowElement` (querySelector) also resolves to the first copy, so the cursor,
  * focus and j/k all agree on one row per task.
