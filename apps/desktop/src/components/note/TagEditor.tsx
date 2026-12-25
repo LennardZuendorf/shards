@@ -3,6 +3,7 @@ import { XIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useState } from "react";
 import { cn } from "@/lib/utils";
+import { useUnsaved } from "@/lib/unsaved";
 
 export function TagChip({ name, onRemove, className }: { name: string; onRemove?: () => void; className?: string }) {
   return (
@@ -39,6 +40,7 @@ export function TagEditor({
 }) {
   const [draft, setDraft] = useState("");
   const [editing, setEditing] = useState(false);
+  useUnsaved("new-tag", editing && draft.trim() !== "");
   const add = (raw: string) => {
     const tags = raw.split(",").map(norm).filter(Boolean);
     const next = [...value];

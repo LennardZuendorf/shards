@@ -69,6 +69,7 @@ import { useDetailDraftController, useDetailDraftState } from "@/app/detail-draf
 import { ProjectDot } from "@/components/shared/ProjectDot";
 import { handoffContext } from "@/lib/handoff-context";
 import { SourceConflictNotice } from "@/components/shared/SourceConflictNotice";
+import { setUnsaved, useUnsaved } from "@/lib/unsaved";
 
 /** Set once the host answered "unknown tool" for host_task_set_body. */
 let bodyEditUnsupported = false;
@@ -243,6 +244,7 @@ function TitleEditor({ task, actions }: { task: Task; actions: TaskActions }) {
   const changedOnDisk = focused && base !== task.title && draft !== base && draft !== task.title;
   const drafts = useDetailDraftController();
   const ref = useRef<HTMLTextAreaElement>(null);
+  useUnsaved(`task:${task.id}:title`, focused && draft !== base, { retained: true });
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -430,6 +432,8 @@ function Description({ task }: { task: Task }) {
         if (event.kind === "writing") {
           put(DESCRIPTION_STATUS, "saving");
         } else if (event.kind === "saved") {
+          // The pane may be gone by now, so no render will take the flag down.
+          if (!ctl?.dirty()) setUnsaved(`task:${latest.current.task.id}:description`, false);
           put(DESCRIPTION_CONFLICT, null);
           put(DESCRIPTION_STATUS, "saved");
           void latest.current.client.invalidateQueries({ queryKey: qk.tasks.detail(latest.current.task.id) });
@@ -536,6 +540,8 @@ function Description({ task }: { task: Task }) {
       toast.error(`Couldn’t reload the description: ${errorText(e)}`);
     }
   };
+
+  useUnsaved(`task:${task.id}:description`, !!controller()?.dirty() || !!conflict, { retained: true });
 
   if (editing) {
     return (
@@ -993,6 +999,9 @@ export function Activity({ task }: { task: Task }) {
     el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
   }, [text]);
 
+  const commentKey = `task:${task.id}:comment`;
+  useUnsaved(commentKey, text.trim() !== "", { retained: true });
+
   const terminal = useMemo(() => parseTerminalStamp(task.body), [task.body]);
 
   const events = useMemo(() => {
@@ -1011,7 +1020,11 @@ export function Activity({ task }: { task: Task }) {
     setSending(true);
     try {
       await taskAppend(task.id, body, { section: "Comments", timestamp: true });
-      setText(current => current === text ? "" : current);
+      setText(current => {
+        if (current !== text) return current;
+        setUnsaved(commentKey, false);
+        return "";
+      });
       await client.invalidateQueries({ queryKey: qk.tasks.detail(task.id) });
     } catch (e) {
       toast.error(`Couldn’t add comment: ${errorText(e)}`);

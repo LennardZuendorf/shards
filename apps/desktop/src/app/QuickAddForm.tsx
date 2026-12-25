@@ -38,6 +38,7 @@ import { cn } from "@/lib/utils";
 import type { QuickAddDefaults } from "./quickadd-store";
 import { quickAddKeyIntent, resolveProject, resolveQuickAddSubmit, type Overrides } from "./quickadd-submit";
 import { useNow } from "@/lib/now";
+import { useUnsaved } from "@/lib/unsaved";
 
 function tokenClass(t: Token) {
   if (t.kind === "priority") {
@@ -181,6 +182,7 @@ export function QuickAddForm({ defaults, onDone }: { defaults: QuickAddDefaults;
   useLocaleChanges();
   const [text, setText] = useState(defaults.text ?? "");
   const [desc, setDesc] = useState("");
+  useUnsaved("quick-add", text.trim() !== (defaults.text ?? "").trim() || desc.trim() !== "");
   const [showDesc, setShowDesc] = useState(false);
   const [over, setOver] = useState<Overrides>({});
   const [dropped, setDropped] = useState<{ labels: string[] }>({ labels: [] });

@@ -12,12 +12,14 @@ import { qk } from "@/lib/query";
 import { navigate, paths } from "@/lib/router";
 import type { ProjectIcon } from "@/lib/shards-icons";
 import type { Project } from "@/lib/types";
+import { useUnsaved } from "@/lib/unsaved";
 
 export function AddProjectDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (v: boolean) => void }) {
   const [title, setTitle] = useState("");
   const [icon, setIcon] = useState<ProjectIcon | null>(null);
   const [busy, setBusy] = useState(false);
   const client = useQueryClient();
+  useUnsaved("add-project", open && title.trim() !== "");
   const submit = async () => {
     const t = title.trim();
     if (!t) return;

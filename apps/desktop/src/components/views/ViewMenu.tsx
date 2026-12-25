@@ -20,6 +20,7 @@ import { Label } from "@/components/ui/label";
 import { parseQuery } from "@/lib/task-query";
 import { cleanViewName, savedViews, useSavedViews } from "@/lib/saved-views";
 import { QueryField } from "./QueryField";
+import { useUnsaved } from "@/lib/unsaved";
 
 export type ViewDialog =
   | { kind: "rename" | "delete"; id: string }
@@ -81,6 +82,7 @@ function RenameViewDialog({ id, onClose }: { id: string | null; onClose: () => v
   const [draft, setDraft] = useState<{ for: string | null; text: string }>({ for: null, text: "" });
   const text = draft.for === id ? draft.text : name;
   const clean = cleanViewName(text);
+  useUnsaved("rename-view", !!id && text.trim() !== name);
   const close = () => {
     setDraft({ for: null, text: "" });
     onClose();

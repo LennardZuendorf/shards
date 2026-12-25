@@ -63,6 +63,7 @@ import {
   toggleMulti,
   useIsMultiSelected,
 } from "./selection";
+import { useUnsaved } from "@/lib/unsaved";
 
 export interface DragHandle {
   ref?: Ref<HTMLElement>;
@@ -113,6 +114,7 @@ function Chip({ children, className, title }: { children: ReactNode; className?:
 
 function InlineTitle({ task, actions, onDone }: { task: Task; actions: TaskActions; onDone: () => void }) {
   const [value, setValue] = useState(task.title);
+  useUnsaved("row-title", value !== task.title);
   const ref = useRef<HTMLInputElement>(null);
   const finished = useRef(false);
   useEffect(() => {

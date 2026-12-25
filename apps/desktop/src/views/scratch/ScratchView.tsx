@@ -31,6 +31,7 @@ import { invalidateSpaces } from "@/lib/query";
 import { navigate, paths, useRouteParams } from "@/lib/router";
 import type { Scratch } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { useUnsaved } from "@/lib/unsaved";
 
 function useWide() {
   const q = "(min-width: 1180px)";
@@ -232,6 +233,7 @@ function NewScratchDialog({ open, onOpenChange, defaultAgent }: { open: boolean;
   const [name, setName] = useState("");
   const [body, setBody] = useState("");
   const [busy, setBusy] = useState(false);
+  useUnsaved("new-scratch", open && (name + body).trim() !== "");
   useEffect(() => {
     if (open) {
       setAgent(defaultAgent ?? agents[0]?.id ?? "");

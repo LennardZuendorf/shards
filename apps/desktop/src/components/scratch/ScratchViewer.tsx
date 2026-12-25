@@ -38,6 +38,7 @@ import { cn } from "@/lib/utils";
 import { ScratchConflict, useAppendScratch, useClearScratch, useScratch, useSetScratch } from "./hooks";
 import { byteLength, formatBytes, liveness, parseChecklist, toggleChecklistLine } from "./scratch-utils";
 import { useDetailDraftState } from "@/app/detail-draft-state";
+import { setUnsaved, useUnsaved } from "@/lib/unsaved";
 
 export function ScratchViewer({ agent, name, onClose }: { agent: string; name: string; onClose: () => void }) {
   const q = useScratch(agent, name);
@@ -75,6 +76,11 @@ export function ScratchViewer({ agent, name, onClose }: { agent: string; name: s
   useHotkey("e", () => s && setEditing({ draft: s.body ?? "", base: s.updated }), { description: "Edit scratchpad", group: "Scratchpads", enabled: !!s && !editing, modal: DETAIL_MODAL });
   useHotkey("v", () => setRaw((r) => !r), { description: "Toggle raw / rendered", group: "Scratchpads", enabled: !!s && !editing, modal: DETAIL_MODAL });
   useHotkey("a", () => document.getElementById("scratch-append")?.focus(), { description: "Leave a note for the agent", group: "Scratchpads", enabled: !!s && !editing, modal: DETAIL_MODAL });
+
+  const bodyKey = `scratch:${agent}/${name}:body`;
+  const noteKey = `scratch:${agent}/${name}:note`;
+  useUnsaved(bodyKey, editing !== null && editing.draft !== s?.body, { retained: true });
+  useUnsaved(noteKey, note.trim() !== "", { retained: true });
 
   const scratchBody = s?.body;
   const prefill = useMemo(
@@ -119,7 +125,11 @@ export function ScratchViewer({ agent, name, onClose }: { agent: string; name: s
     selfWrite.current = true;
     try {
       await setScratch.mutateAsync({ agent, name, body: draft, expectUpdated: base });
-      setEditing(current => current === submitted ? null : current);
+      setEditing(current => {
+        if (current !== submitted) return current;
+        setUnsaved(bodyKey, false);
+        return null;
+      });
       toast.success("Scratchpad saved");
     } catch (e) {
       selfWrite.current = false;
@@ -150,7 +160,11 @@ export function ScratchViewer({ agent, name, onClose }: { agent: string; name: s
     selfWrite.current = true;
     try {
       await append.mutateAsync({ agent, name, text: note, timestamp: stamp });
-      setNote(current => current === note ? "" : current);
+      setNote(current => {
+        if (current !== note) return current;
+        setUnsaved(noteKey, false);
+        return "";
+      });
     } catch {
       // The mutation hook reports errors and retains the note.
     } finally {

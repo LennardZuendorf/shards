@@ -39,6 +39,7 @@ import { MemoryDialog } from "./MemoryDialog";
 import { MemoryLinks } from "./MemoryLinks";
 import { expiryState, recallEligibility, supersessionChain } from "./memory-utils";
 import { useDetailDraftController, useDetailDraftState } from "@/app/detail-draft-state";
+import { setUnsaved, useUnsaved } from "@/lib/unsaved";
 
 const NONE = "__none__";
 
@@ -143,7 +144,7 @@ export function MemoryDetail({ id, all = [], onClose, onNavigate, className }: M
 
       <ScrollPane label="Memory content" detail>
         <div className="space-y-4 px-5 py-4">
-          <EditableTitle value={memory.title} onSave={(title) => set({ title })} struck={!!memory.superseded_by} />
+          <EditableTitle unsavedKey={`memory:${memory.id}:title`} value={memory.title} onSave={(title) => set({ title })} struck={!!memory.superseded_by} />
 
           <div className="flex flex-wrap items-center gap-2">
             {elig.ok ? (
@@ -256,7 +257,7 @@ export function MemoryDetail({ id, all = [], onClose, onNavigate, className }: M
               <ExpiryEditor memory={memory} now={now} onSet={(expires) => set({ expires })} />
             </PropRow>
             <PropRow label="Source" icon={LinkIcon}>
-              <InlineInput value={memory.source ?? ""} placeholder="Where this came from" onSave={(v) => v.trim() && v !== memory.source && set({ source: v.trim() })} />
+              <InlineInput unsavedKey={`memory:${memory.id}:field:Where this came from`} value={memory.source ?? ""} placeholder="Where this came from" onSave={(v) => v.trim() && v !== memory.source && set({ source: v.trim() })} />
             </PropRow>
             <PropRow label="Tags" icon={ShardsGlyph.label}>
               <TagEditor
@@ -297,12 +298,13 @@ function PanelBar({ children, onClose }: { children?: ReactNode; onClose: () => 
   );
 }
 
-function EditableTitle({ value, onSave, struck }: { value: string; onSave: (v: string) => void; struck?: boolean }) {
+function EditableTitle({ unsavedKey, value, onSave, struck }: { unsavedKey: string; value: string; onSave: (v: string) => void; struck?: boolean }) {
   const controller = useDetailDraftController();
   const [draft, setDraft] = useDetailDraftState<string | null>("memory-title", null);
   const [base, setBase] = useDetailDraftState("memory-title-base", value);
   const dirty = draft !== null && draft.trim() !== base;
   const conflict = dirty && value !== base;
+  useUnsaved(unsavedKey, draft !== null && draft !== base, { retained: true });
   if (draft !== null) {
     return (
       <div>
@@ -318,6 +320,7 @@ function EditableTitle({ value, onSave, struck }: { value: string; onSave: (v: s
             // An untouched editor must not write its old snapshot over a concurrent rename.
             if (value === base && draft.trim() && draft.trim() !== value) onSave(draft.trim());
             setDraft(null);
+            setUnsaved(unsavedKey, false);
           }}
           onKeyDown={(e) => {
             if (e.key === "Enter") {
@@ -336,6 +339,7 @@ function EditableTitle({ value, onSave, struck }: { value: string; onSave: (v: s
             onKeep={() => {
               if (draft.trim() && draft.trim() !== value) onSave(draft.trim());
               setDraft(null);
+              setUnsaved(unsavedKey, false);
             }}
             onReload={() => setDraft(null)}
           />
@@ -397,6 +401,7 @@ function ExpiryEditor({ memory, now, onSet }: { memory: Memory; now: Date; onSet
       {memory.expires ? <ExpiryBadge expires={memory.expires} now={now} /> : <span className="text-xs text-muted-foreground">Never</span>}
       {custom ? (
         <InlineInput
+          unsavedKey={`memory:${memory.id}:field:7d, 2w, 2026-12-01`}
           autoFocus
           value=""
           placeholder="7d, 2w, 2026-12-01"
@@ -430,10 +435,11 @@ function ExpiryEditor({ memory, now, onSet }: { memory: Memory; now: Date; onSet
   );
 }
 
-function InlineInput({ value, placeholder, onSave, autoFocus }: { value: string; placeholder?: string; onSave: (v: string) => void; autoFocus?: boolean }) {
+function InlineInput({ unsavedKey, value, placeholder, onSave, autoFocus }: { unsavedKey: string; value: string; placeholder?: string; onSave: (v: string) => void; autoFocus?: boolean }) {
   const controller = useDetailDraftController();
   const field = `memory-input-${placeholder ?? "value"}`;
   const [draft, setDraft] = useDetailDraftState<string | null>(field, null);
+  useUnsaved(unsavedKey, draft !== null && draft !== value, { retained: true });
   return (
     <input
       autoFocus={autoFocus}
@@ -470,6 +476,8 @@ function BodySection({ memory, loading }: { memory: Memory; loading: boolean }) 
   const [base, setBase] = useDetailDraftState("memory-body-base", "");
   const [appendOnly, setAppendOnly] = useDetailDraftState("memory-body-append-only", false);
   const body = memory.body ?? "";
+  const unsavedKey = `memory:${memory.id}:body`;
+  useUnsaved(unsavedKey, mode !== "view" && (mode === "append" ? draft.trim() !== "" : draft !== base), { retained: true });
 
   const startEdit = () => {
     setBase(body);
@@ -487,7 +495,10 @@ function BodySection({ memory, loading }: { memory: Memory; loading: boolean }) 
     try {
       if (mode === "append") await append.mutateAsync({ memory, text: draft, timestamp: true });
       else await setBody.mutateAsync({ memory, body: draft });
-      if (!drafts || (drafts.read("memory-body-draft", draft) === draft && drafts.read("memory-body-mode", mode) === mode)) setMode("view");
+      if (!drafts || (drafts.read("memory-body-draft", draft) === draft && drafts.read("memory-body-mode", mode) === mode)) {
+        setMode("view");
+        setUnsaved(unsavedKey, false);
+      }
     } catch (e) {
       if (mode !== "append" && isUnknownTool(e)) {
         setAppendOnly(true);

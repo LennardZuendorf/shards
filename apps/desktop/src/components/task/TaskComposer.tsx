@@ -20,6 +20,7 @@ import { TOKEN_CLS } from "@/lib/quickadd/token-tone";
 import { describeRecur } from "@/lib/recur";
 import type { Priority, Project } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { useUnsaved } from "@/lib/unsaved";
 
 export interface ComposerDefaults {
   project?: string | null;
@@ -97,6 +98,7 @@ export function TaskComposer({ defaults = {}, label = "Add task", autoOpen, onCl
 function Editor({ defaults, onClose, className, indent }: { defaults: ComposerDefaults; onClose: () => void; className?: string; indent?: number }) {
   const [text, setText] = useState("");
   const [desc, setDesc] = useState("");
+  useUnsaved("composer", (text + desc).trim() !== "");
   const ref = useRef<HTMLTextAreaElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const projects = useProjects().data ?? [];

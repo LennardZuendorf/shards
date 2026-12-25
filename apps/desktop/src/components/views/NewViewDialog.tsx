@@ -13,6 +13,7 @@ import { canSaveAsView, canonicalQuery, cleanViewName, foldFilters, mergeQueries
 import { parseQuery } from "@/lib/task-query";
 import { DEFAULT_VIEW_STATE } from "@/lib/view-state";
 import { QueryField } from "./QueryField";
+import { useUnsaved } from "@/lib/unsaved";
 
 export function NewViewDialog({ open, onOpenChange, fromCurrent = false }: { open: boolean; onOpenChange: (v: boolean) => void; fromCurrent?: boolean }) {
   const route = useRoute();
@@ -28,6 +29,7 @@ export function NewViewDialog({ open, onOpenChange, fromCurrent = false }: { ope
   const [icon, setIcon] = useState<ProjectIcon | null>(null);
   const [useCurrent, setUseCurrent] = useState(fromCurrent && !!source);
   const [query, setQuery] = useState(() => (fromCurrent && source ? listQuery() : ""));
+  useUnsaved("new-view", open && name.trim() !== "");
   const valid = parseQuery(query).ok;
   const label = source ? (source === "inbox" || source === "today" || source === "upcoming" ? source[0].toUpperCase() + source.slice(1) : source.startsWith("view:") ? "this view" : "this list") : "";
 

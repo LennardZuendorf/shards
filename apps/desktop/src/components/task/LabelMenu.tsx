@@ -18,6 +18,7 @@ import { Input } from "@/components/ui/input";
 import { useLabels } from "@/lib/hooks";
 import { navigate, paths } from "@/lib/router";
 import { cleanLabel, setFavoriteLabel, useFavoriteLabels, useLabelActions } from "./label-actions";
+import { useUnsaved } from "@/lib/unsaved";
 
 export type LabelDialog = { kind: "rename" | "delete"; name: string } | null;
 
@@ -55,6 +56,7 @@ function RenameLabelDialog({ name, onClose, onRenamed }: { name: string | null; 
   const [value, setValue] = useState<{ for: string | null; text: string }>({ for: null, text: "" });
   const text = value.for === name ? value.text : (name ?? "");
   const to = cleanLabel(text);
+  useUnsaved("rename-label", !!name && text.trim() !== name);
   const merge = !!to && to !== name && labels.some((l) => l.name === to);
   const count = labels.find((l) => l.name === name)?.count ?? 0;
   const submit = async () => {

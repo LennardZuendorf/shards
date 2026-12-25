@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { useHostStatus, useTasks } from "@/lib/hooks";
 import type { Member } from "@/lib/types";
 import { shellQuote, testTaskTitle, verificationPrompt } from "./handoff";
+import { useUnsaved } from "@/lib/unsaved";
 
 const verificationKey = "shards-agent-setup-verified";
 let verificationMemory = "";
@@ -35,6 +36,7 @@ export function AgentSetupDialog({ members, initialMember, open, onOpenChange }:
   const [binary, setBinary] = useState("");
   const [marketplace, setMarketplace] = useState("");
   const [sessionId, setSessionId] = useState("");
+  useUnsaved("agent-setup", open && (binary + marketplace + sessionId).trim() !== "");
   const [confirmed, setConfirmed] = useState(() => ({ context: readVerification() }));
   const [, savedVault, savedConfig, savedAgent] = parseVerification(confirmed.context);
   const selectedId = selected || members.find((m) => m.id === savedAgent)?.id || members[0]?.id || "";
