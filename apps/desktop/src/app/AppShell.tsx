@@ -19,6 +19,7 @@ import { useProjects, useTasks } from "@/lib/hooks";
 import { runLastUndo, useVaultEvents } from "@/lib/query";
 import { navigate, paths, useRoute, type RouteMatch, type RouteName } from "@/lib/router";
 import { recallScroll, rememberScroll, restoreScrollTop } from "@/lib/scroll-memory";
+import { StaleReadBanner } from "@/components/shared/StaleReadBanner";
 import { CallError, runtime } from "@/lib/transport";
 import { cn } from "@/lib/utils";
 import { CommandPalette } from "./CommandPalette";
@@ -360,6 +361,7 @@ export function AppShell() {
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           {!focus && <Header windowToolbar={windowToolbar} />}
           <OfflineBanner />
+          <StaleReadBanner />
           <ScrollPane id="main" label="Main content" viewportRef={mainRef} viewportClassName="relative" contentClassName="h-full">
             <RouteView />
           </ScrollPane>
