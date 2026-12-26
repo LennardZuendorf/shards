@@ -132,6 +132,11 @@ use it to tell people apart. The daemon has to be running to answer: `shards dae
 
 This is an HTTP interface, not an MCP server. `config.example.toml` has the details.
 
+### Hub
+
+`shards sync setup` writes a `[sync]` table and `shards sync unlink` removes it, so you do not edit it by
+hand. See [`shards sync`](cli-reference.md#shards-sync).
+
 ## Environment variables
 
 | Variable | Sets | Flag that overrides it |
@@ -141,7 +146,9 @@ This is an HTTP interface, not an MCP server. `config.example.toml` has the deta
 | `SHARDS_AGENT` | The acting agent | `--owner` |
 | `SHARDS_INDEXED_BIN` | Where `indexed` is | |
 | `SHARDS_CORE_IDLE_TIMEOUT` | Idle seconds before the daemon exits | |
-| `SHARDS_TRASH` | `off` refuses deletes, except for assets | |
+| `SHARDS_TRASH` | `vault` deletes to `.shards/trash/` instead of the system Trash; `off` refuses deletes, except for assets | |
+| `SHARDS_HUB_ADMIN_SECRET` | The hub's admin secret, for `shards sync setup` and `shards sync token` | |
+| `SHARDS_SYNC_TOKEN` | This laptop's hub token, instead of the stored one | |
 | `VISUAL`, `EDITOR` | The editor for notes, memories and scratch | |
 
 The first three override the config file.

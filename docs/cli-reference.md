@@ -6,7 +6,7 @@ the version you have installed. Back to the [README](../README.md).
 - [Basics](#basics): options, identity, output
 - [`task`](#shards-task) · [dependencies](#dependencies) · [agent loop](#an-agent-loop)
 - [`note`](#shards-note) · [`memory`](#shards-memory) · [`scratch`](#shards-scratch) · [`asset`](#shards-asset)
-- [`search`](#shards-search) · [`todoist`](#shards-todoist) · [overviews and admin](#overviews-and-admin) · [`daemon`](#shards-daemon)
+- [`search`](#shards-search) · [`todoist`](#shards-todoist) · [`sync`](#shards-sync) · [overviews and admin](#overviews-and-admin) · [`daemon`](#shards-daemon)
 - [Errors](#errors) · [deleting](#deleting)
 
 ## Basics
@@ -269,7 +269,7 @@ shards reindex       # once
 shards watch         # continuously, until you stop it
 ```
 
-`watch` also runs the Todoist sync. Only one can run per vault.
+`watch` also runs the Todoist sync, unless the vault is [linked to a hub](#shards-sync). Only one can run per vault.
 
 ## `shards todoist`
 
@@ -299,6 +299,38 @@ interval_secs = 300               # how often `shards watch` syncs; 0 turns that
   deleting the task file completes the task in Todoist.
 - The token is kept in the macOS keychain or a private file, and is never printed. You can also provide it as
   `TODOIST_API_TOKEN`.
+- In a vault [linked to a hub](#shards-sync), the hub does the syncing: `todoist sync` asks it to run now, and
+  `todoist pull` is refused.
+
+## `shards sync`
+
+Syncs your tasks with a [hub](../services/shards-hub/README.md) that you deploy yourself, so cloud agents and
+other laptops see them.
+
+```bash
+shards sync setup --hub URL [--device NAME]   # link this vault and upload its tasks
+shards sync status                            # the link, and what is not synced yet
+shards sync --once [--allow-deletes]          # run one sync pass now
+shards sync conflicts                         # versions a merge kept aside
+shards sync resolve NAME --keep current|other
+shards sync restore ID                        # bring back a task the hub deleted
+shards sync unlink [--force]                  # stop syncing
+shards sync token create AGENT [--spaces CSV] [--read-only] [--days N]
+shards sync token list
+shards sync token revoke ID
+```
+
+`setup` and the `token` commands ask for the hub's admin secret at a hidden prompt, or read
+`SHARDS_HUB_ADMIN_SECRET`.
+
+- The daemon of a linked vault syncs on its own, and does not exit when idle.
+- `task claim` asks the hub at once. If someone else got there first, it exits with 4. If the hub does not
+  answer within 3 seconds, the claim stands for now and is checked at the next sync.
+- Deletes that look like an accident, such as many tasks missing at once, are held. `status` lists them, and
+  `--once --allow-deletes` sends them.
+- `--once` does not exit with 0 if the hub refused some changes. They stay here and are tried again.
+
+The [hub guide](../services/shards-hub/README.md) covers deployment, tokens and limits.
 
 ## Overviews and admin
 

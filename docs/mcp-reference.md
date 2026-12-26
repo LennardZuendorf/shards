@@ -1,7 +1,8 @@
 # MCP reference
 
 The Shards MCP server gives agents typed tools for the whole vault. It runs on your machine over stdio and
-works with any MCP client that can start a local server. Back to the [README](../README.md).
+works with any MCP client that can start a local server. For agents in the cloud, a
+[hub](../services/shards-hub/README.md#connect-claude-code) serves MCP over HTTP. Back to the [README](../README.md).
 
 ## Connect
 
@@ -62,8 +63,8 @@ A failed call returns the same error fields as the [CLI](cli-reference.md#errors
 ## Local agent harness
 
 > [!WARNING]
-> **Not ready for general use.** The plugin is built and tested, but nobody has run it from installation to
-> finished task in a real Claude Code or Codex session. Plain MCP, as above, works without it.
+> **Not ready for general use.** The plugin's tests pass, but no run from installation to finished task in a
+> real Claude Code or Codex session is recorded. Plain MCP, as above, works without it.
 
 The harness is a plugin for Claude Code and Codex. It combines the MCP server with two skills and a set of
 hooks. In projects you enroll, the hooks stop an agent from working until it has claimed a task and noted
