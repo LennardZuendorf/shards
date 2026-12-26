@@ -11,7 +11,7 @@ version is published: a release stays a draft until its files are verified.
 
 ## Variants
 
-Every variant includes the vault daemon. Releases before 0.6.0 did not.
+Every variant includes the vault daemon.
 
 | Variant | Artifacts and installation |
 |---|---|
@@ -19,14 +19,14 @@ Every variant includes the vault daemon. Releases before 0.6.0 did not.
 | Desktop + CLI + MCP | `Shards-VERSION-TARGET.dmg`; app plus matching private copies of all three executables |
 | Server | Disabled until the separately implemented server meets its release contract |
 
-Mac targets are Apple Silicon and Intel, macOS 13.3+. The standalone Linux tools target
-x86_64 with glibc 2.35+. Minimum macOS metadata is checked; a newer CI runner does not prove
+Mac targets are Apple Silicon and Intel, macOS 13.3+. The standalone Linux tools are built for
+x86_64, with glibc 2.35+, and for ARM64, on Ubuntu 24.04. Minimum macOS metadata is checked; a newer CI runner does not prove
 runtime compatibility on macOS 13.3. Linux desktop and Windows are not release targets.
 
 ## One-time activation
 
-1. Merge this pipeline through normal review and CI. Require one check, `ci`, in branch
-   protection. The pipeline does not change repository protection.
+1. Require one check, `ci`, in branch protection. The pipeline does not change repository
+   protection.
 2. Create or reuse the public `LennardZuendorf/homebrew-tap` repository with default branch
    `main`. The tap is shared by several LennardZuendorf projects and is protected: only its own
    reconciler (`.github/workflows/publish.yml` in the tap) writes it, through an auto-merged PR.
@@ -47,10 +47,9 @@ runtime compatibility on macOS 13.3. Linux desktop and Windows are not release t
    routine has no additional manual approval after a tag push; environment protection may add
    one if desired.
 6. Run a manual candidate first. Inspect every matrix target, native app result and generated
-   tap lifecycle test. Publish the first version only after its evidence is approved.
+   tap lifecycle test before you publish.
 
-No deployment, first tag, repository creation or secret configuration is implicit in local
-implementation. Never paste tokens into commands, URLs, logs or the repository.
+Never paste tokens into commands, URLs, logs or the repository.
 
 ## Daily development and version preparation
 
@@ -201,11 +200,10 @@ untouched, notes preserved, one rerun from publication. The one failure a draft 
 after the flip: if the `notify-tap` job then fails, the page is already public, and that is
 recovered in place as "Retry or recover a release" says, never by publishing by hand. Never create
 the page by hand in the GitHub UI or with `gh release create` without `--draft`: a page published
-before its assets exist is an install promise with nothing behind it, which is how `v0.5.2` and
-`v0.6.0` shipped empty. `publish.test.mjs` fails if any script or this guide creates a page without
+before its assets exist is an install promise with nothing behind it. `publish.test.mjs` fails if any script or this guide creates a page without
 `--draft`.
 
-## Homebrew installation after activation
+## Homebrew installation
 
 Tools only:
 
@@ -247,7 +245,7 @@ There is no `zap` rule for user data.
 
 ## First Mac launch
 
-The initial packages have ad-hoc integrity signatures, without an Apple Developer ID or
+The packages have ad-hoc integrity signatures, without an Apple Developer ID or
 notarization. macOS may prevent first launch. After attempting to open the app, use
 **System Settings → Privacy & Security → Open Anyway** only when you trust the source and
 have verified the download. The package does not remove quarantine or disable Gatekeeper.
@@ -273,6 +271,8 @@ tests and public installation evidence are separate results.
 
 ## Retry or recover a release
 
+- The **Retry cancelled release jobs** workflow reruns a tag run whose only failures were cancelled
+  jobs, at most twice.
 - A failed source/build/install job publishes nothing. Fix it in a feature branch, merge,
   prepare a new version and tag it. Do not move an existing public version tag.
 - A run that fails **before publication** on a page this publisher created leaves that page a
@@ -341,8 +341,7 @@ The server implementation must provide:
 - `packaging/server/Dockerfile`, whose runtime image is tested before packaging.
 - Matching product version metadata and successful native/image evidence before enablement.
 
-No server release workflow exists yet. The server arc adds one that builds, tests and packages a
-Linux x86_64 server. Its archive
-contains the native binary and `image.tar` exported from the already tested OCI image, so
-distribution does not rebuild the image. Registry deployment and hosted infrastructure remain
-server activation work. The existing CLI and desktop never depend on this server.
+Enabling the server also needs a release workflow that builds, tests and packages a Linux x86_64
+server. Its archive must contain the native binary and `image.tar` exported from the already tested OCI image, so
+distribution does not rebuild the image. Registry deployment and hosting are outside this pipeline.
+The existing CLI and desktop never depend on this server.
