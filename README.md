@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/img/header.png" alt="shards: a task moving from open to claimed to done. Tasks for humans and agents, in Markdown you own." width="100%">
+<img src="docs/img/header.png" alt="shards. Productivity for humans and agents, in Markdown you own." width="100%">
 
 ### The task manager you share with your agents
 
