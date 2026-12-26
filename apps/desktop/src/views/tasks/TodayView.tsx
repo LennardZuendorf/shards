@@ -18,8 +18,9 @@ import { useTaskViewModel } from "@/components/task/useTaskTable";
 import { LayoutToggle } from "@/components/task/LayoutToggle";
 import { TaskTable } from "@/components/task/table/TaskTable";
 import { TaskBoard } from "@/components/task/TaskBoard";
+import { useViewSignal } from "@/components/task/signals";
 import { TaskListSkeleton, TaskQueryError, TaskView, WorkingSetPending } from "@/components/task/TaskView";
-import { longDate, moveDueToDay, parseDue, toDateKey } from "@/lib/dates";
+import { isOverdue, longDate, moveDueToDay, parseDue, toDateKey } from "@/lib/dates";
 import { useMe, useWorkingSet } from "@/lib/hooks";
 import { pipelineFilter } from "@/lib/task-pipeline";
 import { useLocaleChanges } from "@/lib/locale";
@@ -56,6 +57,11 @@ export function TodayView() {
   }, [vo.state, vo.ctx, sets, overdue, today, others]);
   const total = matching.overdue.length + matching.today.length;
   const poolSize = overdue.length + today.length + others.length;
+  // The same rule the rows and the signal line use: a passed time or deadline is overdue too.
+  const late = [...matching.overdue, ...matching.today].filter((t) => isOverdue(t.due, now) || isOverdue(t.deadline, now)).length;
+  const view = useViewSignal();
+  // The signal line above the list says the number once it counts several.
+  const lineSaysIt = view?.kind === "overdue" && view.count > 1;
   const othersGroup = useOthersGroup(others);
 
   const othersTitle = othersGroup?.title;
@@ -98,7 +104,7 @@ export function TodayView() {
           {counted && (total > 0 || matching.others.length > 0) && (
             <span className="inline-flex items-center gap-1">
               {total > 0 && `${total} task${total > 1 ? "s" : ""}`}
-              {matching.overdue.length > 0 && <span className="text-foreground">({matching.overdue.length} overdue)</span>}
+              {late > 0 && !lineSaysIt && <span className="text-foreground">({late} overdue)</span>}
               {matching.others.length > 0 && <span className="text-muted-foreground">{total > 0 && "· "}{matching.others.length} delegated</span>}
             </span>
           )}
