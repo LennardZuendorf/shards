@@ -1,0 +1,23 @@
+// The hosted hub (services/shards-hub). It sits at the repository root so that Cloudflare's Git
+// deployment works with its default settings.
+{
+  "$schema": "services/shards-hub/node_modules/wrangler/config-schema.json",
+  "name": "shards-hub",
+  "main": "services/shards-hub/src/index.ts",
+  // Installs Rust where it is missing, as on Cloudflare's build image, then builds the WASM core.
+  "build": {
+    "command": "cd \"$(git rev-parse --show-toplevel)\" && export PATH=\"$HOME/.cargo/bin:$PATH\" && { command -v rustup >/dev/null || curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal; } && rustup target add wasm32-wasip1 && pnpm --dir services/shards-hub install --frozen-lockfile && pnpm --dir services/shards-hub core",
+    "watch_dir": ["crates/shards-hub/src", "src"]
+  },
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "durable_objects": { "bindings": [{ "name": "VAULT", "class_name": "Vault" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Vault"] }],
+  // Where the vault is stored. Changing this after the first deployment starts an empty vault.
+  "vars": { "VAULT_JURISDICTION": "eu" },
+  // A first Todoist import of thousands of tasks needs minutes. Normal calls take milliseconds.
+  "limits": { "cpu_ms": 300000 },
+  // Request URLs and outcomes only. Tokens travel in headers, which are not logged.
+  "observability": { "enabled": true }
+}
