@@ -309,7 +309,7 @@ export function AppSidebar({ windowToolbar = false }: { windowToolbar?: boolean 
   const open = useTasks();
   const conn = useConnection();
   const [projOpen, setProjOpen] = usePersistedOpen("shards.sidebar.projects", true);
-  const [labelOpen, setLabelOpen] = usePersistedOpen("shards.sidebar.labels", true);
+  const [labelOpen, setLabelOpen] = usePersistedOpen("shards.sidebar.labels", false);
   const [showArchived, setShowArchived] = usePersistedOpen("shards.sidebar.archived", false);
   const archivedCount = projects.data?.filter((p) => p.archived).length ?? 0;
   // The order the host sorts by (`order` on the project note), applied once so the list, the
@@ -485,7 +485,7 @@ export function AppSidebar({ windowToolbar = false }: { windowToolbar?: boolean 
                       <SidebarMenuItem>
                         <SidebarMenuButton onClick={() => setAddProject(true)} className="text-muted-foreground">
                           <ShardsGlyph.add />
-                          <span>Create your first project</span>
+                          <span>Add project</span>
                         </SidebarMenuButton>
                       </SidebarMenuItem>
                     )}

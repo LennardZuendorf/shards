@@ -41,7 +41,7 @@ brew install LennardZuendorf/tap/shards-cli       # CLI and MCP server, macOS an
 brew install --cask LennardZuendorf/tap/shards    # desktop app, macOS 13.3+
 ```
 
-On first launch, macOS asks you to [approve the app](docs/releases.md#first-mac-launch).
+On first launch, macOS asks you to [approve the app](docs/releases.md#first-mac-launch). The app then asks for a vault folder and your name, if you have not run `shards init`.
 
 To build the CLI and MCP server from source, install Rust 1.94+ and run `./scripts/install.sh`.
 

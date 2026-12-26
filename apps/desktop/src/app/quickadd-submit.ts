@@ -7,8 +7,10 @@
 import type { TaskNewArgs } from "@/lib/api/tasks";
 import { parseQuickAdd, type NameKind, type ParsedTask } from "@/lib/quickadd/parse";
 import { resolveOwner } from "@/lib/quickadd/resolve";
-import type { Member, Priority, Project } from "@/lib/types";
-import type { QuickAddDefaults } from "./quickadd-store";
+import type { Member, Project } from "@/lib/types";
+import type { Overrides, QuickAddDefaults } from "./quickadd-store";
+
+export type { Overrides };
 
 export const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 
@@ -36,12 +38,6 @@ export interface QuickAddKeyIntent {
 export function quickAddKeyIntent(key: string, shiftKey: boolean, isComposing: boolean): QuickAddKeyIntent {
   if (isComposing || key !== "Enter") return { submit: false, keepOpen: false };
   return { submit: true, keepOpen: !shiftKey };
-}
-
-export interface Overrides {
-  due?: string | null;
-  priority?: Priority | null;
-  project?: string | null;
 }
 
 export interface QuickAddSubmitInput {

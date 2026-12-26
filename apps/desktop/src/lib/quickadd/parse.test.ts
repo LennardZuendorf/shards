@@ -189,6 +189,17 @@ describe("recurrence", () => {
 
   it("every other month", () => expect(p("Haircut every other month").recur).toBe("FREQ=MONTHLY;INTERVAL=2"));
 
+  it.each([
+    ["Pay rent every month on 1st", "FREQ=MONTHLY;BYMONTHDAY=1", "2026-11-01"],
+    ["Pay rent every month on 20th", "FREQ=MONTHLY;BYMONTHDAY=20", "2026-10-20"],
+    ["Pay rent every 2 months on 15th", "FREQ=MONTHLY;INTERVAL=2;BYMONTHDAY=15", "2026-10-15"],
+  ])("reads the day of the month without 'the': %s", (input, recur, due) => {
+    const r = p(input);
+    expect(r.title).toBe("Pay rent");
+    expect(r.recur).toBe(recur);
+    expect(r.due).toBe(due);
+  });
+
   it("every month on the 1st", () => {
     const r = p("Invoice every month on the 1st");
     expect(r.recur).toBe("FREQ=MONTHLY;BYMONTHDAY=1");
