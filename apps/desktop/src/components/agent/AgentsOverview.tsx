@@ -8,15 +8,14 @@ import { StatusBadge } from "@/components/shared/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { paths } from "@/lib/router";
 import type { ViewSignal } from "@/lib/row-signal";
-import { NEEDS_INPUT_LABELS } from "@/lib/status";
 import type { Memory, Member } from "@/lib/types";
-import type { IdentityCard } from "./agent-utils";
+import { askingTask, leadTask, type IdentityCard } from "./agent-utils";
 
 function CurrentWork({ card }: { card: IdentityCard }) {
   // The task behind the row's button is always named, and first.
-  const asking = askingTask(card) ?? card.awaiting[0];
+  const lead = leadTask(card);
   const held = card.claimed.length ? card.claimed : card.queue.slice(0, 1);
-  const work = asking ? [asking, ...held.filter((t) => t.id !== asking.id)] : held;
+  const work = lead ? [lead, ...held.filter((t) => t.id !== lead.id)] : held;
   if (!work.length) return <span className="text-xs text-muted-foreground">No current task</span>;
   return (
     <ul className="min-w-0 space-y-1">
@@ -33,13 +32,11 @@ function CurrentWork({ card }: { card: IdentityCard }) {
   );
 }
 
-const askingTask = (card: IdentityCard) => card.awaiting.find((t) => t.tags.some((x) => NEEDS_INPUT_LABELS.includes(x)));
-
 export function AgentCrewRow({ card, unread, isMe, signal, onAssign }: { card: IdentityCard; unread?: Unread; isMe?: boolean; signal?: ViewSignal | null; onAssign: (member: Member) => void }) {
   const m = card.member;
   // Answer only where there is a question; an agent behind a person's task just opens it.
   const asks = askingTask(card);
-  const waits = card.awaiting[0];
+  const lead = leadTask(card);
   // The row is loud only when it alone holds the view's one signal.
   // A question outranks an error, as it does on a task row.
   const state = asks ? "awaiting" : card.state;
@@ -69,8 +66,8 @@ export function AgentCrewRow({ card, unread, isMe, signal, onAssign }: { card: I
         </Link>
         {asks ? (
           <Button size="sm" onClick={() => openTask(asks.id)}>Answer</Button>
-        ) : waits ? (
-          <Button size="sm" variant="outline" onClick={() => openTask(waits.id)}>Open task</Button>
+        ) : lead ? (
+          <Button size="sm" variant="outline" onClick={() => openTask(lead.id)}>Open task</Button>
         ) : null}
         <Button variant="ghost" size="sm" onClick={() => onAssign(m)}>Assign</Button>
       </div>

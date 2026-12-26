@@ -14,7 +14,7 @@ const one = { kind: "needs-you", count: 1 } as const;
 const row = (awaiting: Task[], signal: ViewSignal | null = one, held = awaiting, state = "awaiting") => {
   const card = {
     member: { id: "codex", name: "Codex", kind: "agent" },
-    state, claimed: held, awaiting, errored: [], queue: [], activity: [], memories: 0, scratch: 0, doneToday: 0,
+    state, claimed: held, awaiting, errored: held.filter((t) => t.tags.includes("error")), queue: [], activity: [], memories: 0, scratch: 0, doneToday: 0,
   } as unknown as IdentityCard;
   return renderToStaticMarkup(
     <TooltipProvider>
@@ -60,5 +60,13 @@ describe("crew row action", () => {
     const html = row([task("asks", ["needs-input"])], one, [task("broke", ["error"])], "error");
     expect(html).toContain("needs you");
     expect(html).toContain("text-carnelian");
+  });
+
+  it("leads to the failed task, not the one that only waits", () => {
+    const broke = task("broke", ["error"]);
+    const html = row([task("blocked")], { kind: "error", count: 1 }, [task("one"), task("two"), broke], "error");
+    expect(html.indexOf(">broke</button>")).toBeGreaterThan(-1);
+    expect(html.indexOf(">broke</button>")).toBeLessThan(html.indexOf(">one</button>"));
+    expect(html).toContain(">Open task<");
   });
 });

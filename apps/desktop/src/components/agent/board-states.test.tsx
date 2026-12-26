@@ -154,5 +154,12 @@ describe("agents view signal", () => {
   it("takes it from a task that asks", async () => {
     expect(await signalFor(["needs-input"])).toBe("needs-you");
   });
+  it("lists the agent that asks above one with an error and a blocked task", async () => {
+    s.members = ok([{ id: "broke", name: "Broke", kind: "agent" }, { id: "asks", name: "Asks", kind: "agent" }, { id: "lennard", name: "Lennard", kind: "human" }]);
+    const own = (id: string, who: string, tags: string[], blocked_by: string[] = []) => ({ ...late(tags), id, claimed_by: who, due: null, blocked_by });
+    s.open = ok([own("t-err", "broke", ["error"]), own("t-wait", "broke", [], ["t-mine"]), own("t-ask", "asks", ["needs-input"]), mine]);
+    await act(async () => root.render(<QueryClientProvider client={new QueryClient()}><AgentsView /></QueryClientProvider>));
+    expect([...host.querySelectorAll("article a.font-semibold")].map((a) => a.textContent)).toEqual(["Asks", "Broke"]);
+  });
 });
 

@@ -93,6 +93,12 @@ export function isAwaitingHuman(t: Task, byId: Map<string, Task>, kindOf: (id: s
 
 export const isErrored = (t: Task) => isOpen(t) && t.tags.some((x) => ERROR_LABELS.includes(x));
 
+/** The task an agent asked about, if any. Waiting only behind a person's task is not a question. */
+export const askingTask = (card: Pick<IdentityCard, "awaiting">) => card.awaiting.find((t) => t.tags.some((x) => NEEDS_INPUT_LABELS.includes(x)));
+
+/** The task a crew row's state is about: the question, then the failure, then what it waits on. */
+export const leadTask = (card: Pick<IdentityCard, "awaiting" | "errored">) => askingTask(card) ?? card.errored[0] ?? card.awaiting[0];
+
 /** Queue order: ready first, then priority, then oldest. */
 export function sortQueue(tasks: Task[], readyIds?: Set<string>): Task[] {
   const ready = (t: Task) => (t.available_ready !== undefined ? (t.available_ready ? 0 : 1) : readyIds ? (readyIds.has(t.id) ? 0 : 1) : t.blocked_by.length ? 1 : 0);

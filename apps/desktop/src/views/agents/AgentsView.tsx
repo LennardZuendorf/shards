@@ -2,6 +2,7 @@
  * Agent overview: needs-you tasks, compact crew rows, people and recent memories. Member detail
  * keeps the full queues and activity timeline.
  */
+import { askingTask } from "@/components/agent/agent-utils";
 import { NEEDS_INPUT_LABELS } from "@/lib/status";
 import { ArrowLeftIcon, UserPlusIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
@@ -148,7 +149,7 @@ export function AgentsView() {
             </div>
           ) : (
             <div>
-              {[...board.agents].sort((a, b) => Number(b.awaiting.length > 0) - Number(a.awaiting.length > 0)).map((card) => <AgentCrewRow key={card.member.id} signal={signal} card={card} unread={unread} onAssign={setAssignTo} />)}
+              {[...board.agents].sort((a, b) => Number(!!askingTask(b)) - Number(!!askingTask(a))).map((card) => <AgentCrewRow key={card.member.id} signal={signal} card={card} unread={unread} onAssign={setAssignTo} />)}
             </div>
           )}
         </section>
