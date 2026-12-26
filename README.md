@@ -81,13 +81,21 @@ the existing files untouched. Read [Configuration](docs/configuration.md) first.
 
 ## Connect an agent
 
-Any MCP client that can start a local server works. For Claude Code:
+Run `shards install` to register Shards with Claude Code and Codex on this machine. It sets up every one it
+finds on your PATH; in a terminal it lets you deselect some first:
 
 ```bash
-claude mcp add shards --env SHARDS_AGENT=claude-code -- shards-mcp
+shards install                    # Claude Code and Codex
+shards install --agents claude    # one of them
 ```
 
-For other clients, add this to the MCP configuration:
+To give a project the Shards instructions, run `shards install --local [folder]`. It writes a marked block
+into the folder's `AGENTS.md`, and imports that file from `CLAUDE.md`. Text outside the block is never changed.
+
+Add `--dry-run` to see what would change, and `--undo` to remove what install added. See the
+[CLI reference](docs/cli-reference.md#shards-install).
+
+For other MCP clients, any client that can start a local server works. Add this to its MCP configuration:
 
 ```json
 {

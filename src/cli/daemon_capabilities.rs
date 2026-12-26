@@ -56,6 +56,7 @@ fn collect(command: &Command, parent: &str, registry: &mut Registry) {
             | "cli.v1.daemon"
             | "cli.v1.completions"
             | "cli.v1.init"
+            | "cli.v1.install"
             | "cli.v1.mcp"
             | "cli.v1.todoist.token"
             | "cli.v1.config.show"

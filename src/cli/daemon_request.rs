@@ -44,7 +44,8 @@ pub fn local(command: &Command) -> bool {
         | Command::Init(_)
         | Command::Mcp(_)
         | Command::Dashboard(_)
-        | Command::Completions(_) => true,
+        | Command::Completions(_)
+        | Command::Install(_) => true,
         Command::Config(a) => !matches!(a.sub, Some(super::ConfigSub::Set { .. })),
         Command::Note(a) => a.sub.is_none(),
         Command::Task(a) => a.sub.is_none(),

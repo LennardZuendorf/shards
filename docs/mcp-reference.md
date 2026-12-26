@@ -65,9 +65,10 @@ A failed call returns the same error fields as the [CLI](cli-reference.md#errors
 > **Not ready for general use.** The plugin is built and tested, but nobody has run it from installation to
 > finished task in a real Claude Code or Codex session. Plain MCP, as above, works without it.
 
-The harness is a plugin for Claude Code and Codex. It combines the MCP server with two skills and a set of
-hooks. In projects you enroll, the hooks stop an agent from working until it has claimed a task and noted
-what it plans to do. They ask it to record progress before it stops. They never finish, cancel or release a
+The harness is the guarded build of the Claude Code and Codex plugin. It adds a set of hooks and bundles its own
+binaries alongside the MCP server and two skills. The public build, which `shards install` registers, starts
+`shards-mcp` from PATH and has no hooks. In projects you enroll, the hooks stop an agent from working until it
+has claimed a task and noted what it plans to do. They ask it to record progress before it stops. They never finish, cancel or release a
 task for it.
 
 The hooks see only what the host passes to them, and hosted or specialised tools may skip them. Treat the
@@ -76,7 +77,8 @@ harness as a guard rail, not a security boundary.
 ### Build it
 
 Each build is for one operating system and processor. You need Rust and Node 24.15.0 to build it, but not to
-run it. The output folder must not exist yet:
+run it. The hook definitions live in `plugins/shards/guard/` (`hooks.json` for Claude Code, `codex.json` for
+Codex), and the packager copies them into the output's `hooks/` folder. The output folder must not exist yet:
 
 ```bash
 cargo build --release --locked -p shards -p shards-host --bin shards-harness --bin shards-daemon

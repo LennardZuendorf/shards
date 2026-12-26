@@ -65,37 +65,43 @@ export function packagePlugin(options:Options):string[] {
  if(managed?.name!=='shards'||typeof managed?.version!=='string'||manifest?.name!=='shards'||manifest?.version!==managed.version)throw Error('preserve the Shards '+managed?.version+' package identity');
  if(host==='claude')inputs.set('.claude-plugin/plugin.json',bytes);
  else inputs.set('.codex-plugin/plugin.json',Buffer.from(JSON.stringify({...manifest,hooks:'./hooks/codex.json',mcpServers:'./mcp.json',skills:'./skills/'},null,2)+'\n'));
- for(const relative of host==='claude'?['.mcp.json','hooks/hooks.json']:['mcp.json','hooks/codex.json']) {
-  const data=regular(path.join(source,relative));const parsed=JSON.parse(data.toString('utf8'));
-  if((config!==undefined || (options.marketplace && host==='codex')) && (relative==='.mcp.json'||relative==='mcp.json')) {
-   const server=parsed?.mcpServers?.shards;
-   if(!server || typeof server!=='object' || Array.isArray(server) ||
-      (server.type!==undefined && server.type!=='stdio') ||
-      typeof server.command!=='string' || !server.command.trim() ||
-      !Array.isArray(server.args) || !server.args.every((arg:unknown)=>typeof arg==='string') ||
-      (server.env!==undefined && (!server.env || typeof server.env!=='object' || Array.isArray(server.env)))) {
-    throw Error('invalid Shards MCP stdio server');
-   }
-   if(config!==undefined)server.env={...server.env,SHARDS_CONFIG_PATH:config,SHARDS_AGENT:options.agent,SHARDS_VAULT:vault};
-   // Codex 0.177.4 does not expand PLUGIN_ROOT for this legacy native command.
-   if(options.marketplace && host==='codex')server.command=path.join(output,'plugins/shards/bin/shards-harness');
-   inputs.set(relative,Buffer.from(JSON.stringify(parsed,null,2)+'\n'));
-  } else if(config!==undefined && relative.startsWith('hooks/')) {
-   if(!parsed?.hooks || typeof parsed.hooks!=='object' || Array.isArray(parsed.hooks))throw Error('invalid hooks');
-   for(const groups of Object.values(parsed.hooks)) {
-    if(!Array.isArray(groups))throw Error('invalid hook groups');
-    for(const group of groups) {
-     if(!Array.isArray(group?.hooks))throw Error('invalid hook group');
-     for(const hook of group.hooks) {
-      if(hook?.type!=='command'||typeof hook.command!=='string'||!hook.command.trim())throw Error('invalid hook command');
-      if(hook.args!==undefined || (hook.shell!==undefined && hook.shell!=='sh' && hook.shell!=='bash'))throw Error('unsupported bound hook execution');
-      hook.command=`SHARDS_CONFIG_PATH=${shellQuote(config)} SHARDS_AGENT=${shellQuote(options.agent!)} SHARDS_VAULT=${shellQuote(vault!)} ${hook.command}`;
-     }
+ // The source plugin runs `shards-mcp` from PATH and loads no hooks. The guarded build
+ // runs the bundled harness instead and puts the hooks where each host looks for them.
+ const mcpFile=host==='claude'?'.mcp.json':'mcp.json';
+ const mcp=JSON.parse(regular(path.join(source,mcpFile)).toString('utf8'));
+ const server=mcp?.mcpServers?.shards;
+ if(!server || typeof server!=='object' || Array.isArray(server) ||
+    (server.type!==undefined && server.type!=='stdio') ||
+    typeof server.command!=='string' || !server.command.trim() ||
+    !Array.isArray(server.args) || !server.args.every((arg:unknown)=>typeof arg==='string') ||
+    (server.env!==undefined && (!server.env || typeof server.env!=='object' || Array.isArray(server.env)))) {
+  throw Error('invalid Shards MCP stdio server');
+ }
+ // Codex 0.177.4 does not expand PLUGIN_ROOT for this legacy native command.
+ server.command=options.marketplace && host==='codex'?path.join(output,'plugins/shards/bin/shards-harness')
+  :(host==='claude'?'${CLAUDE_PLUGIN_ROOT}':'${PLUGIN_ROOT}')+'/bin/shards-harness';
+ server.args=['--mcp'];
+ if(config!==undefined)server.env={...server.env,SHARDS_CONFIG_PATH:config,SHARDS_AGENT:options.agent,SHARDS_VAULT:vault};
+ inputs.set(mcpFile,Buffer.from(JSON.stringify(mcp,null,2)+'\n'));
+ const hookFile=host==='claude'?'hooks.json':'codex.json';
+ let hookData=regular(path.join(source,'guard',hookFile));
+ const parsed=JSON.parse(hookData.toString('utf8'));
+ if(config!==undefined) {
+  if(!parsed?.hooks || typeof parsed.hooks!=='object' || Array.isArray(parsed.hooks))throw Error('invalid hooks');
+  for(const groups of Object.values(parsed.hooks)) {
+   if(!Array.isArray(groups))throw Error('invalid hook groups');
+   for(const group of groups) {
+    if(!Array.isArray(group?.hooks))throw Error('invalid hook group');
+    for(const hook of group.hooks) {
+     if(hook?.type!=='command'||typeof hook.command!=='string'||!hook.command.trim())throw Error('invalid hook command');
+     if(hook.args!==undefined || (hook.shell!==undefined && hook.shell!=='sh' && hook.shell!=='bash'))throw Error('unsupported bound hook execution');
+     hook.command=`SHARDS_CONFIG_PATH=${shellQuote(config)} SHARDS_AGENT=${shellQuote(options.agent!)} SHARDS_VAULT=${shellQuote(vault!)} ${hook.command}`;
     }
    }
-   inputs.set(relative,Buffer.from(JSON.stringify(parsed,null,2)+'\n'));
-  } else inputs.set(relative,data);
+  }
+  hookData=Buffer.from(JSON.stringify(parsed,null,2)+'\n');
  }
+ inputs.set('hooks/'+hookFile,hookData);
  if(options.marketplace) {
   const files=[...inputs];
   inputs.clear();
