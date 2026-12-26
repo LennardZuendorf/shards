@@ -70,6 +70,7 @@ pub fn init(ctx: &mut Ctx, args: InitArgs) -> Result<()> {
         obsidian: args.obsidian,
     };
 
+    let first_time = !cfg_path.is_file();
     std::fs::create_dir_all(&vault_path)?;
     crate::storage::atomic_write(&cfg_path, &config::render_config_toml(&opts))?;
 
@@ -87,6 +88,12 @@ pub fn init(ctx: &mut Ctx, args: InitArgs) -> Result<()> {
         payload.insert("agent".to_string(), Json::String(agent));
         out::line(out::json_line(&Json::Object(payload)).trim_end());
     } else if !ctx.g.quiet {
+        if let Some(style) = ctx.mark().filter(|_| first_time) {
+            for row in super::mark::lines(super::mark::LARGE, style) {
+                out::line(row.trim_end());
+            }
+            out::line("");
+        }
         out::line(&format!("wrote config to {}", cfg_path.display()));
     }
     Ok(())

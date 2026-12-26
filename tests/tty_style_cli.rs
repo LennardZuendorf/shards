@@ -91,6 +91,8 @@ fn pty_input(
     }
     cmd.env_remove("NO_COLOR").env("TERM", "xterm-256color");
     cmd.env_remove("COLORTERM");
+    cmd.env_remove("LC_ALL").env_remove("LC_CTYPE");
+    cmd.env("LANG", "en_US.UTF-8");
     for (k, v) in env {
         cmd.env(k, v);
     }
@@ -154,7 +156,7 @@ fn a_pty_error_has_a_carnelian_kind_and_a_dim_next_line() {
         eprintln!("skipped: no pty");
         return;
     }
-    assert!(text.contains("\x1b[38;2;232;98;44mnot_found"), "{text:?}");
+    assert!(text.contains("\x1b[38;2;217;95;45mnot_found"), "{text:?}");
     assert!(text.contains("\x1b[2mnext  "), "{text:?}");
     assert_eq!(text.trim_end().lines().count(), 2, "{text:?}");
 }
@@ -185,16 +187,72 @@ fn a_pty_root_help_has_the_header_and_groups() {
     };
     assert!(
         plain.contains(&format!(
-            "shards {}  tasks for humans and agents, in Markdown you own",
+            "shards {}  Productivity for humans and agents, in Markdown you own.",
             env!("CARGO_PKG_VERSION")
         )),
         "{plain}"
     );
-    for group in [
-        "notes", "tasks", "memories", "scratch", "assets", "recall", "vault",
-    ] {
+    for group in ["work", "recall", "hold", "connect", "set up"] {
         assert!(plain.contains(&format!("\n{group}\n")), "{group}: {plain}");
     }
+}
+
+#[test]
+fn a_pty_shows_the_mark_on_arrival_only_and_never_to_a_machine() {
+    let fixture = seeded();
+    let Some(home) = on_pty(&fixture, &[], &[("COLORTERM", "truecolor")]) else {
+        eprintln!("skipped: script(1) unavailable");
+        return;
+    };
+    if home.trim().is_empty() {
+        eprintln!("skipped: no pty");
+        return;
+    }
+    assert!(home.contains("▟███▌\x1b[38;2;217;95;45m▐█▄"), "{home:?}");
+    assert!(home.contains("next"), "{home:?}");
+
+    let no_color = on_pty(&fixture, &[], &[("NO_COLOR", "1")]).unwrap_or_default();
+    assert!(no_color.contains("▟███▌▐█▄"), "{no_color:?}");
+    assert!(!no_color.contains('\x1b'), "{no_color:?}");
+
+    for (args, env) in [
+        (vec![], vec![("TERM", "dumb")]),
+        (vec![], vec![("LANG", "C")]),
+        (vec!["--json"], vec![]),
+        (vec!["--quiet"], vec![]),
+        (vec!["--version"], vec![]),
+        (vec!["--help"], vec![]),
+        (vec!["task", "list"], vec![]),
+        (vec!["task", "get", "t-ZZZZ"], vec![]),
+    ] {
+        let text = on_pty(&fixture, &args, &env).unwrap_or_default();
+        assert!(!text.contains('▟'), "{args:?} {env:?}: {text:?}");
+    }
+
+    let piped = fixture.cmd().env("LANG", "en_US.UTF-8").output().unwrap();
+    assert_eq!(piped.status.code(), Some(2));
+    assert!(!String::from_utf8_lossy(&piped.stdout).contains('▟'));
+}
+
+#[test]
+fn the_first_init_at_a_terminal_draws_the_large_mark() {
+    let fixture = VaultFixture::new();
+    std::fs::remove_file(&fixture.config).expect("start with no config");
+    let vault = fixture.vault.to_str().expect("utf-8 path").to_string();
+    let args = ["init", "--path", vault.as_str(), "--force"];
+    let Some(first) = on_pty(&fixture, &args, &[]) else {
+        eprintln!("skipped: script(1) unavailable");
+        return;
+    };
+    if first.trim().is_empty() {
+        eprintln!("skipped: no pty");
+        return;
+    }
+    assert!(first.contains("▟██████"), "{first:?}");
+    assert!(first.contains("wrote config to"), "{first:?}");
+    let again = on_pty(&fixture, &args, &[]).unwrap_or_default();
+    assert!(!again.contains('▟'), "{again:?}");
+    assert!(again.contains("wrote config to"), "{again:?}");
 }
 
 #[cfg(target_os = "linux")]

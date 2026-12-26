@@ -1,34 +1,50 @@
 ---
 type: flow
-updated: 2026-12-10
+updated: 2026-12-26
 ---
 
 # product-cli: Terminal styling
 
 ## Terminal styling
 
-Styling is a presentation layer for a human at a terminal. It never changes what a machine reads.
+Styling is a presentation layer for a human at a terminal. It never changes what a machine reads:
+piped output, `--json`, `--quiet`, `--version`, exit codes 0–5, the stderr JSON error shape and
+MCP output are the same with or without it. One seam decides it; every renderer asks it.
 
-**When it applies.** Only when stdout is a terminal (`std::io::IsTerminal`) and none of
-`NO_COLOR`, `TERM=dumb`, `--json` or `--quiet` is in effect. One seam derives this from stdout and
-the environment; every renderer asks it. Piped output is byte-identical to unstyled output.
+**Colour and weight** apply when the stream is a terminal and none of `NO_COLOR`, `TERM=dumb`,
+`--json` or `--quiet` is in effect. A background colour is never set. The CLI is quiet by default:
 
-**Unchanged.** Tab-separated rows, column order, `-` placeholders, `--json`/`--quiet` precedence,
-the stderr JSON error shape and exit codes 0–5. The CLI frontend startup target is under 10 ms.
-A first vault call that starts the daemon has a separate [budget](../../tech/architecture/tech-performance-budgets.md).
-Dates stay ISO in rows and JSON. Relative words appear only in styled output.
+| Role | Use | 24-bit | 256 | 16 |
+|---|---|---|---|---|
+| default | titles, messages, states | unset | unset | unset |
+| bold | who did it | SGR 1 | SGR 1 | SGR 1 |
+| dim | ids, empty cells, hints, footers | SGR 2 | SGR 2 | SGR 2 |
+| moss | you, and the pane in focus | `#879375` | 101 | 32 |
+| carnelian | conflict, error, needs you | `#D95F2D` | 166 | 33 |
 
-**Rows.** Same columns and order, padded instead of tab-separated. Ids and `-` are dim (SGR 2),
-actor names bold, and a dim footer such as `3 tasks · 1 claimed`. `·` is the only footer
-separator. Status words are never coloured and rows carry no glyphs.
+One carnelian word per output, and it spells out the state. Status words are never coloured.
 
-**Errors.** Two lines at most. The `kind` is carnelian (truecolor `#E8622C`, 256-colour 202,
-16-colour yellow) and the message is in the default foreground. A second dim line, `next  …`,
-carries `next_action`.
+**Rows.** Same columns and order, padded instead of tab-separated, a dim footer such as
+`3 tasks · 1 claimed` (`·` is the only separator), no glyphs. In a task row your own identity
+reads `you` in bold moss: `[core].me`, else the acting identity. Dates stay ISO.
 
-**Help.** The header reads `shards 0.3.0  tasks for humans and agents, in Markdown you own`, with
-commands grouped by space and no ASCII logo.
+**Errors.** Two lines at most: the `kind` in carnelian, the message in the default foreground,
+then a dim `next  …` line with `next_action`.
 
-**Never** set a background colour.
+**The mark** appears where a person arrives, never where work is listed: large (12×6) on the
+first `shards init`, medium (8×4) on `shards` with no command, small (6×3) in the dashboard
+header. Quarter-block characters, foreground only; notes take the terminal's own colour, tasks
+carnelian, memories `#A39C90`/248/37, scratch `#6E675D`/242/90. `NO_COLOR` draws it in the
+foreground colour. No mark when not a terminal, `TERM=dumb`, `--json`, `--quiet`, or a locale
+without UTF-8 (first of `LC_ALL`, `LC_CTYPE`, `LANG` that is set).
+
+**Home and help.** `shards` with no command shows the mark, `shards <version>`, the tagline
+`Productivity for humans and agents, in Markdown you own.`, one next step
+(`shards task next --claim`) and the commands grouped by what they do: **work** (task, project,
+session-start, dashboard, watch, agent), **recall** (note, memory, search, graph, build-context,
+recent-activity), **hold** (scratch, asset), **connect** (mcp, sync, todoist), **set up** (init,
+config, status, reindex, daemon, completions, install). `--help` lists each command with its
+description under the same groups, then the global flags, without the mark. Terminal only; `NO_COLOR` keeps the
+layout on bare `shards` with no escape bytes. Piped runs keep the parser's own help text.
 
 Parent: [Section index](README.md).

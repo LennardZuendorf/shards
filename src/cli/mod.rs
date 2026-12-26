@@ -13,6 +13,7 @@ pub mod dashboard;
 pub mod forward;
 pub mod install;
 pub mod lens;
+pub mod mark;
 pub mod memory;
 pub mod note;
 pub mod out;
@@ -93,7 +94,7 @@ pub struct OutFlags {
 #[command(
     name = "shards",
     about = ROOT_ABOUT,
-    styles = CLAP_STYLES,
+    styles = clap_styles(),
     disable_version_flag = true,
     disable_help_subcommand = true,
     subcommand_required = false,
@@ -2100,28 +2101,86 @@ pub fn help_to_stdout(path: &[&str], style: &style::Style) -> i32 {
     2
 }
 
-/// The root help's command groups, by space. Commands not listed fall under `vault`.
+/// The command groups of the home screen and root help, by what they do.
 const HELP_GROUPS: &[(&str, &[&str])] = &[
-    ("notes", &["note"]),
-    ("tasks", &["task", "todoist", "sync"]),
-    ("memories", &["memory"]),
-    ("scratch", &["scratch"]),
-    ("assets", &["asset"]),
+    (
+        "work",
+        &[
+            "task",
+            "project",
+            "session-start",
+            "dashboard",
+            "watch",
+            "agent",
+        ],
+    ),
     (
         "recall",
         &[
+            "note",
+            "memory",
             "search",
-            "recent-activity",
-            "build-context",
             "graph",
-            "project",
-            "session-start",
+            "build-context",
+            "recent-activity",
+        ],
+    ),
+    ("hold", &["scratch", "asset"]),
+    ("connect", &["mcp", "sync", "todoist"]),
+    (
+        "set up",
+        &[
+            "init",
+            "config",
+            "status",
+            "reindex",
+            "daemon",
+            "completions",
+            "install",
         ],
     ),
 ];
 
-/// The styled root help: header, commands grouped by space, then the global flags. Only
-/// printed on a styled terminal; piped and machine runs keep clap's own text.
+const TAGLINE: [&str; 2] = [
+    "Productivity for humans and agents,",
+    "in Markdown you own.",
+];
+
+/// The one next step the home screen offers.
+const NEXT_STEP: &str = "shards task next --claim";
+
+/// `shards` with no command, for a person at a terminal: the mark, the version, the tagline,
+/// one next step and the grouped commands. `None` where stdout is not read by a person, which
+/// keeps clap's own text.
+pub fn home(caps: &style::Caps, json: bool, quiet: bool) -> Option<String> {
+    if !caps.reader(json, quiet) {
+        return None;
+    }
+    let style = caps.stdout(json, quiet);
+    let header = [
+        format!("{} {}", style.bold("shards"), style.dim(crate::VERSION)),
+        TAGLINE[0].to_string(),
+        TAGLINE[1].to_string(),
+        format!("{}  {NEXT_STEP}", style.dim("next")),
+    ];
+    let mut text = match caps.mark(json, quiet) {
+        Some(ink) => mark::lines(mark::MEDIUM, ink)
+            .iter()
+            .zip(&header)
+            .map(|(piece, line)| format!("{piece}   {line}\n"))
+            .collect::<String>(),
+        None => header.iter().map(|line| format!("{line}\n")).collect(),
+    };
+    text.push('\n');
+    for (group, names) in HELP_GROUPS {
+        let pad = " ".repeat(10_usize.saturating_sub(group.len()));
+        text.push_str(&format!("{}{pad}{}\n", style.dim(group), names.join("  ")));
+    }
+    Some(text)
+}
+
+/// The styled root help: header, every command with its description under its group, then the
+/// global flags. Only printed on a styled terminal; piped and machine runs keep clap's text.
 pub fn root_help(style: &style::Style) -> String {
     let root = <Cli as clap::CommandFactory>::command();
     let subs: Vec<&clap::Command> = root
@@ -2133,29 +2192,24 @@ pub fn root_help(style: &style::Style) -> String {
         .map(|c| c.get_name().chars().count())
         .max()
         .unwrap_or(0);
-    let entry = |c: &clap::Command| {
-        let name = c.get_name();
-        let pad = " ".repeat(width.saturating_sub(name.chars().count()) + 2);
-        let about = c.get_about().map(ToString::to_string).unwrap_or_default();
-        format!("  {}{pad}{about}\n", style.bold(name))
-    };
     let mut text = format!(
-        "{}  tasks for humans and agents, in Markdown you own\n",
-        style.bold(&format!("shards {}", crate::VERSION))
+        "{} {}  {} {}\n",
+        style.bold("shards"),
+        style.dim(crate::VERSION),
+        TAGLINE[0],
+        TAGLINE[1]
     );
-    let mut listed: Vec<&str> = Vec::new();
     for (group, names) in HELP_GROUPS {
         text.push_str(&format!("\n{}\n", style.dim(group)));
-        for name in *names {
-            if let Some(c) = subs.iter().find(|c| c.get_name() == *name) {
-                text.push_str(&entry(c));
-                listed.push(name);
-            }
+        for c in names
+            .iter()
+            .filter_map(|name| subs.iter().find(|c| c.get_name() == *name))
+        {
+            let name = c.get_name();
+            let pad = " ".repeat(width.saturating_sub(name.chars().count()) + 2);
+            let about = c.get_about().map(ToString::to_string).unwrap_or_default();
+            text.push_str(&format!("  {}{pad}{about}\n", style.bold(name)));
         }
-    }
-    text.push_str(&format!("\n{}\n", style.dim("vault")));
-    for c in subs.iter().filter(|c| !listed.contains(&c.get_name())) {
-        text.push_str(&entry(c));
     }
     text.push_str(&format!("\n{}\n", style.dim("options")));
     for arg in root.get_arguments() {
@@ -2171,22 +2225,28 @@ pub fn root_help(style: &style::Style) -> String {
     text
 }
 
-/// clap's own help and usage-error colours: no background, one accent for errors.
-const CLAP_STYLES: clap::builder::Styles = {
-    use clap::builder::styling::{Ansi256Color, Color, Effects, Style};
+/// clap's own help and usage-error colours: no background, carnelian for errors at the depth
+/// this terminal shows. clap itself drops them when piped or under `NO_COLOR`.
+fn clap_styles() -> clap::builder::Styles {
+    use clap::builder::styling::{Ansi256Color, AnsiColor, Color, Effects, RgbColor, Style};
+    let shades = style::Hue::Carnelian.shades();
+    let accent = match style::Caps::detect().stdout(false, false).depth {
+        style::Depth::Truecolor => {
+            let (r, g, b) = shades.rgb;
+            Color::Rgb(RgbColor(r, g, b))
+        }
+        style::Depth::Ansi256 => Color::Ansi256(Ansi256Color(shades.ansi256)),
+        style::Depth::Ansi16 => Color::Ansi(AnsiColor::Yellow),
+    };
     Styles::styled()
         .header(Style::new().effects(Effects::BOLD))
         .usage(Style::new().effects(Effects::BOLD))
         .literal(Style::new().effects(Effects::BOLD))
         .placeholder(Style::new().effects(Effects::DIMMED))
-        .error(
-            Style::new()
-                .fg_color(Some(Color::Ansi256(Ansi256Color(202))))
-                .effects(Effects::BOLD),
-        )
+        .error(Style::new().fg_color(Some(accent)).effects(Effects::BOLD))
         .valid(Style::new())
         .invalid(Style::new())
-};
+}
 
 /// The subcommand a bare group verb's `--json` hint names, per group.
 ///
@@ -2328,6 +2388,53 @@ mod tests {
     #[test]
     fn the_clap_tree_is_valid() {
         Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn every_visible_command_is_in_exactly_one_help_group() {
+        let command = Cli::command();
+        let mut visible: Vec<&str> = command
+            .get_subcommands()
+            .filter(|c| !c.is_hide_set())
+            .map(clap::Command::get_name)
+            .collect();
+        let mut grouped: Vec<&str> = HELP_GROUPS
+            .iter()
+            .flat_map(|(_, names)| names.iter().copied())
+            .collect();
+        visible.sort();
+        grouped.sort();
+        assert_eq!(grouped, visible);
+    }
+
+    #[test]
+    fn the_home_screen_follows_the_terminal() {
+        let caps = |extra: &'static [(&str, &str)], tty: bool| {
+            style::Caps::from_parts(
+                move |key| {
+                    extra
+                        .iter()
+                        .chain(&[("TERM", "xterm"), ("LANG", "en_US.UTF-8")])
+                        .find(|(k, _)| *k == key)
+                        .map(|(_, v)| (*v).to_string())
+                },
+                tty,
+                tty,
+            )
+        };
+        let full = home(&caps(&[], true), false, false).unwrap();
+        assert!(full.starts_with("▟███▌"), "{full}");
+        assert!(full.contains("shards task next --claim"), "{full}");
+        let plain = home(&caps(&[("NO_COLOR", "1")], true), false, false).unwrap();
+        assert!(plain.starts_with("▟███▌▐█▄   shards "), "{plain}");
+        assert!(!plain.contains('\x1b'), "{plain}");
+        let ascii = home(&caps(&[("LANG", "C")], true), false, false).unwrap();
+        assert!(ascii.contains("shards"), "{ascii}");
+        assert!(!ascii.contains('▟'), "{ascii}");
+        assert!(home(&caps(&[("TERM", "dumb")], true), false, false).is_none());
+        assert!(home(&caps(&[], false), false, false).is_none());
+        assert!(home(&caps(&[], true), true, false).is_none());
+        assert!(home(&caps(&[], true), false, true).is_none());
     }
 
     #[test]

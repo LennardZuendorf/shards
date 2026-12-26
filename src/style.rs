@@ -2,19 +2,58 @@
 //!
 //! One seam decides whether anything is styled; every human renderer asks it. Machine output
 //! (`--json`, `--quiet`) and piped output never pass through it. Only SGR 1 (bold), SGR 2 (dim)
-//! and one foreground accent (carnelian) are ever emitted; a background is never set.
+//! and foreground hues are ever emitted; a background is never set. Carnelian means something
+//! needs you, moss means you; the two grey hues exist only inside the mark.
 
 use std::io::IsTerminal;
 
 /// The colour depth the accent is rendered at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Depth {
-    /// `#E8622C` as a 24-bit foreground.
+    /// 24-bit foregrounds.
     Truecolor,
-    /// 256-colour index 202.
+    /// The 256-colour palette.
     Ansi256,
-    /// 16-colour yellow.
+    /// The 16 basic colours.
     Ansi16,
+}
+
+/// A foreground hue, with one value per [`Depth`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hue {
+    /// Conflict, error, needs you; the tasks piece of the mark.
+    Carnelian,
+    /// You, and the pane in focus.
+    Moss,
+    /// The memories piece of the mark.
+    Memories,
+    /// The scratch piece of the mark.
+    Scratch,
+}
+
+/// One hue's value at each depth.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shades {
+    pub rgb: (u8, u8, u8),
+    pub ansi256: u8,
+    /// The SGR foreground code of the 16-colour fallback.
+    pub sgr16: u8,
+}
+
+impl Hue {
+    pub fn shades(self) -> Shades {
+        let (rgb, ansi256, sgr16) = match self {
+            Hue::Carnelian => ((217, 95, 45), 166, 33),
+            Hue::Moss => ((135, 147, 117), 101, 32),
+            Hue::Memories => ((163, 156, 144), 248, 37),
+            Hue::Scratch => ((110, 103, 93), 242, 90),
+        };
+        Shades {
+            rgb,
+            ansi256,
+            sgr16,
+        }
+    }
 }
 
 /// What the terminal and environment allow, detected once per invocation.
@@ -26,6 +65,12 @@ pub struct Caps {
     /// `NO_COLOR` set non-empty, or `TERM=dumb`.
     suppressed: bool,
     depth: Depth,
+    /// The terminal can show the mark: not `TERM=dumb`, and a UTF-8 locale.
+    #[serde(default)]
+    glyphs: bool,
+    /// `TERM=dumb`.
+    #[serde(default)]
+    dumb: bool,
 }
 
 impl Caps {
@@ -35,6 +80,8 @@ impl Caps {
         stderr_tty: false,
         suppressed: true,
         depth: Depth::Ansi16,
+        glyphs: false,
+        dumb: true,
     };
 
     /// Detect from the process: the two streams and the environment.
@@ -59,11 +106,19 @@ impl Caps {
             _ if term.contains("256color") => Depth::Ansi256,
             _ => Depth::Ansi16,
         };
+        let dumb = term == "dumb";
+        let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
+            .iter()
+            .find_map(|key| env(key).filter(|v| !v.is_empty()))
+            .unwrap_or_default()
+            .to_ascii_lowercase();
         Caps {
             stdout_tty,
             stderr_tty,
-            suppressed: no_color || term == "dumb",
+            suppressed: no_color || dumb,
             depth,
+            glyphs: !dumb && (locale.contains("utf-8") || locale.contains("utf8")),
+            dumb,
         }
     }
 
@@ -75,6 +130,17 @@ impl Caps {
     /// The effective style for stderr under these flags.
     pub fn stderr(&self, json: bool, quiet: bool) -> Style {
         self.style(self.stderr_tty, json, quiet)
+    }
+
+    /// Whether a person is reading stdout: a terminal that is not dumb, with no machine flag.
+    /// `NO_COLOR` does not change this; it only removes the colour from [`Caps::stdout`].
+    pub fn reader(&self, json: bool, quiet: bool) -> bool {
+        self.stdout_tty && !self.dumb && !json && !quiet
+    }
+
+    /// The style to draw the mark in on stdout, or `None` where the mark must not appear.
+    pub fn mark(&self, json: bool, quiet: bool) -> Option<Style> {
+        (self.glyphs && self.reader(json, quiet)).then(|| self.stdout(json, quiet))
     }
 
     fn style(&self, tty: bool, json: bool, quiet: bool) -> Style {
@@ -93,6 +159,9 @@ pub struct Style {
 }
 
 const RESET: &str = "\x1b[0m";
+
+/// How your own identity reads in a styled row.
+pub const YOU: &str = "you";
 
 impl Style {
     /// A disabled style: every helper returns its input unchanged.
@@ -119,14 +188,32 @@ impl Style {
         self.wrap("1", text)
     }
 
-    /// The one accent, at the detected depth.
+    /// The SGR parameters of a hue at the detected depth.
+    fn code(&self, hue: Hue) -> String {
+        let shades = hue.shades();
+        match self.depth {
+            Depth::Truecolor => {
+                let (r, g, b) = shades.rgb;
+                format!("38;2;{r};{g};{b}")
+            }
+            Depth::Ansi256 => format!("38;5;{}", shades.ansi256),
+            Depth::Ansi16 => shades.sgr16.to_string(),
+        }
+    }
+
+    /// Text in one hue.
+    pub fn paint(&self, hue: Hue, text: &str) -> String {
+        self.wrap(&self.code(hue), text)
+    }
+
+    /// The accent: something needs you.
     pub fn carnelian(&self, text: &str) -> String {
-        let code = match self.depth {
-            Depth::Truecolor => "38;2;232;98;44",
-            Depth::Ansi256 => "38;5;202",
-            Depth::Ansi16 => "33",
-        };
-        self.wrap(code, text)
+        self.paint(Hue::Carnelian, text)
+    }
+
+    /// Your own identity in a row: bold moss.
+    pub fn you(&self) -> String {
+        self.wrap(&format!("1;{}", self.code(Hue::Moss)), YOU)
     }
 
     /// Unstyled text, for symmetry at call sites.
@@ -135,13 +222,22 @@ impl Style {
     }
 
     /// Pad a tab-separated row set into aligned columns. Column 0 and `-` cells are dim, the
-    /// columns in `bold_cols` are bold, the last column is never padded. Disabled: rows are
-    /// returned untouched, tabs included.
-    pub fn table(&self, lines: &[String], bold_cols: &[usize]) -> Vec<String> {
+    /// columns in `bold_cols` hold actors: bold, and `you` in moss where the cell is `me`. The
+    /// last column is never padded. Disabled: rows are returned untouched, tabs included.
+    pub fn table(&self, lines: &[String], bold_cols: &[usize], me: Option<&str>) -> Vec<String> {
         if !self.enabled {
             return lines.to_vec();
         }
-        let cells: Vec<Vec<&str>> = lines.iter().map(|l| l.split('\t').collect()).collect();
+        let mine = |i: usize, cell: &str| bold_cols.contains(&i) && me == Some(cell);
+        let cells: Vec<Vec<&str>> = lines
+            .iter()
+            .map(|l| {
+                l.split('\t')
+                    .enumerate()
+                    .map(|(i, cell)| if mine(i, cell) { YOU } else { cell })
+                    .collect()
+            })
+            .collect();
         let mut widths: Vec<usize> = Vec::new();
         for row in &cells {
             for (i, cell) in row.iter().enumerate() {
@@ -154,12 +250,16 @@ impl Style {
         }
         cells
             .iter()
-            .map(|row| {
+            .zip(lines)
+            .map(|(row, line)| {
+                let raw: Vec<&str> = line.split('\t').collect();
                 let last = row.len().saturating_sub(1);
                 let mut out = String::new();
                 for (i, cell) in row.iter().enumerate() {
                     let styled = if i == 0 || *cell == "-" {
                         self.dim(cell)
+                    } else if raw.get(i).is_some_and(|value| mine(i, value)) {
+                        self.you()
                     } else if bold_cols.contains(&i) {
                         self.bold(cell)
                     } else {
@@ -220,6 +320,53 @@ mod tests {
     }
 
     #[test]
+    fn the_mark_needs_a_reader_and_utf8_and_keeps_no_color_plain() {
+        let utf8 = [("TERM", "xterm"), ("LANG", "en_US.UTF-8")];
+        let on = Caps::from_parts(env(&utf8), true, true);
+        assert!(on.mark(false, false).is_some_and(|s| s.enabled));
+        assert!(on.mark(true, false).is_none(), "--json");
+        assert!(on.mark(false, true).is_none(), "--quiet");
+        assert!(Caps::from_parts(env(&utf8), false, true)
+            .mark(false, false)
+            .is_none());
+        let none: [&[(&str, &str)]; 4] = [
+            &[("TERM", "dumb"), ("LANG", "en_US.UTF-8")],
+            &[("TERM", "xterm")],
+            &[("TERM", "xterm"), ("LANG", "C")],
+            &[("TERM", "xterm"), ("LC_ALL", "POSIX"), ("LANG", "C.UTF-8")],
+        ];
+        for pairs in none {
+            assert!(
+                Caps::from_parts(env(pairs), true, true)
+                    .mark(false, false)
+                    .is_none(),
+                "{pairs:?}"
+            );
+        }
+        let plain = [("TERM", "xterm"), ("LC_CTYPE", "utf8"), ("NO_COLOR", "1")];
+        let no_color = Caps::from_parts(env(&plain), true, true);
+        assert!(no_color.mark(false, false).is_some_and(|s| !s.enabled));
+        assert!(Caps::OFF.mark(false, false).is_none());
+    }
+
+    #[test]
+    fn your_own_identity_reads_as_you_in_bold_moss() {
+        let lines = vec![
+            "t-1\tclaimed\tada\t-\t-\tada".to_string(),
+            "t-2\tclaimed\tops-agent\t-\t-\tTwo".to_string(),
+        ];
+        let style = Style {
+            enabled: true,
+            depth: Depth::Ansi16,
+        };
+        let rows = style.table(&lines, &[2], Some("ada"));
+        assert!(rows[0].contains("\x1b[1;32myou\x1b[0m        "), "{rows:?}");
+        assert!(rows[0].ends_with("  ada"), "the title is untouched");
+        assert!(rows[1].contains("\x1b[1mops-agent\x1b[0m"), "{rows:?}");
+        assert_eq!(Style::PLAIN.table(&lines, &[2], Some("ada")), lines);
+    }
+
+    #[test]
     fn depth_detection() {
         let d = |pairs: &[(&str, &str)]| Caps::from_parts(env(pairs), true, true).depth;
         assert_eq!(
@@ -239,11 +386,17 @@ mod tests {
         };
         assert_eq!(style.dim("x"), "\x1b[2mx\x1b[0m");
         assert_eq!(style.bold("x"), "\x1b[1mx\x1b[0m");
-        assert_eq!(style.carnelian("x"), "\x1b[38;2;232;98;44mx\x1b[0m");
+        assert_eq!(style.carnelian("x"), "\x1b[38;2;217;95;45mx\x1b[0m");
+        assert_eq!(
+            style.paint(Hue::Moss, "x"),
+            "\x1b[38;2;135;147;117mx\x1b[0m"
+        );
         style.depth = Depth::Ansi256;
-        assert_eq!(style.carnelian("x"), "\x1b[38;5;202mx\x1b[0m");
+        assert_eq!(style.carnelian("x"), "\x1b[38;5;166mx\x1b[0m");
+        assert_eq!(style.paint(Hue::Moss, "x"), "\x1b[38;5;101mx\x1b[0m");
         style.depth = Depth::Ansi16;
         assert_eq!(style.carnelian("x"), "\x1b[33mx\x1b[0m");
+        assert_eq!(style.paint(Hue::Moss, "x"), "\x1b[32mx\x1b[0m");
         assert_eq!(style.plain("x"), "x");
         assert_eq!(Style::PLAIN.bold("x"), "x");
     }
@@ -254,12 +407,12 @@ mod tests {
             "t-1\topen\tbob\t-\tTitle one".to_string(),
             "t-22\tdone\t-\t2026-01-01\tTwo".to_string(),
         ];
-        assert_eq!(Style::PLAIN.table(&lines, &[2]), lines);
+        assert_eq!(Style::PLAIN.table(&lines, &[2], Some("bob")), lines);
         let style = Style {
             enabled: true,
             depth: Depth::Ansi16,
         };
-        let rows = style.table(&lines, &[2]);
+        let rows = style.table(&lines, &[2], None);
         assert_eq!(
             rows[0],
             "\x1b[2mt-1\x1b[0m   open  \x1b[1mbob\x1b[0m  \x1b[2m-\x1b[0m           Title one"
