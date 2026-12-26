@@ -12,7 +12,8 @@ work on it through one local process, `shards-daemon`.
 You rarely need to think about the daemon:
 
 - The first command that needs the vault starts it. There is one per vault.
-- It exits after five idle minutes. An open app, MCP session or `shards watch` keeps it running.
+- It exits after five idle minutes. An open app, MCP session, `shards watch` or a
+  [link to a hub](cli-reference.md#shards-sync) keeps it running.
 - It stores no copy of your data. Every read comes from the files, so you can edit them in any editor
   while Shards is running.
 
