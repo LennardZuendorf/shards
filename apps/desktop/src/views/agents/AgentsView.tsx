@@ -143,7 +143,7 @@ export function AgentsView() {
             </div>
           ) : (
             <div>
-              {[...board.agents].sort((a, b) => Number(b.awaiting.length > 0) - Number(a.awaiting.length > 0)).map((card) => <AgentCrewRow key={card.member.id} quiet={(signal?.count ?? 0) > 1} card={card} unread={unread} onAssign={setAssignTo} />)}
+              {[...board.agents].sort((a, b) => Number(b.awaiting.length > 0) - Number(a.awaiting.length > 0)).map((card) => <AgentCrewRow key={card.member.id} signal={signal} card={card} unread={unread} onAssign={setAssignTo} />)}
             </div>
           )}
         </section>

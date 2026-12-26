@@ -7,6 +7,7 @@ import { Link } from "@/components/shared/Link";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { paths } from "@/lib/router";
+import type { ViewSignal } from "@/lib/row-signal";
 import { NEEDS_INPUT_LABELS } from "@/lib/status";
 import type { Memory, Member } from "@/lib/types";
 import type { IdentityCard } from "./agent-utils";
@@ -34,11 +35,14 @@ function CurrentWork({ card }: { card: IdentityCard }) {
 
 const askingTask = (card: IdentityCard) => card.awaiting.find((t) => t.tags.some((x) => NEEDS_INPUT_LABELS.includes(x)));
 
-export function AgentCrewRow({ card, unread, isMe, quiet, onAssign }: { card: IdentityCard; unread?: Unread; isMe?: boolean; quiet?: boolean; onAssign: (member: Member) => void }) {
+export function AgentCrewRow({ card, unread, isMe, signal, onAssign }: { card: IdentityCard; unread?: Unread; isMe?: boolean; signal?: ViewSignal | null; onAssign: (member: Member) => void }) {
   const m = card.member;
   // Answer only where there is a question; an agent behind a person's task just opens it.
   const asks = askingTask(card);
   const waits = card.awaiting[0];
+  // The row is loud only when it alone holds the view's one signal.
+  const own = card.state === "error" ? "error" : asks ? "needs-you" : null;
+  const quiet = !!signal && !(signal.count === 1 && signal.kind === own);
   return (
     <article className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-x-4 gap-y-3 border-b border-border py-5 xl:grid-cols-[auto_180px_minmax(140px,1fr)_auto]">
       <Avatar id={m.id} kind={m.kind} name={m.name} color={m.color} avatar={m.avatar} size="lg" active={card.state === "working"} />

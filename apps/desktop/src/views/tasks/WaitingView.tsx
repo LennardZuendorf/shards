@@ -38,7 +38,7 @@ import { cn } from "@/lib/utils";
 import { useUnsaved } from "@/lib/unsaved";
 
 /** The answer box: one comment plus the labels the agent raised, gone in one action. */
-function AnswerBox({ row, agent, autoFocus }: { row: WaitingTask; agent: string | null; autoFocus?: boolean }) {
+function AnswerBox({ row, agent, autoFocus, onUse }: { row: WaitingTask; agent: string | null; autoFocus?: boolean; onUse: () => void }) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -72,6 +72,7 @@ function AnswerBox({ row, agent, autoFocus }: { row: WaitingTask; agent: string 
         aria-label={`Answer ${row.task.title}`}
         placeholder={agent ? `Answer ${agent}` : "Answer"}
         autoFocus={autoFocus}
+        onFocus={onUse}
         className="h-11 min-w-0 flex-1 rounded-(--radius-row) border border-input bg-transparent px-4 text-[15px] outline-none focus-visible:ring-2 focus-visible:ring-ring"
       />
       {/* Never disabled-looking: with text it is the fg-filled primary pill; empty, a readable ghost pill that focuses the field. */}
@@ -146,7 +147,8 @@ function WaitingRow({ row, now, project, agent, first, carries, onOpen, onOpenBl
           <p className="text-[15px] leading-6 whitespace-pre-line">{row.message}</p>
         ) : null}
         {row.kind === "blocked" ? null : first || asked ? (
-          <AnswerBox row={row} agent={agent} autoFocus={asked} />
+          // Once used, the box stays when the queue reorders, so a half-typed answer survives.
+          <AnswerBox row={row} agent={agent} autoFocus={asked} onUse={() => setAsked(true)} />
         ) : (
           <Button variant="outline" size="sm" className="self-start" aria-label={`Answer ${row.task.title}`} onClick={() => setAsked(true)}>
             Answer

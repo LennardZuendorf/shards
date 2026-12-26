@@ -30,12 +30,13 @@ const mk = (id: string, over: Partial<Task>): Task =>
   }) as Task;
 
 const tasks = vi.hoisted(() => ({ list: [] as unknown[] }));
+const counts = vi.hoisted(() => ({ waiting: 0 }));
 const labels = vi.hoisted(() => ({ list: [] as { name: string; count: number }[] }));
 const members: Member[] = [{ id: "lennard", name: "Lennard", kind: "human" }];
 
 vi.mock("@/lib/hooks", () => ({
   useTasks: () => ({ data: tasks.list, isLoading: false, isError: false, error: null, refetch: vi.fn() }),
-  useTaskCounts: () => ({ inbox: 0, today: 0, overdue: 0, waiting: 0 }),
+  useTaskCounts: () => ({ inbox: 0, today: 0, overdue: 0, waiting: counts.waiting }),
   useProjects: () => ({ data: [], isLoading: false, isError: false, error: null }),
   useProjectCounts: () => null,
   useLabels: () => labels.list,
@@ -69,6 +70,7 @@ import { SidebarProvider } from "@/components/ui/sidebar";
 import { closeSavedViewsDialog, useSavedViewsDialog } from "@/components/views/dialog-store";
 import { savedViews } from "@/lib/saved-views";
 import { DEFAULT_VIEW_STATE } from "@/lib/view-state";
+import { useSignalSource } from "@/components/task/signals";
 import { AppSidebar } from "./Sidebar";
 
 let root: Root;
@@ -305,5 +307,27 @@ describe("sidebar More on a view it holds", () => {
     expect(localStorage.getItem("shards.sidebar.more")).toBe("1");
     click(more());
     expect(document.querySelector("[data-sidebar-more]")).not.toBeNull();
+  });
+});
+
+describe("the Waiting on me dot", () => {
+  const overdue = [mk("late", { due: "2000-01-01" })];
+  function Source() {
+    useSignalSource(overdue);
+    return null;
+  }
+
+  it("gives way while the open view shows its own signal", () => {
+    counts.waiting = 1;
+    try {
+      render();
+      expect(host.querySelector("[data-nav-dot]")).not.toBeNull();
+      const other = createRoot(document.createElement("div"));
+      act(() => other.render(<Source />));
+      expect(host.querySelector("[data-nav-dot]")).toBeNull();
+      act(() => other.unmount());
+    } finally {
+      counts.waiting = 0;
+    }
   });
 });

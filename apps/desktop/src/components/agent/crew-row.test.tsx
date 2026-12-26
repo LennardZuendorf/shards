@@ -2,6 +2,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import type { ViewSignal } from "@/lib/row-signal";
 import type { Task } from "@/lib/types";
 import type { IdentityCard } from "./agent-utils";
 import { AgentCrewRow } from "./AgentsOverview";
@@ -9,14 +10,15 @@ import { AgentCrewRow } from "./AgentsOverview";
 const task = (id: string, tags: string[] = []): Task =>
   ({ id, type: "task", title: id, tags, status: "claimed", owner: null, claimed_by: "codex", blocks: [], blocked_by: [] }) as unknown as Task;
 
-const row = (awaiting: Task[], quiet = false, held = awaiting) => {
+const one = { kind: "needs-you", count: 1 } as const;
+const row = (awaiting: Task[], signal: ViewSignal | null = one, held = awaiting, state = "awaiting") => {
   const card = {
     member: { id: "codex", name: "Codex", kind: "agent" },
-    state: "awaiting", claimed: held, awaiting, errored: [], queue: [], activity: [], memories: 0, scratch: 0, doneToday: 0,
+    state, claimed: held, awaiting, errored: [], queue: [], activity: [], memories: 0, scratch: 0, doneToday: 0,
   } as unknown as IdentityCard;
   return renderToStaticMarkup(
     <TooltipProvider>
-      <AgentCrewRow card={card} quiet={quiet} onAssign={() => {}} />
+      <AgentCrewRow card={card} signal={signal} onAssign={() => {}} />
     </TooltipProvider>,
   );
 };
@@ -34,17 +36,23 @@ describe("crew row action", () => {
 
   it("names the asking task first, wherever it sits among the agent's work", () => {
     const asks = task("asks", ["needs-input"]);
-    const third = row([asks], false, [task("one"), task("two"), asks]);
+    const third = row([asks], one, [task("one"), task("two"), asks]);
     expect(third).toContain(">asks</button>");
     expect(third.indexOf(">asks</button>")).toBeLessThan(third.indexOf(">one</button>"));
-    expect(row([asks], false, [])).toContain(">asks</button>");
+    expect(row([asks], one, [])).toContain(">asks</button>");
   });
 
   it("is carnelian alone, muted beside another, and says blocked without a question", () => {
     expect(row([task("asks", ["needs-input"])])).toContain("text-carnelian");
-    expect(row([task("asks", ["needs-input"])], true)).not.toContain("text-carnelian");
+    expect(row([task("asks", ["needs-input"])], { kind: "needs-you", count: 2 })).not.toContain("text-carnelian");
     const blocked = row([task("blocked")]);
     expect(blocked).toContain("blocked");
     expect(blocked).not.toContain("needs you");
+  });
+
+  it("leaves an errored row neutral while another agent asks", () => {
+    const errored = row([], one, [task("broke", ["error"])], "error");
+    expect(errored).not.toContain("text-carnelian");
+    expect(row([], { kind: "error", count: 1 }, [task("broke", ["error"])], "error")).toContain("text-carnelian");
   });
 });

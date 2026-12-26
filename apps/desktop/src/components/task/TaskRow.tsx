@@ -274,7 +274,7 @@ function TaskRowImpl({
   const showWho = card || keepWho || target?.kind !== "task" || signal === "needs-you" || signal === "error";
   const whoSlot = showWho && who ? <span data-row-who="" className="flex min-w-0 items-center justify-end gap-2 text-[13px] text-muted-foreground">{who}</span> : null;
   const whenSlot = (
-    <span data-row-when="" className={cn("inline-flex shrink-0 items-center justify-end gap-1 font-mono text-xs whitespace-nowrap text-muted-foreground tabular-nums", !card && "w-[76px] @max-sm/task-row:w-auto")}>
+    <span data-row-when="" className={cn("inline-flex shrink-0 items-center justify-end gap-1 font-mono text-xs whitespace-nowrap text-muted-foreground tabular-nums", !card && "min-w-[76px] @max-sm/task-row:min-w-0")}>
       {recurs}
       {when}
     </span>

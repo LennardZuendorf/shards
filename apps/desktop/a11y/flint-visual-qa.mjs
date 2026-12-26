@@ -312,6 +312,13 @@ export async function runFlintVisualQa({ browser, baseUrl, fixtures, installFixt
       await row.waitFor(); await row.hover(); await settle(page);
       const geometry = await taskRowGeometry(row);
       assert.equal(geometry.whoCenters.length, 1, "the focused one-line case must name one worker");
+      // A timed date is wider than the date column's minimum; it must push the worker, not cover it.
+      const longDate = await row.evaluate(element => {
+        const when = element.querySelector("[data-row-when]");
+        when.textContent = "Tomorrow 5:00 PM";
+        return { overlap: element.querySelector("[data-row-who]").getBoundingClientRect().right - when.getBoundingClientRect().left, clipped: when.scrollWidth - when.clientWidth };
+      });
+      assert.ok(longDate.overlap <= 0 && longDate.clipped <= 0, `a long date must not cover the worker; ${JSON.stringify(longDate)}`);
       if (width > 720) assert.ok(Math.abs(geometry.whoCenters[0] - geometry.firstLineCenter) <= 2, `single-line worker must align with title within 2px; title=${geometry.firstLineCenter}, who=${geometry.whoCenters[0]}`);
       for (const control of geometry.controls) assert.ok(Math.abs((control.rect.top + control.rect.bottom) / 2 - geometry.firstLineCenter) <= 2, `${control.name} must align with the title first line`);
       if (mode === "dark" && width === 1280 && density === "comfortable") await row.screenshot({ path: path.join(output, "row-after-dark.png") });

@@ -65,6 +65,8 @@ export interface TaskBoardProps {
 
 type Column = BoardColumn & { icon?: ReactNode };
 
+const flattenNodes = (nodes: readonly TaskNode[]): Task[] => nodes.flatMap((n) => [n.task, ...flattenNodes(n.children)]);
+
 const STATUS_ICON: Record<BoardStatus, ReactNode> = {
   open: <CircleDashedIcon className="size-3.5 text-muted-foreground" />,
   progress: <CircleDotIcon className="size-3.5 text-status-working" />,
@@ -83,7 +85,9 @@ export function TaskBoard({ project, storageKey, reorderable = false, state, ctx
     () => buildBoard({ project, reorderable, tasks, completed, sections, state, ctx: boardCtx }),
     [project, reorderable, tasks, completed, sections, state, boardCtx],
   );
-  useSignalSource(tasks);
+  // Only the cards on the board count, never what a filter hides.
+  const shownTasks = useMemo(() => model.columns.flatMap((c) => flattenNodes(c.nodes)), [model]);
+  useSignalSource(shownTasks);
   const dimension = model.dimension;
   const [toggled, toggleColumn] = usePersistentSet(boardCollapseKey(project ?? storageKey ?? "list", dimension));
   const columns: Column[] = useMemo(

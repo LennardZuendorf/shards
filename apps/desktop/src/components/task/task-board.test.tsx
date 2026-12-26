@@ -7,7 +7,9 @@ import { describe, expect, it, vi } from "vitest";
 import type { Task } from "@/lib/types";
 import { DEFAULT_VIEW_STATE, type ViewStateV2 } from "@/lib/view-state";
 
-const h = vi.hoisted(() => ({ storage: new Map<string, string>() }));
+const h = vi.hoisted(() => ({ storage: new Map<string, string>(), signal: [] as { id: string }[] }));
+
+vi.mock("./signals", () => ({ useSignalSource: (tasks: { id: string }[]) => void (h.signal = tasks) }));
 
 vi.mock("./actions", () => ({
   usePatchMany: () => ({ mutate: vi.fn() }),
@@ -91,5 +93,12 @@ describe("ttv/14 TaskBoard on the shared view state", () => {
     const { columns, html } = render({ grouping: ["label"] }, tasks);
     expect(columns).toEqual(["Next", "Later"]);
     expect(html).toContain("Labels can’t be board columns");
+  });
+});
+
+describe("TaskBoard view signal", () => {
+  it("counts only the cards a filter leaves on the board", () => {
+    render({ query: "p1" }, tasks);
+    expect(h.signal.map((t) => t.id).sort()).toEqual(["a", "c"]);
   });
 });

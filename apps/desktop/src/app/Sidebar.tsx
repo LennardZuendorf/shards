@@ -379,7 +379,7 @@ export function AppSidebar() {
           to={paths.waiting()}
           active={is(n)}
           badge={counts.waiting || null}
-          extra={counts.waiting && view?.kind !== "needs-you" ? <span aria-hidden data-nav-dot="" className="size-1.5 shrink-0 rounded-full bg-carnelian" /> : null}
+          extra={counts.waiting && !view ? <span aria-hidden data-nav-dot="" className="size-1.5 shrink-0 rounded-full bg-carnelian" /> : null}
         />
       );
     return <NavItem key={n} name={n} to={(paths[n as "inbox"] as () => string)()} active={is(n)} />;
