@@ -2316,6 +2316,10 @@ mod tests {
         // A second signal: the title says it once and the rows go quiet.
         state.frame.agents[0].needs_you = true;
         assert_eq!(screen(&state, "2 need you").1, carnelian);
+        // A released task is among them, so the Tasks title carries the count.
+        let title = screen(&state, "2 need you").0;
+        let line = title.lines().find(|l| l.contains("2 need you")).unwrap();
+        assert!(line.starts_with("Tasks"), "{line}");
         assert_eq!(screen(&state, "needs you").1, Color::Reset);
     }
 
