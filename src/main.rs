@@ -72,6 +72,10 @@ fn run() -> i32 {
     let mut ctx = Ctx::new(globals);
 
     let Some(command) = parsed.command else {
+        if let Some(text) = cli::home(&Caps::detect(), ctx.g.json, ctx.g.quiet) {
+            println!("{}", text.trim_end());
+            return 2;
+        }
         return cli::help_to_stdout(&[], &ctx.style());
     };
 

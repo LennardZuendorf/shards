@@ -1246,3 +1246,11 @@ after credential repair. Never print the secret while diagnosing repository perm
 **Rule:** when visible text or navigation changes, grep `apps/desktop/e2e` and `apps/desktop/a11y` for it and run the scripts CI does not call. Trust a browser suite's exit code: the breakage checks fail without printing `FAIL`.
 **Tags:** desktop, e2e, a11y, ci
 **Date:** 2026-12-26
+
+---
+### A new field on a serialized client type can break a running daemon
+**Pattern:** two terminal-only fields were added to `Caps`, which every `cli.v1` request carries and which is `deny_unknown_fields`. Tests run one build on both sides, so they passed, while a daemon still running from the previous build would have refused every forwarded command.
+**Rule:** keep what only the client uses off the wire (`skip_serializing`), and pin the serialized keys of a request type in a test. A field the daemon must read needs capability gating, per the daemon compatibility note.
+**Tags:** cli, daemon, compatibility, serde
+**Date:** 2026-12-26
+**Pinned-by:** the_wire_form_an_older_daemon_reads_is_unchanged (src/style.rs)

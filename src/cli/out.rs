@@ -229,8 +229,7 @@ pub(super) fn rows(ctx: &Ctx, entries: &[Json], format: RowFormat) {
     }) {
         return;
     }
-    let rendered: Vec<String> = entries.iter().map(|entry| format.render(entry)).collect();
-    for text in ctx.style().table(&rendered, &[]) {
+    for text in table_lines(ctx, entries, format) {
         line(&text);
     }
 }
@@ -329,15 +328,29 @@ pub(super) fn capped_rows(
         return;
     }
     let style = ctx.style();
-    let rendered: Vec<String> = entries.iter().map(|entry| format.render(entry)).collect();
-    // Task rows carry the actor (`claimed_by`) in the third column.
-    let bold: &[usize] = if key == "tasks" { &[2] } else { &[] };
-    for text in style.table(&rendered, bold) {
+    for text in table_lines(ctx, entries, format) {
         line(&text);
     }
     if style.enabled {
         line(&style.footer(&footer_parts(key, entries, total)));
     }
+}
+
+/// One row listing under stdout's style; tab-separated when it is off.
+pub(super) fn table_lines(ctx: &Ctx, entries: &[Json], format: RowFormat) -> Vec<String> {
+    let rendered: Vec<String> = entries.iter().map(|entry| format.render(entry)).collect();
+    let style = ctx.style();
+    // Task rows carry the actor (`claimed_by`) in the third column.
+    let actors: &[usize] = match format {
+        RowFormat::Task => &[2],
+        _ => &[],
+    };
+    let me = if style.enabled && !actors.is_empty() {
+        ctx.you()
+    } else {
+        None
+    };
+    style.table(&rendered, actors, me)
 }
 
 /// The footer facts for a capped listing, from data the rows already carry.
@@ -555,7 +568,7 @@ mod tests {
         };
         let text = error_text(&style, &e);
         assert_eq!(text.lines().count(), 2);
-        assert!(text.starts_with("\x1b[38;5;202mnot_found\x1b[0m  task not found: t-1\n"));
+        assert!(text.starts_with("\x1b[38;5;166mnot_found\x1b[0m  task not found: t-1\n"));
         assert!(text.contains("\x1b[2mnext  check the id"));
         assert!(!text.contains("\x1b[4"), "no background");
     }
@@ -579,5 +592,21 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("shards init"));
+    }
+
+    #[test]
+    fn a_styled_task_table_names_your_own_claim_you() {
+        use crate::style::Caps;
+        let dir = Box::leak(Box::new(tempfile::tempdir().unwrap()));
+        let mut cfg = config_for(dir.path());
+        cfg.core.me = Some("ada".to_string());
+        let caps = Caps::from_parts(|k| (k == "TERM").then(|| "xterm".into()), true, true);
+        let ctx = Ctx::with_config(GlobalOpts::default(), cfg, false).with_caps(caps);
+        let entry = serde_json::json!({
+            "id": "t-1", "status": "claimed", "claimed_by": "ada", "title": "Mine"
+        });
+        let lines = table_lines(&ctx, &[entry], RowFormat::Task);
+        assert!(lines[0].contains("you"), "{lines:?}");
+        assert!(!lines[0].contains("ada"), "{lines:?}");
     }
 }
