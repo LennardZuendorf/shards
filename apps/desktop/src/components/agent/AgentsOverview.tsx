@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { paths } from "@/lib/router";
 import type { ViewSignal } from "@/lib/row-signal";
 import type { Memory, Member, Task } from "@/lib/types";
-import { askingTask, leadTask, stateBadge, type IdentityCard } from "./agent-utils";
+import { askingTask, leadTask, stateBadge, stateFor, type IdentityCard } from "./agent-utils";
 
 function CurrentWork({ card, lead }: { card: IdentityCard; lead?: Task }) {
   // The task behind the row's button is always named, and first.
@@ -43,7 +43,8 @@ export function AgentCrewRow({ card, unread, isMe, signal, crew, onAssign }: { c
   const lead = leadTask(about);
   // The row is loud only when it alone holds the view's one signal.
   // A question outranks an error, as it does on a task row.
-  const badge = stateBadge({ awaiting: asks ? about.awaiting : card.awaiting, state: card.state });
+  // State, lead task and button come from one set of tasks, so a shared task never sets this row.
+  const badge = stateBadge({ awaiting: about.awaiting, state: about === mine ? stateFor({ claimed: card.claimed, ...mine }) : card.state });
   const state = badge.state;
   const own = asks ? "needs-you" : state === "error" ? "error" : null;
   const shared = !!lead && !speaks(lead);

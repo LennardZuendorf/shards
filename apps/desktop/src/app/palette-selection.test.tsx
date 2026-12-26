@@ -131,7 +131,6 @@ vi.mock("@/app/ui-store", () => {
   return {
     paletteStore,
     shortcutsStore,
-    openCommandPalette: () => paletteStore.set(true),
     openShortcuts: () => shortcutsStore.set(true),
   };
 });

@@ -24,7 +24,6 @@ vi.mock("@/app/ui-store", () => {
   let open = true;
   return {
     paletteStore: { set: (v: boolean) => void (open = v), toggle: () => {}, use: () => open },
-    openCommandPalette: () => {},
     openShortcuts: () => {},
   };
 });

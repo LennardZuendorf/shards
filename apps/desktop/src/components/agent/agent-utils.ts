@@ -114,7 +114,7 @@ export function sortQueue(tasks: Task[], readyIds?: Set<string>): Task[] {
   );
 }
 
-function stateFor(c: Pick<IdentityCard, "claimed" | "awaiting" | "errored">): BoardState {
+export function stateFor(c: Pick<IdentityCard, "claimed" | "awaiting" | "errored">): BoardState {
   if (c.errored.length) return "error";
   if (c.awaiting.length) return "awaiting";
   if (c.claimed.length) return "working";

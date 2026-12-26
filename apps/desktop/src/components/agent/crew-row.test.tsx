@@ -86,5 +86,21 @@ describe("crew row action", () => {
     expect(html.indexOf(">ours</button>")).toBeGreaterThan(-1);
     expect(html.indexOf(">ours</button>")).toBeLessThan(html.indexOf(">theirs</button>") === -1 ? Infinity : html.indexOf(">theirs</button>"));
   });
+
+  it("takes no error from a task another agent holds", () => {
+    const theirs = { ...task("theirs", ["error"]), owner: "codex", claimed_by: "claude" } as Task;
+    const card = {
+      member: { id: "codex", name: "Codex", kind: "agent" },
+      state: "error", claimed: [], awaiting: [task("waits")], errored: [theirs], queue: [], activity: [], memories: 0, scratch: 0, doneToday: 0,
+    } as unknown as IdentityCard;
+    const html = renderToStaticMarkup(
+      <TooltipProvider>
+        <AgentCrewRow card={card} signal={{ kind: "error", count: 1 }} crew={new Set(["codex", "claude"])} onAssign={() => {}} />
+      </TooltipProvider>,
+    );
+    expect(html).not.toContain("text-carnelian");
+    expect(html).toContain("blocked");
+    expect(html).not.toContain(">error<");
+  });
 });
 
