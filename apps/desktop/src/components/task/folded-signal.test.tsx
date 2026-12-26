@@ -137,5 +137,10 @@ describe("signals a surface draws", () => {
     expect(html).toContain('data-state-kind="blocked"');
     expect(html).not.toContain("Needs you");
   });
+
+  it("shows the avatar of a person who completed a task", async () => {
+    const done = { ...asks, id: "t-done", tags: [], status: "done", claimed_by: null, completed: "2026-11-24T08:00:00Z", updated_by: "lennard" } as Task;
+    expect(await htmlOf(<TaskRow task={done} showCompleted />)).toContain('data-kind="human"');
+  });
 });
 

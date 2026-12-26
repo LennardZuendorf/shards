@@ -107,12 +107,12 @@ function ProjectLine({ id }: { id: string | null }) {
 }
 
 /** A person or an agent in the who slot: tile (agents) and name. */
-function Person({ id, active }: { id: string | null; active?: boolean }) {
+function Person({ id, active, avatar }: { id: string | null; active?: boolean; /** Show the avatar for a person too. */ avatar?: boolean }) {
   const member = useMemberMap().get(id ?? "");
   if (!id) return <span>unknown</span>;
   return (
     <>
-      {(member?.kind ?? guessMemberKind(id)) === "agent" && <MemberAvatar id={id} size="sm" active={active} tooltip />}
+      {(avatar || (member?.kind ?? guessMemberKind(id)) === "agent") && <MemberAvatar id={id} size="sm" active={active} tooltip />}
       <span className="truncate">{member?.name ?? id}</span>
     </>
   );
@@ -238,7 +238,7 @@ function TaskRowImpl({
 
   // Who: exactly one of a state word or a person.
   let who: ReactNode = null;
-  if (completed) who = <Person id={task.updated_by ?? null} />;
+  if (completed) who = <Person id={task.updated_by ?? null} avatar />; // R34: who last wrote it
   else if (signal === "needs-you")
     who = (
       <span className={cn("inline-flex items-center gap-2", hot)}>

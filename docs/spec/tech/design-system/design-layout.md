@@ -18,7 +18,7 @@ width are adjustable with pointer and keyboard and saved locally.
 
 **Sidebar order.** Inbox, Today, Upcoming, Waiting on me; projects (and the saved views the person
 made); Agents, Notes, Memories, More. Groups are separated by 24px with no headings. More holds
-Completed, Search, Scratch, labels, saved views and Add project. The footer holds the person,
+Completed, Search, Scratch, labels, New view, Manage views and Add project. The footer holds the person,
 appearance, Settings and the sync state in words when it is not live.
 
 **Layouts.**

@@ -173,19 +173,15 @@ malformed saved preferences, external updates and errors as well as the illustra
 ## Task row
 
 ```
- ○ Renew passport  ↻                          ⚑  Fri   ⌖ 31 Oct   @admin  Home   (c)◂(L)  ●
-   └ 2/5 subtasks · Blocked by 1
+ ○ Renew passport                                    claude-code     Fri
 ```
 
-- Checkbox: circle, ring in the priority colour (`priority.*`) with 10% fill; recurring tasks
-  show ↻ inside the row title area. Click completes; right-click opens priority/status menu.
-- Chips in order: priority flag (urgent/high only), due chip (`due.*` colour, relative text,
-  time when set), deadline chip (outline target glyph; `semantic.danger` when past,
-  `semantic.warning` within 2 days), labels (max 3, then +n), project (only outside its own
-  project), assignee avatar with the worker avatar overlapping when different, session dot
-  (`session.*`; pulsing only for working).
-- Second line only when it has content: subtask progress, blocked count, `needs input from you`.
-- Selected row: `selected` background, `ring` focus outline. Hover: `subtle`.
+- The row holds the title, who and when; the rules are on the
+  [components page](../../tech/design-system/design-components.md).
+- Checkbox: circle, ring in the priority colour (`priority.*`) with 10% fill. Click completes;
+  right-click opens the priority and status menu.
+- Priority, labels, recurrence, deadline and subtasks stay in the detail, table, menu and palette.
+- Selected row: moss `--sh-selection`, `ring` focus outline. Hover: `raise`.
 - Done in place (undo window): strike-through, 60% opacity, then leaves.
 - Changed by someone else: a 600ms `selected` flash, nothing else (none under reduced motion).
 
