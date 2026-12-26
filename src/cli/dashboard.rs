@@ -858,10 +858,7 @@ fn ends(mut left: Vec<Span<'static>>, right: Span<'static>, width: usize) -> Lin
         if let Some(last) = left.pop() {
             let others: usize = left.iter().map(Span::width).sum();
             let room = width.saturating_sub(others + taken);
-            let mut cut: String = last.content.chars().take(room.saturating_sub(1)).collect();
-            if room > 0 {
-                cut.push('…');
-            }
+            let cut = cut_to(&last.content, room);
             left.push(Span::styled(cut, last.style));
         }
     }
@@ -870,6 +867,24 @@ fn ends(mut left: Vec<Span<'static>>, right: Span<'static>, width: usize) -> Lin
     left.push(Span::raw(" ".repeat(gap)));
     left.push(right);
     Line::from(left)
+}
+
+/// `text` in at most `room` terminal cells, ending in `…`. Wide characters take two.
+fn cut_to(text: &str, room: usize) -> String {
+    if room == 0 {
+        return String::new();
+    }
+    let mut cut = String::new();
+    let mut used = 0;
+    for ch in text.chars() {
+        used += Span::raw(ch.to_string()).width();
+        if used >= room {
+            break;
+        }
+        cut.push(ch);
+    }
+    cut.push('…');
+    cut
 }
 
 /// Draw one pane: a bold title, moss when focused, then its rows from the scroll offset.
@@ -954,6 +969,8 @@ fn agents_lines(state: &DashState, width: usize) -> Vec<Line<'static>> {
     agents
         .iter()
         .map(|row| {
+            let name = who(state, &row.identity, Style::default());
+            let room = width.saturating_sub(name.width() + 1);
             let word = if row.needs_you {
                 let style = if alone {
                     state.theme.hue(Hue::Carnelian)
@@ -962,19 +979,16 @@ fn agents_lines(state: &DashState, width: usize) -> Vec<Line<'static>> {
                 };
                 Span::styled("needs you", style)
             } else {
-                Span::styled(holdings(row), dim_style())
+                Span::styled(holdings(row, room), dim_style())
             };
-            ends(
-                vec![who(state, &row.identity, Style::default())],
-                word,
-                width,
-            )
+            ends(vec![name], word, width)
         })
         .collect()
 }
 
-/// The non-zero counts in words, else `idle`.
-fn holdings(row: &AgentRow) -> String {
+/// The non-zero counts in words, else `idle`. Counts that do not fit in `room` cells are
+/// left out from the end, so the identity stays readable.
+fn holdings(row: &AgentRow, room: usize) -> String {
     let parts: Vec<String> = [
         (row.claimed, "claimed"),
         (row.stale_claims, "stale"),
@@ -986,14 +1000,25 @@ fn holdings(row: &AgentRow) -> String {
     .filter(|(count, _)| *count > 0)
     .map(|(count, word)| format!("{count} {word}"))
     .collect();
-    if parts.is_empty() {
+    let mut text = String::new();
+    for part in parts {
+        if text.is_empty() {
+            text = part;
+        } else if text.len() + 2 + part.len() <= room {
+            text = format!("{text}, {part}");
+        } else {
+            break;
+        }
+    }
+    if text.is_empty() {
         "idle".to_string()
     } else {
-        parts.join(", ")
+        text
     }
 }
 
 /// The tasks pane: claimed, ready, then blocked; each row ends in who holds it or its state.
+/// A claimed task with an unsatisfied blocker is listed once, as blocked.
 fn task_lines(state: &DashState, width: usize) -> Vec<Line<'static>> {
     let tasks = &state.frame.tasks;
     let slices = [
@@ -1001,6 +1026,7 @@ fn task_lines(state: &DashState, width: usize) -> Vec<Line<'static>> {
         (&tasks.ready, "ready", Style::default()),
         (&tasks.blocked, "blocked", dim_style()),
     ];
+    let blocked: HashSet<&str> = tasks.blocked.iter().map(|row| row.id.as_str()).collect();
     let id_width = slices
         .iter()
         .flat_map(|(rows, ..)| rows.iter())
@@ -1009,10 +1035,14 @@ fn task_lines(state: &DashState, width: usize) -> Vec<Line<'static>> {
         .unwrap_or(0);
     let mut lines = Vec::new();
     for (rows, word, style) in slices {
+        let claimed = word == "claimed";
         for row in rows {
+            if claimed && blocked.contains(row.id.as_str()) {
+                continue;
+            }
             let end = match &row.claimed_by {
-                Some(claimer) => who(state, claimer, style),
-                None => Span::styled(word, style),
+                Some(claimer) if claimed => who(state, claimer, style),
+                _ => Span::styled(word, style),
             };
             let left = vec![
                 Span::styled(format!("{:<id_width$}  ", row.id), dim_style()),
@@ -1950,6 +1980,57 @@ mod tests {
         };
         let rows = pane_lines(&state, 1, 30);
         assert_eq!(rows[0].to_string(), format!("you{}idle", " ".repeat(23)));
+    }
+
+    #[test]
+    fn a_claimed_and_blocked_task_is_listed_once_as_blocked() {
+        let row = TaskRow {
+            id: "t-1".to_string(),
+            title: "Stuck".to_string(),
+            claimed_by: Some("alice".to_string()),
+        };
+        let frame = DashFrame {
+            tasks: TasksByState {
+                ready: vec![],
+                blocked: vec![row.clone()],
+                claimed: vec![row],
+            },
+            ..DashFrame::default()
+        };
+        let text = pane_text(&frame, 0);
+        assert_eq!(text.lines().count(), 1, "{text}");
+        assert!(text.ends_with("blocked"), "{text}");
+    }
+
+    #[test]
+    fn a_narrow_agents_pane_keeps_the_name_and_drops_the_last_counts() {
+        let state = DashState {
+            frame: DashFrame {
+                agents: vec![AgentRow {
+                    claimed: 1,
+                    stale_claims: 1,
+                    owns_open: 2,
+                    notes_owned: 3,
+                    ..agent("flights-agent")
+                }],
+                ..DashFrame::default()
+            },
+            ..DashState::default()
+        };
+        let line = pane_lines(&state, 1, 38)[0].to_string();
+        assert!(line.starts_with("flights-agent "), "{line}");
+        assert!(line.ends_with("1 claimed, 1 stale"), "{line}");
+    }
+
+    #[test]
+    fn a_wide_title_is_cut_by_cells_and_the_word_stays() {
+        let line = ends(
+            vec![Span::raw("t-1  "), Span::raw("漢字漢字漢字漢字漢字")],
+            Span::raw("ready"),
+            20,
+        );
+        assert_eq!(line.width(), 20, "{line}");
+        assert!(line.to_string().ends_with("… ready"), "{line}");
     }
 
     #[test]

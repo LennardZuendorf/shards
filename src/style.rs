@@ -66,10 +66,12 @@ pub struct Caps {
     suppressed: bool,
     depth: Depth,
     /// The terminal can show the mark: not `TERM=dumb`, and a UTF-8 locale.
-    #[serde(default)]
+    /// Never sent: only the client draws, and a daemon from an earlier build rejects
+    /// fields it does not know.
+    #[serde(default, skip_serializing)]
     glyphs: bool,
-    /// `TERM=dumb`.
-    #[serde(default)]
+    /// `TERM=dumb`. Never sent, as above.
+    #[serde(default, skip_serializing)]
     dumb: bool,
 }
 
@@ -364,6 +366,19 @@ mod tests {
         assert!(rows[0].ends_with("  ada"), "the title is untouched");
         assert!(rows[1].contains("\x1b[1mops-agent\x1b[0m"), "{rows:?}");
         assert_eq!(Style::PLAIN.table(&lines, &[2], Some("ada")), lines);
+    }
+
+    #[test]
+    fn the_wire_form_an_older_daemon_reads_is_unchanged() {
+        let env = env(&[("TERM", "xterm"), ("LANG", "en_US.UTF-8")]);
+        let wire = serde_json::to_value(Caps::from_parts(env, true, true)).unwrap();
+        let keys: Vec<&str> = wire
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(keys, ["stdout_tty", "stderr_tty", "suppressed", "depth"]);
     }
 
     #[test]

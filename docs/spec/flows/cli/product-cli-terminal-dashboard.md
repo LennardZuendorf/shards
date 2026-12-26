@@ -14,7 +14,7 @@ updated: 2026-12-26
 - Four fixed panes, never reordered, no boxes: **Tasks** and **Agents** on top, **Recent** and
   **Vault** below. A bold title and space separate them; the focused title is moss.
 - Tasks list claimed, ready, then blocked. Each row ends in one word: the claimer (`you` in
-  moss), `ready` or `blocked`.
+  moss), `ready` or `blocked`. A claimed task with an open blocker appears once, as `blocked`.
 - An agent reads `needs you` (carnelian) when an open task it holds is tagged `needs-input` or
   `awaiting-input`; with several, the pane title says `N need you` and the rows stay dim.
   Otherwise its non-zero counts in words, else `idle`.
