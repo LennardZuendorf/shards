@@ -199,14 +199,21 @@ fn agent_rows(
 /// The labels an agent sets on a task it holds when it waits for an answer.
 const NEEDS_INPUT_TAGS: [&str; 2] = ["needs-input", "awaiting-input"];
 
-/// Whoever holds (else owns) an open or claimed task tagged as waiting. Never `[core].me`:
-/// your own task does not wait on you the way an agent's does.
+/// Whoever holds (else owns) an open or claimed task tagged as waiting. Never the identity that
+/// reads `you`: your own task does not wait on you the way an agent's does.
 fn waiting_identities(cfg: &Config) -> HashSet<String> {
     let filter = Filter {
         sort: SortKey::Updated,
         limit: None,
         ..Filter::default()
     };
+    // The same rule as `Ctx::you`: `[core].me`, else the acting identity.
+    let you = cfg
+        .core
+        .me
+        .as_deref()
+        .filter(|name| !name.is_empty())
+        .or_else(|| cfg.agent());
     tasks::list(cfg, &filter, Availability::Any)
         .unwrap_or_default()
         .into_iter()
@@ -218,7 +225,7 @@ fn waiting_identities(cfg: &Config) -> HashSet<String> {
                 .any(|tag| NEEDS_INPUT_TAGS.contains(&tag.as_str()))
         })
         .filter_map(|view| view.item.claimed_by.or(view.item.owner))
-        .filter(|identity| cfg.core.me.as_ref() != Some(identity))
+        .filter(|identity| you != Some(identity.as_str()))
         .collect()
 }
 
@@ -1908,6 +1915,10 @@ mod tests {
         let mut mine = cfg.clone();
         mine.core.me = Some("alice".to_string());
         assert!(snapshot(&mine, false).agents.iter().all(|a| !a.needs_you));
+
+        // With no `[core].me`, the acting identity is `you` and does not need you either.
+        let acting = cfg.with_agent(Some("alice"));
+        assert!(snapshot(&acting, false).agents.iter().all(|a| !a.needs_you));
     }
 
     /// The drawn screen as text, and the foreground of the first cell of `needle`.
@@ -1980,6 +1991,65 @@ mod tests {
         };
         let rows = pane_lines(&state, 1, 30);
         assert_eq!(rows[0].to_string(), format!("you{}idle", " ".repeat(23)));
+    }
+
+    #[test]
+    fn each_recent_row_says_what_happened() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = config_for(dir.path());
+        task(dir.path(), "t-open", "Open", "open", "bob", None, &[]);
+        task(
+            dir.path(),
+            "t-held",
+            "Held",
+            "claimed",
+            "bob",
+            Some("bob"),
+            &[],
+        );
+        for (id, status) in [("t-done", "done"), ("t-cut", "cancelled")] {
+            task(dir.path(), id, status, status, "bob", None, &[]);
+            let from = dir.path().join(format!("tasks/open/{id}.md"));
+            let to = dir.path().join(format!("tasks/done/{id}.md"));
+            fs::create_dir_all(to.parent().unwrap()).unwrap();
+            fs::rename(from, to).unwrap();
+        }
+        let mut outcomes: Vec<(String, String)> = snapshot(&cfg, false)
+            .activity
+            .into_iter()
+            .map(|row| (row.id, row.outcome))
+            .collect();
+        outcomes.sort();
+        let expected = [
+            ("t-cut", "cancelled"),
+            ("t-done", "finished"),
+            ("t-held", "claimed"),
+            ("t-open", "edited"),
+        ]
+        .map(|(id, word)| (id.to_string(), word.to_string()));
+        assert_eq!(outcomes, expected);
+    }
+
+    #[test]
+    fn several_waiting_agents_are_counted_in_the_title_once() {
+        let waiting = |identity: &str| AgentRow {
+            needs_you: true,
+            ..agent(identity)
+        };
+        let state = DashState {
+            theme: Theme {
+                colour: true,
+                depth: Depth::Truecolor,
+                mark: false,
+            },
+            frame: DashFrame {
+                agents: vec![waiting("flights-agent"), waiting("ops-agent")],
+                ..DashFrame::default()
+            },
+            ..DashState::default()
+        };
+        assert_eq!(screen(&state, "2 need you").1, Color::Rgb(217, 95, 45));
+        assert_eq!(screen(&state, "needs you").1, Color::Reset);
     }
 
     #[test]
