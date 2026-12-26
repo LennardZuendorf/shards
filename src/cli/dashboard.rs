@@ -836,7 +836,7 @@ fn draw_header(frame: &mut Frame, area: Rect, state: &DashState, interval: Durat
         Line::styled(
             format!(
                 "{} working, {} ready",
-                state.frame.tasks.claimed.len(),
+                working(&state.frame.tasks).count(),
                 state.frame.tasks.ready.len()
             ),
             dim_style(),
@@ -960,7 +960,8 @@ fn pane_lines(state: &DashState, pane: usize, width: usize) -> Vec<Line<'static>
 
 /// How many rows a pane holds, for the scroll clamp.
 fn pane_rows(state: &DashState, pane: usize) -> usize {
-    pane_lines(state, pane, usize::from(u16::MAX)).len()
+    // The count does not depend on the width, and width 0 pads nothing.
+    pane_lines(state, pane, 0).len()
 }
 
 /// The title of a pane, by index.
@@ -1035,44 +1036,57 @@ fn holdings(row: &AgentRow, room: usize) -> String {
     }
 }
 
+/// The claimed rows that are not blocked: what is in progress.
+fn working(tasks: &TasksByState) -> impl Iterator<Item = &TaskRow> {
+    let blocked: HashSet<&str> = tasks.blocked.iter().map(|row| row.id.as_str()).collect();
+    tasks
+        .claimed
+        .iter()
+        .filter(move |row| !blocked.contains(row.id.as_str()))
+}
+
 /// The tasks pane: claimed, ready, then blocked; each row ends in who holds it or its state.
 /// A claimed task with an unsatisfied blocker is listed once, as blocked.
 fn task_lines(state: &DashState, width: usize) -> Vec<Line<'static>> {
     let tasks = &state.frame.tasks;
-    let slices = [
-        (&tasks.claimed, "claimed", dim_style()),
-        (&tasks.ready, "ready", Style::default()),
-        (&tasks.blocked, "blocked", dim_style()),
-    ];
-    let blocked: HashSet<&str> = tasks.blocked.iter().map(|row| row.id.as_str()).collect();
-    let id_width = slices
+    let rows: Vec<(&TaskRow, Span<'static>)> = working(tasks)
+        .map(|row| {
+            let end = match &row.claimed_by {
+                Some(claimer) => who(state, claimer, dim_style()),
+                None => Span::styled("claimed", dim_style()),
+            };
+            (row, end)
+        })
+        .chain(
+            tasks
+                .ready
+                .iter()
+                .map(|row| (row, Span::styled("ready", Style::default()))),
+        )
+        .chain(
+            tasks
+                .blocked
+                .iter()
+                .map(|row| (row, Span::styled("blocked", dim_style()))),
+        )
+        .collect();
+    if rows.is_empty() {
+        return vec![Line::styled(EMPTY_TASKS, dim_style())];
+    }
+    let id_width = rows
         .iter()
-        .flat_map(|(rows, ..)| rows.iter())
-        .map(|row| row.id.chars().count())
+        .map(|(row, _)| row.id.chars().count())
         .max()
         .unwrap_or(0);
-    let mut lines = Vec::new();
-    for (rows, word, style) in slices {
-        let claimed = word == "claimed";
-        for row in rows {
-            if claimed && blocked.contains(row.id.as_str()) {
-                continue;
-            }
-            let end = match &row.claimed_by {
-                Some(claimer) if claimed => who(state, claimer, style),
-                _ => Span::styled(word, style),
-            };
+    rows.into_iter()
+        .map(|(row, end)| {
             let left = vec![
                 Span::styled(format!("{:<id_width$}  ", row.id), dim_style()),
                 Span::raw(row.title.clone()),
             ];
-            lines.push(ends(left, end, width));
-        }
-    }
-    if lines.is_empty() {
-        return vec![Line::styled(EMPTY_TASKS, dim_style())];
-    }
-    lines
+            ends(left, end, width)
+        })
+        .collect()
 }
 
 /// The recent pane: the vault clock, the title and what happened, newest first.
@@ -2101,6 +2115,14 @@ mod tests {
         let text = pane_text(&frame, 0);
         assert_eq!(text.lines().count(), 1, "{text}");
         assert!(text.ends_with("blocked"), "{text}");
+
+        // Stuck work is not counted as in progress.
+        let state = DashState {
+            frame,
+            ..DashState::default()
+        };
+        assert!(screen(&state, "shards").0.contains("0 working, 0 ready"));
+        assert_eq!(pane_rows(&state, 0), 1);
     }
 
     #[test]
