@@ -94,7 +94,8 @@ export function TaskMini({ task, variant, ready, projectTitle }: { task: Task; v
       <HarnessChip task={task} className="max-w-[45%] shrink group-hover/task:hidden" />
       <span className="flex shrink-0 items-center gap-1.5 group-hover/task:hidden">
         {projectTitle && <span className="hidden max-w-24 truncate text-xs text-muted-foreground sm:inline">{projectTitle}</span>}
-        <DueChip inactive={task.status === "done" || task.status === "cancelled"} due={task.due} />
+        {/* The badge above is this page's one accent. */}
+        <DueChip quiet inactive={task.status === "done" || task.status === "cancelled"} due={task.due} />
         <PriorityFlag priority={task.priority} />
       </span>
       <span className="hidden shrink-0 items-center gap-0.5 group-hover/task:flex group-focus-within/task:flex">

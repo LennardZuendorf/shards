@@ -87,10 +87,13 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
       await expect(page.locator("[data-slot=sidebar-inner]")).not.toBeInViewport();
       for (const width of [1024, 760]) {
         await page.setViewportSize({ width, height: 520 });
-        const frame = await page.locator("[data-slot=sidebar-inset]").boundingBox();
+        // Panels keep the 8px gutter from 768px up and run edge to edge below it. Poll: the
+        // resize settles a moment after the viewport changes.
+        const inset = page.locator("[data-slot=sidebar-inset]");
+        await expect.poll(async () => (await inset.boundingBox()).x).toBe(width >= 768 ? 8 : 0);
+        const frame = await inset.boundingBox();
         const button = await trigger.boundingBox();
         assert.equal(frame.y, 48);
-        assert.equal(frame.x, 8);
         assert.ok(button.y >= 0 && button.y + button.height <= 48 && button.x >= 76, "the toggle stays to the right of the window controls");
       }
       await trigger.click();

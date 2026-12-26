@@ -180,5 +180,13 @@ describe("agents view signal", () => {
     await act(async () => root.render(<QueryClientProvider client={new QueryClient()}><TooltipProvider><Signal /><AgentsView /></TooltipProvider></QueryClientProvider>));
     expect(host.querySelector("[data-signal]")?.textContent).toBe("needs-you");
   });
+  it("keeps overdue dates muted on a member page", async () => {
+    window.location.hash = "#/agents/bot";
+    s.members = ok([{ id: "bot", name: "Bot", kind: "agent" }, { id: "lennard", name: "Lennard", kind: "human" }]);
+    s.open = ok([{ ...late([]), blocked_by: [] }]);
+    await act(async () => root.render(<QueryClientProvider client={new QueryClient()}><TooltipProvider><AgentsView /></TooltipProvider></QueryClientProvider>));
+    expect(host.textContent).toContain("Late");
+    expect(host.querySelector(".text-due-overdue")).toBeNull();
+  });
 });
 
