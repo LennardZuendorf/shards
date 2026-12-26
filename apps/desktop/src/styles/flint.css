@@ -40,6 +40,12 @@
   --sh-complete:     #356B4B;
   --sh-on-complete:  #FFFFFF;
 
+  /* the mark, only */
+  --sh-mark-1:      #1A1815;
+  --sh-mark-accent: #A33E14;
+  --sh-mark-2:      #6E675D;
+  --sh-mark-3:      #A8A194;
+
   /* elevation: hairlines only */
   --sh-shadow-card: 0 0 0 1px var(--sh-line);
   --sh-shadow-tray: 0 0 0 1px var(--sh-line);
@@ -90,6 +96,11 @@
   --sh-selection-fg: #A8C6D5;
   --sh-complete:     #89BD99;
   --sh-on-complete:  #100F0D;
+
+  --sh-mark-1:      #D9D4CA;
+  --sh-mark-accent: #D95F2D;
+  --sh-mark-2:      #A39C90;
+  --sh-mark-3:      #6E675D;
 
   --sh-scrim:       rgb(0 0 0 / 0.6);
 }

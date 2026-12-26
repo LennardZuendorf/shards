@@ -569,8 +569,8 @@ export function AppSidebar({ windowToolbar = false }: { windowToolbar?: boolean 
     <Sidebar collapsible="offcanvas" inert={dockedHidden} aria-hidden={dockedHidden || undefined} className="h-auto border-sidebar-border [--sidebar:var(--sh-tray)]">
       <SidebarHeader className="gap-1 px-3 pt-4 pb-1">
         <div data-tauri-drag-region="deep" className="titlebar-drag @container/brand flex h-8 items-center gap-1 px-1">
-          <ShardsLogo size={20} variant="solid" />
-          <span className="hidden font-heading text-xl font-medium tracking-[-0.045em] @min-[7.25rem]/brand:inline">shards</span>
+          <ShardsLogo size={20} />
+          <span className="hidden font-heading text-xl font-medium tracking-[-0.05em] @min-[7.25rem]/brand:inline">shards</span>
           {!windowToolbar && (isMobile ? openMobile : state === "expanded") && <div className="ml-auto flex shrink-0 items-center">
             <Tooltip>
               <TooltipTrigger asChild>

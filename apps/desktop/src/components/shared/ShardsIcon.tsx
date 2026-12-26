@@ -5,14 +5,13 @@ import { cn } from "@/lib/utils";
 export type ShardsIconSize = 16 | 20 | 24;
 
 function Shape({ shape }: { shape: IconShape }) {
-  const className = shape.acc ? "stroke-carnelian" : undefined;
   switch (shape.tag) {
     case "circle":
-      return <circle {...shape.attrs} className={className} />;
+      return <circle {...shape.attrs} />;
     case "rect":
-      return <rect {...shape.attrs} className={className} />;
+      return <rect {...shape.attrs} />;
     case "path":
-      return <path {...shape.attrs} className={className} />;
+      return <path {...shape.attrs} />;
   }
 }
 

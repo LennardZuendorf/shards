@@ -1,5 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -4 440 108" role="img" aria-labelledby="t"><title id="t">Shards</title>
-<path d="M70.0 2.0L73.5 13.2Q67.6 31.2 82.8 42.6L92.0 72.0L12.0 96.0L26.0 44.0L70.0 2.0Z" fill="none" stroke="#151413" stroke-width="2.5" stroke-linejoin="round"/>
-<path d="M85.9 9.3Q80.0 27.3 95.2 38.7L100.6 19.2Z" fill="#B4471A" stroke="#B4471A" stroke-width="2.5" stroke-linejoin="round"/>
-<text x="124" y="84" fill="#151413" font-family="Geist, ui-sans-serif, system-ui, sans-serif" font-size="96" font-weight="500" letter-spacing="-4.32">shards</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 100" role="img" aria-labelledby="t"><title id="t">Shards</title>
+<path d="M17.00 0.00A17 17 0 0 0 0.00 17.00L0.00 65.31Q0.00 67.51 2.11 66.90L39.13 56.29Q41.24 55.68 42.35 53.78L57.13 28.58Q58.24 26.68 58.24 24.48L58.24 2.20Q58.24 0.00 56.04 0.00Z" fill="#1A1815"/>
+<path d="M100.00 23.48Q100.00 21.28 98.44 19.72L80.28 1.56Q78.72 0.00 76.52 0.00L70.33 0.00Q68.13 0.00 68.13 2.20L68.13 23.19Q68.13 25.39 69.96 26.62L98.18 45.66Q100.00 46.89 100.00 44.69Z" fill="#A33E14"/>
+<path d="M83.00 100.00A17 17 0 0 0 100.00 83.00L100.00 61.02Q100.00 58.82 98.18 57.59L66.61 36.30Q64.79 35.07 63.68 36.97L51.17 58.30Q50.06 60.20 50.95 62.21L66.88 97.99Q67.78 100.00 69.98 100.00Z" fill="#6E675D"/>
+<path d="M0.00 83.00A17 17 0 0 0 17.00 100.00L54.75 100.00Q56.95 100.00 56.06 97.99L42.63 67.84Q41.74 65.83 39.62 66.43L2.11 77.19Q0.00 77.80 0.00 80.00Z" fill="#A8A194"/>
+<text x="124" y="80" fill="#171816" font-family="Geist, ui-sans-serif, system-ui, sans-serif" font-size="96" font-weight="500" letter-spacing="-4.8">shards</text>
 </svg>

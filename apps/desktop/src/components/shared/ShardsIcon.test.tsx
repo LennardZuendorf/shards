@@ -49,9 +49,8 @@ describe("ShardsIcon", () => {
     expect(html).toContain('width="20"');
   });
 
-  it("only claim has a carnelian accent part", () => {
-    const withAccent = names.filter((n) => renderToStaticMarkup(<ShardsIcon name={n} />).includes("stroke-carnelian"));
-    expect(withAccent).toEqual(["claim"]);
+  it("draws every icon in one colour", () => {
+    expect(names.filter((n) => renderToStaticMarkup(<ShardsIcon name={n} />).includes("carnelian"))).toEqual([]);
   });
 
   it("is decorative by default and role=img with a label", () => {

@@ -32,8 +32,8 @@ export interface AvatarProps {
 }
 
 /**
- * Brand v3 identity: agents are a square r6 tile with a line-shard glyph (chosen by a stable hash
- * of the id) or the member's PNG; people are circles with initials or their PNG. Fills are
+ * Identity: agents are a square r6 tile with a glyph cut from the mark (chosen by a stable
+ * hash of the id) or the member's PNG; people are circles with initials or their PNG. Fills are
  * neutral. Each agent glyph carries its identity colour.
  */
 export function Avatar({ id, name, kind, color, avatar, size = "sm", className, tooltip = false, active }: AvatarProps) {
@@ -61,7 +61,7 @@ export function Avatar({ id, name, kind, color, avatar, size = "sm", className, 
       {avatar ? (
         <img src={avatar} alt="" className="size-full rounded-[inherit] object-cover" />
       ) : k === "agent" ? (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinejoin="round" strokeLinecap="round" style={{ color: fill.foreground }} className={s.icon} aria-hidden>
+        <svg data-glyph viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinejoin="round" strokeLinecap="round" style={{ color: fill.foreground }} className={s.icon} aria-hidden>
           <path d={agentGlyph(id)} />
         </svg>
       ) : (

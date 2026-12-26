@@ -93,9 +93,15 @@
 }
 
 @layer base {
-  /* One stroke weight: lucide icons render at 1.5 (brand v3). */
-  .lucide {
-    stroke-width: 1.5;
+  /* One line weight: every icon draws 1.25px on screen, at any size. */
+  .lucide,
+  [data-icon],
+  [data-shard],
+  [data-glyph] {
+    stroke-width: 1.25px;
+  }
+  :is(.lucide, [data-icon], [data-shard], [data-glyph]) * {
+    vector-effect: non-scaling-stroke;
   }
   * {
     @apply border-border outline-ring;
