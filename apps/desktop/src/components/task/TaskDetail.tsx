@@ -33,7 +33,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { openTask, type DetailRendererProps } from "@/app/detail";
 import { hostTaskSetBody, taskAppend, taskGet } from "@/lib/api";
 import { guessMemberKind } from "@/lib/api/host";
-import { parseDue, relativeTime, timestampLabel, toDateKey, weekdayMonthDay } from "@/lib/dates";
+import { isOverdue, parseDue, relativeTime, timestampLabel, toDateKey, weekdayMonthDay } from "@/lib/dates";
 import { useLocalePrefs } from "@/lib/locale";
 import { createDescriptionAutosave, type DescriptionAutosave } from "@/lib/description-autosave";
 import { useMe, useMemberMap, useTask, useTasks } from "@/lib/hooks";
@@ -60,11 +60,13 @@ import {
   ScheduleContent,
   TaskPickerContent,
 } from "./pickers";
+import { useViewSignal } from "./signals";
 import { completeAnimated } from "./selection";
 import { TaskComposer } from "./TaskComposer";
 import { TaskMenuItems } from "./TaskMenu";
 import { TaskRow } from "./TaskRow";
 import { useNow } from "@/lib/now";
+import { rowSignal } from "@/lib/row-signal";
 import { useDetailDraftController, useDetailDraftState } from "@/app/detail-draft-state";
 import { ProjectDot } from "@/components/shared/ProjectDot";
 import { handoffContext } from "@/lib/handoff-context";
@@ -329,6 +331,8 @@ function TitleEditor({ task, actions }: { task: Task; actions: TaskActions }) {
 
 export function StatusLine({ task, actions }: { task: Task; actions: TaskActions }) {
   const members = useMemberMap();
+  // The view beside the detail keeps its one signal; the detail's words go neutral then.
+  const view = useViewSignal();
   // A task queued for an agent has a state to show although nobody holds it (R16). Only the
   // member list confirms an owner is an agent; a name heuristic is not proof of one.
   const state = sessionState(task, (id) => members.get(id)?.kind);
@@ -356,7 +360,7 @@ export function StatusLine({ task, actions }: { task: Task; actions: TaskActions
             {task.tags.some((x) => NEEDS_INPUT_LABELS.includes(x)) ? (
               "needs you"
             ) : state === "error" ? (
-              <span className="text-carnelian">reported an error</span>
+              <span className={view ? "text-muted-foreground" : "text-carnelian"}>reported an error</span>
             ) : state === "awaiting" ? (
               "is blocked"
             ) : (
@@ -662,6 +666,12 @@ const placeholder = "text-muted-foreground";
 function Fields({ task, actions }: { task: Task; actions: TaskActions }) {
   const { weekStart } = useLocalePrefs();
   const now = useNow();
+  const view = useViewSignal();
+  const inactive = task.status === "done" || task.status === "cancelled";
+  // Alone on screen, the detail still carries one accent: its own strongest signal.
+  const hot = view ? null : rowSignal(task, now);
+  const lateDue = !inactive && isOverdue(task.due, now);
+  const lateDeadline = !inactive && isOverdue(task.deadline, now);
   const projects = useProjectMap();
   const project = task.project ? projects.get(task.project) : null;
   const [open, setOpen] = useState<string | null>(null);
@@ -702,7 +712,8 @@ function Fields({ task, actions }: { task: Task; actions: TaskActions }) {
       <FieldRow icon={ShardsGlyph.due} label="Due">
         <Popover {...pop("due")}>
           <PopoverTrigger className={fieldBtn}>
-            {task.due ? <DueChip inactive={task.status === "done" || task.status === "cancelled"} due={task.due} recur={task.recur} recurFrom={task.recur_from} className="text-[13px]" /> : <span className={placeholder}>No date</span>}
+            {task.due ? <DueChip inactive={inactive} quiet={hot !== "overdue"} due={task.due} recur={task.recur} recurFrom={task.recur_from} className="text-[13px]" /> : <span className={placeholder}>No date</span>}
+            {lateDue && <span aria-hidden="true" className="text-xs text-muted-foreground">overdue</span>}
           </PopoverTrigger>
           <PopoverContent align="start" className="w-auto p-0">
             <ScheduleContent
@@ -746,7 +757,8 @@ function Fields({ task, actions }: { task: Task; actions: TaskActions }) {
           <PopoverTrigger className={fieldBtn}>
             {task.deadline ? (
               <>
-                <DeadlineChip inactive={task.status === "done" || task.status === "cancelled"} deadline={task.deadline} className="text-[13px]" />
+                <DeadlineChip inactive={inactive} quiet={hot !== "overdue" || lateDue} deadline={task.deadline} className="text-[13px]" />
+                {lateDeadline && <span aria-hidden="true" className="text-xs text-muted-foreground">overdue</span>}
                 <span className="text-xs text-muted-foreground">{deadline && weekdayMonthDay(deadline.date)}</span>
               </>
             ) : (

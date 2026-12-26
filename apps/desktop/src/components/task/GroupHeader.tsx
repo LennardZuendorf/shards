@@ -43,7 +43,7 @@ const CHEVRON: Record<GroupHeaderTier, string> = {
   subsub: "opacity-60 group-hover/gh:opacity-100",
 };
 
-export function GroupHeader({ tier, title, name, count, collapsible, collapsed, onToggle, dim, tone, actions }: GroupHeaderProps) {
+export function GroupHeader({ tier, title, name, count, collapsible, collapsed, onToggle, dim, actions }: GroupHeaderProps) {
   const Heading = tier === "sub" ? "h3" : tier === "subsub" ? "h4" : "h2";
   return (
     <header className={cn("group/gh flex items-center", ROOT[tier])} data-group-tier={tier}>
@@ -68,7 +68,6 @@ export function GroupHeader({ tier, title, name, count, collapsible, collapsed, 
           TITLE[tier],
           collapsible && "cursor-pointer select-none",
           dim && "font-medium text-muted-foreground",
-          tone === "danger" && "text-due-overdue",
         )}
       >
         {title}

@@ -17,7 +17,9 @@ import { useViewSignal } from "./signals";
 import { TaskTable } from "./table/TaskTable";
 import { TaskList, type TaskGroupSpec } from "./TaskList";
 import { TaskRow } from "./TaskRow";
+import { StatusLine } from "./TaskDetail";
 import { useTaskViewModel } from "./useTaskTable";
+import type { TaskActions } from "./actions";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -101,6 +103,15 @@ describe("signals a surface draws", () => {
     const group: TaskGroupSpec = { key: "all", title: "All", label: "All", tasks: [both], dropArgs: () => null };
     const html = await htmlOf(<WithStateColumn group={group} />);
     expect(html).toContain('data-state-kind="needs"');
+  });
+
+  it("keeps the detail's error words neutral beside a view that has its signal", async () => {
+    const broke = { ...asks, id: "t-broke", tags: ["error"] } as Task;
+    const group: TaskGroupSpec = { key: "all", title: "All", label: "All", tasks: [asks], dropArgs: () => null };
+    const actions = { me: "lennard" } as TaskActions;
+    expect(await htmlOf(<StatusLine task={broke} actions={actions} />)).toContain("text-carnelian");
+    const beside = await htmlOf(<><TaskList groups={[group]} storageKey="beside" /><section data-detail=""><StatusLine task={broke} actions={actions} /></section></>);
+    expect(beside.split("data-detail")[1]).not.toContain("text-carnelian");
   });
 });
 

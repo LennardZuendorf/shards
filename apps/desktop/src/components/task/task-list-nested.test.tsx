@@ -208,7 +208,8 @@ describe("ttv/11 nested group headers", () => {
   it("keeps the Overdue tone ember at every depth", async () => {
     await mount(state(["project", "due"]));
     const overdue = [...document.querySelectorAll("h3")].find((h) => h.textContent === "Overdue");
-    expect(overdue?.className).toContain("text-due-overdue");
+    // The heading stays neutral: the rows and the signal line carry the one accent.
+    expect(overdue?.className).not.toContain("text-due-overdue");
     const today = [...document.querySelectorAll("h3")].find((h) => h.textContent === "Today");
     expect(today?.className).not.toContain("text-due-overdue");
   });

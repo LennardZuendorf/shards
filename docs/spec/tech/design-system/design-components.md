@@ -10,7 +10,7 @@ updated: 2026-12-26
 
 | Pattern | Rules |
 |---|---|
-| Task row | Title, who, when, and nothing else; who is one of agent tile with name, person, "blocked" or "needs you". While the detail is open who leaves the row, except a needs-you or error signal. Completed rows also name their project. Labels, priority, recurrence, deadline and subtasks stay in the detail, table, context menu and palette, all by keyboard too |
+| Task row | Title, who, when, and nothing else; who is one of agent tile with name, person, "blocked" or "needs you". While the detail is open who leaves the row, except a needs-you or error signal. Completed rows also name their project. The date may be the nearer deadline, with a repeat mark when it recurs; a parent keeps its expander. Labels, priority and the rest stay in the detail, table, context menu and palette, all by keyboard too |
 | Task detail | Id, title, one sentence for who works on it, notes, set fields only, what it blocks, actions at the bottom (Finish, then Release) |
 | Task card | Title up to three lines, who left, date right; the column says the state |
 | Task table | Native table, sticky header and group rows, sort badges, column menu; muted except the title, ids and dates in mono |

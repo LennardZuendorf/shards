@@ -55,6 +55,7 @@ export function AgentsView() {
     [id, board],
   );
   useSignalSource(signalled);
+  const crew = useMemo(() => new Set(board.agents.map((c) => c.member.id)), [board]);
   const signal = useViewSignal();
   useHeaderTitle(focused ? focused.member.name : null);
 
@@ -149,7 +150,7 @@ export function AgentsView() {
             </div>
           ) : (
             <div>
-              {[...board.agents].sort((a, b) => Number(!!askingTask(b)) - Number(!!askingTask(a))).map((card) => <AgentCrewRow key={card.member.id} signal={signal} card={card} unread={unread} onAssign={setAssignTo} />)}
+              {[...board.agents].sort((a, b) => Number(!!askingTask(b)) - Number(!!askingTask(a))).map((card) => <AgentCrewRow key={card.member.id} signal={signal} crew={crew} card={card} unread={unread} onAssign={setAssignTo} />)}
             </div>
           )}
         </section>

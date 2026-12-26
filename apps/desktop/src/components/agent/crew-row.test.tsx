@@ -11,14 +11,14 @@ const task = (id: string, tags: string[] = []): Task =>
   ({ id, type: "task", title: id, tags, status: "claimed", owner: null, claimed_by: "codex", blocks: [], blocked_by: [] }) as unknown as Task;
 
 const one = { kind: "needs-you", count: 1 } as const;
-const row = (awaiting: Task[], signal: ViewSignal | null = one, held = awaiting, state = "awaiting") => {
+const row = (awaiting: Task[], signal: ViewSignal | null = one, held = awaiting, state = "awaiting", crew?: Set<string>) => {
   const card = {
     member: { id: "codex", name: "Codex", kind: "agent" },
     state, claimed: held, awaiting, errored: held.filter((t) => t.tags.includes("error")), queue: [], activity: [], memories: 0, scratch: 0, doneToday: 0,
   } as unknown as IdentityCard;
   return renderToStaticMarkup(
     <TooltipProvider>
-      <AgentCrewRow card={card} signal={signal} onAssign={() => {}} />
+      <AgentCrewRow card={card} signal={signal} crew={crew} onAssign={() => {}} />
     </TooltipProvider>,
   );
 };
@@ -67,6 +67,14 @@ describe("crew row action", () => {
     const html = row([task("blocked")], { kind: "error", count: 1 }, [task("one"), task("two"), broke], "error");
     expect(html.indexOf(">broke</button>")).toBeGreaterThan(-1);
     expect(html.indexOf(">broke</button>")).toBeLessThan(html.indexOf(">one</button>"));
+    expect(html).toContain(">Open task<");
+  });
+
+  it("leaves the question to the agent that holds the task", () => {
+    const shared = { ...task("asks", ["needs-input"]), owner: "codex", claimed_by: "claude" } as Task;
+    const html = row([shared], one, [], "awaiting", new Set(["codex", "claude"]));
+    expect(html).not.toContain("text-carnelian");
+    expect(html).not.toContain(">Answer<");
     expect(html).toContain(">Open task<");
   });
 });

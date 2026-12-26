@@ -45,7 +45,7 @@ export function GroupRow({ row, colSpan, level, top, aria, onToggle }: GroupRowP
   const heading = (
     <>
       {chevron}
-      <span className={cn("min-w-0 truncate", outer ? "text-[14.5px] font-semibold tracking-tight" : "text-[13.5px] font-medium", def?.dim && "font-medium text-muted-foreground", def?.tone === "danger" && "text-due-overdue")}>{title}</span>
+      <span className={cn("min-w-0 truncate", outer ? "text-[14.5px] font-semibold tracking-tight" : "text-[13.5px] font-medium", def?.dim && "font-medium text-muted-foreground")}>{title}</span>
       {g.count > 0 && <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">{g.count}</span>}
     </>
   );
