@@ -4,12 +4,16 @@ The research and decisions behind Shards. These are dated notes, not documentati
 and the [specification](../spec/README.md) disagree, the specification wins. Older notes use the
 project's former name, `mesh`.
 
+## Use
+
 The specs cite these files:
 
 - `(research: <name> §n)` → `docs/research/<name>.md`, section n.
 - `DECISIONS Dn` → [DECISIONS.md](DECISIONS.md), decision Dn.
 
-## Decision brief (2026-10-15)
+## Layout
+
+### Decision brief (2026-10-15)
 
 | File | Covers |
 |---|---|
@@ -24,12 +28,15 @@ The specs cite these files:
 | [mcp-oauth.md](mcp-oauth.md) | Remote MCP over Streamable HTTP with OAuth 2.1: spec, clients, crates, identity |
 | [tauri.md](tauri.md) | Tauri 2.12 + React stack, IPC, plugins, browser mode, versions |
 
-## Later research
+### Later research
 
 | File | Covers |
 |---|---|
 | [private-remote-review.md](private-remote-review.md) | Review of the private remote access proposal (2026-10-28) |
 | [private-remote-feasibility.md](private-remote-feasibility.md) | What is and is not proven for private remote MCP (2026-11-02) |
 | [resident-core-spec-gap-report.md](resident-core-spec-gap-report.md) | Approved versus merged daemon specs (2026-12-05) |
+| [shards-hub-spike.md](shards-hub-spike.md) | Whether the Rust core runs on Cloudflare Workers (2026-12-22) |
 | [local-agent-harness/](local-agent-harness) | Agent hook, skill and packaging tests |
 | [release-pipeline/](release-pipeline) | Release verification records |
+
+Back to the [README](../../README.md).

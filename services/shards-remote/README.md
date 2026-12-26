@@ -12,9 +12,23 @@ MCP client ──tailnet──▶ shards-remote ──tailnet──▶ shards-ga
 > **Only tested locally.** No image build, Vercel deployment or real tailnet run has been recorded. The root `vercel.json` keeps it at zero instances.
 > Connecting the repository to Vercel is not approval to activate it.
 
-Setting up the gateway and its grants is covered in [Private remote MCP](../../docs/private-remote-mcp.md).
+## Run
 
-## Check it
+`.env.example` lists every setting. Inject real values at runtime and never commit them.
+
+Three secrets do three jobs. None replaces another:
+
+| Secret | Proves |
+|---|---|
+| Tailscale enrollment key | This service may join the tailnet as a tagged, ephemeral node |
+| Connector token | This service may talk to the gateway |
+| Client grant token | The caller may use the vault; sent as the MCP bearer token |
+
+Both origins must be exact `https://*.ts.net` origins, and the gateway needs a valid TLS certificate.
+Grants are issued and revoked with `shards-gateway` on the vault machine, which must stay awake and
+reachable.
+
+## Develop
 
 Use Node 24.15.0 and pnpm 12.6.0:
 
@@ -32,23 +46,9 @@ cargo build -p shards-gateway -p shards-host --bins
 SHARDS_GATEWAY_BIN="$PWD/target/debug/shards-gateway" pnpm -C services/shards-remote test
 ```
 
-## Configure it
+## Notes
 
-`.env.example` lists every setting. Inject real values at runtime and never commit them.
-
-Three secrets do three jobs. None replaces another:
-
-| Secret | Proves |
-|---|---|
-| Tailscale enrollment key | This service may join the tailnet as a tagged, ephemeral node |
-| Connector token | This service may talk to the gateway |
-| Client grant token | The caller may use the vault; sent as the MCP bearer token |
-
-Both origins must be exact `https://*.ts.net` origins, and the gateway needs a valid TLS certificate.
-Grants are issued and revoked with `shards-gateway` on the vault machine, which must stay awake and
-reachable.
-
-## How it behaves
+### How it behaves
 
 - **Requests:** only `POST /mcp`, one JSON-RPC message each. Batches, sessions and resume headers are
   rejected. `Host`, and `Origin` when present, must match the private origin.
@@ -68,7 +68,7 @@ call ran, not that it succeeded.
 **Large integers** keep every digit on the wire, but most JavaScript clients round them when parsing. Use a
 lossless JSON decoder or read the text content if you need full 64-bit values.
 
-## Before the first deployment
+### Before the first deployment
 
 The Dockerfile pins its Node and Tailscale images by digest and needs no TUN device or privileged mode.
 
@@ -88,3 +88,5 @@ project to prove each of these:
 - [ ] The trial's nodes, Service, keys and cloud resources are removed afterwards
 
 Do not add a public route or Tailscale Funnel as a fallback.
+
+Setting up the gateway and its grants: [Private remote MCP](../../docs/private-remote-mcp.md).
