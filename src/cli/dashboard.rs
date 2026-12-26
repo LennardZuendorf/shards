@@ -75,6 +75,9 @@ pub struct TaskRow {
     pub title: String,
     /// The claimer, for the claimed slice; `None` for ready and blocked rows.
     pub claimed_by: Option<String>,
+    /// Tagged as waiting for an answer and held by nobody: the row itself says so.
+    #[serde(default)]
+    pub waiting: bool,
 }
 
 /// The three slices of the tasks pane, in the order the pane renders them.
@@ -202,6 +205,12 @@ fn agent_rows(
 /// The labels an agent sets on a task it holds when it waits for an answer.
 const NEEDS_INPUT_TAGS: [&str; 2] = ["needs-input", "awaiting-input"];
 
+fn is_waiting(task: &Task) -> bool {
+    task.tags
+        .iter()
+        .any(|tag| NEEDS_INPUT_TAGS.contains(&tag.as_str()))
+}
+
 /// Every task, open and done.
 fn every_task(cfg: &Config) -> Vec<Task> {
     let filter = Filter {
@@ -229,11 +238,7 @@ fn waiting_identities(cfg: &Config, every: &[Task]) -> HashSet<String> {
     every
         .iter()
         .filter(|task| matches!(task.status.as_str(), "open" | "claimed"))
-        .filter(|task| {
-            task.tags
-                .iter()
-                .any(|tag| NEEDS_INPUT_TAGS.contains(&tag.as_str()))
-        })
+        .filter(|task| is_waiting(task))
         .filter_map(|task| task.claimed_by.clone())
         .filter(|identity| you != Some(identity.as_str()))
         .collect()
@@ -266,6 +271,9 @@ fn task_rows(
         .unwrap_or_default()
         .into_iter()
         .map(|view| TaskRow {
+            waiting: view.item.status == "open"
+                && view.item.claimed_by.is_none()
+                && is_waiting(&view.item),
             id: view.item.id,
             title: view.item.title,
             claimed_by: view.item.claimed_by,
@@ -520,7 +528,7 @@ pub fn run(ctx: &mut Ctx, args: DashboardArgs) -> Result<()> {
     };
     let mut source = DaemonSource { ctx };
 
-    let session = CrosstermSession::enter()?;
+    let session = CrosstermSession::enter(source.ctx.style().depth == Depth::Ansi16)?;
     // From here on every exit path is the guard's: a quit, an error, or the unwind `main`
     // catches.
     let mut guard = SessionGuard::new(session);
@@ -684,21 +692,63 @@ trait Session {
     fn restore(&mut self);
 }
 
+/// Crossterm writes even the basic colours as `38;5;N`. At sixteen colours this writes their
+/// plain SGR codes instead, one flushed frame at a time.
+struct Screen<W: io::Write> {
+    out: W,
+    frame: Vec<u8>,
+    sixteen: bool,
+}
+
+impl<W: io::Write> io::Write for Screen<W> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.frame.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        if self.sixteen {
+            self.frame = basic_colours(&self.frame);
+        }
+        self.out.write_all(&self.frame)?;
+        self.frame.clear();
+        self.out.flush()
+    }
+}
+
+/// `ESC[38;5;N` for the hues the dashboard uses, as `ESC[3x` or `ESC[9x`.
+fn basic_colours(bytes: &[u8]) -> Vec<u8> {
+    let mut text = String::from_utf8_lossy(bytes).into_owned();
+    for (index, sgr) in [(2, 32), (3, 33), (7, 37), (8, 90)] {
+        for end in [';', 'm'] {
+            text = text.replace(
+                &format!("\x1b[38;5;{index}{end}"),
+                &format!("\x1b[{sgr}{end}"),
+            );
+        }
+    }
+    text.into_bytes()
+}
+
 /// The real terminal: raw mode plus the alternate screen, drawn through crossterm.
 struct CrosstermSession {
-    terminal: Terminal<CrosstermBackend<Stdout>>,
+    terminal: Terminal<CrosstermBackend<Screen<Stdout>>>,
 }
 
 impl CrosstermSession {
     /// Enter the alternate screen and raw mode.
-    fn enter() -> io::Result<CrosstermSession> {
+    fn enter(sixteen: bool) -> io::Result<CrosstermSession> {
         enable_raw_mode()?;
         // Anything that fails past this point must undo the raw mode it already set, or a
         // failure that never reached the guard would leave the shell broken.
         let entered = (|| -> io::Result<CrosstermSession> {
             execute!(io::stdout(), EnterAlternateScreen)?;
             Ok(CrosstermSession {
-                terminal: Terminal::new(CrosstermBackend::new(io::stdout()))?,
+                terminal: Terminal::new(CrosstermBackend::new(Screen {
+                    out: io::stdout(),
+                    frame: Vec::new(),
+                    sixteen,
+                }))?,
             })
         })();
         if entered.is_err() {
@@ -868,16 +918,23 @@ fn mark_lines(theme: Theme) -> Vec<Line<'static>> {
         .collect()
 }
 
-/// `left`, then `right` flush with the edge; `left`'s last span is cut to make room.
+/// `left`, then `right` flush with the edge. The last span of `left` is cut to make room, but
+/// `left` keeps at least half the line: after that `right` is cut, so a label never vanishes.
 fn ends(mut left: Vec<Span<'static>>, right: Span<'static>, width: usize) -> Line<'static> {
-    let taken = right.width() + 1;
     let used: usize = left.iter().map(Span::width).sum();
+    let floor = used.min(width / 2);
+    let most = width.saturating_sub(floor + 1);
+    let right = if right.width() > most {
+        Span::styled(cut_to(&right.content, most), right.style)
+    } else {
+        right
+    };
+    let taken = right.width() + 1;
     if used + taken > width {
         if let Some(last) = left.pop() {
             let others: usize = left.iter().map(Span::width).sum();
             let room = width.saturating_sub(others + taken);
-            let cut = cut_to(&last.content, room);
-            left.push(Span::styled(cut, last.style));
+            left.push(Span::styled(cut_to(&last.content, room), last.style));
         }
     }
     let used: usize = left.iter().map(Span::width).sum();
@@ -887,22 +944,43 @@ fn ends(mut left: Vec<Span<'static>>, right: Span<'static>, width: usize) -> Lin
     Line::from(left)
 }
 
-/// `text` in at most `room` terminal cells, ending in `…`. Wide characters take two.
+/// `text` in at most `room` terminal cells, ending in `…`. The width is measured on the string
+/// built so far: an emoji followed by a variation selector is wider than its two characters.
 fn cut_to(text: &str, room: usize) -> String {
     if room == 0 {
         return String::new();
     }
     let mut cut = String::new();
-    let mut used = 0;
     for ch in text.chars() {
-        used += Span::raw(ch.to_string()).width();
-        if used >= room {
+        cut.push(ch);
+        if Span::raw(cut.as_str()).width() >= room {
+            cut.pop();
             break;
         }
-        cut.push(ch);
     }
     cut.push('…');
     cut
+}
+
+/// How many rows wait for you: waiting agents, and waiting tasks nobody holds.
+fn signals(frame: &DashFrame) -> usize {
+    let tasks = &frame.tasks;
+    frame.agents.iter().filter(|a| a.needs_you).count()
+        + tasks
+            .ready
+            .iter()
+            .chain(&tasks.blocked)
+            .filter(|row| row.waiting)
+            .count()
+}
+
+/// The style of one row's `needs you`: carnelian only when it is the only one on screen.
+fn needs_you_style(state: &DashState) -> Style {
+    if signals(&state.frame) == 1 {
+        state.theme.hue(Hue::Carnelian)
+    } else {
+        dim_style()
+    }
 }
 
 /// Draw one pane: a bold title, moss when focused, then its rows from the scroll offset.
@@ -919,22 +997,20 @@ fn render_pane(frame: &mut Frame, area: Rect, pane: usize, state: &DashState) {
         };
     }
     let heading = vec![Span::styled(title, style)];
-    let waiting = state.frame.agents.iter().filter(|a| a.needs_you).count();
-    let heading = match pane {
-        0 => ends(
+    // Several at once: one title says it, and the rows stay quiet. It is the agents' title
+    // unless a task nobody holds is among them.
+    let total = signals(&state.frame);
+    let by_agents = state.frame.agents.iter().filter(|a| a.needs_you).count();
+    let speaker = if by_agents == total { 1 } else { 0 };
+    let need = (total > 1 && pane == speaker)
+        .then(|| Span::styled(format!("{total} need you"), state.theme.hue(Hue::Carnelian)));
+    let heading = match (need, pane) {
+        (Some(need), _) => ends(heading, need, width),
+        (None, 0) => ends(
             heading,
             Span::styled(
                 format!("{} ready", state.frame.tasks.ready.len()),
                 dim_style(),
-            ),
-            width,
-        ),
-        // Several at once: the title says it, once, and the rows stay quiet.
-        1 if waiting > 1 => ends(
-            heading,
-            Span::styled(
-                format!("{waiting} need you"),
-                state.theme.hue(Hue::Carnelian),
             ),
             width,
         ),
@@ -984,19 +1060,13 @@ fn agents_lines(state: &DashState, width: usize) -> Vec<Line<'static>> {
     if agents.is_empty() {
         return vec![Line::styled(EMPTY_AGENTS, dim_style())];
     }
-    let alone = agents.iter().filter(|a| a.needs_you).count() == 1;
     agents
         .iter()
         .map(|row| {
             let name = who(state, &row.identity, Style::default());
             let room = width.saturating_sub(name.width() + 1);
             let word = if row.needs_you {
-                let style = if alone {
-                    state.theme.hue(Hue::Carnelian)
-                } else {
-                    dim_style()
-                };
-                Span::styled("needs you", style)
+                Span::styled("needs you", needs_you_style(state))
             } else {
                 Span::styled(holdings(row, room), dim_style())
             };
@@ -1049,7 +1119,7 @@ fn working(tasks: &TasksByState) -> impl Iterator<Item = &TaskRow> {
 /// A claimed task with an unsatisfied blocker is listed once, as blocked.
 fn task_lines(state: &DashState, width: usize) -> Vec<Line<'static>> {
     let tasks = &state.frame.tasks;
-    let rows: Vec<(&TaskRow, Span<'static>)> = working(tasks)
+    let mut rows: Vec<(&TaskRow, Span<'static>)> = working(tasks)
         .map(|row| {
             let end = match &row.claimed_by {
                 Some(claimer) => who(state, claimer, dim_style()),
@@ -1070,6 +1140,13 @@ fn task_lines(state: &DashState, width: usize) -> Vec<Line<'static>> {
                 .map(|row| (row, Span::styled("blocked", dim_style()))),
         )
         .collect();
+    // What waits for you comes first, so it cannot sit below the fold.
+    rows.sort_by_key(|(row, _)| !row.waiting);
+    for (row, end) in &mut rows {
+        if row.waiting {
+            *end = Span::styled("needs you", needs_you_style(state));
+        }
+    }
     if rows.is_empty() {
         return vec![Line::styled(EMPTY_TASKS, dim_style())];
     }
@@ -1181,7 +1258,7 @@ fn status_line(state: &DashState) -> Line<'static> {
         return Line::default();
     };
     let (head, tail) = status.split_once(':').unwrap_or((status, ""));
-    let taken = state.frame.agents.iter().any(|a| a.needs_you);
+    let taken = signals(&state.frame) > 0;
     let style = if taken {
         dim_style()
     } else {
@@ -1848,16 +1925,19 @@ mod tests {
                     id: "t-A".to_string(),
                     title: "Ready work".to_string(),
                     claimed_by: None,
+                    waiting: false,
                 }],
                 blocked: vec![TaskRow {
                     id: "t-B".to_string(),
                     title: "Blocked work".to_string(),
                     claimed_by: None,
+                    waiting: false,
                 }],
                 claimed: vec![TaskRow {
                     id: "t-C".to_string(),
                     title: "Claimed work".to_string(),
                     claimed_by: Some("alice".to_string()),
+                    waiting: false,
                 }],
             },
             activity: vec![ActivityRow {
@@ -2114,6 +2194,7 @@ mod tests {
             id: "t-1".to_string(),
             title: "Stuck".to_string(),
             claimed_by: Some("alice".to_string()),
+            waiting: false,
         };
         let frame = DashFrame {
             tasks: TasksByState {
@@ -2165,6 +2246,91 @@ mod tests {
         );
         assert_eq!(line.width(), 20, "{line}");
         assert!(line.to_string().ends_with("… ready"), "{line}");
+    }
+
+    #[test]
+    fn an_emoji_title_is_cut_by_what_it_draws() {
+        let line = ends(
+            vec![Span::raw("t-1  "), Span::raw("\u{2764}\u{fe0f}".repeat(30))],
+            Span::raw("ops-agent"),
+            40,
+        );
+        assert_eq!(line.width(), 40, "{line}");
+        assert!(line.to_string().ends_with("… ops-agent"), "{line}");
+    }
+
+    #[test]
+    fn a_narrow_line_cuts_the_right_side_before_the_label_vanishes() {
+        let line = ends(
+            vec![Span::raw("shards")],
+            Span::raw("mine:off · refreshed 09:41:07 UTC · 2s"),
+            31,
+        );
+        assert!(line.to_string().starts_with("shards mine:off"), "{line}");
+        assert_eq!(line.width(), 31);
+        let row = ends(vec![Span::raw("links")], Span::raw("x".repeat(40)), 20);
+        assert!(row.to_string().starts_with("links x"), "{row}");
+    }
+
+    #[test]
+    fn a_released_task_that_waits_says_needs_you_on_its_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = config_for(dir.path());
+        task(
+            dir.path(),
+            "t-free",
+            "Which fare source",
+            "open",
+            "bob",
+            None,
+            &[],
+        );
+        task(dir.path(), "t-idle", "Other work", "open", "bob", None, &[]);
+        let path = dir.path().join("tasks/open/t-free.md");
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(&path, text.replace("tags: []", "tags: [needs-input]")).unwrap();
+        let mut state = DashState {
+            theme: Theme {
+                colour: true,
+                depth: Depth::Truecolor,
+                mark: false,
+            },
+            frame: snapshot(&cfg, false),
+            ..DashState::default()
+        };
+        let first = pane_lines(&state, 0, 60)[0].to_string();
+        assert!(
+            first.starts_with("t-free") && first.ends_with("needs you"),
+            "{first}"
+        );
+        let carnelian = Color::Rgb(217, 95, 45);
+        assert_eq!(screen(&state, "needs you").1, carnelian);
+
+        // A second signal: the title says it once and the rows go quiet.
+        state.frame.agents[0].needs_you = true;
+        assert_eq!(screen(&state, "2 need you").1, carnelian);
+        assert_eq!(screen(&state, "needs you").1, Color::Reset);
+    }
+
+    #[test]
+    fn sixteen_colours_are_written_as_plain_sgr_codes() {
+        let mut screen = Screen {
+            out: Vec::new(),
+            frame: Vec::new(),
+            sixteen: true,
+        };
+        for colour in [
+            crossterm::style::Color::DarkYellow,
+            crossterm::style::Color::DarkGreen,
+            crossterm::style::Color::Grey,
+            crossterm::style::Color::DarkGrey,
+        ] {
+            execute!(screen, crossterm::style::SetForegroundColor(colour)).unwrap();
+        }
+        assert_eq!(
+            String::from_utf8_lossy(&screen.out),
+            "\x1b[33m\x1b[32m\x1b[37m\x1b[90m"
+        );
     }
 
     #[test]
