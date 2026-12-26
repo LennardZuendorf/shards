@@ -327,6 +327,23 @@ project, the Upcoming day, or today from Today.
 - **When** the operator types "Renew passport #Home /Errands @admin p2 +claude next fri {oct 31}" and presses Enter
 - **Then** a task "Renew passport" is created in Home › Errands, label admin, high priority, assigned to claude, due next Friday, deadline 31 October
 
+Amended 2026-12-25 (app-polish, daily use): the adding key SHALL add the task even when the
+autocomplete list is open and the typed token already names the highlighted entry. Closing the box
+with Escape or a click outside MUST keep the typed text for the next time it opens; Cancel
+discards it. "every month on the 15th" and "every month on 15th" mean the same day of the month.
+
+#### Scenario: Complete token, then Enter
+
+- **Given** the label "admin" exists
+- **When** the operator types "Buy stamps @admin" and presses Enter
+- **Then** the task is added with the label, without a second Enter
+
+#### Scenario: Escape keeps the draft
+
+- **Given** quick add holds typed text
+- **When** the operator presses Escape and opens quick add again
+- **Then** the text is still there
+
 #### Scenario: Literal text
 
 - **Given** the operator types "Read May report"
@@ -538,6 +555,19 @@ single "Choose your vault and name" screen instead of an error.
 - **Given** a machine with no Shards configuration
 - **When** the app starts
 - **Then** it asks for a vault folder and a name, and after confirming shows an empty Inbox
+
+Amended 2026-12-25 (app-polish): "no vault is configured" means the config file does not exist. An
+existing config that cannot be read or is invalid keeps its error message and MUST NOT be
+overwritten. Setup writes the vault folder, the operator's identity (`[core].me`, made from the
+name) and one human member carrying the name. The first-run screen is desktop only. Changing the
+vault folder MUST be refused while the configuration links the vault to something outside it
+(sync, Todoist, a search index collection, a space stored elsewhere) or `SHARDS_VAULT` overrides it.
+
+#### Scenario: A broken config is left alone
+
+- **Given** a config file that does not parse
+- **When** the app starts
+- **Then** it shows the parse error and writes nothing
 
 #### Scenario: Browser mode vault is fixed
 
