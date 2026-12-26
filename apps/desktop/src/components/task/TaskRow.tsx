@@ -90,6 +90,8 @@ export interface TaskRowProps {
   showDue?: boolean;
   /** Rows inside the detail (subtasks) keep who while it is open. */
   keepWho?: boolean;
+  /** A row no list publishes (a subtask in the detail) never takes the view's carnelian. */
+  quiet?: boolean;
   /** Compact: 36px minimum; metadata may grow the row. */
   density?: Density;
 }
@@ -183,6 +185,7 @@ function TaskRowImpl({
   drag,
   showDue = true,
   keepWho = false,
+  quiet = false,
   density = "comfortable",
 }: TaskRowProps) {
   useLocaleChanges();
@@ -225,7 +228,7 @@ function TaskRowImpl({
   const signal = rowSignal(task, now);
   const view = useViewSignal();
   // One carnelian per view: a row carries it only when it alone holds the strongest signal.
-  const carries = !!signal && (!view || (view.kind === signal && view.count === 1));
+  const carries = !quiet && !!signal && (!view || (view.kind === signal && view.count === 1));
   const hot = carries ? "text-carnelian" : "text-muted-foreground";
 
   const owner = task.owner;

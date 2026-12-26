@@ -1,6 +1,9 @@
 /** The Table layout's cells (ttv/15): one renderer per column, reusing the list row controls. */
 import { CalendarIcon, CheckIcon, ChevronRightIcon, CircleDashedIcon, InboxIcon } from "lucide-react";
 import { useCarriedSignal } from "../signals";
+import { SyncBadge } from "@/components/todoist/SyncBadge";
+import { useNow } from "@/lib/now";
+import { rowSignal } from "@/lib/row-signal";
 import { ShardsGlyph, type IconComponent } from "@/components/shared/ShardsIcon";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { MemberAvatar } from "@/components/shared/Avatar";
@@ -32,6 +35,8 @@ export interface CellContext {
   onToggleParent: () => void;
   onEditDone: () => void;
   compact: boolean;
+  /** Without the State column the title says what asks for attention. */
+  stateShown: boolean;
 }
 
 const Empty = () => (
@@ -156,6 +161,7 @@ export function TitleCell(c: CellContext) {
           {row.subtaskCount}
         </span>
       )}
+      {!c.stateShown && <SignalMark task={task} />}
     </div>
   );
 }
@@ -209,8 +215,27 @@ export function Cell({ id, ctx: c }: { id: Exclude<ColumnId, "select">; ctx: Cel
   }
 }
 
+/** Needs you or error, in the words a list row uses. */
+function SignalMark({ task }: { task: Task }) {
+  const carried = useCarriedSignal(task);
+  const own = rowSignal(task, useNow());
+  if (own !== "needs-you" && own !== "error") return null;
+  const hot = carried === own;
+  const tone = cn("inline-flex shrink-0 items-center gap-1.5 text-[13px]", hot ? "text-carnelian" : "text-muted-foreground");
+  if (own === "error" && task.sync_state === "conflict") return <SyncBadge task={task} className={tone} />;
+  return (
+    <span className={tone}>
+      {hot && own === "needs-you" && <span aria-hidden="true" className="size-1.5 rounded-full bg-carnelian" />}
+      {own === "needs-you" ? "needs you" : "error"}
+    </span>
+  );
+}
+
 function SignalState({ task, state }: { task: Task; state: RowState }) {
   const carried = useCarriedSignal(task);
+  const own = rowSignal(task, useNow());
+  // A sync conflict counts as an error, so the row has to show it.
+  if (own === "error" && task.sync_state === "conflict") return <SyncBadge task={task} className={carried === "error" ? "text-carnelian" : "text-muted-foreground"} />;
   return <StateCell state={state} quiet={carried !== "needs-you" && carried !== "error"} />;
 }
 

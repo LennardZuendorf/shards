@@ -286,6 +286,7 @@ const TableTaskRow = memo(function TableTaskRow({ row, columns, compact, copy, t
     checked: done || completing,
     editing,
     compact,
+    stateShown: columns.some((c) => c.id === "state"),
     onCheck: () => (done ? actions.reopen(task) : completeAnimated(task, actions.complete)),
     onToggleParent: () => toggleParent(task.id),
     onEditDone: () => startEditing(null),

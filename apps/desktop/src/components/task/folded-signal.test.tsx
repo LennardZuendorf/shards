@@ -13,7 +13,9 @@ vi.mock("./TaskComposer", () => ({ TaskComposer: () => null }));
 
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useViewSignal } from "./signals";
+import { TaskTable } from "./table/TaskTable";
 import { TaskList, type TaskGroupSpec } from "./TaskList";
+import { TaskRow } from "./TaskRow";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -49,3 +51,33 @@ describe("view signal and folded groups", () => {
     expect(await signalFor(true)).toBe("none");
   });
 });
+
+async function htmlOf(node: React.ReactNode) {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  await act(async () => root.render(<QueryClientProvider client={new QueryClient()}><TooltipProvider>{node}</TooltipProvider></QueryClientProvider>));
+  const html = host.innerHTML;
+  await act(async () => root.unmount());
+  return html;
+}
+
+describe("signals a surface draws", () => {
+  it("keeps a row no list publishes muted", async () => {
+    expect(await htmlOf(<TaskRow task={asks} keepWho />)).toContain("text-carnelian");
+    expect(await htmlOf(<TaskRow task={asks} keepWho quiet />)).not.toContain("text-carnelian");
+  });
+
+  it("shows a sync conflict in its table row", async () => {
+    const conflict = { ...asks, id: "t-sync", tags: [], status: "open", claimed_by: null, source: "todoist", sync_state: "conflict" } as Task;
+    const group: TaskGroupSpec = { key: "all", title: "All", label: "All", tasks: [conflict], dropArgs: () => null };
+    expect(await htmlOf(<TaskTable groups={[group]} storageKey="conflict" />)).toMatch(/conflict/i);
+  });
+
+  it("says needs you in a table whose State column is hidden", async () => {
+    const group: TaskGroupSpec = { key: "all", title: "All", label: "All", tasks: [asks], dropArgs: () => null };
+    const html = await htmlOf(<TaskTable groups={[group]} storageKey="asks" />);
+    expect(html).toContain("needs you");
+    expect(html).toContain("text-carnelian");
+  });
+});
+

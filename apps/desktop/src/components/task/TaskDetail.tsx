@@ -896,7 +896,7 @@ export function Subtasks({ task }: { task: Task }) {
       )}
       <div role="list" className="-mx-1">
         {visible.map((t) => (
-          <TaskRow key={t.id} task={t} keepWho blockedCount={openBlockers(t, openIds).length} />
+          <TaskRow key={t.id} task={t} keepWho quiet blockedCount={openBlockers(t, openIds).length} />
         ))}
       </div>
       <TaskComposer
