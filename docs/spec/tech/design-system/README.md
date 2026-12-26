@@ -1,6 +1,6 @@
 ---
 type: hub
-updated: 2026-12-05
+updated: 2026-12-26
 ---
 
 # Shards Design
@@ -10,8 +10,8 @@ Current contracts and decisions for design.
 - [Introduction](design-introduction.md).
 - [Design tokens](design-tokens.md).
 - [Overview](design-overview.md).
-- [Overview](design-overview.md).
 - [Colors](design-colors.md).
+- [Accents](design-accents.md).
 - [Typography](design-typography.md).
 - [Layout](design-layout.md).
 - [Elevation & Depth](design-elevation-depth.md).
