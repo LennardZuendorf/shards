@@ -41,7 +41,9 @@ export function AgentCrewRow({ card, unread, isMe, signal, onAssign }: { card: I
   const asks = askingTask(card);
   const waits = card.awaiting[0];
   // The row is loud only when it alone holds the view's one signal.
-  const own = card.state === "error" ? "error" : asks ? "needs-you" : null;
+  // A question outranks an error, as it does on a task row.
+  const state = asks ? "awaiting" : card.state;
+  const own = asks ? "needs-you" : state === "error" ? "error" : null;
   const quiet = !!signal && !(signal.count === 1 && signal.kind === own);
   return (
     <article className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-x-4 gap-y-3 border-b border-border py-5 xl:grid-cols-[auto_180px_minmax(140px,1fr)_auto]">
@@ -51,7 +53,7 @@ export function AgentCrewRow({ card, unread, isMe, signal, onAssign }: { card: I
           <Link to={paths.agents(m.id)} className="truncate text-sm font-semibold hover:underline">{m.name}</Link>
           {isMe && <span className="rounded-md bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">You</span>}
           {/* Waiting only behind a person's task is blocked, not a question for you. */}
-          <StatusBadge state={card.state} label={card.state === "awaiting" && !asks ? "Blocked" : undefined} quiet={quiet || (card.state === "awaiting" && !asks)} />
+          <StatusBadge state={state} label={state === "awaiting" && !asks ? "Blocked" : undefined} quiet={quiet || (state === "awaiting" && !asks)} />
         </div>
         <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">{m.id}</p>
       </div>

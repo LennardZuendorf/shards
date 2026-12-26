@@ -55,4 +55,10 @@ describe("crew row action", () => {
     expect(errored).not.toContain("text-carnelian");
     expect(row([], { kind: "error", count: 1 }, [task("broke", ["error"])], "error")).toContain("text-carnelian");
   });
+
+  it("says needs you for an agent that asks while it also has an error", () => {
+    const html = row([task("asks", ["needs-input"])], one, [task("broke", ["error"])], "error");
+    expect(html).toContain("needs you");
+    expect(html).toContain("text-carnelian");
+  });
 });

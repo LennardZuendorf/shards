@@ -191,7 +191,8 @@ export function WaitingView() {
 
   const error = active.error && !active.data ? active.error : null;
   // The queue is this view's signal source: several rows are counted once, above the list.
-  const held = useMemo(() => rows.map((r) => r.task), [rows]);
+  // A blocked row draws no carnelian, so it does not count.
+  const held = useMemo(() => rows.filter((r) => r.kind !== "blocked").map((r) => r.task), [rows]);
   useSignalSource(held);
   const view = useViewSignal();
   const carries = (r: WaitingTask) => view?.count === 1 && view.kind === (r.kind === "needs-input" ? "needs-you" : r.kind);

@@ -3,7 +3,7 @@ type: feature-design
 feature: desktop-app
 sibling: product.md
 parent: ../../tech/design-system/README.md
-updated: 2026-12-25
+updated: 2026-12-26
 ---
 
 # Feature: Desktop App — Design
@@ -381,14 +381,17 @@ malformed saved preferences, external updates and errors as well as the illustra
 ## Waiting on me
 
 ```
-  Waiting on me  3                                        Longest wait first
-  ● Rotate API key       (c) Needs input · 2 h   "Which vault?"   [ Answer & resume … ]
-  ● Nightly import       (x) Error · 1 h        "Token expired"   [ Answer & resume … ]
-  ○ Ship release         (x) Blocked by Approve changelog (you) · 3 h
+  Waiting on me                                   2 waiting · longest first
+  (c) Rotate API key      codex · Ops · ● needs you     waiting 2h ago
+      "Which vault?"      [ Answer codex            ] [ Send ]
+  (x) Nightly import      claude · Ops · error          waiting 1h ago
+      "Token expired"     [ Answer ]
+  (x) Ship release        claude · Web · blocked        waiting 3h ago
+      Blocked by Approve changelog (you)
 ```
 
-- The session dot and copy match the Agents view; the quoted text is the newest stamped line.
-- "Answer & resume" expands to a one-line input in the row; Enter sends, Esc collapses.
+- The longest answerable wait shows its field at once; the others open it from "Answer".
+- Enter or "Send" sends. A used field stays open when the queue reorders.
 - Empty: "Nothing is waiting on you."
 
 ---

@@ -101,7 +101,9 @@ function TaskTableBody({ model, rowProps, static: staticProp, className, onBefor
     for (const leaf of pipeline.leaves) for (const t of leaf.tasks) m.set(t.id, t);
     return [...m.values()];
   }, [pipeline.leaves]);
-  useSignalSource(pool);
+  // Only rows on screen carry the view's signal.
+  const onScreen = useMemo(() => rows.flatMap((r) => (r.kind === "task" ? [r.task] : [])), [rows]);
+  useSignalSource(onScreen);
   useEffect(() => {
     registerTasks(source, pool);
     return () => unregisterTasks(source);

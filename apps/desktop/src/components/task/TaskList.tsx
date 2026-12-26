@@ -191,8 +191,9 @@ function TaskListBody({ model, rowProps, static: staticProp, className, onBefore
 
   // The selection store's explicit source: shown rows in render order and every task this list holds.
   const source = useId();
-  const held = useMemo(() => [...nodeById.values()].map((n) => n.task), [nodeById]);
-  useSignalSource(held);
+  // Only rows on screen carry the view's signal: a folded group or parent hides its own.
+  const onScreen = useMemo(() => pipeline.rows.flatMap((r) => (r.kind === "task" ? [r.task] : [])), [pipeline.rows]);
+  useSignalSource(onScreen);
   useEffect(() => {
     registerTasks(source, [...nodeById.values()].map((n) => n.task));
     return () => unregisterTasks(source);

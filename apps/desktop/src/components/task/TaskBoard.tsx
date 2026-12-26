@@ -85,9 +85,6 @@ export function TaskBoard({ project, storageKey, reorderable = false, state, ctx
     () => buildBoard({ project, reorderable, tasks, completed, sections, state, ctx: boardCtx }),
     [project, reorderable, tasks, completed, sections, state, boardCtx],
   );
-  // Only the cards on the board count, never what a filter hides.
-  const shownTasks = useMemo(() => model.columns.flatMap((c) => flattenNodes(c.nodes)), [model]);
-  useSignalSource(shownTasks);
   const dimension = model.dimension;
   const [toggled, toggleColumn] = usePersistentSet(boardCollapseKey(project ?? storageKey ?? "list", dimension));
   const columns: Column[] = useMemo(
@@ -98,6 +95,9 @@ export function TaskBoard({ project, storageKey, reorderable = false, state, ctx
     const c = columns.find((x) => x.key === key);
     return c ? isColumnCollapsed(toggled, c) : false;
   };
+  // Only the cards on screen count: not what a filter hides, not a folded column.
+  const onScreen = useMemo(() => columns.filter((c) => !isColumnCollapsed(toggled, c)).flatMap((c) => flattenNodes(c.nodes)), [columns, toggled]);
+  useSignalSource(onScreen);
 
   const nodeById = useMemo(() => {
     const m = new Map<string, TaskNode>();
