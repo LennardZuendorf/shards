@@ -137,7 +137,8 @@ Overdue MUST offer one action that reschedules every overdue task to today.
 
 - **Given** a task due yesterday is still open
 - **When** the operator opens Today
-- **Then** it sits under Overdue with its due date in the overdue colour
+- **Then** it sits under Overdue and its row says "overdue", carnelian only when it alone holds the
+  view's signal
 
 #### Scenario: Reschedule all overdue
 
@@ -285,7 +286,7 @@ adding a blocker through a task picker and removing one, and show whether the ta
 
 - **Given** task "Ship release" and task "Write changelog"
 - **When** the operator adds "Write changelog" as a blocker of "Ship release"
-- **Then** "Ship release" shows "Blocked by 1" and an agent asking for ready work does not receive it
+- **Then** "Ship release" reads "blocked" with the count in its tooltip, and an agent asking for ready work does not receive it
 
 #### Scenario: Completing the last blocker
 

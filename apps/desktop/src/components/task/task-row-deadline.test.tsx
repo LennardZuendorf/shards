@@ -1,8 +1,6 @@
 /**
- * The deadline chip **on a task row** (desktop-app R9, P12): a row carrying both dates shows the
- * due chip and a separate, outlined deadline chip, so "due Friday, must ship Tuesday" reads at a
- * glance. A row whose deadline is today but whose due date is not still shows the deadline; the
- * chip must never stand in for the due date.
+ * The date slot **on a task row** (desktop-app R9): a row shows one date. The deadline takes it
+ * when it comes before the due date, marked with a target glyph.
  *
  * Rendered with `renderToStaticMarkup`; the stores around `TaskRow` are stubbed exactly as in
  * `task-row-labels.test.tsx`, so the chips, their order and their classes are the real components.

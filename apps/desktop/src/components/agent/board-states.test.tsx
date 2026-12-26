@@ -170,5 +170,15 @@ describe("agents view signal", () => {
     expect(host.textContent).toContain("blocked");
     expect(host.textContent).not.toContain("needs you");
   });
+  it("publishes what a member page's badge says, so the sidebar dot gives way", async () => {
+    window.location.hash = "#/agents/bot";
+    s.members = ok([{ id: "bot", name: "Bot", kind: "agent" }, { id: "lennard", name: "Lennard", kind: "human" }]);
+    s.open = ok([late(["needs-input"]), mine]);
+    function Signal() {
+      return <p data-signal="">{useViewSignal()?.kind ?? "none"}</p>;
+    }
+    await act(async () => root.render(<QueryClientProvider client={new QueryClient()}><TooltipProvider><Signal /><AgentsView /></TooltipProvider></QueryClientProvider>));
+    expect(host.querySelector("[data-signal]")?.textContent).toBe("needs-you");
+  });
 });
 

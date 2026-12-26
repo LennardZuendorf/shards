@@ -231,7 +231,7 @@ function Loaded({ task, onClose }: { task: Task; onClose: () => void }) {
         {/* Todoist source and sync state; nothing for a local task. */}
         {syncBadge(task) && (
           <div className="mt-2 ml-[30px]">
-            <SyncBadge task={task} variant="detail" className={view ? "text-muted-foreground" : undefined} />
+            <SyncBadge task={task} variant="detail" className={view || task.tags.some((x) => NEEDS_INPUT_LABELS.includes(x)) ? "text-muted-foreground" : undefined} />
           </div>
         )}
         <Description task={task} />

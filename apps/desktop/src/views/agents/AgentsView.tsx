@@ -50,8 +50,9 @@ export function AgentsView() {
   // One carnelian per view: the asking and the failed tasks are this view's signal, so the sidebar
   // dot gives way, and several are counted once above the crew.
   const signalled = useMemo(
-    // A task that only waits on a person has no signal on its crew row, overdue or not.
-    () => (id ? [] : board.agents.flatMap((c) => [...c.awaiting.filter((t) => t.tags.some((x) => NEEDS_INPUT_LABELS.includes(x))), ...c.errored])),
+    // A task that only waits on a person has no signal, overdue or not. A member page publishes
+    // what its own badge says.
+    () => board.agents.filter((c) => !id || c.member.id === id).flatMap((c) => [...c.awaiting.filter((t) => t.tags.some((x) => NEEDS_INPUT_LABELS.includes(x))), ...c.errored]),
     [id, board],
   );
   useSignalSource(signalled);

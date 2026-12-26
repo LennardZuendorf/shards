@@ -217,8 +217,8 @@ malformed saved preferences, external updates and errors as well as the illustra
   + Add task  (due today)
 ```
 
-- Overdue header carries the bulk action on the right as a ghost button; its dates are
-  `due.overdue`.
+- Overdue header is neutral and carries the bulk action on the right as a ghost button; each row
+  says "overdue" in place of its date.
 - Groups sort by time, then priority, then manual order.
 - Empty: "Nothing due today." and, when Upcoming has items, "Next: Thu · 2 tasks ›".
 

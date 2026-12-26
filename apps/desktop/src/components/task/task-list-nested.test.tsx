@@ -111,7 +111,7 @@ const ctx: PipelineContext = {
 const state = (grouping: GroupLevel[], sorting: SortLevel[] = []): ViewStateV2 => ({ ...DEFAULT_VIEW_STATE, grouping, sorting });
 
 function List({ s, tasks = POOL, delivered }: { s: ViewStateV2; tasks?: Task[]; delivered?: TaskGroupSpec[] }) {
-  const groups = delivered ?? [{ key: "all", tasks, reorder: true }];
+  const groups = delivered ?? [{ key: "all", tasks, reorder: true, tone: "danger" }];
   const model = useTaskViewModel({ delivered: groups, storageKey: "nested-test", state: s, ctx });
   return <TaskList groups={groups} model={model} storageKey="nested-test" />;
 }
@@ -205,7 +205,7 @@ describe("ttv/11 nested group headers", () => {
     expect(byName("Collapse Alpha › Overdue › Normal")).not.toBeNull();
   });
 
-  it("keeps the Overdue tone ember at every depth", async () => {
+  it("keeps the Overdue heading neutral at every depth", async () => {
     await mount(state(["project", "due"]));
     const overdue = [...document.querySelectorAll("h3")].find((h) => h.textContent === "Overdue");
     // The heading stays neutral: the rows and the signal line carry the one accent.
@@ -367,7 +367,7 @@ describe("ttv/11 status level in the list", () => {
 describe("ttv/11 reorder gate", () => {
   const flags = { reorderable: true };
   const gate = (grouping: GroupLevel[], sorting: SortLevel[] = [], f = flags) =>
-    runPipeline({ tasks: [], delivered: [{ key: "all", tasks: POOL, reorder: true }], state: { grouping, sorting, query: "" }, ctx, collapsed: { groups: new Set(), parents: new Set() }, flags: f });
+    runPipeline({ tasks: [], delivered: [{ key: "all", tasks: POOL, reorder: true, tone: "danger" }], state: { grouping, sorting, query: "" }, ctx, collapsed: { groups: new Set(), parents: new Set() }, flags: f });
 
   it("matrix: reorder needs no sort key, no label level and a reorderable, non-static list", () => {
     const cases: [string, GroupLevel[], SortLevel[], typeof flags & { static?: boolean }, boolean][] = [
