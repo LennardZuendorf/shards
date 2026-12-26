@@ -10,7 +10,7 @@ describe("Avatar", () => {
     expect(glyphOf("claude-code")).toBe(glyphOf("claude-code"));
     expect(AGENT_GLYPHS).toContain(glyphOf("claude-code"));
   });
-  it("draws an agent without a configured colour in moss at every size", () => {
+  it("draws an agent without a configured colour in graphite at every size", () => {
     const color = (id: string, size: "xs" | "lg") =>
       /<svg[^>]+style="color:([^"]+)"/.exec(renderToStaticMarkup(<Avatar id={id} kind="agent" size={size} />))?.[1];
     expect(color("product-ops-agent", "lg")).toBe("var(--sh-tone)");

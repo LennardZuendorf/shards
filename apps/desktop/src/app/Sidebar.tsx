@@ -59,7 +59,7 @@ import { orderProjects } from "./project-order";
 import { preloadRoute, ROUTES } from "./routes";
 import { ThemeToggle } from "./ThemeControls";
 
-/** A nav row on the frame: muted at rest, tray on hover, the moss selection with a ring when current. */
+/** A nav row on the frame: muted at rest, tray on hover, the graphite selection with a ring when current. */
 const ACTIVE =
   "rounded-(--radius-nav) text-muted-foreground hover:bg-(--sh-tray) hover:text-foreground data-active:bg-(--sh-selection) data-active:text-foreground data-active:font-normal data-active:ring-1 data-active:ring-inset data-active:ring-(--sh-line-strong)";
 

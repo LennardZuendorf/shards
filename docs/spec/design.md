@@ -7,7 +7,7 @@ updated: 2026-12-26
 
 The desktop UI shares the vault with CLI and MCP clients. See the [consumer contract](tech/architecture/tech-resident-core-consumers.md) for what people experience when the window opens, the vault changes or a connection is lost.
 
-- [design-system](tech/design-system/README.md): Shards Design (design system v5), a moss frame with quiet panels, moss for where you are, carnelian for what needs you, Geist.
+- [design-system](tech/design-system/README.md): Shards Design (design system v5), a graphite frame with quiet panels, graphite for where you are, carnelian for what needs you, Geist.
 
 - [Product](concepts/product/README.md).
 - [Technical architecture](tech/architecture/README.md).

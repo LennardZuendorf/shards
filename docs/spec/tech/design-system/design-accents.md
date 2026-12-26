@@ -10,7 +10,7 @@ updated: 2026-12-26
 
 Two colours, and they never swap jobs.
 
-**Moss** (`--sh-tone`, `--sh-selection`): selection fill, the 2px focus ring at 2px offset, links,
+**Graphite** (`--sh-tone`, `--sh-selection`): selection fill, the 2px focus ring at 2px offset, links,
 progress, the current step in a graph, and the one filled primary button of a view.
 
 **Carnelian** (`--sh-carnelian`) is text or a 6px dot: never a fill, tint, border or button, also

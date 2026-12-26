@@ -1,8 +1,8 @@
 /* ==========================================================================
    Shards · design tokens (design system v5)
    Tailwind 4 + shadcn/ui. Light = :root, dark = .dark on <html>. Dark is the
-   default mode. A moss frame, quiet panels, moss for where you are, carnelian
-   for what needs you.
+   default mode. A graphite frame, quiet panels, graphite for where you are,
+   carnelian for what needs you.
    Spec: docs/spec/tech/design-system/design-tokens.md.
 
    Fonts (SIL OFL, bundled woff2 in /public/fonts, no network):
@@ -16,19 +16,19 @@
 /* ---------- 1. Raw Shards tokens: LIGHT ---------- */
 :root {
   /* surfaces, back -> front (lighter = higher) */
-  --sh-frame:       #D1D5CB;
-  --sh-tray:        #DDE0D8;
+  --sh-frame:       #D3D3D2;
+  --sh-tray:        #DFDFDD;
   --sh-card:        #FBFAF7;
-  --sh-raise:       #EFF0ED;
+  --sh-raise:       #F0F0EE;
   --sh-sheet:       #FFFFFF;
-  --sh-line:        #DEE0DB;  /* hairlines (decorative)               */
-  --sh-line-strong: #B4B9AD;  /* ring on tiles, sheets, floating cards */
+  --sh-line:        #DFDFDE;  /* hairlines (decorative)               */
+  --sh-line-strong: #B7B7B5;  /* ring on tiles, sheets, floating cards */
   --sh-skeleton:    var(--sh-line-strong);
-  --sh-input:       #666C5D;  /* control boundaries                   */
+  --sh-input:       #6A6968;  /* control boundaries                   */
 
   /* text */
   --sh-fg:          #171816;
-  --sh-muted:       #505549;
+  --sh-muted:       #535352;
 
   /* attention: overdue, needs-input, and errors */
   --sh-carnelian:    #93360F;
@@ -36,12 +36,12 @@
   --sh-danger:       var(--sh-carnelian);
 
   --sh-task-selected: var(--sh-selection);
-  --sh-selection:    #E0E4DA;
-  --sh-selection-fg: #394327;
-  /* moss: what you can do, where you are */
-  --sh-tone:         #4F5B3B;
-  --sh-on-tone:      #F9FBF7;
-  --sh-complete:     #545C48;
+  --sh-selection:    #E2E2E1;
+  --sh-selection-fg: #3F3F3D;
+  /* graphite: what you can do, where you are */
+  --sh-tone:         #565654;
+  --sh-on-tone:      #FBFAF9;
+  --sh-complete:     #595857;
   --sh-on-complete:  #FFFFFF;
 
   /* the mark, only */
@@ -80,27 +80,27 @@
 /* ---------- 2. Raw Shards tokens: DARK (default) ---------- */
 .dark {
   --project-l: 0.76;
-  --sh-frame:       #1F221A;
-  --sh-tray:        #272A21;
+  --sh-frame:       #212120;
+  --sh-tray:        #292827;
   --sh-card:        #0E0E0D;
   --sh-raise:       #1A1B1A;
   --sh-sheet:       #171816;
-  --sh-line:        #262824;
-  --sh-line-strong: #494D42;
-  --sh-input:       #868C7D;
+  --sh-line:        #272727;
+  --sh-line-strong: #4C4B4A;
+  --sh-input:       #8A8987;
 
   --sh-fg:          #DDDAD2;
-  --sh-muted:       #A4A79F;
+  --sh-muted:       #A6A5A4;
 
   --sh-carnelian:    #EE8155;
   --sh-carnelian-bg: transparent;
   --sh-task-selected: var(--sh-selection);
-  --sh-selection:    #2D3225;
-  --sh-selection-fg: #D1D7C7;
-  --sh-tone:         #AAB39C;
-  --sh-on-tone:      #10110E;
-  --sh-complete:     #969D8B;
-  --sh-on-complete:  #10110E;
+  --sh-selection:    #31302E;
+  --sh-selection-fg: #D5D4D2;
+  --sh-tone:         #B0AFAC;
+  --sh-on-tone:      #111010;
+  --sh-complete:     #989794;
+  --sh-on-complete:  #111010;
 
   --sh-mark-1:      #D9D4CA;
   --sh-mark-accent: #D95F2D;
@@ -268,7 +268,7 @@
   --task-gh2-h:           38px;
   --task-query-h:         44px;
   --task-popover-pad:     16px;
-  /* hover is raise; selection is the moss selection fill */
+  /* hover is raise; selection is the graphite selection fill */
   --task-row-hover:    var(--sh-raise);
   --task-row-selected: var(--sh-task-selected);
 }

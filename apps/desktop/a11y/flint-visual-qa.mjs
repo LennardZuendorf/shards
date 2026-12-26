@@ -604,7 +604,7 @@ export async function runFlintVisualQa({ browser, baseUrl, fixtures, installFixt
       await page.screenshot({ path: path.join(output, `notes-folders-${mode}-${width}.png`) });
     } finally { await context.close(); }
   });
-  for (const mode of ["light", "dark"]) await check(`Crew agent tiles are moss and keep their glyph across reloads · ${mode}`, async () => {
+  for (const mode of ["light", "dark"]) await check(`Crew agent tiles are graphite and keep their glyph across reloads · ${mode}`, async () => {
     const data = structuredClone(fixtures);
     const ids = ["product-ops-agent", "product-analytics-agent"];
     data.members = ids.map(id => ({ id, name: id, kind: "agent" }));
@@ -614,7 +614,7 @@ export async function runFlintVisualQa({ browser, baseUrl, fixtures, installFixt
       const readGlyphs = () => Promise.all(tiles.map(tile =>
         tile.locator("svg").evaluate(svg => [getComputedStyle(svg).stroke, svg.querySelector("path").getAttribute("d")])));
       const glyphs = await readGlyphs();
-      assert.equal(glyphs[0][0], glyphs[1][0], "agents without a configured colour share the moss glyph");
+      assert.equal(glyphs[0][0], glyphs[1][0], "agents without a configured colour share the graphite glyph");
       await page.reload();
       assert.deepEqual(await readGlyphs(), glyphs, "identity glyphs should survive reload");
       await page.screenshot({ path: path.join(output, `crew-shards-${mode}.png`) });

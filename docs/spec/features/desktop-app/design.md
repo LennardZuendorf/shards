@@ -181,7 +181,7 @@ malformed saved preferences, external updates and errors as well as the illustra
 - Checkbox: circle, ring in the priority colour (`priority.*`) with 10% fill. Click completes;
   right-click opens the priority and status menu.
 - Priority, labels, recurrence, deadline and subtasks stay in the detail, table, menu and palette.
-- Selected row: moss `--sh-selection`, `ring` focus outline. Hover: `raise`.
+- Selected row: graphite `--sh-selection`, `ring` focus outline. Hover: `raise`.
 - Done in place (undo window): strike-through, 60% opacity, then leaves.
 - Changed by someone else: a 600ms `selected` flash, nothing else (none under reduced motion).
 
@@ -344,7 +344,7 @@ malformed saved preferences, external updates and errors as well as the illustra
   level cannot be a column (a task may carry several labels): the Board shows a caption naming
   the column dimension it uses instead, and another caption says that levels beyond 0 apply to
   List and Table only.
-- Rows and cards: hover is `raise`; selection is the moss `--sh-selection`.
+- Rows and cards: hover is `raise`; selection is the graphite `--sh-selection`.
 - **Saved views:** the sidebar lists each saved view after the projects with its
   count and a dot when its working state differs from the saved state. A view's menu offers
   Move up and Move down (no drag reorder), and `g v` opens the first view, or the manager when

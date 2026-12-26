@@ -12,7 +12,7 @@ Shards shows people and agents the same lists, so the interface shows two things
 going on, and what waits for you. Three rules carry it:
 
 1. **Neutral carries the content.** Titles, bodies, dates and finished work.
-2. **Moss shows where you are and what you can do.** Frame, selection, focus, links, one primary
+2. **Graphite shows where you are and what you can do.** Frame, selection, focus, links, one primary
    button per view.
 3. **Carnelian means something needs you.** A word or a dot, once per view.
 

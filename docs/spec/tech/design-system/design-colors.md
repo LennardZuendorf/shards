@@ -13,12 +13,13 @@ updated: 2026-12-26
 | Window | `--sh-frame` | Toolbar, sidebar, the 8px gutters |
 | Panel | `--sh-card` | Lists, detail, reader, board, table |
 | On a panel | `--sh-raise` | Board cards, code, hover |
-| Above everything | `--sh-sheet` | Palette, menus, toast, with a `--sh-line-strong` ring |
+| Above everything | `--sh-sheet` | Palette, menus, toast and the floating detail below 1100px, with a `--sh-line-strong` ring |
 
-The frame is a muted moss ground in both modes; panels are the quietest surface. In dark, panels
-are darker than the frame. Selection is a moss tint and marks where you are: current nav item,
+The default tone is Graphite, neutral with no colour of its own (approved by the owner
+2026-12-26; no theme picker). The frame is a graphite ground in both modes; panels are the quietest surface. In dark, panels
+are darker than the frame. Selection is a graphite tint and marks where you are: current nav item,
 selected row, active layout. Line is decorative; controls use input or the focus ring as their
-boundary, never line alone. Completion uses muted moss with a check.
+boundary, never line alone. Completion uses muted graphite with a check.
 
 Priorities are never colour-coded. Project markers are neutral shard icons; the UI has no project
 colour swatches and a stored `color` is ignored by the marker. Colour never works alone: a word or

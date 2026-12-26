@@ -8,7 +8,7 @@ updated: 2026-12-26
 
 The canonical colour values and semantic aliases for both modes live in
 `apps/desktop/src/styles/flint.css`; do not duplicate them here. Dark is the default, with no
-palette preferences. `--sh-tone` and `--sh-on-tone` name the moss accent by its job;
+palette preferences. `--sh-tone` and `--sh-on-tone` name the graphite accent by its job;
 `--sh-mark-1`, `--sh-mark-accent`, `--sh-mark-2` and `--sh-mark-3` colour the mark only. The
 `--sh-*` to shadcn mapping stays in `flint.css`: background and card are the panel surface, the
 sidebar is the frame, primary and ring are the tone, hover is raise, the current item is selection,

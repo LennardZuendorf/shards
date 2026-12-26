@@ -386,7 +386,7 @@ activity, and offers undo.
 
 Every place that shows an identity (avatars, pickers, activity, cards) SHALL render humans as
 circles with initials and agents as square tiles with one of the three mark glyphs, chosen by a
-stable hash of the identity, in moss unless the member sets a colour. The name stands beside it. Pickers MUST group Humans and Agents separately. An identity seen in files but
+stable hash of the identity, in graphite unless the member sets a colour. The name stands beside it. Pickers MUST group Humans and Agents separately. An identity seen in files but
 not declared as a member MUST show as "unregistered".
 
 #### Scenario: Assignee picker
@@ -1234,7 +1234,7 @@ point, including the keyboard shortcut, palette and toolbar. Notes keeps its exi
 ### Requirement: Flint identities and agent overview (R47)
 
 The app SHALL distinguish geometric project marks, circular human identities and agent artwork
-in a squircle. Default agent glyphs use the configured member colour, else the moss tone, and one of
+in a squircle. Default agent glyphs use the configured member colour, else the graphite tone, and one of
 three shapes picked by a stable hash of the agent id. Uploaded member images take precedence. Unknown agents retain a named shard fallback. The Agents view SHALL list agents
 with needs-input work first, before people and recent memory entries, and name that task first in the row. Every count,
 question, task, memory and scratch link SHALL come from current vault data.

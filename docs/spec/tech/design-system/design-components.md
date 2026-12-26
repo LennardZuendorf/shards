@@ -19,7 +19,7 @@ updated: 2026-12-26
 | Sidebar | Current item selection fill with a line-strong ring and `aria-current`; counts on Inbox, Today, Waiting on me, the current project, saved views and labels; one dot, on Waiting on me |
 | Agent tile and row | Shape tile or member PNG, name, derived state, current work and links to memories and scratch; no invented runtime or chat connection |
 | Waiting item | Agent tile, task, the question when the task carries one, and the existing actions; no fabricated question or elapsed time |
-| Buttons | One filled moss primary per view, ghost secondary, plain cancel; labels are CLI verbs; destructive is ghost, ellipsis and a confirm that names what is deleted |
+| Buttons | One filled graphite primary per view, ghost secondary, plain cancel; labels are CLI verbs; destructive is ghost, ellipsis and a confirm that names what is deleted |
 | Palette | 620 wide; contextual task actions precede general navigation only when an active task supplies that context |
 | Toast | Other actors one at a time, 4s; the operator's own changes offer Undo for 7s (10s for deletions or with a second action); errors say what failed and the next action |
 | Query bar and saved views | One 44px bar with an input-colour boundary and inline errors; saved views have a modified dot and a Move up / Move down menu |
