@@ -156,4 +156,23 @@ describe("who a row names (R16, P29)", () => {
       detail.target = null;
     }
   });
+
+  it("keeps needs you on its row while another task's detail is open", () => {
+    detail.target = { kind: "task", id: "t-9" };
+    try {
+      expect(rowHtml(task({ owner: "codex", tags: ["needs-input"] }))).toContain("needs you");
+    } finally {
+      detail.target = null;
+    }
+  });
+
+  it("names the project on a Completed row", () => {
+    const html = renderToStaticMarkup(
+      <TooltipProvider>
+        <TaskRow task={task({ status: "done", completed: "2026-11-02T09:00:00Z", project: "n-launch" })} showCompleted />
+      </TooltipProvider>,
+    );
+    expect(html).toContain("data-row-project");
+    expect(html).toContain("n-launch");
+  });
 });

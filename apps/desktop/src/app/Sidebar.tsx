@@ -398,7 +398,7 @@ export function AppSidebar() {
   };
   const dockedHidden = !isMobile && state === "collapsed";
   return (
-    <Sidebar collapsible="offcanvas" inert={dockedHidden} aria-hidden={dockedHidden || undefined} className="h-auto border-r-0! data-[mobile=true]:[--sidebar:var(--sh-tray)]">
+    <Sidebar collapsible="offcanvas" inert={dockedHidden} aria-hidden={dockedHidden || undefined} className="h-auto border-r-0!">
       <SidebarHeader className="gap-1 px-3 pt-4 pb-1">
         <div data-tauri-drag-region="deep" className="titlebar-drag @container/brand flex h-8 items-center gap-1 px-1">
           <ShardsLogo size={20} />

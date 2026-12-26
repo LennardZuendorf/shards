@@ -7,6 +7,7 @@ import { Link } from "@/components/shared/Link";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { paths } from "@/lib/router";
+import { NEEDS_INPUT_LABELS } from "@/lib/status";
 import type { Memory, Member } from "@/lib/types";
 import type { IdentityCard } from "./agent-utils";
 
@@ -30,7 +31,9 @@ function CurrentWork({ card }: { card: IdentityCard }) {
 
 export function AgentCrewRow({ card, unread, isMe, onAssign }: { card: IdentityCard; unread?: Unread; isMe?: boolean; onAssign: (member: Member) => void }) {
   const m = card.member;
-  const asks = card.awaiting[0];
+  // Answer only where there is a question; an agent behind a person's task just opens it.
+  const asks = card.awaiting.find((t) => t.tags.some((x) => NEEDS_INPUT_LABELS.includes(x)));
+  const waits = card.awaiting[0];
   return (
     <article className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-x-4 gap-y-3 border-b border-border py-5 xl:grid-cols-[auto_180px_minmax(140px,1fr)_auto]">
       <Avatar id={m.id} kind={m.kind} name={m.name} color={m.color} avatar={m.avatar} size="lg" active={card.state === "working"} />
@@ -52,7 +55,11 @@ export function AgentCrewRow({ card, unread, isMe, onAssign }: { card: IdentityC
         <Link to={paths.scratch(m.id)} className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
           <ShardsGlyph.scratch className="size-3.5" /> {unread?.has("scratch") ? "—" : card.scratch} scratchpads
         </Link>
-        {asks && <Button size="sm" onClick={() => openTask(asks.id)}>Answer</Button>}
+        {asks ? (
+          <Button size="sm" onClick={() => openTask(asks.id)}>Answer</Button>
+        ) : waits ? (
+          <Button size="sm" variant="outline" onClick={() => openTask(waits.id)}>Open task</Button>
+        ) : null}
         <Button variant="ghost" size="sm" onClick={() => onAssign(m)}>Assign</Button>
       </div>
     </article>

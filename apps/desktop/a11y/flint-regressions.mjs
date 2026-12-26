@@ -532,6 +532,20 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
     });
   }
 
+  await check("the label picker stays open when its last label is unchecked", async () => {
+    const data = taskData();
+    data.tasks[0].tags = ["solo"];
+    const { context, page } = await create({ data, hash: "#/today?open=task:t-a11y1" });
+    try {
+      const fields = page.locator("[data-task-fields]");
+      await fields.getByRole("button", { name: "Edit labels" }).click();
+      const option = page.getByRole("option", { name: /solo/ });
+      await option.click();
+      await expect(fields.getByRole("button", { name: "Edit labels" })).toBeVisible();
+      await expect(page.getByRole("option").first()).toBeVisible();
+    } finally { await context.close(); }
+  });
+
   await check("contextual handoff aliases rank before title hits and only update ownership", async () => {
     const { context, page, calls } = await create({ data: taskData(), hash: "#/today?open=task:t-a11y1" });
     try {

@@ -36,7 +36,7 @@ import type { Density } from "@/lib/ui-contract";
 import { cn } from "@/lib/utils";
 import { useTaskActions, type TaskActions } from "./actions";
 import { useViewSignal } from "./signals";
-import { useActingMe } from "./hooks";
+import { useActingMe, useProjectMap } from "./hooks";
 import { LabelPickerContent, MemberPickerContent, PriorityItems, ProjectPickerContent, ScheduleContent } from "./pickers";
 import { TaskMenuItems } from "./TaskMenu";
 import {
@@ -92,6 +92,16 @@ export interface TaskRowProps {
   keepWho?: boolean;
   /** Compact: 36px minimum; metadata may grow the row. */
   density?: Density;
+}
+
+/** The Completed log says which project a task belonged to (R34). */
+function ProjectLine({ id }: { id: string | null }) {
+  const project = useProjectMap().get(id ?? "");
+  return (
+    <div data-row-project="" className="mt-0.5 truncate text-xs text-muted-foreground">
+      {id ? (project?.title ?? id) : "Inbox"}
+    </div>
+  );
 }
 
 /** A person or an agent in the who slot: tile (agents) and name. */
@@ -260,8 +270,8 @@ function TaskRowImpl({
     </span>
   ) : null;
 
-  // The detail beside the list already says who.
-  const showWho = card || keepWho || target?.kind !== "task";
+  // The detail beside the list already says who; a signal stays on its row.
+  const showWho = card || keepWho || target?.kind !== "task" || signal === "needs-you" || signal === "error";
   const whoSlot = showWho && who ? <span data-row-who="" className="flex min-w-0 items-center justify-end gap-2 text-[13px] text-muted-foreground">{who}</span> : null;
   const whenSlot = (
     <span data-row-when="" className={cn("inline-flex shrink-0 items-center justify-end gap-1 font-mono text-xs whitespace-nowrap text-muted-foreground tabular-nums", !card && "w-[76px] @max-sm/task-row:w-auto")}>
@@ -421,6 +431,7 @@ function TaskRowImpl({
               {subtaskCount} {subtaskCount === 1 ? "subtask" : "subtasks"}
             </button>
           )}
+          {showCompleted && <ProjectLine id={task.project} />}
           {card && (
             <div className="mt-3 flex items-center justify-between gap-3">
               {whoSlot ?? <span />}

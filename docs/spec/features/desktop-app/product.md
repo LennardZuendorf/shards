@@ -3,7 +3,7 @@ type: feature-product
 feature: desktop-app
 sibling: tech.md
 parent: ../../concepts/product/README.md
-updated: 2026-12-25
+updated: 2026-12-26
 ---
 
 # Feature: Desktop App — Product
@@ -77,19 +77,20 @@ Small teams are out of scope until multiplayer ships; the app is single-human, m
 
 ### Requirement: Navigation shell (R1)
 
-The app SHALL present a collapsible left sidebar (amended 2026-10-16, approved by the owner 2026-10-16)
-with Search at the top and three titled sections below it, in order:
+The app SHALL present a collapsible left sidebar (amended 2026-12-26 with design system v5,
+approved by the owner 2026-12-26) with untitled groups, in order:
 
-1. **Tasks:** Inbox, Today, Upcoming, Waiting on me (R39), Completed (R34), then the project list
-   and the label list, each collapsible.
-2. **Agent team:** Agents, Memories, Scratchpads.
-3. **Library:** Notes.
+1. Inbox, Today, Upcoming, Waiting on me (R39).
+2. The project list, then the operator's saved views.
+3. Agents, Notes, Memories, and a More row.
 
-Settings stays in the footer beside the operator. Each section header MUST collapse its section,
-and the collapsed state MUST persist across restarts. Inbox and Today MUST show a count of open
-tasks; Waiting on me MUST show its count. One navigation list MUST drive the sidebar, the `g`
-shortcuts and the command palette, so the three never disagree on order. The main area shows the selected view; a task, memory, note or
-scratchpad opens in a right-hand detail pane without leaving the view.
+More opens Completed (R34), Search, Scratchpads, the saved-view actions, Add project and the label
+list, and its open state MUST persist across restarts; it is open while one of its views is shown.
+Settings stays in the footer beside the operator. Inbox and Today MUST show a count of open tasks,
+Waiting on me MUST show its count, and the current project MUST show its count. One navigation list
+MUST drive the sidebar, the `g` shortcuts and the command palette, so the three never disagree on
+order. The main area shows the selected view; a task, memory, note or scratchpad opens in a
+right-hand detail pane without leaving the view.
 
 #### Scenario: Moving between views keeps context
 

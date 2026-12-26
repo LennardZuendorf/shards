@@ -1,6 +1,6 @@
 /** The Table layout's cells (ttv/15): one renderer per column, reusing the list row controls. */
 import { CalendarIcon, CheckIcon, ChevronRightIcon, CircleDashedIcon, InboxIcon } from "lucide-react";
-import { useCarriesOverdue } from "../signals";
+import { useCarriedSignal } from "../signals";
 import { ShardsGlyph, type IconComponent } from "@/components/shared/ShardsIcon";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { MemberAvatar } from "@/components/shared/Avatar";
@@ -51,11 +51,11 @@ const STATE_STYLE: Record<RowState["kind"], { tone: ChipTone; Icon: IconComponen
   done: { tone: "muted", Icon: CheckIcon },
 };
 
-export function StateCell({ state }: { state: RowState }) {
+export function StateCell({ state, quiet = false }: { state: RowState; quiet?: boolean }) {
   const s = STATE_STYLE[state.kind];
   return (
     <span data-state-kind={state.kind} className="inline-flex max-w-full">
-      <Chip tone={s.tone}>
+      <Chip tone={quiet && s.tone === "needs" ? "muted" : s.tone}>
         {s.Icon ? <s.Icon aria-hidden className="size-3 shrink-0" /> : s.dot ? <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-foreground" /> : null}
         <span className="truncate">{state.label}</span>
         {state.blockers > 0 && <span>· {state.blockers}</span>}
@@ -177,7 +177,7 @@ export function Cell({ id, ctx: c }: { id: Exclude<ColumnId, "select">; ctx: Cel
     case "title":
       return <TitleCell {...c} />;
     case "state":
-      return <StateCell state={c.state} />;
+      return <SignalState task={task} state={c.state} />;
     case "priority":
       return <PriorityFlag priority={task.priority} hideLow={false} withLabel className="text-[13px]" />;
     case "owner":
@@ -209,9 +209,14 @@ export function Cell({ id, ctx: c }: { id: Exclude<ColumnId, "select">; ctx: Cel
   }
 }
 
+function SignalState({ task, state }: { task: Task; state: RowState }) {
+  const carried = useCarriedSignal(task);
+  return <StateCell state={state} quiet={carried !== "needs-you" && carried !== "error"} />;
+}
+
 /** A table date: overdue is carnelian only when this row alone holds the view's signal. */
 function DateCell({ task, kind }: { task: Task; kind: "due" | "deadline" }) {
-  const quiet = !useCarriesOverdue(task);
+  const quiet = useCarriedSignal(task) !== "overdue";
   const inactive = task.status === "done" || task.status === "cancelled";
   return kind === "due" ? (
     <DueChip inactive={inactive} quiet={quiet} due={task.due} recur={task.recur} recurFrom={task.recur_from} />

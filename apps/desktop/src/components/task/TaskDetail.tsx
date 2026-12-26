@@ -698,7 +698,7 @@ function Fields({ task, actions }: { task: Task; actions: TaskActions }) {
         </Popover>
       </FieldRow>
 
-      {(all || task.due) && (
+      {(all || open === "due" || task.due) && (
       <FieldRow icon={ShardsGlyph.due} label="Due">
         <Popover {...pop("due")}>
           <PopoverTrigger className={fieldBtn}>
@@ -719,7 +719,7 @@ function Fields({ task, actions }: { task: Task; actions: TaskActions }) {
       </FieldRow>
       )}
 
-      {(all || task.recur) && (
+      {(all || open === "recur" || task.recur) && (
       <FieldRow icon={ShardsGlyph.recur} label="Repeat">
         <Popover {...pop("recur")}>
           <PopoverTrigger className={fieldBtn}>
@@ -740,7 +740,7 @@ function Fields({ task, actions }: { task: Task; actions: TaskActions }) {
       </FieldRow>
       )}
 
-      {(all || task.deadline) && (
+      {(all || open === "deadline" || task.deadline) && (
       <FieldRow icon={TargetIcon} label="Deadline">
         <Popover {...pop("deadline")}>
           <PopoverTrigger className={fieldBtn}>
@@ -785,7 +785,7 @@ function Fields({ task, actions }: { task: Task; actions: TaskActions }) {
       </FieldRow>
       )}
 
-      {(all || task.tags.length > 0) && (
+      {(all || open === "labels" || task.tags.length > 0) && (
       <FieldRow icon={ShardsGlyph.label} label="Labels">
         {task.tags.map((l) => (
           <LabelChip key={l} name={l} size="md" onRemove={() => actions.setLabels(task, task.tags.filter((x) => x !== l))} />
@@ -801,7 +801,7 @@ function Fields({ task, actions }: { task: Task; actions: TaskActions }) {
       </FieldRow>
       )}
 
-      {(all || (task.owner && task.owner !== task.claimed_by)) && (
+      {(all || open === "owner" || (task.owner && task.owner !== task.claimed_by)) && (
       <FieldRow icon={ShardsGlyph.human} label="Assignee">
         <Popover {...pop("owner")}>
           <PopoverTrigger className={fieldBtn}>

@@ -4,7 +4,7 @@
  */
 import { useEffect, useId, useSyncExternalStore } from "react";
 import { useNow } from "@/lib/now";
-import { rowSignal, viewSignal, type ViewSignal } from "@/lib/row-signal";
+import { rowSignal, viewSignal, type Signal, type ViewSignal } from "@/lib/row-signal";
 import type { Task } from "@/lib/types";
 
 const lists = new Map<string, readonly Task[]>();
@@ -46,10 +46,10 @@ export function useSignalSource(tasks: readonly Task[]) {
   );
 }
 
-/** Whether this task's overdue date may be carnelian: only when it alone holds the view's signal. */
-export function useCarriesOverdue(task: Task): boolean {
+/** The signal this task may draw in carnelian: its own, only when it alone holds the view's. */
+export function useCarriedSignal(task: Task): Signal | null {
   const view = useViewSignal();
   const now = useNow();
-  if (rowSignal(task, now) !== "overdue") return false;
-  return !view || (view.kind === "overdue" && view.count === 1);
+  const own = rowSignal(task, now);
+  return own && (!view || (view.kind === own && view.count === 1)) ? own : null;
 }
