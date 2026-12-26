@@ -67,7 +67,7 @@ it("uses WCAG reference luminance", () => {
 });
 const SURFACES = ["sh-card", "sh-tray", "sh-raise", "sh-sheet", "sh-frame", "sh-selection", "task-row-selected"];
 // Every text colour that can sit on a surface. Carnelian is the one accent; the aliases resolve to it.
-const TEXT = ["foreground", "muted-foreground", "sh-carnelian", "due-overdue", "status-awaiting", "warning", "danger", "destructive", "status-error", "sh-selection-fg", "sh-complete", "success", "status-done"];
+const TEXT = ["foreground", "muted-foreground", "sh-carnelian", "due-overdue", "status-awaiting", "warning", "danger", "destructive", "status-error", "sh-selection-fg", "sh-tone", "sh-complete", "success", "status-done"];
 for (const dark of [false, true]) {
   describe(dark ? "dark" : "light", () => {
     const resolve = palette(dark);
@@ -83,7 +83,7 @@ for (const dark of [false, true]) {
     it("keeps the completion check readable on its fill", () => {
       expect(contrast(resolve, "sh-on-complete", "sh-complete")).toBeGreaterThanOrEqual(3);
     });
-    it("keeps inverted buttons readable", () => {
+    it("keeps primary buttons readable", () => {
       expect(contrast(resolve, "primary-foreground", "primary")).toBeGreaterThanOrEqual(4.5);
     });
     it("draws the needs-you outline chip: carnelian text and outline on a transparent fill over the card", () => {

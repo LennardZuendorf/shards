@@ -17,7 +17,7 @@ export function NeedsYouSection({ agents }: { agents: IdentityCard[] }) {
   const items = getNeedsYouItems({ agents });
   if (!items.length) return null;
   return (
-    <section aria-labelledby="needs-you-heading" className="rounded-[22px] border border-(--sh-line-strong) p-4 sm:p-5">
+    <section aria-labelledby="needs-you-heading" className="rounded-(--radius-sheet) border border-(--sh-line-strong) p-4 sm:p-5">
       <div className="mb-3 flex items-center gap-2">
         <ShardsGlyph.waiting className="size-4 text-foreground" />
         <h2 id="needs-you-heading" className="text-sm font-semibold">Needs you</h2>

@@ -413,7 +413,7 @@ export function QuickAddForm({ defaults, onDone }: { defaults: QuickAddDefaults;
         {/* highlighted input: overlay renders colored tokens, textarea on top has transparent text */}
         <Popover open={suggestOpen} onOpenChange={(o) => !o && setDismissedAt(trigger?.start ?? null)}>
         <PopoverAnchor asChild>
-          <div data-qa-field="" className="rounded-[22px] border border-input px-4 py-2 transition-shadow duration-(--dur-quick) focus-within:ring-1 focus-within:ring-input">
+          <div data-qa-field="" className="rounded-(--radius-row) border border-input px-4 py-2 transition-shadow duration-(--dur-quick) focus-within:ring-1 focus-within:ring-input">
           <div className="relative text-[15px] leading-6 font-medium">
             <div aria-hidden className="pointer-events-none absolute inset-0 break-words whitespace-pre-wrap">
               {segs.map((s, i) =>

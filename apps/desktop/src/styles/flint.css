@@ -1,7 +1,8 @@
 /* ==========================================================================
-   Shards · design tokens (brand v3)
+   Shards · design tokens (design system v5)
    Tailwind 4 + shadcn/ui. Light = :root, dark = .dark on <html>. Dark is the
-   default mode. Warm neutral surfaces use slate selection and semantic accents.
+   default mode. A moss frame, quiet panels, moss for where you are, carnelian
+   for what needs you.
    Spec: docs/spec/tech/design-system/design-tokens.md.
 
    Fonts (SIL OFL, bundled woff2 in /public/fonts, no network):
@@ -15,29 +16,32 @@
 /* ---------- 1. Raw Shards tokens: LIGHT ---------- */
 :root {
   /* surfaces, back -> front (lighter = higher) */
-  --sh-frame:       #EDEAE4;
-  --sh-tray:        #F5F2ED;
-  --sh-card:        #FFFFFF;
-  --sh-raise:       #F0EDE7;
+  --sh-frame:       #D1D5CB;
+  --sh-tray:        #DDE0D8;
+  --sh-card:        #FBFAF7;
+  --sh-raise:       #EFF0ED;
   --sh-sheet:       #FFFFFF;
-  --sh-line:        #E2DED7;  /* hairlines (decorative)               */
-  --sh-line-strong: #D3CEC5;  /* selected ring, chip outline          */
-  --sh-skeleton: #D3CEC5;
-  --sh-input:       #716D66;  /* control boundaries                   */
+  --sh-line:        #DEE0DB;  /* hairlines (decorative)               */
+  --sh-line-strong: #B4B9AD;  /* ring on tiles, sheets, floating cards */
+  --sh-skeleton:    var(--sh-line-strong);
+  --sh-input:       #666C5D;  /* control boundaries                   */
 
   /* text */
-  --sh-fg:          #151413;
-  --sh-muted:       #605B54;
+  --sh-fg:          #171816;
+  --sh-muted:       #505549;
 
   /* attention: overdue, needs-input, and errors */
-  --sh-carnelian:    #A83D14;
+  --sh-carnelian:    #93360F;
   --sh-carnelian-bg: transparent;
   --sh-danger:       var(--sh-carnelian);
 
-  --sh-task-selected: #E2DDD4;
-  --sh-selection:    #E6ECF0;
-  --sh-selection-fg: #34566B;
-  --sh-complete:     #356B4B;
+  --sh-task-selected: var(--sh-selection);
+  --sh-selection:    #E0E4DA;
+  --sh-selection-fg: #394327;
+  /* moss: what you can do, where you are */
+  --sh-tone:         #4F5B3B;
+  --sh-on-tone:      #F9FBF7;
+  --sh-complete:     #545C48;
   --sh-on-complete:  #FFFFFF;
 
   /* the mark, only */
@@ -46,10 +50,10 @@
   --sh-mark-2:      #6E675D;
   --sh-mark-3:      #A8A194;
 
-  /* elevation: hairlines only */
-  --sh-shadow-card: 0 0 0 1px var(--sh-line);
-  --sh-shadow-tray: 0 0 0 1px var(--sh-line);
-  --sh-shadow-lift: 0 0 0 1px var(--sh-line);
+  /* elevation: a ring on what floats, nothing else */
+  --sh-shadow-card: none;
+  --sh-shadow-tray: none;
+  --sh-shadow-lift: 0 0 0 1px var(--sh-line-strong);
   --sh-scrim:       rgb(0 0 0 / 0.28);
 
   /* text drawn on a user-chosen colour (avatars, project colour fills) */
@@ -76,26 +80,27 @@
 /* ---------- 2. Raw Shards tokens: DARK (default) ---------- */
 .dark {
   --project-l: 0.76;
-  --sh-frame:       #100F0D;
-  --sh-tray:        #1A1815;
-  --sh-card:        #171614;
-  --sh-raise:       #24211D;
-  --sh-sheet:       #24211D;
-  --sh-line:        #2C2A27;
-  --sh-line-strong: #514C46;
-  --sh-skeleton: #38342F;
-  --sh-input:       #918B82;
+  --sh-frame:       #1F221A;
+  --sh-tray:        #272A21;
+  --sh-card:        #0E0E0D;
+  --sh-raise:       #1A1B1A;
+  --sh-sheet:       #171816;
+  --sh-line:        #262824;
+  --sh-line-strong: #494D42;
+  --sh-input:       #868C7D;
 
-  --sh-fg:          #ECE9E3;
-  --sh-muted:       #B0AAA1;
+  --sh-fg:          #DDDAD2;
+  --sh-muted:       #A4A79F;
 
-  --sh-carnelian:    #F17B4B;
+  --sh-carnelian:    #EE8155;
   --sh-carnelian-bg: transparent;
-  --sh-task-selected: #26231F;
-  --sh-selection:    #28353C;
-  --sh-selection-fg: #A8C6D5;
-  --sh-complete:     #89BD99;
-  --sh-on-complete:  #100F0D;
+  --sh-task-selected: var(--sh-selection);
+  --sh-selection:    #2D3225;
+  --sh-selection-fg: #D1D7C7;
+  --sh-tone:         #AAB39C;
+  --sh-on-tone:      #10110E;
+  --sh-complete:     #969D8B;
+  --sh-on-complete:  #10110E;
 
   --sh-mark-1:      #D9D4CA;
   --sh-mark-accent: #D95F2D;
@@ -113,8 +118,8 @@
   --card-foreground:      var(--sh-fg);
   --popover:              var(--sh-sheet);   /* menus, palette, sheet      */
   --popover-foreground:   var(--sh-fg);
-  --primary:              var(--sh-fg);      /* primary button = inverted  */
-  --primary-foreground:   var(--sh-card);
+  --primary:              var(--sh-tone);
+  --primary-foreground:   var(--sh-on-tone);
   --secondary:            var(--sh-raise);
   --secondary-foreground: var(--sh-fg);
   --muted:                var(--sh-raise);
@@ -124,16 +129,16 @@
   --destructive:          var(--sh-danger);
   --border:               var(--sh-line);
   --input:                var(--sh-input);
-  --ring:                 var(--sh-muted);   /* focus ring ≥3:1 on all surfaces */
+  --ring:                 var(--sh-tone);    /* focus ring ≥3:1 on all surfaces */
 
   --sidebar:                    var(--sh-frame);
   --sidebar-foreground:         var(--sh-muted);
-  --sidebar-primary:            var(--sh-fg);
-  --sidebar-primary-foreground: var(--sh-card);
+  --sidebar-primary:            var(--sh-tone);
+  --sidebar-primary-foreground: var(--sh-on-tone);
   --sidebar-accent:             var(--sh-selection);  /* current nav item pill */
-  --sidebar-accent-foreground:  var(--sh-selection-fg);
+  --sidebar-accent-foreground:  var(--sh-fg);
   --sidebar-border:             var(--sh-line);
-  --sidebar-ring:               var(--sh-muted);
+  --sidebar-ring:               var(--sh-tone);
 
   /* charts: neutral steps of fg plus carnelian */
   --chart-1: var(--sh-fg);
@@ -152,9 +157,9 @@
   --radius-nav:      10px;     /* sidebar items                            */
   --radius-control:  9999px;   /* buttons, chips: pill                     */
   --radius-row:      14px;     /* task rows                                */
-  --radius-tray:     22px;     /* sidebar groups, inline panels            */
-  --radius-sheet:    22px;     /* detail sheet, panels                     */
-  --radius-card:     28px;     /* main card, art, palette                  */
+  --radius-tray:     20px;     /* sidebar groups, inline panels            */
+  --radius-sheet:    20px;     /* detail sheet, panels                     */
+  --radius-card:     20px;     /* main card, art, palette                  */
   --radius-window:   28px;     /* app icon tile                            */
   --radius-agent:    6px;      /* agent tile; humans = 9999px              */
 
@@ -170,9 +175,9 @@
   --text-row:       15px;   --lh-row: 1.35;   /* sans, 400 · selected 500  */
   --text-body:      15px;   --lh-body: 1.65;  /* notes reader              */
   --text-focus-row: 16px;   --lh-focus-row: 1.4;
-  --text-sheet-title: 26px; --lh-sheet-title: 1.2;  /* detail title, 500, -3% */
-  --text-page-title:  44px; --lh-page-title: 1.05;  /* display, 500, -4%  */
-  --text-focus-title: 44px; --lh-focus-title: 1.05; /* display, 500       */
+  --text-sheet-title: 24px; --lh-sheet-title: 1.2;  /* detail title, 500, -3% */
+  --text-page-title:  40px; --lh-page-title: 1.05;  /* display, 500, -4%  */
+  --text-focus-title: 40px; --lh-focus-title: 1.05; /* display, 500       */
   --tracking-display: -0.04em;
   --tracking-title:   -0.03em;
   --tracking-sans: 0;
@@ -185,10 +190,11 @@
   --space-13: 40px;
 
   /* density */
-  --h-nav:        30px;
+  --h-nav:        32px;
   --h-row:        48px;   /* Quiet mode   */
   --h-row-focus:  48px;   /* Focus mode   */
-  --h-control:    30px;
+  --h-control:    36px;
+  --h-control-row: 30px;
   --h-palette-in: 56px;
   --w-sidebar:    224px;
   --w-sheet:      372px;
@@ -262,8 +268,8 @@
   --task-gh2-h:           38px;
   --task-query-h:         44px;
   --task-popover-pad:     16px;
-  /* hover is raise at 55% over the card; selection uses a warm neutral */
-  --task-row-hover:    color-mix(in oklch, var(--sh-raise) 55%, var(--sh-card));
+  /* hover is raise; selection is the moss selection fill */
+  --task-row-hover:    var(--sh-raise);
   --task-row-selected: var(--sh-task-selected);
 }
 @media (min-width: 40rem) {

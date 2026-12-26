@@ -336,7 +336,7 @@ function EditableTitle({ unsavedKey, value, onSave, struck }: { unsavedKey: stri
               setDraft(null);
             }
           }}
-          className="field-sizing-content w-full resize-none rounded-md bg-transparent font-heading text-[26px] leading-tight font-medium tracking-[-0.03em] outline-none ring-2 ring-ring"
+          className="field-sizing-content w-full resize-none rounded-md bg-transparent font-heading text-(length:--text-sheet-title) leading-tight font-medium tracking-[-0.03em] outline-none ring-2 ring-ring"
         />
         {conflict && (
           <SourceConflictNotice
@@ -354,7 +354,7 @@ function EditableTitle({ unsavedKey, value, onSave, struck }: { unsavedKey: stri
   }
   return (
     <h2
-      className={cn("cursor-text rounded-md font-heading text-[26px] leading-tight font-medium tracking-[-0.03em] hover:bg-muted/50", struck && "line-through decoration-muted-foreground/50")}
+      className={cn("cursor-text rounded-md font-heading text-(length:--text-sheet-title) leading-tight font-medium tracking-[-0.03em] hover:bg-muted/50", struck && "line-through decoration-muted-foreground/50")}
       onClick={() => {
         setBase(value);
         setDraft(value);

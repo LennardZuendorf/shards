@@ -75,7 +75,7 @@ export function TaskView({ title, subtitle, toolbar, icon, children, className, 
   return (
     <div className={cn("@container/view mx-auto w-full px-(--task-gutter) pt-7 pb-10 sm:pt-9", wide ? "max-w-none" : focus ? "max-w-[700px] pt-10 sm:pt-16" : "max-w-[940px]", className)}>
       <FilterEditorProvider key={route.path}>
-        <PageHeader title={title} subtitle={subtitle} actions={<><FocusToggle />{toolbar}</>} icon={icon} className={cn(below && "mb-2", focus && "[&_h1]:text-[44px]")} />
+        <PageHeader title={title} subtitle={subtitle} actions={<><FocusToggle />{toolbar}</>} icon={icon} className={cn(below && "mb-2", focus && "[&_h1]:text-(length:--text-focus-title)")} />
         {below}
       </FilterEditorProvider>
       {children}
