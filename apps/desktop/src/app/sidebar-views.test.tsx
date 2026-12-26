@@ -304,6 +304,7 @@ describe("sidebar More on a view it holds", () => {
     expect(document.querySelector("[data-sidebar-more]")).not.toBeNull();
     click(more());
     expect(document.querySelector("[data-sidebar-more]")).toBeNull();
+    expect(document.querySelector('[data-slot="motion-highlight"]')).toBeNull();
     expect(localStorage.getItem("shards.sidebar.more")).toBe("1");
     click(more());
     expect(document.querySelector("[data-sidebar-more]")).not.toBeNull();

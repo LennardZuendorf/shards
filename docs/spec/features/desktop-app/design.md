@@ -151,21 +151,19 @@ malformed saved preferences, external updates and errors as well as the illustra
 └──────────────────────┴──────────────────────────────────────────┴────────────────────────────┘
 ```
 
-- Sidebar uses the Flint frame and three trays, 224px; `[` collapses it (state remembered across restarts).
-- Section headers (TASKS, AGENT TEAM, LIBRARY) are `caption` `muted`, sentence case in copy and
-  small caps only in this sketch; clicking a header or its chevron folds the section (animate-ui
-  collapsible, remembered). The active item has a sliding `selected` highlight (animate-ui
-  sidebar); under reduced motion it jumps.
-- Why sections, not a space switcher: a switcher hides Agents behind a mode change, breaks the
-  consistent-navigation intent and makes `g a` change context. Sections keep every view one
-  click away and still separate the two spaces visually. Traffic-light inset at the
-  top in the native window; the header row is the window drag region.
-- Counts are `caption`, tabular numerals, `muted`; Today's count turns `due.overdue` when anything
-  is overdue. Agents shows a `session.working` dot with the number of working agents. Counts
-  change with a sliding number (animate-ui), a plain swap under reduced motion.
+- The sketch shows content only. The frame, sidebar, rows and layouts follow the
+  [layout page](../../tech/design-system/design-layout.md) and R1.
+- The sidebar has untitled groups, then a "More" row that folds Completed, projects, labels,
+  Scratchpads and Notes and remembers its state. A view behind More opens it. `[` collapses the
+  sidebar, remembered across restarts. The active item's `selected` highlight slides; under
+  reduced motion it jumps.
+- One sidebar, not a space switcher: a switcher hides Agents behind a mode change and makes `g a`
+  change context. The traffic-light inset sits at the top in the native window.
+- Counts are `caption`, tabular numerals, `muted`, and change with a sliding number (a plain swap
+  under reduced motion). Agents shows no working count.
 - Project rows carry a monochrome geometric mark; Labels list wraps as neutral chips.
-- Footer: operator avatar (`avatar-human`), settings, and the live indicator: `semantic.success`
-  dot "live", `muted` "connecting", `semantic.warning` "offline · refreshing on focus".
+- Footer: operator avatar (`avatar-human`) and settings. A sync state shows only when it is not
+  live: "connecting" or "offline · refreshing on focus".
 - The list column is centred at max 760px inside its region; sticky view header (`title`).
 - The sheet (`sheet`) slides from the right, overlays below 1100px, becomes a page below 768px.
 

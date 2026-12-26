@@ -3,6 +3,7 @@ import { CalendarIcon, CheckIcon, ChevronRightIcon, CircleDashedIcon, InboxIcon 
 import { useCarriedSignal } from "../signals";
 import { SyncBadge } from "@/components/todoist/SyncBadge";
 import { useNow } from "@/lib/now";
+import { isOverdue } from "@/lib/dates";
 import { rowSignal } from "@/lib/row-signal";
 import { ShardsGlyph, type IconComponent } from "@/components/shared/ShardsIcon";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -37,6 +38,9 @@ export interface CellContext {
   compact: boolean;
   /** Without the State column the title says what asks for attention. */
   stateShown: boolean;
+  /** An overdue date in a hidden column is said by the title instead. */
+  dueShown: boolean;
+  deadlineShown: boolean;
 }
 
 const Empty = () => (
@@ -161,7 +165,7 @@ export function TitleCell(c: CellContext) {
           {row.subtaskCount}
         </span>
       )}
-      {!c.stateShown && <SignalMark task={task} />}
+      <SignalMark task={task} stateShown={c.stateShown} dueShown={c.dueShown} deadlineShown={c.deadlineShown} />
     </div>
   );
 }
@@ -215,18 +219,21 @@ export function Cell({ id, ctx: c }: { id: Exclude<ColumnId, "select">; ctx: Cel
   }
 }
 
-/** Needs you or error, in the words a list row uses. */
-function SignalMark({ task }: { task: Task }) {
+/** The row's signal in words, for the case where no shown column says it. */
+function SignalMark({ task, stateShown, dueShown, deadlineShown }: { task: Task; stateShown: boolean; dueShown: boolean; deadlineShown: boolean }) {
   const carried = useCarriedSignal(task);
-  const own = rowSignal(task, useNow());
-  if (own !== "needs-you" && own !== "error") return null;
+  const now = useNow();
+  const own = rowSignal(task, now);
+  if (!own) return null;
+  const dated = (dueShown && isOverdue(task.due, now)) || (deadlineShown && isOverdue(task.deadline, now));
+  if (own === "overdue" ? dated : stateShown) return null;
   const hot = carried === own;
   const tone = cn("inline-flex shrink-0 items-center gap-1.5 text-[13px]", hot ? "text-carnelian" : "text-muted-foreground");
   if (own === "error" && task.sync_state === "conflict") return <SyncBadge task={task} className={tone} />;
   return (
     <span className={tone}>
       {hot && own === "needs-you" && <span aria-hidden="true" className="size-1.5 rounded-full bg-carnelian" />}
-      {own === "needs-you" ? "needs you" : "error"}
+      {own === "needs-you" ? "needs you" : own}
     </span>
   );
 }
@@ -236,7 +243,9 @@ function SignalState({ task, state }: { task: Task; state: RowState }) {
   const own = rowSignal(task, useNow());
   // A sync conflict counts as an error, so the row has to show it.
   if (own === "error" && task.sync_state === "conflict") return <SyncBadge task={task} className={carried === "error" ? "text-carnelian" : "text-muted-foreground"} />;
-  return <StateCell state={state} quiet={carried !== "needs-you" && carried !== "error"} />;
+  // A question outranks an error, as on a list row.
+  const shown: RowState = own === "needs-you" ? { kind: "needs", label: "Needs you", blockers: 0 } : state;
+  return <StateCell state={shown} quiet={carried !== "needs-you" && carried !== "error"} />;
 }
 
 /** A table date: overdue is carnelian only when this row alone holds the view's signal. */

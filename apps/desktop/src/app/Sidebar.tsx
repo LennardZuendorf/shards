@@ -411,7 +411,8 @@ export function AppSidebar() {
         <Highlight
           controlledItems
           mode="parent"
-          value={highlighted}
+          // No pill under an item that More has folded away.
+          value={highlighted && (moreOpen || !moreRoutes.includes(highlighted)) ? highlighted : null}
           click={false}
           exitDelay={0}
           className="inset-0 rounded-(--radius-nav) bg-(--sh-selection) ring-1 ring-inset ring-(--sh-line-strong)"

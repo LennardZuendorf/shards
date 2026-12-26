@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /** A folded group draws no row, so its tasks cannot take the view's one signal. */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act } from "react";
+import { act, useMemo } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
 import type { Task } from "@/lib/types";
@@ -12,10 +12,12 @@ vi.mock("./TaskMenu", () => ({ TaskMenuItems: () => null, default: () => null })
 vi.mock("./TaskComposer", () => ({ TaskComposer: () => null }));
 
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { DEFAULT_VIEW_STATE } from "@/lib/view-state";
 import { useViewSignal } from "./signals";
 import { TaskTable } from "./table/TaskTable";
 import { TaskList, type TaskGroupSpec } from "./TaskList";
 import { TaskRow } from "./TaskRow";
+import { useTaskViewModel } from "./useTaskTable";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -61,6 +63,14 @@ async function htmlOf(node: React.ReactNode) {
   return html;
 }
 
+const columns = DEFAULT_VIEW_STATE.columns;
+const withState = { ...DEFAULT_VIEW_STATE, columns: { ...columns, visibility: { ...columns.visibility, state: true } } };
+function WithStateColumn({ group }: { group: TaskGroupSpec }) {
+  const groups = useMemo(() => [group], [group]);
+  const model = useTaskViewModel({ delivered: groups, storageKey: "both", state: withState });
+  return <TaskTable groups={groups} storageKey="both" model={model} />;
+}
+
 describe("signals a surface draws", () => {
   it("keeps a row no list publishes muted", async () => {
     expect(await htmlOf(<TaskRow task={asks} keepWho />)).toContain("text-carnelian");
@@ -78,6 +88,19 @@ describe("signals a surface draws", () => {
     const html = await htmlOf(<TaskTable groups={[group]} storageKey="asks" />);
     expect(html).toContain("needs you");
     expect(html).toContain("text-carnelian");
+  });
+
+  it("says overdue in the title when the date's column is hidden", async () => {
+    const late = { ...asks, id: "t-late", tags: [], status: "open", claimed_by: null, deadline: "2000-01-01" } as Task;
+    const group: TaskGroupSpec = { key: "all", title: "All", label: "All", tasks: [late], dropArgs: () => null };
+    expect(await htmlOf(<TaskTable groups={[group]} storageKey="late" />)).toContain(">overdue</span>");
+  });
+
+  it("puts the question before the error in the State column", async () => {
+    const both = { ...asks, id: "t-both", tags: ["needs-input", "error"] } as Task;
+    const group: TaskGroupSpec = { key: "all", title: "All", label: "All", tasks: [both], dropArgs: () => null };
+    const html = await htmlOf(<WithStateColumn group={group} />);
+    expect(html).toContain('data-state-kind="needs"');
   });
 });
 
