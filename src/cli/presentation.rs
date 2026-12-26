@@ -122,10 +122,8 @@ impl Block {
                 key,
                 total,
             } => {
-                let tasks = key.as_deref() == Some("tasks");
-                let lines: Vec<_> = entries.iter().map(|entry| format.render(entry)).collect();
                 let style = ctx.style();
-                for line in style.table(&lines, if tasks { &[2] } else { &[] }) {
+                for line in out::table_lines(ctx, &entries, format) {
                     out::line(&line);
                 }
                 if let Some(key) = key.filter(|_| style.enabled) {

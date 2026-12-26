@@ -1232,3 +1232,11 @@ after credential repair. Never print the secret while diagnosing repository perm
 **Rule:** build `shards-host` before judging a daemon-backed test or mutant. Release a lock with an explicit unlock, not by closing the file.
 **Tags:** testing, daemon, locks, concurrency
 **Date:** 2026-12-25
+
+---
+### A new field on a serialized client type can break a running daemon
+**Pattern:** two terminal-only fields were added to `Caps`, which every `cli.v1` request carries and which is `deny_unknown_fields`. Tests run one build on both sides, so they passed, while a daemon still running from the previous build would have refused every forwarded command.
+**Rule:** keep what only the client uses off the wire (`skip_serializing`), and pin the serialized keys of a request type in a test. A field the daemon must read needs capability gating, per the daemon compatibility note.
+**Tags:** cli, daemon, compatibility, serde
+**Date:** 2026-12-26
+**Pinned-by:** the_wire_form_an_older_daemon_reads_is_unchanged (src/style.rs)

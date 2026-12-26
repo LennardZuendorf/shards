@@ -104,6 +104,17 @@ impl Ctx {
         self.caps.stderr(self.g.json, self.g.quiet)
     }
 
+    /// The style to draw the mark in on stdout, or `None` where it must not appear.
+    pub fn mark(&self) -> Option<Style> {
+        self.caps.mark(self.g.json, self.g.quiet)
+    }
+
+    /// Whose name a styled row shows as `you`: `[core].me`, else the acting identity.
+    pub fn you(&self) -> Option<&str> {
+        let me = self.cfg().ok().and_then(|cfg| cfg.core.me.as_deref());
+        me.filter(|name| !name.is_empty()).or_else(|| self.actor())
+    }
+
     /// Test seam: replace the detected terminal capabilities.
     pub fn with_caps(mut self, caps: Caps) -> Ctx {
         self.caps = caps;
@@ -153,5 +164,34 @@ mod tests {
         let ctx = Ctx::new(g);
         assert!(!ctx.is_machine());
         assert_eq!(ctx.cfg().unwrap_err().code(), 2);
+    }
+
+    #[test]
+    fn you_is_core_me_else_the_acting_identity() {
+        let who = |me: Option<&str>, owner: Option<&str>| {
+            let dir = tempfile::tempdir().unwrap();
+            let mut cfg = crate::config::test_support::config_for(dir.path());
+            cfg.core.agent = Some("agent".to_string());
+            cfg.core.me = me.map(str::to_string);
+            let g = GlobalOpts {
+                owner: owner.map(str::to_string),
+                ..GlobalOpts::default()
+            };
+            Ctx::with_config(g, cfg, false).you().map(str::to_string)
+        };
+        let cases = [
+            (Some("ada"), None, "ada"),
+            (Some("ada"), Some("bob"), "ada"),
+            (Some(""), None, "agent"),
+            (None, None, "agent"),
+            (None, Some("bob"), "bob"),
+        ];
+        for (me, owner, expected) in cases {
+            assert_eq!(
+                who(me, owner).as_deref(),
+                Some(expected),
+                "{me:?} {owner:?}"
+            );
+        }
     }
 }
