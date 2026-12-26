@@ -183,7 +183,8 @@ unchanged until you edit or adopt them:
 shards init --path ~/my-vault --obsidian
 ```
 
-Shards adds its own folders beside yours. Read
+If Quick start already wrote a config, add `--force`, which replaces it. Shards adds its own folders beside
+yours. Read
 [Use a vault you already have](docs/configuration.md#use-a-vault-you-already-have) first.
 
 ### Sync your tasks
