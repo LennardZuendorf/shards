@@ -3,9 +3,9 @@
 The Shards app for macOS: a Tauri 2 shell around a React 19, Vite and Tailwind 4 interface. All vault
 work goes through the Rust host, so the UI never reads or writes Markdown itself.
 
-To install the app, see the [main README](../../README.md#install). This page is for working on it.
+This page is for working on the app.
 
-## Run it
+## Run
 
 You need the pinned Rust toolchain, Node 24 and pnpm. Run everything from the repository root.
 
@@ -39,7 +39,21 @@ SHARDS_HOST_URL=http://127.0.0.1:7981 pnpm -C apps/desktop dev --port 5181 --str
 
 App bundles are covered in [Development](../../docs/development.md).
 
-## Check it
+### Keyboard
+
+| Keys | Action |
+|---|---|
+| `q` | Quick add |
+| `⌘K` · `/` | Command menu · search |
+| `g` then `i` `t` `u` `w` | Inbox, Today, Upcoming, Waiting on me |
+| `g` then `a` `m` `s` `n` | Agents, Memories, Scratchpads, Notes |
+| `⌘\` · `[` | Focus mode · sidebar |
+| `⌘Z` · `Esc` | Undo · close the detail pane |
+| `?` | All shortcuts |
+
+Quick add understands `#project /section @label p1 +assignee fri 10am every week {deadline}`.
+
+## Develop
 
 ```bash
 pnpm -C apps/desktop lint     # oxlint
@@ -54,7 +68,7 @@ and checks for clipping at 200% zoom. Only findings missing from `a11y-baseline.
 Fix a new finding, or update the baseline with `pnpm -C apps/desktop a11y --update-baseline` and explain
 why in the pull request. It does not replace a VoiceOver pass.
 
-## Find your way around
+## Layout
 
 | Path | What |
 |---|---|
@@ -67,16 +81,4 @@ why in the pull request. It does not replace a VoiceOver pass.
 | `src/styles/flint.css` | Design tokens, light and dark |
 | `src-tauri/` | The Rust shell and its permissions |
 
-## Keyboard
-
-| Keys | Action |
-|---|---|
-| `q` | Quick add |
-| `⌘K` · `/` | Command menu · search |
-| `g` then `i` `t` `u` `w` | Inbox, Today, Upcoming, Waiting on me |
-| `g` then `a` `m` `s` `n` | Agents, Memories, Scratchpads, Notes |
-| `⌘\` · `[` | Focus mode · sidebar |
-| `⌘Z` · `Esc` | Undo · close the detail pane |
-| `?` | All shortcuts |
-
-Quick add understands `#project /section @label p1 +assignee fri 10am every week {deadline}`.
+To install the app, see the [main README](../../README.md#install).

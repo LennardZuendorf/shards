@@ -367,7 +367,8 @@ shards/
 │                        #   derived readiness, atomicity, vault/config resolution
 ├── Cargo.toml, Cargo.lock, rust-toolchain.toml, rustfmt.toml, clippy.toml
 ├── config.example.toml  # every config key, documented; loaded by tests/bundle.rs
-├── docs/screenshots/    # desktop prototype screenshots used by the README
+├── docs/screenshots/    # desktop prototype screenshots
+├── docs/img/            # README header
 ├── scripts/             # check.ts + changes.ts (CI), install.sh, demo-vault.sh and the TypeScript
 │                        #   native agent-plugin packager/tests (Node build tooling only)
 ├── docs/spec/           # layered spec, managed through the `spec` skill
