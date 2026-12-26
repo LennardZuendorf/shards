@@ -10,6 +10,7 @@ pub mod daemon_capabilities;
 pub mod daemon_request;
 pub mod dashboard;
 pub mod forward;
+pub mod install;
 pub mod lens;
 pub mod memory;
 pub mod note;
@@ -231,6 +232,12 @@ pub enum Command {
     #[command(display_order = 22, about = "Manage the local vault daemon.")]
     #[serde(skip)]
     Daemon(DaemonArgs),
+    #[command(
+        display_order = 23,
+        about = "Register Shards with Claude Code and Codex, or write its instructions into a folder."
+    )]
+    #[serde(skip)]
+    Install(InstallArgs),
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1944,6 +1951,34 @@ pub enum ConfigSub {
     },
 }
 
+/// `shards install`.
+#[derive(Args, Debug)]
+pub struct InstallArgs {
+    #[arg(
+        long,
+        value_name = "AGENTS",
+        value_delimiter = ',',
+        value_parser = ["claude", "codex"],
+        conflicts_with = "local",
+        help = "Agents to set up, comma-separated (default: every one found on PATH)."
+    )]
+    pub agents: Vec<String>,
+    #[arg(
+        long,
+        value_name = "DIR",
+        num_args = 0..=1,
+        default_missing_value = ".",
+        help = "Write the Shards instruction block into DIR/AGENTS.md (default: this folder)."
+    )]
+    pub local: Option<PathBuf>,
+    #[arg(long = "dry-run", help = "Print every change and make none.")]
+    pub dry_run: bool,
+    #[arg(long, help = "Remove only what install added.")]
+    pub undo: bool,
+    #[command(flatten)]
+    pub out: OutFlags,
+}
+
 /// `shards completions`.
 #[derive(Args, Debug)]
 pub struct CompletionsArgs {
@@ -2206,6 +2241,7 @@ pub fn dispatch(ctx: &mut Ctx, command: Command) -> Result<i32> {
             Some(sub) => admin::config(ctx, sub).map(|()| 0),
         },
         Command::Completions(args) => admin::completions(ctx, args).map(|()| 0),
+        Command::Install(args) => install::run(ctx, args),
         Command::Mcp(args) => Ok(crate::mcp::serve_as(
             &mut std::io::stdin().lock(),
             &mut std::io::stdout(),
@@ -2276,7 +2312,8 @@ mod tests {
                 "config",
                 "completions",
                 "mcp",
-                "daemon"
+                "daemon",
+                "install"
             ]
         );
     }

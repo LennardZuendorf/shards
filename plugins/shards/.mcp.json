@@ -1,10 +1,8 @@
 {
   "mcpServers": {
     "shards": {
-      "command": "${CLAUDE_PLUGIN_ROOT}/bin/shards-harness",
-      "args": [
-        "--mcp"
-      ]
+      "command": "shards-mcp",
+      "args": []
     }
   }
 }

@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { ROOT, invariant, json, main, version } from './common.mjs';
 
 const manifests = ['Cargo.toml', 'crates/shards-host/Cargo.toml', 'apps/desktop/src-tauri/Cargo.toml'];
-const metadata = ['apps/desktop/package.json', 'apps/desktop/src-tauri/tauri.conf.json', 'plugins/shards/.claude-plugin/plugin.json', 'plugins/shards/plugin.json'];
+const metadata = ['apps/desktop/package.json', 'apps/desktop/src-tauri/tauri.conf.json', 'plugins/shards/.claude-plugin/plugin.json', 'plugins/shards/plugin.json', 'plugins/shards/.codex-plugin/plugin.json'];
 const packagePattern = /(\[package\][\s\S]*?^version\s*=\s*")([^"]+)(")/m;
 export function packageVersion(text) { return text.match(packagePattern)?.[2]; }
 function ownedManifests(root) {
