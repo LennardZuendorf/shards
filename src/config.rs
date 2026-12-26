@@ -208,6 +208,8 @@ pub struct Config {
     pub todoist: Option<TodoistConfig>,
     pub sync: SyncConfig,
     pub spaces: Spaces,
+    /// `[agents].dir`, resolved; `None` when it is `false`.
+    pub agents_dir: Option<PathBuf>,
     /// Set only on snapshots admitted by a serving daemon.
     pub daemon_pid: Option<u32>,
     pub(crate) trash_policy: Option<crate::storage::trash::Policy>,
@@ -316,6 +318,7 @@ pub fn value_kind(key: &str) -> Option<ValueKind> {
         return Space::from_name(name).map(|_| ValueKind::SpacePath);
     }
     Some(match key {
+        "agents.dir" => ValueKind::SpacePath,
         "core.vault_path" | "core.me" | "core.agent" | "core.timezone" | "search.collection"
         | "search.engine" | "sync.hub" | "sync.device" => ValueKind::Str,
         "search.hybrid" | "tasks.strict" => ValueKind::Bool,
@@ -375,6 +378,36 @@ fn todoist_background(raw: &toml::Table) -> Result<Option<bool>> {
     value.as_bool().map(Some).ok_or_else(|| {
         ShardsError::Validation("[todoist].background must be true or false".to_string())
     })
+}
+
+/// `[agents].dir`: where agent folders live. A relative path may not leave the vault.
+fn agents_dir(table: &toml::Table, vault: &Path) -> Result<Option<PathBuf>> {
+    let raw = table
+        .get("agents")
+        .and_then(|v| v.as_table())
+        .and_then(|t| t.get("dir"));
+    let dir = match raw {
+        Some(toml::Value::Boolean(false)) => return Ok(None),
+        None | Some(toml::Value::Boolean(true)) => "agents",
+        Some(toml::Value::String(s)) if !s.trim().is_empty() => s.trim(),
+        Some(_) => {
+            return Err(ShardsError::validation(
+                "[agents].dir must be a path or false",
+            ))
+        }
+    };
+    let expanded = expand_user(dir);
+    if expanded.is_absolute() {
+        return Ok(Some(crate::storage::realpath(&expanded)));
+    }
+    let joined = crate::storage::realpath(&vault.join(expanded));
+    if !joined.starts_with(crate::storage::realpath(vault)) {
+        return Err(ShardsError::validation(format!(
+            "[agents].dir escapes the vault: {}",
+            joined.display()
+        )));
+    }
+    Ok(Some(joined))
 }
 
 fn network_invalid(message: String) -> ShardsError {
@@ -643,6 +676,7 @@ pub fn from_table(table: &toml::Table, vault_flag: Option<&Path>) -> Result<Conf
         settings.push((space, setting));
     }
     let spaces = Spaces::resolve(&vault_path, &settings)?;
+    let agents_dir = agents_dir(table, &vault_path)?;
 
     Ok(Config {
         core: CoreConfig {
@@ -660,6 +694,7 @@ pub fn from_table(table: &toml::Table, vault_flag: Option<&Path>) -> Result<Conf
         daemon_pid: None,
         trash_policy: None,
         spaces,
+        agents_dir,
     })
 }
 
@@ -916,6 +951,7 @@ pub mod test_support {
             daemon_pid: None,
             trash_policy: None,
             spaces,
+            agents_dir: Some(crate::storage::realpath(vault).join("agents")),
         }
     }
 }

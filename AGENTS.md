@@ -82,7 +82,8 @@ Before you touch anything:
      the UI-only `host_*` tools, the `[[members]]` config table and (2026-11-29) the
      `shards todoist projects` and `shards todoist sync` verbs, the host-only `[[members]] avatar` key
      and (2026-12-04) the tty-only CLI styling layer and (2026-12-05) the optional project `icon` frontmatter key and (2026-12-22) the `shards sync` and
-     `shards setup` command groups and (2026-12-25) the `shards install` command.
+     `shards setup` command groups, (2026-12-25) the `shards install` command and (2026-12-25)
+     `shards agent list|show|new` with `[agents].dir`.
    - Anything beyond that list needs its own sign-off.
 
 ---

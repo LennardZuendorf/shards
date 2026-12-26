@@ -1,9 +1,10 @@
 //! Roster validation at the core write boundary, for every space.
 
 use crate::config::Config;
+use crate::domain::agents;
 use crate::error::{Result, ShardsError};
 
-/// Reject an owner that is not in a non-empty `[tasks].collections`.
+/// Reject an owner that is not in a non-empty `[tasks].collections` and has no agent folder.
 ///
 /// `None` is exempt (the default-to-config-agent path) and an empty roster disables the check.
 /// A blank owner is exempt too: it is read as absent at every boundary before it reaches here
@@ -18,6 +19,7 @@ pub fn validate_owner(cfg: &Config, owner: Option<&str>) -> Result<()> {
             Ok(())
         }
         Some(o) if roster.iter().any(|c| c == o) => Ok(()),
+        Some(o) if agents::folder(cfg, o).is_some() => Ok(()),
         Some(o) => Err(ShardsError::Validation(format!("unknown owner: '{o}'"))),
     }
 }

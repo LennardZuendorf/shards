@@ -622,6 +622,18 @@ fn members(src: &Sources) -> Result<Vec<Json>> {
     for id in &cfg.tasks.collections {
         push(&mut out, id);
     }
+    // A folder under `[agents].dir` is an agent whatever its name looks like.
+    for id in shards::domain::agents::names(&cfg) {
+        if !out.iter().any(|m| m.id == id) {
+            out.push(Member {
+                kind: "agent".to_string(),
+                name: id.clone(),
+                id,
+                color: None,
+                avatar: None,
+            });
+        }
+    }
     let mut discovered: Vec<String> = worker.iter().chain(authored.iter()).cloned().collect();
     discovered.sort();
     discovered.dedup();

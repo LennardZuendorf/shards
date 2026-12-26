@@ -522,6 +522,16 @@ pub fn effective_config(cfg: &Config, cfg_path: &Path) -> Json {
     tasks.insert("strict".to_string(), Json::Bool(cfg.tasks.strict));
     root.insert("tasks".to_string(), Json::Object(tasks));
 
+    let mut agents = Map::new();
+    agents.insert(
+        "dir".to_string(),
+        match &cfg.agents_dir {
+            Some(dir) => Json::String(dir.display().to_string()),
+            None => Json::Bool(false),
+        },
+    );
+    root.insert("agents".to_string(), Json::Object(agents));
+
     // Only when the config has a `[todoist]` table, like the reader. Nothing here is a secret:
     // `token_env` is a variable name, never the token.
     if let Some(todoist) = &cfg.todoist {
@@ -1105,7 +1115,8 @@ mod tests {
                 "core",
                 "spaces",
                 "search",
-                "tasks"
+                "tasks",
+                "agents"
             ]
         );
         assert_eq!(payload["core"]["agent"], Json::String("test-agent".into()));
