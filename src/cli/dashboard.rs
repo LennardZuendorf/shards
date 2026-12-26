@@ -216,7 +216,7 @@ fn every_task(cfg: &Config) -> Vec<Task> {
         .collect()
 }
 
-/// Whoever holds (else owns) an open or claimed task tagged as waiting. Never the identity that
+/// Whoever holds an open or claimed task tagged as waiting; owning it is not holding it. Never the identity that
 /// reads `you`: your own task does not wait on you the way an agent's does.
 fn waiting_identities(cfg: &Config, every: &[Task]) -> HashSet<String> {
     // The same rule as `Ctx::you`: `[core].me`, else the acting identity.
@@ -234,7 +234,7 @@ fn waiting_identities(cfg: &Config, every: &[Task]) -> HashSet<String> {
                 .iter()
                 .any(|tag| NEEDS_INPUT_TAGS.contains(&tag.as_str()))
         })
-        .filter_map(|task| task.claimed_by.clone().or_else(|| task.owner.clone()))
+        .filter_map(|task| task.claimed_by.clone())
         .filter(|identity| you != Some(identity.as_str()))
         .collect()
 }
@@ -452,7 +452,7 @@ struct DashState {
     scroll: [usize; PANE_TITLES.len()],
     /// The vault clock of the last successful refresh (`HH:MM:SS`, UTC).
     refreshed_at: Option<String>,
-    /// The last refresh failure, dimmed under the chrome; `None` while the frame is fresh.
+    /// The last refresh failure, shown under the keys; `None` while the frame is fresh.
     status: Option<String>,
     /// What this terminal can show.
     theme: Theme,
@@ -652,7 +652,7 @@ impl FrameSource for DaemonSource<'_> {
 }
 
 /// Record one refresh attempt: a good frame replaces it and stamps the clock; a failed one
-/// keeps the last good frame and shows a dim status line. Never fails.
+/// keeps the last good frame and shows the status line. Never fails.
 fn apply_refresh(
     state: &mut DashState,
     outcome: std::result::Result<DashFrame, String>,
@@ -2016,6 +2016,17 @@ mod tests {
         };
         let rows = pane_lines(&state, 1, 30);
         assert_eq!(rows[0].to_string(), format!("you{}idle", " ".repeat(23)));
+    }
+
+    #[test]
+    fn owning_a_waiting_task_without_holding_it_does_not_need_you() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = config_for(dir.path());
+        task(dir.path(), "t-free", "Unclaimed", "open", "bob", None, &[]);
+        let path = dir.path().join("tasks/open/t-free.md");
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(&path, text.replace("tags: []", "tags: [needs-input]")).unwrap();
+        assert!(snapshot(&cfg, false).agents.iter().all(|a| !a.needs_you));
     }
 
     #[test]

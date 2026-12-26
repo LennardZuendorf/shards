@@ -63,10 +63,10 @@ fn the_dashboard_help_renders_the_interval_flag() {
 //
 // Against the real vault, in a real terminal:
 //
-//   shards dashboard                 four panes fill, chrome reads `2s · mine:off · refreshed …`
+//   shards dashboard                 four panes fill, header reads `mine:off · refreshed … UTC · 2s`
 //   m                              the badge flips to `mine:on` and the panes narrow at once
 //   r                              the refresh clock jumps without waiting for the tick
-//   Tab, then ↑ / ↓                the bright border moves; the arrows scroll only that pane
+//   Tab, then ↑ / ↓                the moss (else underlined) title moves; the arrows scroll that pane
 //   q, and separately Ctrl-C       the shell prompt returns in cooked mode, cursor visible
-//   shards dashboard --interval 1    the tick printed in the chrome tracks the flag
+//   shards dashboard --interval 1    the tick in the header tracks the flag
 //   a vault edited in another tab  the change appears on the next tick, with no restart
