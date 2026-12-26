@@ -109,7 +109,6 @@ export interface TreeNode {
 export const PREF_KEYS = {
   /** Sidebar open/closed (R1: persists across restarts). */
   sidebarOpen: "shards.sidebar.open",
-  /** Collapsed nav section ids, a JSON string array. */
   /** The sidebar More group, "1" when open. */
   navMore: "shards.sidebar.more",
   /** Notes trees: `{ expanded: string[], folder: string | null, tag: string | null }`. */

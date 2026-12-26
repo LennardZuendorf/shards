@@ -20,6 +20,7 @@ import { addDays, startOfDay } from "date-fns";
 import { toast } from "sonner";
 import { usePatchMany, useTaskActions } from "./actions";
 import { signalSummary } from "@/lib/row-signal";
+import { Kbd } from "@/components/shared/Kbd";
 import { BulkBar } from "./BulkBar";
 import { useViewSignal } from "./signals";
 import { FilterEditorContext } from "./filter-editor";
@@ -87,7 +88,7 @@ export function TaskView({ title, subtitle, toolbar, icon, children, className, 
           <span>j k move</span>
           <span>e finish</span>
           <span>q add</span>
-          <span>⌘\\ leave</span>
+          <span className="inline-flex items-center gap-1.5"><Kbd keys={"mod+\\"} /> leave</span>
         </p>
       )}
       <BulkBar />

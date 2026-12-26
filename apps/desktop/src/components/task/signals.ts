@@ -3,15 +3,16 @@
  * one task carries it, the section label when several do.
  */
 import { useEffect, useId, useSyncExternalStore } from "react";
-import { viewSignal, type ViewSignal } from "@/lib/row-signal";
+import { useNow } from "@/lib/now";
+import { rowSignal, viewSignal, type ViewSignal } from "@/lib/row-signal";
 import type { Task } from "@/lib/types";
 
 const lists = new Map<string, readonly Task[]>();
 const listeners = new Set<() => void>();
 let current: ViewSignal | null = null;
 
-function publish() {
-  const next = viewSignal([...lists.values()].flat(), new Date());
+function publish(now: Date) {
+  const next = viewSignal([...lists.values()].flat(), now);
   if (next?.kind === current?.kind && next?.count === current?.count) return;
   current = next;
   for (const l of listeners) l();
@@ -28,12 +29,27 @@ export function useViewSignal(): ViewSignal | null {
 
 export function useSignalSource(tasks: readonly Task[]) {
   const id = useId();
+  // The same clock the rows read, so a date that passes moves rows and view together.
+  const now = useNow();
   useEffect(() => {
     lists.set(id, tasks);
-    publish();
-    return () => {
+    publish(now);
+  }, [id, tasks, now]);
+  // Leaving the view is its own effect: an update must not publish the list's absence first, or a
+  // view that reads the signal and rebuilds its list would never settle.
+  useEffect(
+    () => () => {
       lists.delete(id);
-      publish();
-    };
-  }, [id, tasks]);
+      publish(new Date());
+    },
+    [id],
+  );
+}
+
+/** Whether this task's overdue date may be carnelian: only when it alone holds the view's signal. */
+export function useCarriesOverdue(task: Task): boolean {
+  const view = useViewSignal();
+  const now = useNow();
+  if (rowSignal(task, now) !== "overdue") return false;
+  return !view || (view.kind === "overdue" && view.count === 1);
 }

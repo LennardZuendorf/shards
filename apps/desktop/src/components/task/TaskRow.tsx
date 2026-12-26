@@ -88,6 +88,8 @@ export interface TaskRowProps {
   drag?: DragHandle & { style?: React.CSSProperties; isDragging?: boolean; isOverlay?: boolean };
   /** Show the date (off in a day group where every row has the same day). */
   showDue?: boolean;
+  /** Rows inside the detail (subtasks) keep who while it is open. */
+  keepWho?: boolean;
   /** Compact: 36px minimum; metadata may grow the row. */
   density?: Density;
 }
@@ -170,6 +172,7 @@ function TaskRowImpl({
   variant = "row",
   drag,
   showDue = true,
+  keepWho = false,
   density = "comfortable",
 }: TaskRowProps) {
   useLocaleChanges();
@@ -258,7 +261,7 @@ function TaskRowImpl({
   ) : null;
 
   // The detail beside the list already says who.
-  const showWho = card || target?.kind !== "task";
+  const showWho = card || keepWho || target?.kind !== "task";
   const whoSlot = showWho && who ? <span data-row-who="" className="flex min-w-0 items-center justify-end gap-2 text-[13px] text-muted-foreground">{who}</span> : null;
   const whenSlot = (
     <span data-row-when="" className={cn("inline-flex shrink-0 items-center justify-end gap-1 font-mono text-xs whitespace-nowrap text-muted-foreground tabular-nums", !card && "w-[76px] @max-sm/task-row:w-auto")}>

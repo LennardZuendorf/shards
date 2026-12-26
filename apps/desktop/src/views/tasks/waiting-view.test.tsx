@@ -147,4 +147,14 @@ describe("the Waiting on me queue (R39)", () => {
       delete bodies["t-younger"];
     }
   });
+
+  it("still says needs you when an error waits beside the one input request", () => {
+    data.tasks.push(task("t-failed", { project: "n-active", tags: ["agent-error"] }));
+    try {
+      const html = render();
+      expect(html).toContain("needs you");
+    } finally {
+      data.tasks.pop();
+    }
+  });
 });

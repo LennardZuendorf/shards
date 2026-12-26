@@ -41,7 +41,7 @@ import { PRIORITY_META, asPriority } from "@/lib/priority";
 import { qk } from "@/lib/query";
 import { describeRecur } from "@/lib/recur";
 import { navigate, paths } from "@/lib/router";
-import { sessionState } from "@/lib/status";
+import { NEEDS_INPUT_LABELS, sessionState } from "@/lib/status";
 import type { Task } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { OpenInButton } from "@/components/shared/OpenIn";
@@ -353,7 +353,15 @@ export function StatusLine({ task, actions }: { task: Task; actions: TaskActions
           <MemberAvatar id={task.claimed_by} size="sm" active={state === "working" && kind === "agent"} />
           <span className="text-sm text-foreground">
             {members.get(task.claimed_by)?.name ?? task.claimed_by}{" "}
-            {state === "awaiting" ? "needs you" : state === "error" ? <><span className="text-carnelian">reported an error</span></> : "is working on it"}
+            {task.tags.some((x) => NEEDS_INPUT_LABELS.includes(x)) ? (
+              "needs you"
+            ) : state === "error" ? (
+              <span className="text-carnelian">reported an error</span>
+            ) : state === "awaiting" ? (
+              "is blocked"
+            ) : (
+              "is working on it"
+            )}
           </span>
           <HarnessChip task={task} />
         </>
@@ -860,6 +868,7 @@ function Section({ title, count, right, children }: { title: string; count?: Rea
 }
 
 export function Subtasks({ task }: { task: Task }) {
+  const openIds = useOpenIds();
   const args = useMemo(() => ({ parent: task.id, status: "open,claimed,done,cancelled" }), [task.id]);
   const q = useTasks(args);
   const rows = useMemo(() => buildTree(q.data ?? [], compareManual).map((n) => n.task), [q.data]);
@@ -887,7 +896,7 @@ export function Subtasks({ task }: { task: Task }) {
       )}
       <div role="list" className="-mx-1">
         {visible.map((t) => (
-          <TaskRow key={t.id} task={t} />
+          <TaskRow key={t.id} task={t} keepWho blockedCount={openBlockers(t, openIds).length} />
         ))}
       </div>
       <TaskComposer

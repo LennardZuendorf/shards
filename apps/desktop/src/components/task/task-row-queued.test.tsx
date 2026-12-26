@@ -33,10 +33,11 @@ vi.mock("./selection", async (importOriginal) => {
   };
 });
 
+const detail = vi.hoisted(() => ({ target: null as { kind: string; id: string } | null }));
 vi.mock("@/app/detail", () => ({
   openTask: vi.fn(),
   closeDetail: vi.fn(),
-  useDetail: () => ({ isOpen: () => false, target: null }),
+  useDetail: () => ({ isOpen: () => false, target: detail.target }),
 }));
 
 vi.mock("@/lib/hooks", () => ({
@@ -138,5 +139,21 @@ describe("who a row names (R16, P29)", () => {
   it("says blocked or needs you instead of a name", () => {
     expect(who(task({ owner: "maya", tags: ["needs-input"] }))).toContain("needs you");
     expect(who(task({ owner: "maya", tags: ["needs-input"] }))).not.toContain(">maya<");
+  });
+
+  it("leaves the row while a task detail is open, except inside that detail", () => {
+    detail.target = { kind: "task", id: "t-9" };
+    try {
+      const subtask = task({ owner: "codex" });
+      expect(rowHtml(subtask)).not.toContain("data-row-who");
+      const kept = renderToStaticMarkup(
+        <TooltipProvider>
+          <TaskRow task={subtask} keepWho />
+        </TooltipProvider>,
+      );
+      expect(kept).toContain("data-row-who");
+    } finally {
+      detail.target = null;
+    }
   });
 });

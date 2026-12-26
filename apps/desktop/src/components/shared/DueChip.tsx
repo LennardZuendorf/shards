@@ -10,6 +10,8 @@ import { useNow } from "@/lib/now";
 export interface DueChipProps {
   due: string | null | undefined;
   inactive?: boolean;
+  /** Overdue said in muted text: another place in the view carries the signal. */
+  quiet?: boolean;
   recur?: string | null;
   recurFrom?: RecurFrom | null;
   /** Reference time (tests / stable renders). */
@@ -23,7 +25,7 @@ export interface DueChipProps {
  * Due date chip: overdue uses the warning foreground; later dates remain muted.
  * A repeat icon replaces the calendar for recurring tasks (tooltip = rule description).
  */
-export function DueChip({ due, inactive = false, recur, recurFrom, now, className, variant = "text" }: DueChipProps) {
+export function DueChip({ due, inactive = false, quiet = false, recur, recurFrom, now, className, variant = "text" }: DueChipProps) {
   const clock = useNow();
   const p = parseDue(due);
   if (!p) return null;
@@ -38,7 +40,7 @@ export function DueChip({ due, inactive = false, recur, recurFrom, now, classNam
       title={title}
       className={cn(
         "inline-flex items-center gap-1 font-mono text-xs whitespace-nowrap tabular-nums",
-        inactive && tone === "overdue" ? "text-muted-foreground" : dueToneClass(tone),
+        (inactive || quiet) && tone === "overdue" ? "text-muted-foreground" : dueToneClass(tone),
         variant === "pill" && "rounded-full border border-(--sh-line-strong) px-2 py-0.5",
         className,
       )}
@@ -55,13 +57,13 @@ export function DueChip({ due, inactive = false, recur, recurFrom, now, classNam
  * Deadline chip (`{…}` in quick add): an outlined target glyph, so it reads as a second, harder
  * date beside the due chip. Overdue uses the warning foreground; upcoming dates stay neutral.
  */
-export function DeadlineChip({ deadline, now, className, inactive = false }: { deadline: string | null | undefined; now?: Date; className?: string; inactive?: boolean }) {
+export function DeadlineChip({ deadline, now, className, inactive = false, quiet = false }: { deadline: string | null | undefined; now?: Date; className?: string; inactive?: boolean; quiet?: boolean }) {
   const clock = useNow();
   const p = parseDue(deadline);
   if (!p) return null;
   const at = now ?? clock;
   const overdue = isOverdue(deadline, at) && !inactive;
-  const tone = inactive && isOverdue(deadline, at)
+  const tone = (inactive || quiet) && isOverdue(deadline, at)
     ? "text-muted-foreground ring-(--sh-line-strong)"
     : isOverdue(deadline, at)
     ? "text-due-overdue ring-(--sh-line-strong)"

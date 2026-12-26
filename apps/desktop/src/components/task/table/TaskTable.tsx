@@ -5,6 +5,7 @@
  * register with the selection store like `TaskList`. Reorder is keyboard only (no row drag).
  */
 import { EllipsisIcon } from "lucide-react";
+import { useSignalSource } from "../signals";
 import { memo, useEffect, useId, useMemo, useState, type CSSProperties } from "react";
 import { openTask, useDetail } from "@/app/detail";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -100,6 +101,7 @@ function TaskTableBody({ model, rowProps, static: staticProp, className, onBefor
     for (const leaf of pipeline.leaves) for (const t of leaf.tasks) m.set(t.id, t);
     return [...m.values()];
   }, [pipeline.leaves]);
+  useSignalSource(pool);
   useEffect(() => {
     registerTasks(source, pool);
     return () => unregisterTasks(source);

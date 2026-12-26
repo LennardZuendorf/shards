@@ -1,5 +1,6 @@
 /** The Table layout's cells (ttv/15): one renderer per column, reusing the list row controls. */
 import { CalendarIcon, CheckIcon, ChevronRightIcon, CircleDashedIcon, InboxIcon } from "lucide-react";
+import { useCarriesOverdue } from "../signals";
 import { ShardsGlyph, type IconComponent } from "@/components/shared/ShardsIcon";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { MemberAvatar } from "@/components/shared/Avatar";
@@ -184,9 +185,9 @@ export function Cell({ id, ctx: c }: { id: Exclude<ColumnId, "select">; ctx: Cel
     case "heldBy":
       return <Person id={task.claimed_by} members={c.members} />;
     case "due":
-      return task.due || task.recur ? <DueChip inactive={task.status === "done" || task.status === "cancelled"} due={task.due} recur={task.recur} recurFrom={task.recur_from} /> : <Empty />;
+      return task.due || task.recur ? <DateCell task={task} kind="due" /> : <Empty />;
     case "deadline":
-      return task.deadline ? <DeadlineChip inactive={task.status === "done" || task.status === "cancelled"} deadline={task.deadline} /> : <Empty />;
+      return task.deadline ? <DateCell task={task} kind="deadline" /> : <Empty />;
     case "labels":
       return task.tags.length ? (
         <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
@@ -206,4 +207,15 @@ export function Cell({ id, ctx: c }: { id: Exclude<ColumnId, "select">; ctx: Cel
     case "updated":
       return task.updated ? <Muted>{relativeTime(task.updated)}</Muted> : <Empty />;
   }
+}
+
+/** A table date: overdue is carnelian only when this row alone holds the view's signal. */
+function DateCell({ task, kind }: { task: Task; kind: "due" | "deadline" }) {
+  const quiet = !useCarriesOverdue(task);
+  const inactive = task.status === "done" || task.status === "cancelled";
+  return kind === "due" ? (
+    <DueChip inactive={inactive} quiet={quiet} due={task.due} recur={task.recur} recurFrom={task.recur_from} />
+  ) : (
+    <DeadlineChip inactive={inactive} quiet={quiet} deadline={task.deadline} />
+  );
 }

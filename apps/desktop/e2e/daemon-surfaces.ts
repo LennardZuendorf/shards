@@ -101,7 +101,7 @@ test("UI, CLI and one persistent MCP session share a daemon", { timeout: 90_000 
   await row.getByText(title, { exact: true }).click();
   const claim = await tool("shards_task_claim", { task_id: id });
   assert.equal(claim.claimed_by, "test-agent");
-  await page.getByText(/(?:Working|In progress) · Review Agent/).first().waitFor({ timeout: 10_000 });
+  await page.locator("[data-task-detail]").getByText("Review Agent is working on it").waitFor({ timeout: 10_000 });
   assert.match(cli("task", "list", "--status", "claimed"), /test-agent.*Verify shared daemon/);
   const task = JSON.parse(cli("task", "get", id, "--json"));
   assert.equal(task.claimed_by, "test-agent");

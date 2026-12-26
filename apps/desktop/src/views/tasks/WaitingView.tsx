@@ -24,7 +24,7 @@ import { toast } from "sonner";
 import { useDetail } from "@/app/detail";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { errorText } from "@/components/task/patch";
-import { useSignalSource } from "@/components/task/signals";
+import { useSignalSource, useViewSignal } from "@/components/task/signals";
 import { TaskListSkeleton, TaskQueryError, TaskView, WorkingSetPending } from "@/components/task/TaskView";
 import { taskAppend, taskGet, taskUpdate } from "@/lib/api";
 import { tagSpec } from "@/lib/api/util";
@@ -104,13 +104,13 @@ interface WaitingRowProps {
   agent: string | null;
   /** The longest wait shows its answer field; the others open it on request. */
   first: boolean;
-  /** The one row that says it itself; with several the section label does. */
-  alone: boolean;
+  /** True when this row alone carries the view's signal; otherwise its words are muted. */
+  carries: boolean;
   onOpen: (id: string) => void;
   onOpenBlocker: (task: Task) => void;
 }
 
-function WaitingRow({ row, now, project, agent, first, alone, onOpen, onOpenBlocker }: WaitingRowProps) {
+function WaitingRow({ row, now, project, agent, first, carries, onOpen, onOpenBlocker }: WaitingRowProps) {
   const waiting = relativeTime(row.since, now);
   const [asked, setAsked] = useState(false);
   const who = row.agent ?? row.task.claimed_by ?? row.task.owner;
@@ -126,9 +126,9 @@ function WaitingRow({ row, now, project, agent, first, alone, onOpen, onOpenBloc
           <span aria-hidden="true">·</span>
           {project ? <span className="truncate">{project}</span> : <span>No project</span>}
           {row.kind === "blocked" && <><span aria-hidden="true">·</span><span>blocked</span></>}
-          {row.kind === "error" && <><span aria-hidden="true">·</span><span className={alone ? "text-carnelian" : undefined}>error</span></>}
-          {row.kind === "needs-input" && alone && (
-            <><span aria-hidden="true">·</span><span className="inline-flex items-center gap-1.5 text-carnelian"><span aria-hidden className="size-1.5 rounded-full bg-carnelian" />needs you</span></>
+          {row.kind === "error" && <><span aria-hidden="true">·</span><span className={carries ? "text-carnelian" : undefined}>error</span></>}
+          {row.kind === "needs-input" && (
+            <><span aria-hidden="true">·</span><span className={cn("inline-flex items-center gap-1.5", carries && "text-carnelian")}>{carries && <span aria-hidden className="size-1.5 rounded-full bg-carnelian" />}needs you</span></>
           )}
         </div>
       </div>
@@ -191,7 +191,8 @@ export function WaitingView() {
   // The queue is this view's signal source: several rows are counted once, above the list.
   const held = useMemo(() => rows.map((r) => r.task), [rows]);
   useSignalSource(held);
-  const alone = rows.filter((r) => r.kind !== "blocked").length < 2;
+  const view = useViewSignal();
+  const carries = (r: WaitingTask) => view?.count === 1 && view.kind === (r.kind === "needs-input" ? "needs-you" : r.kind);
   const firstAnswerable = rows.find((r) => r.kind !== "blocked")?.task.id;
 
   return (
@@ -228,7 +229,7 @@ export function WaitingView() {
               project={projectTitle(row.task.project)}
               agent={agentName(row.agent)}
               first={row.task.id === firstAnswerable}
-              alone={alone}
+              carries={carries(row)}
               onOpen={openTask}
               onOpenBlocker={(blocker) => openTask(blocker.id)}
             />

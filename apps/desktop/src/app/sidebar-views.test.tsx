@@ -291,3 +291,19 @@ describe("sidebar Labels and Projects rows", () => {
     expect(text).not.toContain("Create your first project");
   });
 });
+
+describe("sidebar More on a view it holds", () => {
+  const more = () => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "More") as HTMLElement;
+
+  it("closes on request without rewriting the saved choice", () => {
+    localStorage.setItem("shards.sidebar.more", "1");
+    window.location.hash = "#/completed";
+    render();
+    expect(document.querySelector("[data-sidebar-more]")).not.toBeNull();
+    click(more());
+    expect(document.querySelector("[data-sidebar-more]")).toBeNull();
+    expect(localStorage.getItem("shards.sidebar.more")).toBe("1");
+    click(more());
+    expect(document.querySelector("[data-sidebar-more]")).not.toBeNull();
+  });
+});

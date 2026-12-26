@@ -626,6 +626,8 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
       await routeTo(page, "#/project/n-project1");
       await expect(page.locator(".flint-focus")).toHaveCount(0);
       await page.getByRole("button", { name: /^Focus/ }).click();
+      // One key line, with one backslash and this platform's modifier.
+      assert.equal(((await page.locator("[data-focus-keys]").textContent()) ?? "").split("\\").length - 1, 1);
       const changeLayout = async name => {
         await page.getByLabel(name, { exact: true }).click();
       };

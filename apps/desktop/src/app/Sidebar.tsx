@@ -389,7 +389,13 @@ export function AppSidebar() {
   const moreRoutes = SIDEBAR_SECTIONS.find((x) => x.id === "more")?.routes ?? [];
   // A view that lives behind More opens it, so the current item is always on screen.
   const inMore = moreRoutes.includes(route.name) || route.name === "label";
-  const moreOpen = moreSaved || inMore;
+  // Closing it on such a view is for this visit only, and never rewrites the saved choice.
+  const [closedOn, setClosedOn] = useState<string | null>(null);
+  const moreOpen = inMore ? closedOn !== route.path : moreSaved;
+  const toggleMore = () => {
+    if (inMore) setClosedOn(moreOpen ? route.path : null);
+    else setMoreSaved(!moreOpen);
+  };
   const dockedHidden = !isMobile && state === "collapsed";
   return (
     <Sidebar collapsible="offcanvas" inert={dockedHidden} aria-hidden={dockedHidden || undefined} className="h-auto border-r-0! data-[mobile=true]:[--sidebar:var(--sh-tray)]">
@@ -484,7 +490,7 @@ export function AppSidebar() {
               <SidebarMenu>
                 {teamRoutes.map(navItem)}
                 <SidebarMenuItem>
-                  <SidebarMenuButton className={ACTIVE} aria-expanded={moreOpen} onClick={() => setMoreSaved(!moreOpen)}>
+                  <SidebarMenuButton className={ACTIVE} aria-expanded={moreOpen} onClick={toggleMore}>
                     <EllipsisIcon />
                     <span>More</span>
                   </SidebarMenuButton>
