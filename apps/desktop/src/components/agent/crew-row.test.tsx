@@ -77,4 +77,14 @@ describe("crew row action", () => {
     expect(html).not.toContain(">Answer<");
     expect(html).toContain(">Open task<");
   });
+
+  it("answers its own question before one another agent holds", () => {
+    const shared = { ...task("theirs", ["needs-input"]), owner: "codex", claimed_by: "claude" } as Task;
+    const own = task("ours", ["needs-input"]);
+    const html = row([shared, own], { kind: "needs-you", count: 1 }, [], "awaiting", new Set(["codex", "claude"]));
+    expect(html).toContain(">Answer<");
+    expect(html.indexOf(">ours</button>")).toBeGreaterThan(-1);
+    expect(html.indexOf(">ours</button>")).toBeLessThan(html.indexOf(">theirs</button>") === -1 ? Infinity : html.indexOf(">theirs</button>"));
+  });
 });
+

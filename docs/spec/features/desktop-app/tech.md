@@ -480,11 +480,11 @@ config key, no task field, no vault write. Durable notes:
   ambiguous; the suggester, chips, filter menu and evaluator share one member resolver
   (`memberDirectory`). Stored view state is read only through the shared `lib/view-storage.ts`
   adapter.
-- **Task-surface tokens.** `styles/flint.css` defines `--task-row-h` (52px comfortable),
+- **Task-surface tokens.** `styles/flint.css` defines `--task-row-h` (48px comfortable),
   `--task-row-h-compact` (36px), `--task-gutter`, `--task-row-inset`, `--task-cell-px`,
   `--task-head-h`, `--task-gh1-h`, `--task-gh2-h`, `--task-query-h` and `--task-popover-pad`;
   values are in [design tokens](../../tech/design-system/design-tokens.md). Focus rows use
-  `max(46px, var(--task-row-h))`.
+  `max(48px, var(--task-row-h))`.
 - **Selection.** `components/task/selection.ts` gains `setVisibleOrder` and `registerTasks`; the
   DOM walk over `[data-task-row]` stays as the fallback (Waiting renders its own rows). The Table
   puts `data-task-row` on `<tr>`.

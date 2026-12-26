@@ -469,3 +469,13 @@ describe("ttv/15 TaskTable groups, subtasks and density", () => {
     expect(byText(host, "button", "Clear filters")).not.toBeNull();
   });
 });
+
+describe("group roll-up needs you", () => {
+  const base = { id: "t-r", type: "task", title: "R", status: "claimed", priority: "normal", owner: "codex", claimed_by: "codex", blocks: [], blocked_by: [], tags: [] } as unknown as Task;
+
+  it("counts a question, also beside an error, and not a task that only waits", () => {
+    expect(rollup([{ ...base, blocked_by: ["t-x"], blocked_by_unsatisfied: ["t-x"] }], NOW).needs).toBe(0);
+    expect(rollup([{ ...base, tags: ["needs-input", "error"] }], NOW).needs).toBe(1);
+  });
+});
+

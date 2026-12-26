@@ -4,6 +4,7 @@
  */
 import { openBlockers } from "../model";
 import { isOverdue } from "@/lib/dates";
+import { rowSignal } from "@/lib/row-signal";
 import { sessionState } from "@/lib/status";
 import { columnSpec } from "@/lib/task-columns";
 import type { DeliveredGroup, PipelineRow } from "@/lib/task-pipeline";
@@ -59,7 +60,8 @@ export function rollup(tasks: readonly Task[], now: Date = new Date()): Rollup {
     if (isOverdue(t.due, now)) out.overdue++;
     const s = sessionState(t);
     if (s === "working") out.working++;
-    else if (s === "awaiting") out.needs++;
+    // The header counts what the rows say: a question, not a task that only waits on a blocker.
+    if (rowSignal(t, now) === "needs-you") out.needs++;
   }
   return out;
 }

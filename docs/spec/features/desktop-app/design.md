@@ -153,8 +153,8 @@ malformed saved preferences, external updates and errors as well as the illustra
 
 - The sketch shows content only. The frame, sidebar, rows and layouts follow the
   [layout page](../../tech/design-system/design-layout.md) and R1.
-- The sidebar has untitled groups (task views; Agents, Notes and Memories; projects), then a
-  "More" row that folds Completed, Search, Scratchpads, view actions, Add project and labels, and
+- The sidebar has untitled groups (task views; projects and saved views; Agents, Notes and
+  Memories), then a "More" row that folds Completed, Search, Scratchpads, view actions, Add project and labels, and
   remembers its state. A view behind More opens it. `[` collapses the
   sidebar, remembered across restarts. The active item's `selected` highlight slides; under
   reduced motion it jumps.
@@ -287,7 +287,7 @@ malformed saved preferences, external updates and errors as well as the illustra
                      └──────────────────┘                    └─┘
 ```
 
-- Columns are 312px wide with a 16px radius, filled with `raise` at 42% and spaced 16px apart;
+- Columns are 312px wide with no fill, spaced 16px apart, and cards sit on `raise`;
   header `heading` + count; a collapsed column is a 48px strip with the rotated name and count
   (Later above).
 - Cards are the row content on two lines with 14px by 16px padding and a `line` ring; the drag
@@ -324,7 +324,7 @@ malformed saved preferences, external updates and errors as well as the illustra
   each level indented one step. Empty groups show only while dragging, as drop zones named "Move
   to <group>". Label groups show no drop zone between them. In a nested List level a drop that
   would change status is refused with "Use the board to change status".
-- Comfortable rows are 52px (`--task-row-h`) and compact rows 36px (`--task-row-h-compact`);
+- Comfortable rows are 48px (`--task-row-h`) and compact rows 36px (`--task-row-h-compact`);
   metadata stays on the second line.
 - Query bar: one 44px line under the header with an input-colour boundary, token highlighting,
   suggestions for terms and names, the result count at the right, and on an invalid query an
@@ -348,7 +348,7 @@ malformed saved preferences, external updates and errors as well as the illustra
   level cannot be a column (a task may carry several labels): the Board shows a caption naming
   the column dimension it uses instead, and another caption says that levels beyond 0 apply to
   List and Table only.
-- Rows and cards: hover is `raise` at 55% over the card; selection is the full `raise`.
+- Rows and cards: hover is `raise`; selection is the moss `--sh-selection`.
 - **Saved views:** the sidebar lists each saved view after the projects with its
   count and a dot when its working state differs from the saved state. A view's menu offers
   Move up and Move down (no drag reorder), and `g v` opens the first view, or the manager when

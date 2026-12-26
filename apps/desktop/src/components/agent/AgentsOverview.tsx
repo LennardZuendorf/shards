@@ -8,12 +8,11 @@ import { StatusBadge } from "@/components/shared/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { paths } from "@/lib/router";
 import type { ViewSignal } from "@/lib/row-signal";
-import type { Memory, Member } from "@/lib/types";
+import type { Memory, Member, Task } from "@/lib/types";
 import { askingTask, leadTask, type IdentityCard } from "./agent-utils";
 
-function CurrentWork({ card }: { card: IdentityCard }) {
+function CurrentWork({ card, lead }: { card: IdentityCard; lead?: Task }) {
   // The task behind the row's button is always named, and first.
-  const lead = leadTask(card);
   const held = card.claimed.length ? card.claimed : card.queue.slice(0, 1);
   const work = lead ? [lead, ...held.filter((t) => t.id !== lead.id)] : held;
   if (!work.length) return <span className="text-xs text-muted-foreground">No current task</span>;
@@ -34,16 +33,19 @@ function CurrentWork({ card }: { card: IdentityCard }) {
 
 export function AgentCrewRow({ card, unread, isMe, signal, crew, onAssign }: { card: IdentityCard; unread?: Unread; isMe?: boolean; signal?: ViewSignal | null; crew?: ReadonlySet<string>; onAssign: (member: Member) => void }) {
   const m = card.member;
+  // A task one agent owns and another holds is on both rows; only the holder's row speaks for it.
+  const speaks = (t: Task) => !crew || (t.claimed_by && crew.has(t.claimed_by) ? t.claimed_by : t.owner) === m.id;
+  const mine = { awaiting: card.awaiting.filter(speaks), errored: card.errored.filter(speaks) };
+  // Its own tasks come before a shared one.
+  const about = leadTask(mine) ? mine : card;
   // Answer only where there is a question; an agent behind a person's task just opens it.
-  const asks = askingTask(card);
-  const lead = leadTask(card);
+  const asks = askingTask(about);
+  const lead = leadTask(about);
   // The row is loud only when it alone holds the view's one signal.
   // A question outranks an error, as it does on a task row.
   const state = asks ? "awaiting" : card.state;
   const own = asks ? "needs-you" : state === "error" ? "error" : null;
-  // A task one agent owns and another holds is on both rows; only the holder's row speaks for it.
-  const holder = lead?.claimed_by && crew?.has(lead.claimed_by) ? lead.claimed_by : lead?.owner;
-  const shared = !!crew && !!lead && holder !== m.id;
+  const shared = !!lead && !speaks(lead);
   const quiet = shared || (!!signal && !(signal.count === 1 && signal.kind === own));
   return (
     <article className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-x-4 gap-y-3 border-b border-border py-5 xl:grid-cols-[auto_180px_minmax(140px,1fr)_auto]">
@@ -58,7 +60,7 @@ export function AgentCrewRow({ card, unread, isMe, signal, crew, onAssign }: { c
         <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">{m.id}</p>
       </div>
       <div className="col-span-2 min-w-0 xl:col-span-1">
-        <CurrentWork card={card} />
+        <CurrentWork card={card} lead={lead} />
       </div>
       <div className="col-span-2 flex flex-wrap items-center gap-x-3 gap-y-2 pl-1 xl:col-span-1 xl:justify-end xl:pl-0">
         <Link to={`${paths.memories()}?owner=${encodeURIComponent(m.id)}`} className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">

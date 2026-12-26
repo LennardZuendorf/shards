@@ -128,7 +128,7 @@ export function TaskDetail({ id, onClose }: DetailRendererProps) {
 
 function Shell({ children, onClose, header, actions, footer }: { children: ReactNode; onClose: () => void; header?: ReactNode; actions?: ReactNode; footer?: ReactNode }) {
   return (
-    <div data-task-detail className="flex h-full flex-col bg-(--sh-sheet)">
+    <div data-task-detail className="flex h-full flex-col bg-card">
       <div className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
         <div className="min-w-0 flex-1">{header}</div>
         {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
