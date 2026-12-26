@@ -17,11 +17,6 @@ the same folder of Markdown files, on your machine. There is no account and no d
 task, note and memory opens in the editor you already use. The app runs on macOS, the CLI and MCP
 server on macOS and Linux.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/img/graphs/life-dark.svg">
-  <img src="docs/img/graphs/life-light.svg" alt="A task goes from open to claimed to done. A claim can be released, and a task can be cancelled." width="100%">
-</picture>
-
 ## Why Shards
 
 - **One list for people and agents.** Every task has an owner who is accountable and a claimer who
@@ -249,19 +244,9 @@ There are other ways in:
 
 The [MCP reference](docs/mcp-reference.md) lists all tools and which ones are destructive.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/img/graphs/crew-dark.svg">
-  <img src="docs/img/graphs/crew-light.svg" alt="Three agents and the tasks each one holds. One task needs a person." width="100%">
-</picture>
-
 ## How it works
 
 The app, the CLI and the MCP server share one Rust core and one folder, the vault. It has five spaces:
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/img/graphs/core-dark.svg">
-  <img src="docs/img/graphs/core-light.svg" alt="The desktop app, the shards command and the shards-mcp server all work on one folder with tasks, notes, memories, scratch and assets." width="100%">
-</picture>
 
 | Space | Holds |
 |---|---|
