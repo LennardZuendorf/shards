@@ -18,8 +18,8 @@ task, note and memory opens in the editor you already use. The app runs on macOS
 server on macOS and Linux.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/readme/project-dark.png">
-  <img src="docs/screenshots/readme/project-light.png" alt="A project in the Shards desktop app, with a task that Claude Code has claimed open in the detail pane" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/graphs/life-dark.svg">
+  <img src="docs/img/graphs/life-light.svg" alt="A task goes from open to claimed to done. A claim can be released, and a task can be cancelled." width="100%">
 </picture>
 
 ## Why Shards
@@ -250,13 +250,18 @@ There are other ways in:
 The [MCP reference](docs/mcp-reference.md) lists all tools and which ones are destructive.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/readme/agents-dark.png">
-  <img src="docs/screenshots/readme/agents-light.png" alt="The Agents view: one agent needs input, and each agent shows its current tasks, memories and scratchpads" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/graphs/crew-dark.svg">
+  <img src="docs/img/graphs/crew-light.svg" alt="Three agents and the tasks each one holds. One task needs a person." width="100%">
 </picture>
 
 ## How it works
 
 The app, the CLI and the MCP server share one Rust core and one folder, the vault. It has five spaces:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/graphs/core-dark.svg">
+  <img src="docs/img/graphs/core-light.svg" alt="The desktop app, the shards command and the shards-mcp server all work on one folder with tasks, notes, memories, scratch and assets." width="100%">
+</picture>
 
 | Space | Holds |
 |---|---|
