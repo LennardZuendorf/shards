@@ -20,16 +20,18 @@ export interface StatusBadgeProps {
   /** Dot only (dense rows). */
   compact?: boolean;
   label?: string;
+  /** Needs-you or error said in muted text: another place in the view carries the signal. */
+  quiet?: boolean;
 }
 
 /** Agent session state: working / needs you / done / error (D4). */
-export function StatusBadge({ state, className, compact, label }: StatusBadgeProps) {
+export function StatusBadge({ state, className, compact, label, quiet }: StatusBadgeProps) {
   const s = STYLE[state];
   const text = label ?? SESSION_LABEL[state];
   if (compact) {
     return <span title={text} className={cn("inline-flex size-2 shrink-0 rounded-full", s.dot, className)} />;
   }
-  const needs = s.tone === "needs";
+  const needs = s.tone === "needs" && !quiet;
   return (
     <span className={cn("inline-flex items-center gap-1.5 text-[13px] whitespace-nowrap", needs ? "text-carnelian" : "text-muted-foreground", className)}>
       {needs && <span aria-hidden className="size-1.5 rounded-full bg-carnelian" />}

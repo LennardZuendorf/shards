@@ -13,7 +13,8 @@ import { AgentCrewRow, PeopleSection, RecentMemoriesSection } from "@/components
 import { useBoard, READY_ARGS } from "@/components/agent/hooks";
 import { useNow } from "@/components/agent/primitives";
 import "@/components/memory/register";
-import { useSignalSource } from "@/components/task/signals";
+import { useSignalSource, useViewSignal } from "@/components/task/signals";
+import { signalSummary } from "@/lib/row-signal";
 import "@/components/note/register";
 import "@/components/scratch/register";
 import { Avatar } from "@/components/shared/Avatar";
@@ -44,9 +45,11 @@ export function AgentsView() {
   const [assignTo, setAssignTo] = useState<Member | null>(null);
 
   const focused = id ? [...board.agents, ...board.humans].find((c) => c.member.id === id) : undefined;
-  // The row that needs you is this view's signal, so the sidebar dot gives way.
-  const awaiting = useMemo(() => (id ? [] : board.agents.flatMap((c) => c.awaiting)), [id, board]);
-  useSignalSource(awaiting);
+  // One carnelian per view: the asking and the failed tasks are this view's signal, so the sidebar
+  // dot gives way, and several are counted once above the crew.
+  const signalled = useMemo(() => (id ? [] : board.agents.flatMap((c) => [...c.awaiting, ...c.errored])), [id, board]);
+  useSignalSource(signalled);
+  const signal = useViewSignal();
   useHeaderTitle(focused ? focused.member.name : null);
 
   const firstAgent = board.agents[0]?.member ?? null;
@@ -117,6 +120,12 @@ export function AgentsView() {
             <h2 id="agents-heading" className="text-[13px] font-normal text-muted-foreground">Crew</h2>
             {!loading && <span className="font-mono text-xs text-muted-foreground tabular-nums">{board.agents.length}</span>}
           </div>
+          {signal && signal.count > 1 && (
+            <p data-view-signal="" className="mt-2 flex items-center gap-2.5 text-[13px] text-carnelian">
+              <span aria-hidden="true" className="size-1.5 rounded-full bg-carnelian" />
+              {signalSummary(signal)}
+            </p>
+          )}
           {loading ? (
             <div className="space-y-2 rounded-xl border bg-card p-3" aria-busy="true" aria-label="Loading agents">
               <Skeleton className="h-16 rounded-lg" />
@@ -134,7 +143,7 @@ export function AgentsView() {
             </div>
           ) : (
             <div>
-              {[...board.agents].sort((a, b) => Number(b.awaiting.length > 0) - Number(a.awaiting.length > 0)).map((card) => <AgentCrewRow key={card.member.id} card={card} unread={unread} onAssign={setAssignTo} />)}
+              {[...board.agents].sort((a, b) => Number(b.awaiting.length > 0) - Number(a.awaiting.length > 0)).map((card) => <AgentCrewRow key={card.member.id} quiet={(signal?.count ?? 0) > 1} card={card} unread={unread} onAssign={setAssignTo} />)}
             </div>
           )}
         </section>

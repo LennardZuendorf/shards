@@ -15,9 +15,9 @@ const isViewLayout = (v: string): v is ViewLayout => v === "list" || v === "tabl
 
 export function LayoutToggle({ value, onChange }: { value: ViewLayout; onChange: (layout: ViewLayout) => void }) {
   return (
-    <ToggleGroup type="single" size="sm" spacing={0.5} value={value} onValueChange={(v) => isViewLayout(v) && v !== value && onChange(v)} aria-label="Layout" data-layout-toggle="">
+    <ToggleGroup type="single" size="sm" spacing={0.5} value={value} onValueChange={(v) => isViewLayout(v) && v !== value && onChange(v)} aria-label="Layout" data-layout-toggle="" highlightClassName="rounded-(--radius-nav) bg-(--sh-selection)">
       {LAYOUTS.map(({ value: v, label }) => (
-        <ToggleGroupItem key={v} value={v} aria-label={label} className="h-(--h-control-row) rounded-(--radius-nav) px-3 text-[13px] font-normal text-muted-foreground hover:bg-(--sh-raise) data-[state=on]:bg-(--sh-selection) data-[state=on]:text-foreground">
+        <ToggleGroupItem key={v} value={v} aria-label={label} className="h-(--h-control-row) rounded-(--radius-nav) px-3 text-[13px] font-normal text-muted-foreground hover:bg-(--sh-raise) data-[state=on]:text-foreground">
           {label}
         </ToggleGroupItem>
       ))}

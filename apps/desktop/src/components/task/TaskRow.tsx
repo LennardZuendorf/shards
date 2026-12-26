@@ -387,6 +387,7 @@ function TaskRowImpl({
             className={cn(
               "min-w-0 text-[15px] leading-5 break-words",
               !card && "@max-sm/task-row:col-start-2 @max-sm/task-row:row-start-1",
+              card && "line-clamp-3",
               blockedCount > 0 && "text-muted-foreground",
               checked && "line-through decoration-muted-foreground/60",
               task.status === "cancelled" && "opacity-70",

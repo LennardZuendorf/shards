@@ -15,8 +15,8 @@ updated: 2026-12-26
 | Task card | Title up to three lines, who left, date right; the column says the state |
 | Task table | Native table, sticky header and group rows, sort badges, column menu; muted except the title, ids and dates in mono |
 | Task board | 312px columns, 8px between cards on raise; filters and sort apply; label columns are refused with a caption |
-| Layout switch | List, Table, Board as labelled `aria-pressed` buttons beside the title |
-| Sidebar | Current item selection fill with a line-strong ring and `aria-current`; counts on the four task views and the current project; one dot, on Waiting on me |
+| Layout switch | List, Table, Board as a single-choice group of labelled buttons beside the title, selection fill on the current one |
+| Sidebar | Current item selection fill with a line-strong ring and `aria-current`; counts on Inbox, Today, Waiting on me, the current project, saved views and labels; one dot, on Waiting on me |
 | Agent tile and row | Shape tile or member PNG, name, derived state, current work and links to memories and scratch; no invented runtime or chat connection |
 | Waiting item | Agent tile, task, the question when the task carries one, and the existing actions; no fabricated question or elapsed time |
 | Buttons | One filled moss primary per view, ghost secondary, plain cancel; labels are CLI verbs; destructive is ghost, ellipsis and a confirm that names what is deleted |

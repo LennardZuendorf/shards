@@ -36,12 +36,15 @@ function ToggleGroup({
   size,
   spacing = 2,
   orientation = "horizontal",
+  highlightClassName,
   children,
   ...props
 }: React.ComponentProps<typeof ToggleGroupRoot> &
   VariantProps<typeof toggleVariants> & {
     spacing?: number
     orientation?: "horizontal" | "vertical"
+    /** Fill of the sliding pill behind a single group's current item. */
+    highlightClassName?: string
   }) {
   const single = props.type === "single"
   return (
@@ -64,7 +67,8 @@ function ToggleGroup({
             className={cn(
               "rounded-lg",
               size === "sm" && "rounded-[min(var(--radius-md),12px)]",
-              variant === "outline" ? "bg-accent" : "bg-muted"
+              variant === "outline" ? "bg-accent" : "bg-muted",
+              highlightClassName
             )}
           >
             {children}

@@ -104,11 +104,11 @@ right-hand detail pane without leaving the view.
 - **When** the operator presses the sidebar toggle shortcut
 - **Then** the sidebar collapses, the list widens, and the choice persists across restarts
 
-#### Scenario: Collapsed section
+#### Scenario: The More row
 
-- **Given** the Agent team section is expanded
-- **When** the operator collapses its header and restarts the app
-- **Then** the section is still collapsed, and `g a` still opens Agents
+- **Given** More is closed
+- **When** the operator opens it and restarts the app
+- **Then** it is still open, and `g a` still opens Agents
 
 ### Requirement: Inbox (R2)
 
@@ -208,7 +208,7 @@ narrow strip.
 
 ### Requirement: Labels (R7)
 
-The sidebar SHALL list every label used on an open task with its count. Choosing a label shows
+The sidebar SHALL list, under More, every label used on an open task with its count. Choosing a label shows
 its open tasks grouped by project. Labels are created by using them; a label disappears when no
 open task carries it.
 
@@ -237,9 +237,11 @@ match first, each opening its detail pane. Scratchpads MAY be included with an e
 
 ### Requirement: Task rows and completion (R9)
 
-Every task row SHALL show a round checkbox tinted by priority, the title, and, when present, due
-date, deadline, recurrence mark, labels, project (outside its own project), assignee avatar, agent
-session state and subtask progress. Ticking the box MUST complete the task with an undo toast.
+Every list row SHALL show a round checkbox tinted by priority, the title, one of the worker or a
+state word ("blocked", "needs you", "error"), and one date: the due date, the deadline when it comes
+first, or "overdue". It keeps the recurrence mark and the subtask toggle. Priority, labels, project
+and agent session detail show in the task detail, the table and the task menus (design system v5,
+approved by the owner 2026-12-26). Completed rows also name their project (R34). Ticking the box MUST complete the task with an undo toast.
 Completing a recurring task MUST keep it open, move it to its next date, and name that date.
 
 #### Scenario: Complete with undo
@@ -397,7 +399,7 @@ not declared as a member MUST show as "unregistered".
 The app SHALL separate the accountable assignee from the delegate currently doing the work. The
 operator MUST be able to assign a task to anyone, delegate it to an agent (the agent then holds
 it as in progress), take it back, and start it themselves. A task held or owned by an agent MUST
-show one session state on its row and in its detail:
+show one session state in its detail; its row names the agent, or says "needs you" or "error":
 
 | State | Rule |
 |---|---|
@@ -414,7 +416,7 @@ Agents learn to set the two reserved labels from the signalling contract (R33).
 
 - **Given** an open task assigned to the operator
 - **When** the operator delegates it to claude
-- **Then** the operator stays the assignee, the row shows claude's avatar with "Working", and claude receives it as its own work
+- **Then** the operator stays the assignee, the row shows claude's avatar and name, the detail says claude is working on it, and claude receives it as its own work
 
 #### Scenario: Unblocking an agent
 
@@ -586,7 +588,7 @@ notifications are unavailable, views MUST refresh when the window regains focus.
 
 - **Given** Today is open and lists an open task
 - **When** an agent claims it from the command line
-- **Then** within one second the row shows the agent's avatar and "Working"
+- **Then** within one second the row shows the agent's avatar and name
 
 ### Requirement: Undo (R25)
 
@@ -944,8 +946,8 @@ The sidebar SHALL offer "Waiting on me" with a count. It lists, without duplicat
 
 Rows are ordered by how long they have waited, longest first. The wait starts at the latest
 stamped body entry written by someone other than the operator; when there is none, at the task's
-`updated` time. Each row shows that age. A Needs input or Error row MUST offer "Answer & resume"
-inline: a one-line comment box that appends the operator's signed comment and removes
+`updated` time. Each row shows that age. A Needs input or Error row MUST offer an answer
+inline, sent with "Send" (the longest wait shows its box, the others open it on request): a one-line comment box that appends the operator's signed comment and removes
 `needs-input` or `agent-error` in one action (R16).
 
 #### Scenario: Answer from the queue
@@ -1061,7 +1063,7 @@ Added 2026-10-16, approved by the owner 2026-10-16 (pulls app-polish AP10 forwar
 2026-11-29 (task-table-views), owner-approved. Every task list view (Inbox, Today, Upcoming,
 Project list, Label, Waiting on me, saved views) SHALL offer a "View" menu with **Group by**,
 **Sort by** and **Density** (comfortable, compact). Supported views offer **Layout** (List, Table,
-Board) in that menu. The Table layout adds a **Columns** menu in its header. Group by is a multi-level list of dimensions (none, due bucket, priority,
+Board) as a switch beside the View menu. The Table layout adds a **Columns** menu in its header. Group by is a multi-level list of dimensions (none, due bucket, priority,
 project, section in project views, status, assignee, label); level 0 is the outermost group, and
 the Board uses level 0 as its columns. Sort by is a multi-key list over due, priority, title,
 created and updated, each ascending or descending; the first key is primary, later keys break
@@ -1173,7 +1175,7 @@ Regular lists remember their working state but are not saved views.
 The app SHALL apply the Flint design language to every implemented view, overlay, loading,
 empty, disabled and error state. Light and dark SHALL both work. Existing mode
 preferences SHALL survive, and locally bundled fonts and artwork SHALL work offline.
-Browser and native app icons SHALL use the solid Flint shard and its carnelian flake.
+Browser and native app icons SHALL use the four-piece Shards mark, its tasks piece carnelian.
 
 #### Scenario: Task actions preserve readable metadata
 
@@ -1231,9 +1233,9 @@ point, including the keyboard shortcut, palette and toolbar. Notes keeps its exi
 ### Requirement: Flint identities and agent overview (R47)
 
 The app SHALL distinguish geometric project marks, circular human identities and agent artwork
-in a squircle. Default agent shard strokes use the configured member colour or a stable colour
-from the agent id. Uploaded member images take precedence. Unknown agents retain a named shard fallback. The Agents view SHALL place
-existing needs-input work before the crew, people and recent memory entries. Every count,
+in a squircle. Default agent glyphs use the configured member colour, else the moss tone, and one of
+three shapes picked by a stable hash of the agent id. Uploaded member images take precedence. Unknown agents retain a named shard fallback. The Agents view SHALL list agents
+with needs-input work first, before people and recent memory entries, and name that task first in the row. Every count,
 question, task, memory and scratch link SHALL come from current vault data.
 
 #### Scenario: Agent needs input

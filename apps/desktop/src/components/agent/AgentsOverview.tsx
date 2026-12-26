@@ -12,7 +12,10 @@ import type { Memory, Member } from "@/lib/types";
 import type { IdentityCard } from "./agent-utils";
 
 function CurrentWork({ card }: { card: IdentityCard }) {
-  const work = card.claimed.length ? card.claimed : card.queue.slice(0, 1);
+  // The task behind the row's button is always named, and first.
+  const asking = askingTask(card) ?? card.awaiting[0];
+  const held = card.claimed.length ? card.claimed : card.queue.slice(0, 1);
+  const work = asking ? [asking, ...held.filter((t) => t.id !== asking.id)] : held;
   if (!work.length) return <span className="text-xs text-muted-foreground">No current task</span>;
   return (
     <ul className="min-w-0 space-y-1">
@@ -29,10 +32,12 @@ function CurrentWork({ card }: { card: IdentityCard }) {
   );
 }
 
-export function AgentCrewRow({ card, unread, isMe, onAssign }: { card: IdentityCard; unread?: Unread; isMe?: boolean; onAssign: (member: Member) => void }) {
+const askingTask = (card: IdentityCard) => card.awaiting.find((t) => t.tags.some((x) => NEEDS_INPUT_LABELS.includes(x)));
+
+export function AgentCrewRow({ card, unread, isMe, quiet, onAssign }: { card: IdentityCard; unread?: Unread; isMe?: boolean; quiet?: boolean; onAssign: (member: Member) => void }) {
   const m = card.member;
   // Answer only where there is a question; an agent behind a person's task just opens it.
-  const asks = card.awaiting.find((t) => t.tags.some((x) => NEEDS_INPUT_LABELS.includes(x)));
+  const asks = askingTask(card);
   const waits = card.awaiting[0];
   return (
     <article className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-x-4 gap-y-3 border-b border-border py-5 xl:grid-cols-[auto_180px_minmax(140px,1fr)_auto]">
@@ -41,7 +46,8 @@ export function AgentCrewRow({ card, unread, isMe, onAssign }: { card: IdentityC
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <Link to={paths.agents(m.id)} className="truncate text-sm font-semibold hover:underline">{m.name}</Link>
           {isMe && <span className="rounded-md bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">You</span>}
-          <StatusBadge state={card.state} />
+          {/* Waiting only behind a person's task is blocked, not a question for you. */}
+          <StatusBadge state={card.state} label={card.state === "awaiting" && !asks ? "Blocked" : undefined} quiet={quiet || (card.state === "awaiting" && !asks)} />
         </div>
         <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">{m.id}</p>
       </div>
