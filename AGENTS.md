@@ -68,7 +68,7 @@ Before you touch anything:
 2. **Read the `docs/spec/` root layer** (`product.md`, `tech.md`, `design.md`, `plan.md`,
    `lessons.md`) before you write code or docs. Then read the feature layer for the arc in
    flight.
-   - **Arcs in flight:** `shards-rebrand` (14), `task-model-v2` (15) and `desktop-app` (16), under
+   - **Arc in flight:** `shards-hub` (16h). `shards-rebrand` (14), `task-model-v2` (15) and `desktop-app` (16) are closed; their contracts stay under
      `docs/spec/features/<name>/`. the [feature sequence](docs/spec/flows/delivery/plan-feature-sequence-1.md) owns their order and gates.
    - Existing unfinished feature folders remain until their own wrap-up gates pass. New feature designs and plans use `docs/superpowers/` by default through the current spec router.
    - Root product, tech, design and plan files are navigation hubs (at most 80 lines). Typed notes live in kind folders (at most 60 lines); follow their links.
