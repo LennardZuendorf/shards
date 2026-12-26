@@ -308,6 +308,18 @@ describe("sidebar More on a view it holds", () => {
     click(more());
     expect(document.querySelector("[data-sidebar-more]")).not.toBeNull();
   });
+
+  it("opens again on the next visit to that view", () => {
+    window.location.hash = "#/completed";
+    render();
+    click(more());
+    for (const hash of ["#/today", "#/completed"])
+      act(() => {
+        window.location.hash = hash;
+        window.dispatchEvent(new HashChangeEvent("hashchange"));
+      });
+    expect(document.querySelector("[data-sidebar-more]")).not.toBeNull();
+  });
 });
 
 describe("the Waiting on me dot", () => {

@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useViewSignal } from "@/components/task/signals";
 import { CallError } from "@/lib/transport";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -132,3 +133,26 @@ describe("agent board states", () => {
     expect(host.textContent).not.toContain("Couldn’t load");
   });
 });
+
+describe("agents view signal", () => {
+  function Signal() {
+    return <p data-signal="">{useViewSignal()?.kind ?? "none"}</p>;
+  }
+  const late = (tags: string[]) => ({ id: "t-late", type: "task", title: "Late", tags, status: "claimed", priority: "normal", owner: "lennard", claimed_by: "bot", due: "2000-01-01", project: null, blocks: [], blocked_by: ["t-mine"], created: null, updated: null });
+  const mine = { ...late([]), id: "t-mine", status: "open", claimed_by: null, due: null, blocked_by: [] };
+
+  async function signalFor(tags: string[]) {
+    s.members = ok([{ id: "bot", name: "Bot", kind: "agent" }, { id: "lennard", name: "Lennard", kind: "human" }]);
+    s.open = ok([late(tags), mine]);
+    await act(async () => root.render(<QueryClientProvider client={new QueryClient()}><Signal /><AgentsView /></QueryClientProvider>));
+    return host.querySelector("[data-signal]")?.textContent;
+  }
+
+  it("takes no signal from an overdue task that only waits on a person", async () => {
+    expect(await signalFor([])).toBe("none");
+  });
+  it("takes it from a task that asks", async () => {
+    expect(await signalFor(["needs-input"])).toBe("needs-you");
+  });
+});
+

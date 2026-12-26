@@ -2,6 +2,7 @@
  * Agent overview: needs-you tasks, compact crew rows, people and recent memories. Member detail
  * keeps the full queues and activity timeline.
  */
+import { NEEDS_INPUT_LABELS } from "@/lib/status";
 import { ArrowLeftIcon, UserPlusIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useMemo, useState } from "react";
@@ -47,7 +48,11 @@ export function AgentsView() {
   const focused = id ? [...board.agents, ...board.humans].find((c) => c.member.id === id) : undefined;
   // One carnelian per view: the asking and the failed tasks are this view's signal, so the sidebar
   // dot gives way, and several are counted once above the crew.
-  const signalled = useMemo(() => (id ? [] : board.agents.flatMap((c) => [...c.awaiting, ...c.errored])), [id, board]);
+  const signalled = useMemo(
+    // A task that only waits on a person has no signal on its crew row, overdue or not.
+    () => (id ? [] : board.agents.flatMap((c) => [...c.awaiting.filter((t) => t.tags.some((x) => NEEDS_INPUT_LABELS.includes(x))), ...c.errored])),
+    [id, board],
+  );
   useSignalSource(signalled);
   const signal = useViewSignal();
   useHeaderTitle(focused ? focused.member.name : null);

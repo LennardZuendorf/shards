@@ -1,7 +1,7 @@
 import { ArchiveIcon, ChevronRightIcon, EllipsisIcon, SlidersHorizontalIcon, TriangleAlertIcon } from "lucide-react";
 import { SavedViewIcon, ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useReducedMotion } from "motion/react";
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Avatar } from "@/components/shared/Avatar";
 import { Kbd } from "@/components/shared/Kbd";
 import { ShardsLogo } from "@/components/shared/ShardsLogo";
@@ -391,6 +391,7 @@ export function AppSidebar() {
   const inMore = moreRoutes.includes(route.name) || route.name === "label";
   // Closing it on such a view is for this visit only, and never rewrites the saved choice.
   const [closedOn, setClosedOn] = useState<string | null>(null);
+  useEffect(() => setClosedOn(null), [route.path]);
   const moreOpen = inMore ? closedOn !== route.path : moreSaved;
   const toggleMore = () => {
     if (inMore) setClosedOn(moreOpen ? route.path : null);

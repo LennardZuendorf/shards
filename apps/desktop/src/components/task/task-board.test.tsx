@@ -101,4 +101,9 @@ describe("TaskBoard view signal", () => {
     render({ query: "p1" }, tasks);
     expect(h.signal.map((t) => t.id).sort()).toEqual(["a", "c"]);
   });
+
+  it("leaves out a subtask that has no card of its own", () => {
+    render({}, [...tasks, task("sub", { parent: "a", section: "Next", tags: ["needs-input"] })]);
+    expect(h.signal.map((t) => t.id).sort()).toEqual(["a", "b", "c"]);
+  });
 });

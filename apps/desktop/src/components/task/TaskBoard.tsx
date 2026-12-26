@@ -65,8 +65,6 @@ export interface TaskBoardProps {
 
 type Column = BoardColumn & { icon?: ReactNode };
 
-const flattenNodes = (nodes: readonly TaskNode[]): Task[] => nodes.flatMap((n) => [n.task, ...flattenNodes(n.children)]);
-
 const STATUS_ICON: Record<BoardStatus, ReactNode> = {
   open: <CircleDashedIcon className="size-3.5 text-muted-foreground" />,
   progress: <CircleDotIcon className="size-3.5 text-status-working" />,
@@ -95,8 +93,8 @@ export function TaskBoard({ project, storageKey, reorderable = false, state, ctx
     const c = columns.find((x) => x.key === key);
     return c ? isColumnCollapsed(toggled, c) : false;
   };
-  // Only the cards on screen count: not what a filter hides, not a folded column.
-  const onScreen = useMemo(() => columns.filter((c) => !isColumnCollapsed(toggled, c)).flatMap((c) => flattenNodes(c.nodes)), [columns, toggled]);
+  // Only the cards on screen count: not a filtered card, a folded column or a nested subtask.
+  const onScreen = useMemo(() => columns.filter((c) => !isColumnCollapsed(toggled, c)).flatMap((c) => c.nodes.map((n) => n.task)), [columns, toggled]);
   useSignalSource(onScreen);
 
   const nodeById = useMemo(() => {
