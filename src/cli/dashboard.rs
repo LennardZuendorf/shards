@@ -75,9 +75,6 @@ pub struct TaskRow {
     pub title: String,
     /// The claimer, for the claimed slice; `None` for ready and blocked rows.
     pub claimed_by: Option<String>,
-    /// Tagged as waiting for an answer and held by nobody: the row itself says so.
-    #[serde(default)]
-    pub waiting: bool,
 }
 
 /// The three slices of the tasks pane, in the order the pane renders them.
@@ -89,6 +86,10 @@ pub struct TasksByState {
     pub blocked: Vec<TaskRow>,
     /// Work currently held: `status == claimed`.
     pub claimed: Vec<TaskRow>,
+    /// Open work tagged as waiting for an answer that nobody holds. It can also be in `ready`
+    /// or `blocked`; a resting recurring task is in neither.
+    #[serde(default)]
+    pub waiting: Vec<TaskRow>,
 }
 
 /// One row of the recent-activity pane, from the seven-key activity row.
@@ -169,6 +170,7 @@ pub fn snapshot(cfg: &Config, mine: bool) -> DashFrame {
             ready: task_rows(cfg, mine, me, Availability::Ready, None),
             blocked: task_rows(cfg, mine, me, Availability::Blocked, None),
             claimed: task_rows(cfg, mine, me, Availability::Any, Some("claimed")),
+            waiting: released_rows(cfg, mine, me, &every),
         },
         activity: activity_rows(cfg, mine, &every),
         health: health_summary(&report, cfg),
@@ -244,6 +246,21 @@ fn waiting_identities(cfg: &Config, every: &[Task]) -> HashSet<String> {
         .collect()
 }
 
+/// The open tasks that wait and that nobody holds, whatever their readiness.
+fn released_rows(cfg: &Config, mine: bool, me: Option<&str>, every: &[Task]) -> Vec<TaskRow> {
+    let released: HashSet<&str> = every
+        .iter()
+        .filter(|task| task.status == "open" && task.claimed_by.is_none() && is_waiting(task))
+        .map(|task| task.id.as_str())
+        .collect();
+    if released.is_empty() {
+        return Vec::new();
+    }
+    let mut rows = task_rows(cfg, mine, me, Availability::Any, Some("open"));
+    rows.retain(|row| released.contains(row.id.as_str()));
+    rows
+}
+
 /// One tasks-pane slice: `tasks::list` under the slice's availability, plus the `claimed`
 /// status predicate. The sort key mirrors `task list`'s computed default — priority for the
 /// ready and blocked slices, updated otherwise — so the dashboard and the CLI agree on the
@@ -271,9 +288,6 @@ fn task_rows(
         .unwrap_or_default()
         .into_iter()
         .map(|view| TaskRow {
-            waiting: view.item.status == "open"
-                && view.item.claimed_by.is_none()
-                && is_waiting(&view.item),
             id: view.item.id,
             title: view.item.title,
             claimed_by: view.item.claimed_by,
@@ -964,14 +978,7 @@ fn cut_to(text: &str, room: usize) -> String {
 
 /// How many rows wait for you: waiting agents, and waiting tasks nobody holds.
 fn signals(frame: &DashFrame) -> usize {
-    let tasks = &frame.tasks;
-    frame.agents.iter().filter(|a| a.needs_you).count()
-        + tasks
-            .ready
-            .iter()
-            .chain(&tasks.blocked)
-            .filter(|row| row.waiting)
-            .count()
+    frame.agents.iter().filter(|a| a.needs_you).count() + frame.tasks.waiting.len()
 }
 
 /// The style of one row's `needs you`: carnelian only when it is the only one on screen.
@@ -1122,34 +1129,33 @@ fn working(tasks: &TasksByState) -> impl Iterator<Item = &TaskRow> {
 /// A claimed task with an unsatisfied blocker is listed once, as blocked.
 fn task_lines(state: &DashState, width: usize) -> Vec<Line<'static>> {
     let tasks = &state.frame.tasks;
-    let mut rows: Vec<(&TaskRow, Span<'static>)> = working(tasks)
-        .map(|row| {
-            let end = match &row.claimed_by {
-                Some(claimer) => who(state, claimer, dim_style()),
-                None => Span::styled("claimed", dim_style()),
-            };
-            (row, end)
-        })
+    let released: HashSet<&str> = tasks.waiting.iter().map(|row| row.id.as_str()).collect();
+    let held = working(tasks).map(|row| {
+        let end = match &row.claimed_by {
+            Some(claimer) => who(state, claimer, dim_style()),
+            None => Span::styled("claimed", dim_style()),
+        };
+        (row, end)
+    });
+    let ready = tasks
+        .ready
+        .iter()
+        .map(|row| (row, Span::styled("ready", Style::default())));
+    let blocked = tasks
+        .blocked
+        .iter()
+        .map(|row| (row, Span::styled("blocked", dim_style())));
+    // What waits for you comes first, so it cannot sit below the fold.
+    let rows: Vec<(&TaskRow, Span<'static>)> = tasks
+        .waiting
+        .iter()
+        .map(|row| (row, Span::styled("needs you", needs_you_style(state))))
         .chain(
-            tasks
-                .ready
-                .iter()
-                .map(|row| (row, Span::styled("ready", Style::default()))),
-        )
-        .chain(
-            tasks
-                .blocked
-                .iter()
-                .map(|row| (row, Span::styled("blocked", dim_style()))),
+            held.chain(ready)
+                .chain(blocked)
+                .filter(|(row, _)| !released.contains(row.id.as_str())),
         )
         .collect();
-    // What waits for you comes first, so it cannot sit below the fold.
-    rows.sort_by_key(|(row, _)| !row.waiting);
-    for (row, end) in &mut rows {
-        if row.waiting {
-            *end = Span::styled("needs you", needs_you_style(state));
-        }
-    }
     if rows.is_empty() {
         return vec![Line::styled(EMPTY_TASKS, dim_style())];
     }
@@ -1928,20 +1934,18 @@ mod tests {
                     id: "t-A".to_string(),
                     title: "Ready work".to_string(),
                     claimed_by: None,
-                    waiting: false,
                 }],
                 blocked: vec![TaskRow {
                     id: "t-B".to_string(),
                     title: "Blocked work".to_string(),
                     claimed_by: None,
-                    waiting: false,
                 }],
                 claimed: vec![TaskRow {
                     id: "t-C".to_string(),
                     title: "Claimed work".to_string(),
                     claimed_by: Some("alice".to_string()),
-                    waiting: false,
                 }],
+                waiting: vec![],
             },
             activity: vec![ActivityRow {
                 id: "n-1".to_string(),
@@ -2197,13 +2201,13 @@ mod tests {
             id: "t-1".to_string(),
             title: "Stuck".to_string(),
             claimed_by: Some("alice".to_string()),
-            waiting: false,
         };
         let frame = DashFrame {
             tasks: TasksByState {
                 ready: vec![],
                 blocked: vec![row.clone()],
                 claimed: vec![row],
+                waiting: vec![],
             },
             ..DashFrame::default()
         };
@@ -2351,6 +2355,34 @@ mod tests {
             ..DashState::default()
         };
         assert!(screen(&state, "needs you").0.contains("zed"));
+    }
+
+    #[test]
+    fn a_resting_recurring_task_that_waits_still_shows() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = config_for(dir.path());
+        task(
+            dir.path(),
+            "t-rest",
+            "Weekly fare check",
+            "open",
+            "bob",
+            None,
+            &[],
+        );
+        let path = dir.path().join("tasks/open/t-rest.md");
+        let text = fs::read_to_string(&path).unwrap().replace(
+            "tags: []",
+            "tags: [needs-input]\ndue: 2999-01-01\nrecur: FREQ=WEEKLY",
+        );
+        fs::write(&path, text).unwrap();
+        let frame = snapshot(&cfg, false);
+        assert!(frame.tasks.ready.is_empty(), "it rests");
+        let rows = pane_text(&frame, 0);
+        assert!(
+            rows.starts_with("t-rest") && rows.ends_with("needs you"),
+            "{rows}"
+        );
     }
 
     #[test]

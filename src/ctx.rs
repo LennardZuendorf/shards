@@ -165,4 +165,33 @@ mod tests {
         assert!(!ctx.is_machine());
         assert_eq!(ctx.cfg().unwrap_err().code(), 2);
     }
+
+    #[test]
+    fn you_is_core_me_else_the_acting_identity() {
+        let who = |me: Option<&str>, owner: Option<&str>| {
+            let dir = tempfile::tempdir().unwrap();
+            let mut cfg = crate::config::test_support::config_for(dir.path());
+            cfg.core.agent = Some("agent".to_string());
+            cfg.core.me = me.map(str::to_string);
+            let g = GlobalOpts {
+                owner: owner.map(str::to_string),
+                ..GlobalOpts::default()
+            };
+            Ctx::with_config(g, cfg, false).you().map(str::to_string)
+        };
+        let cases = [
+            (Some("ada"), None, "ada"),
+            (Some("ada"), Some("bob"), "ada"),
+            (Some(""), None, "agent"),
+            (None, None, "agent"),
+            (None, Some("bob"), "bob"),
+        ];
+        for (me, owner, expected) in cases {
+            assert_eq!(
+                who(me, owner).as_deref(),
+                Some(expected),
+                "{me:?} {owner:?}"
+            );
+        }
+    }
 }

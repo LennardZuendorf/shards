@@ -593,4 +593,20 @@ mod tests {
             .unwrap()
             .contains("shards init"));
     }
+
+    #[test]
+    fn a_styled_task_table_names_your_own_claim_you() {
+        use crate::style::Caps;
+        let dir = Box::leak(Box::new(tempfile::tempdir().unwrap()));
+        let mut cfg = config_for(dir.path());
+        cfg.core.me = Some("ada".to_string());
+        let caps = Caps::from_parts(|k| (k == "TERM").then(|| "xterm".into()), true, true);
+        let ctx = Ctx::with_config(GlobalOpts::default(), cfg, false).with_caps(caps);
+        let entry = serde_json::json!({
+            "id": "t-1", "status": "claimed", "claimed_by": "ada", "title": "Mine"
+        });
+        let lines = table_lines(&ctx, &[entry], RowFormat::Task);
+        assert!(lines[0].contains("you"), "{lines:?}");
+        assert!(!lines[0].contains("ada"), "{lines:?}");
+    }
 }
