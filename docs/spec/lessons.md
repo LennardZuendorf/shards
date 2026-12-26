@@ -1225,3 +1225,10 @@ after credential repair. Never print the secret while diagnosing repository perm
 **Rule:** a product notifies the tap with a `repository_dispatch` once its release is public and never writes the tap; the tap renders and merges. A missing token or failed dispatch fails the release step, so a public release with a stale tap is never reported green.
 **Tags:** release, homebrew, tap, ci
 **Date:** 2026-12-12
+
+---
+### A test can run a stale daemon and pass against broken code
+**Pattern:** a watcher test still passed with the backoff broken, because `cargo test -p shards` rebuilds `shards` but not the `shards-host` binary that runs the loop. Separately, closing a `flock`ed file did not release it while a child forked by another thread still shared the open file.
+**Rule:** build `shards-host` before judging a daemon-backed test or mutant. Release a lock with an explicit unlock, not by closing the file.
+**Tags:** testing, daemon, locks, concurrency
+**Date:** 2026-12-25
