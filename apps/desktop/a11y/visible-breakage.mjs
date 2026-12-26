@@ -50,7 +50,7 @@ export async function runVisibleBreakage({ browser, baseUrl, fixtures: source, i
   });
 
   const surfaces = (page, selector) => page.evaluate((sel) => ({
-    page: getComputedStyle(document.querySelector('[data-slot="sidebar-inset"]')).backgroundColor,
+    page: getComputedStyle(document.querySelector("[data-panel]")).backgroundColor,
     strips: [...document.querySelectorAll(sel)].map((el) => getComputedStyle(el).backgroundColor),
   }), selector);
   for (const theme of ["light", "dark"]) {

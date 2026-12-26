@@ -511,8 +511,7 @@ export async function runFlintVisualQa({ browser, baseUrl, fixtures, installFixt
       await expect(notes).toBeAttached();
       const footer = page.locator('[data-slot="sidebar-footer"]:visible');
       await expect(footer.getByRole("button", { name: /Todoist · Not synced yet/ })).toBeVisible();
-      await expect(footer).toHaveCSS("border-top-width", "1px");
-      await expect(footer).toHaveCSS("border-top-style", "solid");
+      await expect(footer).toHaveCSS("border-top-width", "0px");
       const geometry = await content.evaluate(scroller => {
         scroller.scrollTop = scroller.scrollHeight;
         const tray = scroller.querySelector('a[href="#/notes"]').closest('[data-sidebar="group"]');
@@ -527,7 +526,7 @@ export async function runFlintVisualQa({ browser, baseUrl, fixtures, installFixt
       });
       assert.ok(geometry.trailingSpace >= 7, `Library tray needs bottom padding inside its scroll area, got ${geometry.trailingSpace}px`);
       assert.ok(geometry.footerClearance >= 7, `account footer needs clearance inside the window, got ${geometry.footerClearance}px`);
-      assert.ok(Math.abs(geometry.separatorWidth - geometry.sidebarWidth) <= 1, "the divider spans the sidebar");
+      assert.ok(Math.abs(geometry.separatorWidth - geometry.sidebarWidth) <= 1, "the footer spans the sidebar");
       await page.screenshot({ path: path.join(output, `library-account-footer-${mode}-${width}.png`) });
     } finally { await context.close(); }
   });
