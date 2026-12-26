@@ -16,8 +16,8 @@ updated: 2026-12-26
 - Tasks list claimed, ready, then blocked. Each row ends in one word: the claimer (`you` in
   moss), `ready` or `blocked`. A claimed task with an open blocker appears once, as `blocked`.
 - Waiting means tagged `needs-input` or `awaiting-input`. An agent that holds such a task reads
-  `needs you`; a released one, which nobody holds, reads `needs you` on its own task row, listed
-  first. One carnelian word per view: with several, one title says `N need you` (Agents, else
+  `needs you`; a released one, which nobody holds, reads `needs you` on its own task row. Waiting
+  rows are listed first in their pane. One carnelian word per view: with several, one title says `N need you` (Agents, else
   Tasks) and the rows stay dim. Otherwise an agent shows its non-zero counts in words, else
   `idle`; counts that do not fit beside the name are left out from the end.
 - A narrow pane cuts the title first and the right-hand word only past half the line.

@@ -1060,8 +1060,11 @@ fn agents_lines(state: &DashState, width: usize) -> Vec<Line<'static>> {
     if agents.is_empty() {
         return vec![Line::styled(EMPTY_AGENTS, dim_style())];
     }
-    agents
-        .iter()
+    // Whoever needs you comes first, so it cannot sit below the fold.
+    let mut ordered: Vec<&AgentRow> = agents.iter().collect();
+    ordered.sort_by_key(|row| !row.needs_you);
+    ordered
+        .into_iter()
         .map(|row| {
             let name = who(state, &row.identity, Style::default());
             let room = width.saturating_sub(name.width() + 1);
@@ -2331,6 +2334,23 @@ mod tests {
             String::from_utf8_lossy(&screen.out),
             "\x1b[33m\x1b[32m\x1b[37m\x1b[90m"
         );
+    }
+
+    #[test]
+    fn a_waiting_agent_is_listed_first_so_it_stays_on_screen() {
+        let mut agents: Vec<AgentRow> = (0..20).map(|i| agent(&format!("a{i:02}"))).collect();
+        agents.push(AgentRow {
+            needs_you: true,
+            ..agent("zed")
+        });
+        let state = DashState {
+            frame: DashFrame {
+                agents,
+                ..DashFrame::default()
+            },
+            ..DashState::default()
+        };
+        assert!(screen(&state, "needs you").0.contains("zed"));
     }
 
     #[test]
