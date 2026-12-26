@@ -5,6 +5,7 @@
 //! non-admin subcommand, then merged by [`crate::ctx::Ctx::coalesce`] (the R6 flag contract).
 
 pub mod admin;
+pub mod agent;
 pub mod asset;
 pub mod daemon_capabilities;
 pub mod daemon_request;
@@ -157,6 +158,11 @@ pub enum Command {
         about = "Store files beside the vault, content-addressed."
     )]
     Asset(AssetArgs),
+    #[command(
+        display_order = 7,
+        about = "Agent folders: list them, show their routines and tasks."
+    )]
+    Agent(AgentArgs),
     #[command(
         display_order = 7,
         about = "Write ~/.shards/config.toml (or $SHARDS_CONFIG_PATH); --force to overwrite."
@@ -1123,6 +1129,45 @@ pub enum MemorySub {
 // ---------------------------------------------------------------------------------------
 // scratch
 // ---------------------------------------------------------------------------------------
+
+/// `shards agent`.
+#[derive(Args, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
+pub struct AgentArgs {
+    #[command(subcommand)]
+    pub sub: Option<AgentSub>,
+}
+
+/// `shards agent …` in registration order.
+#[derive(Subcommand, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
+pub enum AgentSub {
+    #[command(display_order = 1, about = "List agent folders.")]
+    List {
+        #[command(flatten)]
+        out: OutFlags,
+    },
+    #[command(
+        display_order = 2,
+        about = "Show an agent's files, routines and unfinished tasks."
+    )]
+    Show {
+        #[arg(help = "Agent name (its folder name).")]
+        name: String,
+        #[command(flatten)]
+        out: OutFlags,
+    },
+    #[command(
+        display_order = 3,
+        about = "Create an agent folder, or add the standard files it lacks."
+    )]
+    New {
+        #[arg(help = "Agent name: lowercase letters, digits and '-'.")]
+        name: String,
+        #[command(flatten)]
+        out: OutFlags,
+    },
+}
 
 /// `shards scratch`.
 #[derive(Args, Debug, serde::Serialize, serde::Deserialize)]
@@ -2154,6 +2199,7 @@ const JSON_SUBCOMMAND: &[(&str, Option<&str>)] = &[
     ("memory", Some("list")),
     ("scratch", Some("list")),
     ("asset", Some("list")),
+    ("agent", Some("list")),
     ("sync", Some("status")),
     ("config", Some("show")),
     ("daemon", Some("status")),
@@ -2219,6 +2265,10 @@ pub fn dispatch(ctx: &mut Ctx, command: Command) -> Result<i32> {
         Command::Asset(args) => match args.sub {
             None => bare_group(ctx, "asset"),
             Some(sub) => asset::run(ctx, sub).map(|()| 0),
+        },
+        Command::Agent(args) => match args.sub {
+            None => bare_group(ctx, "agent"),
+            Some(sub) => agent::run(ctx, sub).map(|()| 0),
         },
         Command::Init(args) => admin::init(ctx, args).map(|()| 0),
         Command::Status(args) => admin::status(ctx, args).map(|()| 0),
@@ -2297,6 +2347,7 @@ mod tests {
                 "memory",
                 "scratch",
                 "asset",
+                "agent",
                 "init",
                 "status",
                 "reindex",

@@ -780,6 +780,23 @@ fn members_shape_merges_config_roster_and_vault() {
 }
 
 #[test]
+fn members_include_agent_folders_as_agents() {
+    let v = vault();
+    std::fs::create_dir_all(v.root.join("agents/triage")).unwrap();
+    std::fs::write(v.root.join("agents/triage/AGENTS.md"), "x\n").unwrap();
+    let members = v.value("host_members", json!({}));
+    let row = members
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == json!("triage"))
+        .cloned()
+        .unwrap();
+    assert_eq!(row["kind"], json!("agent"));
+    v.task("Sort the inbox", json!({ "owner": "triage" }));
+}
+
+#[test]
 fn projects_shape_counts_and_orders_sections() {
     let v = vault();
     let p = v.value(

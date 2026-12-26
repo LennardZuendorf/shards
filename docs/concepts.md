@@ -54,6 +54,11 @@ the first time it writes there, and never reads or writes outside the spaces you
 Shards does not enforce this. Scratch stays out of search and activity unless you ask for it with
 `shards search --space scratch`.
 
+## Agent folders
+
+`agents/<name>/` holds one agent: its instructions, state, routines and any working files. It is not a
+space. An agent's name can own tasks. See [Workspaces](workspaces.md).
+
 ## Tasks, owners and claims
 
 A task answers two questions separately:
