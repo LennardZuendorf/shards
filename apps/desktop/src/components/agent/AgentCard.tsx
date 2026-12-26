@@ -1,4 +1,5 @@
 /** One identity on the delegation board: state, claimed work, waiting items, queue, activity. */
+import { stateBadge } from "./agent-utils";
 import type { Unread } from "./hooks";
 import { toast } from "sonner";
 import { queueHandoff } from "./handoff";
@@ -229,7 +230,7 @@ export function AgentCard({ card, now, readyIds, projectTitle, expanded, isMe, u
           </div>
         </div>
         <div className="flex items-center gap-1">
-          {agent && <StatusBadge state={card.state} />}
+          {agent && <StatusBadge {...stateBadge(card)} />}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="ghost" size="icon-sm" aria-label={`${m.name} actions`}>

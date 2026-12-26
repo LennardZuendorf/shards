@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { paths } from "@/lib/router";
 import type { ViewSignal } from "@/lib/row-signal";
 import type { Memory, Member, Task } from "@/lib/types";
-import { askingTask, leadTask, type IdentityCard } from "./agent-utils";
+import { askingTask, leadTask, stateBadge, type IdentityCard } from "./agent-utils";
 
 function CurrentWork({ card, lead }: { card: IdentityCard; lead?: Task }) {
   // The task behind the row's button is always named, and first.
@@ -43,7 +43,8 @@ export function AgentCrewRow({ card, unread, isMe, signal, crew, onAssign }: { c
   const lead = leadTask(about);
   // The row is loud only when it alone holds the view's one signal.
   // A question outranks an error, as it does on a task row.
-  const state = asks ? "awaiting" : card.state;
+  const badge = stateBadge({ awaiting: asks ? about.awaiting : card.awaiting, state: card.state });
+  const state = badge.state;
   const own = asks ? "needs-you" : state === "error" ? "error" : null;
   const shared = !!lead && !speaks(lead);
   const quiet = shared || (!!signal && !(signal.count === 1 && signal.kind === own));
@@ -55,7 +56,7 @@ export function AgentCrewRow({ card, unread, isMe, signal, crew, onAssign }: { c
           <Link to={paths.agents(m.id)} className="truncate text-sm font-semibold hover:underline">{m.name}</Link>
           {isMe && <span className="rounded-md bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">You</span>}
           {/* Waiting only behind a person's task is blocked, not a question for you. */}
-          <StatusBadge state={state} label={state === "awaiting" && !asks ? "Blocked" : undefined} quiet={quiet || (state === "awaiting" && !asks)} />
+          <StatusBadge {...badge} quiet={quiet || badge.quiet} />
         </div>
         <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">{m.id}</p>
       </div>

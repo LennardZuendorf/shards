@@ -499,7 +499,7 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
         await neutral.waitFor();
         const boundary = await neutral.evaluate(element => {
           const style = getComputedStyle(element);
-          const surface = getComputedStyle(element.closest("[data-slot=sidebar-inset]")).backgroundColor;
+          const surface = getComputedStyle(element.closest("[data-panel]")).backgroundColor;
           const canvas = document.createElement("canvas"); canvas.width = canvas.height = 1;
           const context = canvas.getContext("2d", { willReadFrequently: true });
           const luminance = color => {

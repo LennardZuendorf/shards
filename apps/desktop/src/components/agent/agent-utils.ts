@@ -99,6 +99,13 @@ export const askingTask = (card: Pick<IdentityCard, "awaiting">) => card.awaitin
 /** The task a crew row's state is about: the question, then the failure, then what it waits on. */
 export const leadTask = (card: Pick<IdentityCard, "awaiting" | "errored">) => askingTask(card) ?? card.errored[0] ?? card.awaiting[0];
 
+/** How an identity's state reads: a question needs you; waiting on a person's task is only blocked. */
+export function stateBadge(card: Pick<IdentityCard, "awaiting" | "state">): { state: BoardState; label?: string; quiet: boolean } {
+  const state = askingTask(card) ? "awaiting" : card.state;
+  const blocked = state === "awaiting" && !askingTask(card);
+  return { state, label: blocked ? "Blocked" : undefined, quiet: blocked };
+}
+
 /** Queue order: ready first, then priority, then oldest. */
 export function sortQueue(tasks: Task[], readyIds?: Set<string>): Task[] {
   const ready = (t: Task) => (t.available_ready !== undefined ? (t.available_ready ? 0 : 1) : readyIds ? (readyIds.has(t.id) ? 0 : 1) : t.blocked_by.length ? 1 : 0);

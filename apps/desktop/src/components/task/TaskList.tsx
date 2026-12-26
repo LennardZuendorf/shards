@@ -344,7 +344,6 @@ function TaskListBody({ model, rowProps, static: staticProp, className, onBefore
       collapsed: isGroupCollapsed(n, collapsedGroups),
       onToggle: () => toggleGroup(n.key),
       dim: def?.dim,
-      tone: def?.tone ?? (n.dimension === "due" && n.value === "overdue" ? ("danger" as const) : undefined),
       actions: def?.actions,
     };
     if (!n.leaf) {
@@ -470,7 +469,6 @@ function Group({
   collapsed,
   onToggle,
   dim,
-  tone,
   actions,
   droppable,
   highlight,
@@ -487,7 +485,6 @@ function Group({
   collapsed: boolean;
   onToggle: () => void;
   dim?: boolean;
-  tone?: "default" | "danger";
   actions?: ReactNode;
   droppable: boolean;
   highlight: boolean;
@@ -502,7 +499,7 @@ function Group({
       className={cn("relative rounded-lg transition-colors", frameClass(tier, titled), (highlight || isOver) && droppable && "bg-accent")}
     >
       {titled && (
-        <GroupHeader tier={tier} title={title} name={name} count={count} collapsible={collapsible} collapsed={collapsed} onToggle={onToggle} dim={dim} tone={tone} actions={actions} />
+        <GroupHeader tier={tier} title={title} name={name} count={count} collapsible={collapsible} collapsed={collapsed} onToggle={onToggle} dim={dim} actions={actions} />
       )}
       {children}
     </section>

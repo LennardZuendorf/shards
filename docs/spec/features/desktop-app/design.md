@@ -165,7 +165,7 @@ malformed saved preferences, external updates and errors as well as the illustra
 - Project rows carry a monochrome geometric mark; Labels list wraps as neutral chips.
 - Footer: operator avatar (`avatar-human`) and settings. A sync state shows only when it is not
   live: "connecting" or "offline · refreshing on focus".
-- The list column is centred at max 760px inside its region; sticky view header (`title`).
+- The task column is left aligned at max 1104px inside its region; sticky view header (`title`).
 - The sheet (`sheet`) slides from the right, overlays below 1100px, becomes a page below 768px.
 
 ---
@@ -286,7 +286,7 @@ malformed saved preferences, external updates and errors as well as the illustra
 - Columns are 312px wide with no fill, spaced 16px apart, and cards sit on `raise`;
   header `heading` + count; a collapsed column is a 48px strip with the rotated name and count
   (Later above).
-- Cards are the row content on two lines with 14px by 16px padding and a `line` ring; the drag
+- Cards are the row content on two lines with 14px by 16px padding and no ring; the drag
   overlay tilts 2° with the md shadow.
 - Group by Status: To do · In progress (each card names the worker) · Done · Cancelled (collapsed).
   Dropping an agent-held card on To do opens a small confirm popover anchored to the card: "Take

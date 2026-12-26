@@ -2,7 +2,7 @@
  * Agent overview: needs-you tasks, compact crew rows, people and recent memories. Member detail
  * keeps the full queues and activity timeline.
  */
-import { askingTask } from "@/components/agent/agent-utils";
+import { askingTask, stateBadge } from "@/components/agent/agent-utils";
 import { NEEDS_INPUT_LABELS } from "@/lib/status";
 import { ArrowLeftIcon, UserPlusIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
@@ -112,7 +112,7 @@ export function AgentsView() {
                 <DropdownMenuItem key={c.member.id} onSelect={() => setAssignTo(c.member)}>
                   <Avatar id={c.member.id} kind={c.member.kind} name={c.member.name} color={c.member.color} avatar={c.member.avatar} size="xs" />
                   <span className="truncate">{c.member.name}</span>
-                  <StatusBadge state={c.state} compact className="ml-auto" />
+                  <StatusBadge {...stateBadge(c)} compact className="ml-auto" />
                 </DropdownMenuItem>
               ))}
             </DropdownMenuContent>

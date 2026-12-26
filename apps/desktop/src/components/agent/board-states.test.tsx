@@ -4,6 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useViewSignal } from "@/components/task/signals";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { CallError } from "@/lib/transport";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -160,6 +161,14 @@ describe("agents view signal", () => {
     s.open = ok([own("t-err", "broke", ["error"]), own("t-wait", "broke", [], ["t-mine"]), own("t-ask", "asks", ["needs-input"]), mine]);
     await act(async () => root.render(<QueryClientProvider client={new QueryClient()}><AgentsView /></QueryClientProvider>));
     expect([...host.querySelectorAll("article a.font-semibold")].map((a) => a.textContent)).toEqual(["Asks", "Broke"]);
+  });
+  it("does not say needs you on the member page of an agent that only waits", async () => {
+    window.location.hash = "#/agents/bot";
+    s.members = ok([{ id: "bot", name: "Bot", kind: "agent" }, { id: "lennard", name: "Lennard", kind: "human" }]);
+    s.open = ok([late([]), mine]);
+    await act(async () => root.render(<QueryClientProvider client={new QueryClient()}><TooltipProvider><AgentsView /></TooltipProvider></QueryClientProvider>));
+    expect(host.textContent).toContain("blocked");
+    expect(host.textContent).not.toContain("needs you");
   });
 });
 

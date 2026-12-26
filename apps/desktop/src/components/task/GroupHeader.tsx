@@ -18,7 +18,6 @@ export interface GroupHeaderProps {
   collapsed: boolean;
   onToggle: () => void;
   dim?: boolean;
-  tone?: "default" | "danger";
   actions?: ReactNode;
 }
 

@@ -29,7 +29,8 @@ export function StatusBadge({ state, className, compact, label, quiet }: StatusB
   const s = STYLE[state];
   const text = label ?? SESSION_LABEL[state];
   if (compact) {
-    return <span title={text} className={cn("inline-flex size-2 shrink-0 rounded-full", s.dot, className)} />;
+    const dot = quiet && s.tone === "needs" ? "bg-muted-foreground/60" : s.dot;
+    return <span title={text} className={cn("inline-flex size-2 shrink-0 rounded-full", dot, className)} />;
   }
   const needs = s.tone === "needs" && !quiet;
   return (
