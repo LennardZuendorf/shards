@@ -248,7 +248,7 @@ function BoardColumnView({
         data-board-column={column.key}
         data-collapsed=""
         className={cn(
-          "flex max-h-[calc(100svh-11rem)] min-h-48 w-12 shrink-0 flex-col items-center rounded-(--radius-sheet) bg-[color-mix(in_oklch,var(--sh-raise)_42%,transparent)] transition-colors",
+          "flex max-h-[calc(100svh-11rem)] min-h-48 w-12 shrink-0 flex-col items-center rounded-(--radius-sheet) transition-colors",
           isOver && column.accepts && "bg-accent ring-1 ring-ring",
           dragging && !column.accepts && "opacity-60",
         )}
@@ -274,12 +274,12 @@ function BoardColumnView({
       aria-label={column.title}
       data-board-column={column.key}
       className={cn(
-        "flex max-h-[calc(100svh-11rem)] w-[312px] shrink-0 flex-col rounded-(--radius-sheet) bg-[color-mix(in_oklch,var(--sh-raise)_42%,transparent)] transition-colors",
+        "flex max-h-[calc(100svh-11rem)] w-[312px] shrink-0 flex-col rounded-(--radius-sheet) transition-colors",
         (highlight || isOver) && column.accepts && "bg-accent ring-1 ring-ring",
         dragging && !column.accepts && "opacity-60",
       )}
     >
-      <header className="group/ch flex h-12 shrink-0 items-center gap-2.5 pr-3 pl-4">
+      <header className="group/ch flex h-10 shrink-0 items-center gap-2 px-1">
         <button
           type="button"
           onClick={onToggle}
@@ -290,7 +290,7 @@ function BoardColumnView({
           <ChevronDownIcon className="size-3.5" />
         </button>
         {column.icon}
-        <h2 className={cn("truncate text-sm font-semibold tracking-[-0.005em]", !column.key && "text-muted-foreground")}>{column.title}</h2>
+        <h2 className="truncate text-[13px] font-normal text-muted-foreground">{column.title}</h2>
         <span className="text-xs text-muted-foreground tabular-nums">{ids.length}</span>
         {column.addDefaults && (
           <Button variant="ghost" size="icon-xs" className="ml-auto text-muted-foreground" aria-label={`Add task to ${column.title}`} onClick={() => setAdding(true)}>
@@ -298,8 +298,8 @@ function BoardColumnView({
           </Button>
         )}
       </header>
-      <div className="flex min-h-12 flex-1 flex-col gap-3 overflow-y-auto px-3 pt-0.5 pb-3.5">
-        <div role={ids.length > 0 ? "list" : undefined} aria-label={ids.length > 0 ? `${column.title} tasks` : undefined} className="flex flex-col gap-3">
+      <div className="flex min-h-12 flex-1 flex-col gap-2 overflow-y-auto pt-0.5 pb-3.5">
+        <div role={ids.length > 0 ? "list" : undefined} aria-label={ids.length > 0 ? `${column.title} tasks` : undefined} className="flex flex-col gap-2">
         <SortableContext id={column.key} items={ids} strategy={verticalListSortingStrategy}>
           {ids.map((id) => {
             const node = nodeById.get(id);

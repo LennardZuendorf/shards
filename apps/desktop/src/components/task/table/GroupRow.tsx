@@ -58,7 +58,7 @@ export function GroupRow({ row, colSpan, level, top, aria, onToggle }: GroupRowP
         className={cn("sticky z-10 bg-card p-0 text-left font-normal", outer ? "h-(--task-gh1-h) py-1.5" : "h-(--task-gh2-h) border-b border-border/60")}
       >
         {outer ? (
-          <div className="sticky left-0 flex h-(--task-gh1-pill-h) max-w-[100cqw] min-w-0 items-center gap-2.5 rounded-xl bg-(--sh-tray) pr-4 pl-2.5">
+          <div className="sticky left-0 flex h-(--task-gh1-pill-h) max-w-[100cqw] min-w-0 items-center gap-2.5 rounded-xl bg-card pr-4 pl-2.5">
             {heading}
             <span className="ml-auto flex shrink-0 items-center gap-4 font-mono text-xs">
               <span className="hidden items-center gap-4 @[30rem]/tt:flex">

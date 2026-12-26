@@ -123,17 +123,17 @@ export function MemoriesView() {
   const listHidden = showDetail && !wide;
 
   return (
-    <div className="flex h-full min-h-0">
+    <div className="flex h-full min-h-0 gap-2 bg-(--sh-frame)">
       <HeaderActions>
         <Button size="sm" variant="ghost" className="text-muted-foreground" onClick={() => setNewOpen(true)}>
           <ShardsGlyph.add /> Add memory <Kbd keys="n" className="ml-0.5" />
         </Button>
       </HeaderActions>
 
-      {tab === "list" && railWide && !listHidden && <FilterRail all={all} filters={filters} pending={pending} className="w-60 shrink-0 border-r bg-muted/20" />}
+      {tab === "list" && railWide && !listHidden && <FilterRail all={all} filters={filters} pending={pending} className="w-60 shrink-0 overflow-hidden rounded-(--radius-sheet) bg-card" />}
 
       {!listHidden && (
-        <div className="@container/mlist flex min-w-0 flex-1 flex-col bg-muted/10">
+        <div className="@container/mlist flex min-w-0 flex-1 flex-col overflow-hidden rounded-(--radius-sheet) bg-card">
           <div className="flex min-h-12 shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2">
             <div className="inline-flex h-7 rounded-full bg-muted p-0.5 text-xs font-medium">
               {(
@@ -147,7 +147,7 @@ export function MemoriesView() {
                   type="button"
                   aria-pressed={tab === key}
                   onClick={() => setRouteQuery({ tab: key === "list" ? null : "recall" })}
-                  className={cn("inline-flex items-center gap-1.5 rounded-full px-2.5 whitespace-nowrap", tab === key ? "bg-(--sh-selection) text-(--sh-selection-fg) ring-1 ring-border" : "text-muted-foreground hover:text-foreground")}
+                  className={cn("inline-flex items-center gap-1.5 rounded-full px-2.5 whitespace-nowrap", tab === key ? "bg-(--sh-selection) text-foreground" : "text-muted-foreground hover:text-foreground")}
                 >
                   <Icon className="size-3.5" /> {label}
                 </button>
@@ -286,7 +286,7 @@ export function MemoriesView() {
       )}
 
       {showDetail && id && (
-        <aside className={cn("flex min-w-0 flex-col bg-background", wide ? "w-[372px] shrink-0 border-l" : "flex-1")}>
+        <aside className={cn("flex min-w-0 flex-col overflow-hidden rounded-(--radius-sheet) bg-card", wide ? "w-[372px] shrink-0" : "flex-1")}>
           <DetailDraftProvider key={draftKey} targetKey={draftKey}>
             <MemoryDetail key={id} id={id} all={all} onClose={() => select(null)} onNavigate={(next) => select(next)} />
           </DetailDraftProvider>

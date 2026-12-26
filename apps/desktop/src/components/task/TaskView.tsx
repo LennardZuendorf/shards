@@ -82,6 +82,14 @@ export function TaskView({ title, subtitle, toolbar, icon, children, className, 
       </FilterEditorProvider>
       <SignalLine />
       {children}
+      {focus && (
+        <p data-focus-keys="" className="mt-12 flex flex-wrap justify-center gap-x-8 gap-y-2 font-mono text-xs text-muted-foreground">
+          <span>j k move</span>
+          <span>e finish</span>
+          <span>q add</span>
+          <span>⌘\\ leave</span>
+        </p>
+      )}
       <BulkBar />
     </div>
   );

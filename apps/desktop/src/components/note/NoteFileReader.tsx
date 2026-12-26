@@ -87,7 +87,7 @@ export function NoteFileReader({ path, fallback, onClose }: { path: string; fall
             <Skeleton className="h-4 w-4/5" />
           </div>
         ) : q.data.body.trim() ? (
-          <Markdown className="mx-auto max-w-3xl font-sans text-[15px] leading-[1.7]">{q.data.body}</Markdown>
+          <Markdown className="mx-auto max-w-[620px] font-sans text-[15px] leading-[1.65]">{q.data.body}</Markdown>
         ) : (
           <p className="text-sm text-muted-foreground">This file is empty.</p>
         )}

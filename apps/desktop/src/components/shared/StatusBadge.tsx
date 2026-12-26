@@ -1,10 +1,10 @@
 import { ShardsGlyph, type IconComponent } from "./ShardsIcon";
-import { Chip, type ChipTone } from "./Chip";
+import type { ChipTone } from "./Chip";
 import { cn } from "@/lib/utils";
 import { SESSION_LABEL } from "@/lib/status";
 import type { AgentSessionState } from "@/lib/types";
 
-/** Agent session state as a chip. Only an input request or an error takes the carnelian outline. */
+/** Agent session state in words. Only an input request or an error is carnelian: a dot and the words. */
 const STYLE: Record<AgentSessionState, { tone: ChipTone; dot: string; Icon: IconComponent | null }> = {
   queued: { tone: "muted", dot: "bg-muted-foreground/60", Icon: null },
   working: { tone: "default", dot: "bg-foreground", Icon: null },
@@ -29,10 +29,12 @@ export function StatusBadge({ state, className, compact, label }: StatusBadgePro
   if (compact) {
     return <span title={text} className={cn("inline-flex size-2 shrink-0 rounded-full", s.dot, className)} />;
   }
+  const needs = s.tone === "needs";
   return (
-    <Chip tone={s.tone} className={className}>
+    <span className={cn("inline-flex items-center gap-1.5 text-[13px] whitespace-nowrap", needs ? "text-carnelian" : "text-muted-foreground", className)}>
+      {needs && <span aria-hidden className="size-1.5 rounded-full bg-carnelian" />}
       {s.Icon && <s.Icon aria-hidden className="size-3" />}
-      {text}
-    </Chip>
+      {text.toLowerCase()}
+    </span>
   );
 }

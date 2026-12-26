@@ -9,10 +9,11 @@ import { HeaderActions, useHeaderTitle } from "@/app/header";
 import { AgentCard } from "@/components/agent/AgentCard";
 import { AgentSetupDialog } from "@/components/agent/AgentSetupDialog";
 import { AssignTaskDialog } from "@/components/agent/AssignTaskDialog";
-import { AgentCrewRow, NeedsYouSection, PeopleSection, RecentMemoriesSection } from "@/components/agent/AgentsOverview";
+import { AgentCrewRow, PeopleSection, RecentMemoriesSection } from "@/components/agent/AgentsOverview";
 import { useBoard, READY_ARGS } from "@/components/agent/hooks";
 import { useNow } from "@/components/agent/primitives";
 import "@/components/memory/register";
+import { useSignalSource } from "@/components/task/signals";
 import "@/components/note/register";
 import "@/components/scratch/register";
 import { Avatar } from "@/components/shared/Avatar";
@@ -43,6 +44,9 @@ export function AgentsView() {
   const [assignTo, setAssignTo] = useState<Member | null>(null);
 
   const focused = id ? [...board.agents, ...board.humans].find((c) => c.member.id === id) : undefined;
+  // The row that needs you is this view's signal, so the sidebar dot gives way.
+  const awaiting = useMemo(() => (id ? [] : board.agents.flatMap((c) => c.awaiting)), [id, board]);
+  useSignalSource(awaiting);
   useHeaderTitle(focused ? focused.member.name : null);
 
   const firstAgent = board.agents[0]?.member ?? null;
@@ -108,12 +112,9 @@ export function AgentsView() {
 
       <div className="space-y-8 pb-8">
         {partial && <ReadError compact error={partial.error} what={partial.what} onRetry={partial.retry} />}
-        {!loading && <NeedsYouSection agents={board.agents} />}
-
         <section aria-labelledby="agents-heading">
-          <div className="mb-3 flex items-center gap-2">
-            <ShardsGlyph.agent className="size-4 text-muted-foreground" />
-            <h2 id="agents-heading" className="text-sm font-semibold">Crew</h2>
+          <div className="flex items-center gap-2">
+            <h2 id="agents-heading" className="text-[13px] font-normal text-muted-foreground">Crew</h2>
             {!loading && <span className="font-mono text-xs text-muted-foreground tabular-nums">{board.agents.length}</span>}
           </div>
           {loading ? (
@@ -132,8 +133,8 @@ export function AgentsView() {
               />
             </div>
           ) : (
-            <div className="overflow-hidden rounded-xl border bg-card">
-              {board.agents.map((card) => <AgentCrewRow key={card.member.id} card={card} unread={unread} onAssign={setAssignTo} />)}
+            <div>
+              {[...board.agents].sort((a, b) => Number(b.awaiting.length > 0) - Number(a.awaiting.length > 0)).map((card) => <AgentCrewRow key={card.member.id} card={card} unread={unread} onAssign={setAssignTo} />)}
             </div>
           )}
         </section>

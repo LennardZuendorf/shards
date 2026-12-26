@@ -159,9 +159,9 @@ export function NotesView() {
   const countLabel = rows.length === all.length ? `${all.length} ${all.length === 1 ? "file" : "files"}` : `${rows.length} of ${all.length}`;
 
   return (
-    <div className="flex h-full min-h-0">
+    <div className="flex h-full min-h-0 gap-2 bg-(--sh-frame)">
       {showList && treeDocked && treeOpen && all.length > 0 && (
-        <div className="flex w-[220px] shrink-0 flex-col border-r bg-muted/20">
+        <div className="flex w-[220px] shrink-0 flex-col overflow-hidden rounded-(--radius-sheet) bg-card">
           <NotesTree folders={folderTree} tags={tagTree} expanded={expanded} onExpandedChange={setExpanded} selection={{ folder, tag }} onSelect={setSelection}
             mode={prefs.mode} onModeChange={mode => setPrefs(p => ({ ...DEFAULT_PREFS, ...p, mode }))}
             headerAction={
@@ -173,7 +173,7 @@ export function NotesView() {
         </div>
       )}
       {showList && (
-        <div className={cn("flex min-h-0 flex-col bg-muted/15", twoPane ? "w-[280px] shrink-0 border-r" : "flex-1")}>
+        <div className={cn("flex min-h-0 flex-col overflow-hidden rounded-(--radius-sheet) bg-card", twoPane ? "w-[300px] shrink-0" : "flex-1")}>
           <div className="space-y-2 px-3 pb-2.5 pt-4">
             <label className="relative block">
               <ShardsGlyph.search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -277,8 +277,8 @@ export function NotesView() {
                         type="button"
                         onClick={() => goFile(f.path, query)}
                         className={cn(
-                          "relative flex h-full w-full items-center gap-2.5 overflow-hidden rounded-[10px] px-2.5 text-left outline-none transition-colors hover:bg-muted/70 focus-visible:ring-2 focus-visible:ring-ring",
-                          sel && "bg-muted ring-1 ring-border",
+                          "relative flex h-full w-full items-center gap-2.5 overflow-hidden rounded-(--radius-row) px-2.5 text-left outline-none transition-colors hover:bg-(--sh-raise) focus-visible:ring-2 focus-visible:ring-ring",
+                          sel && "bg-(--sh-selection) hover:bg-(--sh-selection)",
                         )}
                       >
                         <ShardsGlyph.note className={cn("mt-0.5 size-4 shrink-0", f.id ? "text-foreground" : "text-muted-foreground")} />
@@ -305,12 +305,12 @@ export function NotesView() {
       )}
 
       {selected ? (
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 overflow-hidden rounded-(--radius-sheet) bg-card">
           <NoteFileReader key={selected} path={selected} fallback={selectedFile} onClose={twoPane ? undefined : () => goFile(null, query)} />
         </div>
       ) : (
         twoPane && (
-          <div className="grid min-w-0 flex-1 place-items-center">
+          <div className="grid min-w-0 flex-1 place-items-center rounded-(--radius-sheet) bg-card">
             {!files.isLoading && all.length > 0 && <EmptyState compact icon={ShardsGlyph.note} tone="muted" title="Select a file" description="Use J / K to move through the list." />}
           </div>
         )

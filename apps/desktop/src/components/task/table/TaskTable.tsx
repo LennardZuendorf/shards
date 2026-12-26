@@ -362,7 +362,7 @@ const TableTaskRow = memo(function TableTaskRow({ row, columns, compact, copy, t
           );
         }
         return (
-          <td key={c.id} data-cell={c.id} style={style} className={cn(tdClass, pad, "relative overflow-hidden", sticky && "z-[5] bg-card", raised && sticky && "bg-(--task-row-selected)")}>
+          <td key={c.id} data-cell={c.id} style={style} className={cn(tdClass, pad, "relative overflow-hidden", c.id === "title" ? "text-foreground" : "text-muted-foreground", sticky && "z-[5] bg-card", raised && sticky && "bg-(--task-row-selected)")}>
             <Cell id={c.id} ctx={ctx} />
             {/* The anchor fills the title cell, so the picker opens below or above the row, never on it. */}
             {c.id === "title" && !copy && <RowPickerPopover task={task} actions={actions} anchor="inset-0" align="start" />}

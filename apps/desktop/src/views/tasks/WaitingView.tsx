@@ -16,15 +16,15 @@
  * body, where the stamped question and its exact time live.
  */
 import { useQueries } from "@tanstack/react-query";
-import { SendIcon } from "lucide-react";
 import { useMemo, useRef, useState, type FormEvent } from "react";
-import { Chip, type ChipTone } from "@/components/shared/Chip";
+import { MemberAvatar } from "@/components/shared/Avatar";
 import { Button } from "@/components/ui/button";
 import { paths } from "@/lib/router";
 import { toast } from "sonner";
 import { useDetail } from "@/app/detail";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { errorText } from "@/components/task/patch";
+import { useSignalSource } from "@/components/task/signals";
 import { TaskListSkeleton, TaskQueryError, TaskView, WorkingSetPending } from "@/components/task/TaskView";
 import { taskAppend, taskGet, taskUpdate } from "@/lib/api";
 import { tagSpec } from "@/lib/api/util";
@@ -32,26 +32,13 @@ import { relativeTime } from "@/lib/dates";
 import { useMe, useMemberMap, useWorkingSet } from "@/lib/hooks";
 import { useNow } from "@/lib/now";
 import { invalidateSpaces, qk } from "@/lib/query";
-import { ERROR_LABELS, NEEDS_INPUT_LABELS, waitingOnMe, type WaitKind, type WaitingTask } from "@/lib/status";
+import { ERROR_LABELS, NEEDS_INPUT_LABELS, waitingOnMe, type WaitingTask } from "@/lib/status";
 import type { Task } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useUnsaved } from "@/lib/unsaved";
 
-const KIND_LABEL: Record<WaitKind, string> = {
-  "needs-input": "Needs input",
-  error: "Error",
-  blocked: "Blocked",
-};
-
-/** Kind badges are neutral outline chips; the carnelian needs-you chip lives on rows and the nav dot. */
-const KIND_TONE: Record<WaitKind, ChipTone> = {
-  "needs-input": "default",
-  error: "default",
-  blocked: "muted",
-};
-
 /** The answer box: one comment plus the labels the agent raised, gone in one action. */
-function AnswerBox({ row }: { row: WaitingTask }) {
+function AnswerBox({ row, agent, autoFocus }: { row: WaitingTask; agent: string | null; autoFocus?: boolean }) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -83,8 +70,9 @@ function AnswerBox({ row }: { row: WaitingTask }) {
         value={text}
         onChange={(e) => setText(e.target.value)}
         aria-label={`Answer ${row.task.title}`}
-        placeholder="Answer and send it back"
-        className="h-8 min-w-0 flex-1 rounded-full border border-input bg-background px-3 text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        placeholder={agent ? `Answer ${agent}` : "Answer"}
+        autoFocus={autoFocus}
+        className="h-11 min-w-0 flex-1 rounded-(--radius-row) border border-input bg-transparent px-4 text-[15px] outline-none focus-visible:ring-2 focus-visible:ring-ring"
       />
       {/* Never disabled-looking: with text it is the fg-filled primary pill; empty, a readable ghost pill that focuses the field. */}
       <button
@@ -97,14 +85,13 @@ function AnswerBox({ row }: { row: WaitingTask }) {
           }
         }}
         className={cn(
-          "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium transition-colors duration-(--dur-quick)",
+          "inline-flex h-11 shrink-0 items-center gap-1.5 rounded-full px-5 text-sm font-medium transition-colors duration-(--dur-quick)",
           text.trim()
             ? "bg-primary text-primary-foreground hover:opacity-90"
             : "border border-(--sh-line-strong) bg-transparent text-foreground hover:bg-row-hover",
         )}
       >
-        <SendIcon className="size-3.5" />
-        Answer &amp; resume
+        Send
       </button>
     </form>
   );
@@ -115,51 +102,57 @@ interface WaitingRowProps {
   now: Date;
   project: string | null;
   agent: string | null;
+  /** The longest wait shows its answer field; the others open it on request. */
+  first: boolean;
+  /** The one row that says it itself; with several the section label does. */
+  alone: boolean;
   onOpen: (id: string) => void;
   onOpenBlocker: (task: Task) => void;
 }
 
-function WaitingRow({ row, now, project, agent, onOpen, onOpenBlocker }: WaitingRowProps) {
+function WaitingRow({ row, now, project, agent, first, alone, onOpen, onOpenBlocker }: WaitingRowProps) {
   const waiting = relativeTime(row.since, now);
+  const [asked, setAsked] = useState(false);
+  const who = row.agent ?? row.task.claimed_by ?? row.task.owner;
   return (
-    <li data-task-row={row.task.id} className="flex flex-col gap-2 py-3">
-      <div className="flex items-start gap-2.5">
-        <button type="button" onClick={() => onOpen(row.task.id)} className="min-w-0 flex-1 text-left">
-          <span className="block text-[14px] leading-5 font-medium break-words hover:underline">{row.task.title}</span>
+    <li data-task-row={row.task.id} className="grid grid-cols-[28px_minmax(0,1fr)_auto] gap-x-4 gap-y-1 border-b border-border py-5">
+      <span className="pt-0.5">{who ? <MemberAvatar id={who} size="md" /> : null}</span>
+      <div className="min-w-0">
+        <button type="button" onClick={() => onOpen(row.task.id)} className="block max-w-full text-left">
+          <span className="block text-[15px] leading-5 font-medium break-words hover:underline">{row.task.title}</span>
         </button>
-        <Chip tone={KIND_TONE[row.kind]} className="shrink-0">
-          {KIND_LABEL[row.kind]}
-        </Chip>
+        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[13px] text-muted-foreground">
+          <span>{agent ?? "unknown"}</span>
+          <span aria-hidden="true">·</span>
+          {project ? <span className="truncate">{project}</span> : <span>No project</span>}
+          {row.kind === "blocked" && <><span aria-hidden="true">·</span><span>blocked</span></>}
+          {row.kind === "error" && <><span aria-hidden="true">·</span><span className={alone ? "text-carnelian" : undefined}>error</span></>}
+          {row.kind === "needs-input" && alone && (
+            <><span aria-hidden="true">·</span><span className="inline-flex items-center gap-1.5 text-carnelian"><span aria-hidden className="size-1.5 rounded-full bg-carnelian" />needs you</span></>
+          )}
+        </div>
       </div>
-      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
-        {project ? <span className="truncate">{project}</span> : <span>No project</span>}
-        <span aria-hidden="true">·</span>
-        <span>{agent ?? "unknown"}</span>
-        {waiting ? (
-          <>
-            <span aria-hidden="true">·</span>
-            <span>waiting {waiting}</span>
-          </>
+      <span className="font-mono text-xs text-muted-foreground">{waiting ? `waiting ${waiting}` : ""}</span>
+      <div className="col-span-2 col-start-2 flex flex-col gap-3 pt-2">
+        {row.blocker ? (
+          <p className="text-[15px] text-muted-foreground">
+            Blocked by{" "}
+            <button type="button" onClick={() => onOpenBlocker(row.blocker as Task)} className="font-medium text-foreground underline-offset-2 hover:underline">
+              {row.blocker.title}
+            </button>{" "}
+            (you)
+          </p>
+        ) : row.message ? (
+          <p className="text-[15px] leading-6 whitespace-pre-line">{row.message}</p>
         ) : null}
+        {row.kind === "blocked" ? null : first || asked ? (
+          <AnswerBox row={row} agent={agent} autoFocus={asked} />
+        ) : (
+          <Button variant="outline" size="sm" className="self-start" aria-label={`Answer ${row.task.title}`} onClick={() => setAsked(true)}>
+            Answer
+          </Button>
+        )}
       </div>
-      {row.blocker ? (
-        <p className="text-[13px] text-muted-foreground">
-          Blocked by{" "}
-          <button
-            type="button"
-            onClick={() => onOpenBlocker(row.blocker as Task)}
-            className="font-medium text-foreground underline-offset-2 hover:underline"
-          >
-            {row.blocker.title}
-          </button>{" "}
-          (you)
-        </p>
-      ) : row.message ? (
-        <p className="border-l-2 border-border pl-2 text-[13px] leading-5 whitespace-pre-line text-muted-foreground">
-          {row.message}
-        </p>
-      ) : null}
-      {row.kind === "blocked" ? null : <AnswerBox row={row} />}
     </li>
   );
 }
@@ -195,6 +188,11 @@ export function WaitingView() {
   const agentName = (id: string | null) => (id ? (members.get(id)?.name ?? id) : null);
 
   const error = active.error && !active.data ? active.error : null;
+  // The queue is this view's signal source: several rows are counted once, above the list.
+  const held = useMemo(() => rows.map((r) => r.task), [rows]);
+  useSignalSource(held);
+  const alone = rows.filter((r) => r.kind !== "blocked").length < 2;
+  const firstAnswerable = rows.find((r) => r.kind !== "blocked")?.task.id;
 
   return (
     <TaskView
@@ -221,7 +219,7 @@ export function WaitingView() {
           }
         />
       ) : (
-        <ul className="divide-y divide-border/60">
+        <ul className="max-w-[760px]">
           {rows.map((row) => (
             <WaitingRow
               key={row.task.id}
@@ -229,6 +227,8 @@ export function WaitingView() {
               now={now}
               project={projectTitle(row.task.project)}
               agent={agentName(row.agent)}
+              first={row.task.id === firstAnswerable}
+              alone={alone}
               onOpen={openTask}
               onOpenBlocker={(blocker) => openTask(blocker.id)}
             />

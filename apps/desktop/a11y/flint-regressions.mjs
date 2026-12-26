@@ -163,7 +163,7 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
       await page.keyboard.press("Meta+k");
       await expect(palette.getByRole("combobox")).toBeFocused();
       await page.keyboard.press("Escape");
-      await page.getByRole("button", { name: /^Quiet/ }).click();
+      await page.getByRole("button", { name: /^Leave focus/ }).click();
       await expect(toolbar.getByRole("button", { name: "Toggle Sidebar" })).toHaveAttribute("aria-expanded", "true");
       assert.deepEqual(writes(calls), []);
     } finally { finishLoading(); await context.close(); }
@@ -404,9 +404,9 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
     const { context, page } = await create({ data: taskData(), width: 1100, hash: "#/project/n-project1" });
     try {
       const view = page.getByRole("button", { name: "View options" });
-      await expect(page.locator("[data-layout-toggle]")).toHaveCount(0);
-      await view.click();
+      await expect(page.locator("[data-layout-toggle]")).toHaveCount(1);
       await page.getByLabel("Board", { exact: true }).click();
+      await view.click();
       await page.getByLabel("Group by level 1").click();
       await page.getByRole("option", { name: "Status", exact: true }).click();
       await page.keyboard.press("Escape");
@@ -590,16 +590,16 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
   for (const platform of ["MacIntel", "Linux x86_64"]) await check(`Focus button labels match visible text on ${platform}`, async () => {
     const { context, page } = await create({ data: taskData(), platform });
     try {
-      const toggle = page.locator('button[aria-pressed]').filter({ hasText: /Focus|Quiet/ });
+      const toggle = page.locator('button[aria-pressed]').filter({ hasText: /Focus|Leave focus/ });
       await expect(toggle).toHaveCount(1);
       for (const width of [1280, 720, 480]) {
         await page.setViewportSize({ width, height: 900 });
         for (const active of [false, true]) {
           await expect(toggle).toHaveAttribute("aria-pressed", String(active));
-          await expect(toggle).toHaveAccessibleName(active ? /^Quiet/ : /^Focus/);
+          await expect(toggle).toHaveAccessibleName(active ? /^Leave focus/ : /^Focus/);
           if (width === 1280) await expect(toggle.locator("kbd").first()).toHaveText(platform === "MacIntel" ? "⌘" : "Ctrl");
           const results = await new AxeBuilder({ page }).include('button[aria-pressed]').withRules(["label-content-name-mismatch", "button-name"]).analyze();
-          assert.deepEqual(results.violations.map(v => ({ rule: v.id, nodes: v.nodes.map(node => node.html) })), [], "Focus and Quiet must retain accessible names that include their visible labels");
+          assert.deepEqual(results.violations.map(v => ({ rule: v.id, nodes: v.nodes.map(node => node.html) })), [], "Focus and Leave focus must retain accessible names that include their visible labels");
           await toggle.click();
         }
       }
@@ -627,9 +627,7 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
       await expect(page.locator(".flint-focus")).toHaveCount(0);
       await page.getByRole("button", { name: /^Focus/ }).click();
       const changeLayout = async name => {
-        await page.getByRole("button", { name: "View options" }).click();
         await page.getByLabel(name, { exact: true }).click();
-        await page.keyboard.press("Escape");
       };
       await changeLayout("Board");
       await expect(page.locator(".flint-focus")).toHaveCount(0);

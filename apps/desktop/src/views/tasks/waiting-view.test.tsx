@@ -117,7 +117,7 @@ describe("the Waiting on me queue (R39)", () => {
   });
 
   it("offers an answer box on a Needs input row", () => {
-    expect(render()).toContain("Answer &amp; resume");
+    expect(render()).toContain(">Send</button>");
   });
 
   it("drops a live task whose only blocker of mine sits in an archived project", () => {
