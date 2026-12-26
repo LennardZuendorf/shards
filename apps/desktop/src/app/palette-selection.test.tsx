@@ -316,16 +316,16 @@ describe("P20 — a palette action runs against the selection", () => {
     expect(r.open).toBe(true);
     // It really is the palette's list, not an empty stub: the "Go to" group follows PALETTE_ROUTES.
     expect([...r.items.keys()].filter((k) => k.startsWith("go "))).toEqual([
-      "go search",
       "go inbox",
       "go today",
       "go upcoming",
       "go waiting",
-      "go completed",
       "go agents",
-      "go memories",
-      "go scratch",
       "go notes",
+      "go memories",
+      "go completed",
+      "go search",
+      "go scratch",
       "go settings",
     ]);
     expect([...r.items.keys()].filter((k) => k.startsWith("handoff:") || k.includes("take back"))).toEqual([]);

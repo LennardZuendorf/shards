@@ -165,15 +165,15 @@
   outline: none;
 }
 
-/* The macOS overlay places its traffic lights at (16, 20). Reserve one drag
- * strip above the app, including sheets that render outside the shell. */
+/* The macOS overlay places its traffic lights at (16, 24). Reserve the 48px toolbar
+ * above the app, including sheets that render outside the shell. */
 .titlebar-drag {
   -webkit-user-select: none;
   user-select: none;
 }
 html[data-macos-titlebar="overlay"] {
-  --sh-window-titlebar: 40px;
-  --sh-window-content-top: calc(var(--sh-window-titlebar) + 0.5rem);
+  --sh-window-titlebar: 48px;
+  --sh-window-content-top: var(--sh-window-titlebar);
 }
 /* Unlayered, so it beats the toolbar's traffic-light padding. */
 html[data-fullscreen] [data-window-toolbar] {

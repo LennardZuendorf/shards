@@ -217,7 +217,7 @@ function ResponsiveDetailPane() {
       data-detail-root=""
       aria-hidden={!target}
       className={cn(
-        "relative min-h-0 shrink-0 self-stretch overflow-hidden rounded-(--radius-sheet) bg-(--sh-sheet) ring-1 ring-border transition-[width,opacity] duration-200 ease-out",
+        "relative min-h-0 shrink-0 self-stretch overflow-hidden rounded-(--radius-sheet) bg-card transition-[width,opacity] duration-200 ease-out",
         pane.resizing && "transition-none",
         target ? "ml-2 opacity-100" : "opacity-0",
       )}

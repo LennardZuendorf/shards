@@ -7,7 +7,6 @@ import { EmptyState } from "@/components/shared/EmptyState";
 import { DeleteTaskConfirm } from "@/components/task/DeleteTaskConfirm";
 import { TakeBackConfirm } from "@/components/task/TakeBackConfirm";
 import { Kbd } from "@/components/shared/Kbd";
-import { Link } from "@/components/shared/Link";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { SidebarInset, SidebarProvider, SidebarTrigger, useSidebar } from "@/components/ui/sidebar";
@@ -67,11 +66,27 @@ function ToggleSidebarButton() {
   );
 }
 
+/** Global search: an icon on the frame. `⌘K` runs the same palette. */
+function SearchButton(props: ComponentProps<typeof Button>) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button variant="ghost" size="icon-sm" aria-label="Search" aria-haspopup="dialog" {...props}>
+          <ShardsGlyph.search />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="bottom">
+        Search <Kbd keys="mod+k" inverted className="ml-1" />
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
 function AddTaskButton(props: ComponentProps<typeof Button>) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Button size="icon-sm" aria-label="Add task" onClick={() => openQuickAdd()} className="rounded-full" {...props}>
+        <Button variant="ghost" size="icon-sm" aria-label="Add task" onClick={() => openQuickAdd()} {...props}>
           <ShardsGlyph.add />
         </Button>
       </TooltipTrigger>
@@ -89,22 +104,11 @@ function WindowToolbar({ focus }: { focus: boolean }) {
       aria-hidden={focus || undefined}
       data-tauri-drag-region=""
       data-window-toolbar=""
-      className="titlebar-drag fixed inset-x-0 top-0 z-30 flex h-(--sh-window-titlebar) items-center gap-2 border-b border-border bg-(--sh-tray) pr-3 pl-[84px]"
+      className="titlebar-drag fixed inset-x-0 top-0 z-30 flex h-(--sh-window-titlebar) items-center gap-2 bg-(--sh-frame) pr-3 pl-[84px] text-muted-foreground"
     >
       {!focus && <ToggleSidebarButton />}
-      <CommandPalette trigger={focus ? undefined : (
-        <Button
-          variant="ghost"
-          size="sm"
-          aria-label="Search"
-          aria-haspopup="dialog"
-          className="ml-auto h-7 w-48 max-w-[40vw] justify-start gap-2 rounded-md border border-(--sh-line-strong) bg-(--sh-frame) px-2 text-muted-foreground"
-        >
-          <ShardsGlyph.search />
-          <span>Search</span>
-          <Kbd keys="mod+k" className="ml-auto" />
-        </Button>
-      )} />
+      <span className="ml-auto" />
+      <CommandPalette trigger={focus ? undefined : <SearchButton />} />
       <QuickAdd trigger={focus ? undefined : <AddTaskButton />} />
     </header>
   );
@@ -113,7 +117,6 @@ function WindowToolbar({ focus }: { focus: boolean }) {
 function Header({ windowToolbar }: { windowToolbar: boolean }) {
   const route = useRoute();
   const crumb = useBreadcrumb(route);
-  const { state, isMobile, openMobile } = useSidebar();
   const def = ROUTES[route.name];
   const compactHeading = route.name === "notes" || route.name === "memories" || route.name === "scratch"
     || (route.name === "agents" && !!route.params.id);
@@ -121,7 +124,7 @@ function Header({ windowToolbar }: { windowToolbar: boolean }) {
   return (
     <header
       data-tauri-drag-region="deep"
-      className="titlebar-drag sticky top-0 z-20 flex min-h-12 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 bg-transparent px-3 max-sm:py-2"
+      className="titlebar-drag z-20 flex min-h-12 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 px-3 max-sm:py-2"
     >
       {!windowToolbar && <>
         <ToggleSidebarButton />
@@ -142,15 +145,7 @@ function Header({ windowToolbar }: { windowToolbar: boolean }) {
         {/* Below 640px the view's actions take their own row, so the title keeps the first one. */}
         <div id={HEADER_ACTIONS_ID} ref={setHeaderActionsEl} className="flex items-center gap-1 empty:hidden max-sm:order-last max-sm:basis-full max-sm:flex-wrap max-sm:justify-end" />
         <div className="flex items-center gap-1 max-sm:ml-auto">
-          {!windowToolbar && (isMobile ? !openMobile : state === "collapsed") && (
-            <Button asChild variant="ghost" size="sm" className="gap-2 text-muted-foreground">
-              <Link to={paths.search()} aria-label="Search" aria-keyshortcuts="/">
-                <ShardsGlyph.search />
-                <span className="hidden sm:inline">Search</span>
-                <Kbd keys="/" className="hidden sm:inline-flex" />
-              </Link>
-            </Button>
-          )}
+          {!windowToolbar && <SearchButton onClick={() => paletteStore.toggle()} />}
           {!windowToolbar && <AddTaskButton />}
         </div>
       </div>
@@ -353,7 +348,7 @@ export function AppShell() {
   const [sidebarOpen, setSidebarOpen] = useState(readSidebarOpen);
   return (
     <SidebarProvider
-      className={cn("h-svh overflow-hidden bg-(--sh-frame) p-2", focus && "flint-focus")}
+      className={cn("h-svh overflow-hidden bg-(--sh-frame) md:px-2 md:pb-2", focus && "flint-focus md:pt-2")}
       open={sidebarOpen}
       onOpenChange={(v) => {
         setSidebarOpen(v);
@@ -361,17 +356,21 @@ export function AppShell() {
       }}
     >
       {windowToolbar && <WindowToolbar focus={focus} />}
-      <div className={cn("contents", focus && "hidden!")}><AppSidebar windowToolbar={windowToolbar} /></div>
-      <SidebarInset className="min-h-0 min-w-0 flex-row bg-(--sh-frame)">
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          {!focus && <Header windowToolbar={windowToolbar} />}
-          <OfflineBanner />
-          <StaleReadBanner />
-          <ScrollPane id="main" label="Main content" viewportRef={mainRef} viewportClassName="relative" contentClassName="h-full">
-            <RouteView />
-          </ScrollPane>
+      <div className={cn("contents", focus && "hidden!")}><AppSidebar /></div>
+      {/* One frame: the toolbar row, then the panels with 8px between them. */}
+      <SidebarInset className="min-h-0 min-w-0 bg-(--sh-frame)">
+        {!focus && !windowToolbar && <Header windowToolbar={false} />}
+        <div className="flex min-h-0 min-w-0 flex-1">
+          <div data-panel="" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-t-(--radius-sheet) bg-card md:rounded-b-(--radius-sheet)">
+            {!focus && windowToolbar && <Header windowToolbar />}
+            <OfflineBanner />
+            <StaleReadBanner />
+            <ScrollPane id="main" label="Main content" viewportRef={mainRef} viewportClassName="relative" contentClassName="h-full">
+              <RouteView />
+            </ScrollPane>
+          </div>
+          <DetailPane />
         </div>
-        <DetailPane />
       </SidebarInset>
       <GlobalHotkeys />
       <Reminders />

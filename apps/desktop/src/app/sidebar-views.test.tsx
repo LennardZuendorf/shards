@@ -89,7 +89,7 @@ function render() {
   });
 }
 
-const group = () => document.querySelector<HTMLElement>("[data-saved-views]");
+const more = () => document.querySelector<HTMLElement>("[data-sidebar-more]");
 const rows = () => [...document.querySelectorAll<HTMLElement>("[data-view-row]")];
 const click = (el: Element) => act(() => void el.dispatchEvent(new MouseEvent("click", { bubbles: true })));
 
@@ -121,12 +121,14 @@ afterEach(() => {
 });
 
 describe("ttv/13 sidebar Views group", () => {
-  it("shows only the New view row in the empty Views list", () => {
+  it("keeps New view and Manage views behind More, closed at first, and remembers it", () => {
     render();
-    expect(group()?.querySelectorAll('[data-slot="sidebar-menu-item"]')).toHaveLength(1);
-    expect(group()?.textContent).toContain("New view");
+    expect(more()).toBeNull();
     expect(rows()).toHaveLength(0);
-    expect(document.querySelector('[aria-label="Manage views"]')).not.toBeNull();
+    click([...document.querySelectorAll("button")].find((b) => b.textContent === "More") as HTMLElement);
+    expect(more()?.textContent).toContain("New view");
+    expect(more()?.textContent).toContain("Manage views");
+    expect(localStorage.getItem("shards.sidebar.more")).toBe("1");
   });
 
   it("lists views in order with live counts over the loaded open and claimed tasks", () => {
@@ -181,18 +183,6 @@ describe("ttv/13 sidebar Views group", () => {
     expect(rows()[0].querySelector("a")?.getAttribute("data-active")).toBe("true");
   });
 
-  it("collapses like the other groups and remembers it", () => {
-    savedViews.create("Urgent");
-    render();
-    expect(rows()).toHaveLength(1);
-    const label = [...(group()?.querySelectorAll("button") ?? [])].find((b) => b.textContent === "Views") as HTMLElement;
-    click(label);
-    expect(rows()).toHaveLength(0);
-    expect(localStorage.getItem("shards.sidebar.views")).toBe("0");
-    click(label);
-    expect(rows()).toHaveLength(1);
-  });
-
   it("opens the hover menu with the view actions and runs them", async () => {
     const [a, b] = ["A", "B"].map((n) => savedViews.create(n) as string);
     render();
@@ -225,11 +215,12 @@ describe("ttv/13 sidebar Views group", () => {
       return null;
     };
     closeSavedViewsDialog();
+    localStorage.setItem("shards.sidebar.more", "1");
     render();
     const probeHost = document.createElement("div");
     const probe = createRoot(probeHost);
     act(() => probe.render(<Probe />));
-    click([...(group()?.querySelectorAll("button") ?? [])].find((b) => b.textContent === "New view") as HTMLElement);
+    click([...(more()?.querySelectorAll("button") ?? [])].find((b) => b.textContent === "New view") as HTMLElement);
     expect(seen).toMatchObject({ kind: "new", fromCurrent: false });
     click(document.querySelector('[aria-label="Manage views"]') as HTMLElement);
     expect((seen as unknown as { kind: string }).kind).toBe("manage");
@@ -269,6 +260,7 @@ describe("ttv/13 sidebar Views group", () => {
 });
 
 describe("sidebar Labels and Projects rows", () => {
+  beforeEach(() => localStorage.setItem("shards.sidebar.more", "1"));
   const labelsTrigger = () => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === "Labels") as HTMLElement;
   const labelRow = () => document.querySelector('a[href="#/label/ops"]');
 
@@ -297,12 +289,5 @@ describe("sidebar Labels and Projects rows", () => {
     const text = document.querySelector("[data-sidebar]")?.textContent ?? document.body.textContent ?? "";
     expect(text).toContain("Add project");
     expect(text).not.toContain("Create your first project");
-  });
-});
-
-describe("sidebar navigation names", () => {
-  it("names the palette button Search", () => {
-    render();
-    expect(host.querySelector('button[aria-label="Search"]')).not.toBeNull();
   });
 });

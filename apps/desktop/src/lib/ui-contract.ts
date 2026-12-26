@@ -9,24 +9,24 @@ import type { Priority } from "./types";
 
 /* ---------------------------------------------------------------- navigation (R1) */
 
-export type NavSectionId = "tasks" | "agents" | "library";
+export type NavSectionId = "tasks" | "agents" | "more";
 
 export interface NavSection {
   id: NavSectionId;
   label: string;
-  /** Fixed destinations in order. Projects and Labels follow the Tasks routes as their own lists. */
+  /** Fixed destinations in order. */
   routes: readonly RouteName[];
 }
 
 /**
- * The one navigation order for the sidebar, the `g` chords and the command palette. Search sits
- * above the sections and Settings in the footer. Waiting on me (desktop-app/29) sits between
- * Upcoming and Completed, as R1 orders it; Completed (desktop-app/25) is delivered.
+ * The one navigation order for the sidebar, the `g` chords and the command palette. The sidebar
+ * shows the task views, then the projects, then the team group; `more` sits behind its More row and
+ * Settings in the footer. Projects, saved views and labels are their own lists.
  */
 export const NAV_SECTIONS: readonly NavSection[] = [
-  { id: "tasks", label: "Tasks", routes: ["inbox", "today", "upcoming", "waiting", "completed"] },
-  { id: "agents", label: "Agent team", routes: ["agents", "memories", "scratch"] },
-  { id: "library", label: "Library", routes: ["notes"] },
+  { id: "tasks", label: "Tasks", routes: ["inbox", "today", "upcoming", "waiting"] },
+  { id: "agents", label: "Agent team", routes: ["agents", "notes", "memories"] },
+  { id: "more", label: "More", routes: ["completed", "search", "scratch"] },
 ];
 
 /** Every route in `NAV_SECTIONS`, in order. */
@@ -110,7 +110,8 @@ export const PREF_KEYS = {
   /** Sidebar open/closed (R1: persists across restarts). */
   sidebarOpen: "shards.sidebar.open",
   /** Collapsed nav section ids, a JSON string array. */
-  navCollapsed: "shards.sidebar.sections",
+  /** The sidebar More group, "1" when open. */
+  navMore: "shards.sidebar.more",
   /** Notes trees: `{ expanded: string[], folder: string | null, tag: string | null }`. */
   notesTree: "shards.notes.tree",
 } as const;

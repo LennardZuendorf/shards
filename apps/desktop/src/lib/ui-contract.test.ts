@@ -3,15 +3,15 @@ import { ROUTE_PATTERNS } from "./router";
 import { DEFAULT_VIEW_OPTIONS, NAV_SECTIONS, PREF_KEYS, navRoutes, viewOptionsKey } from "./ui-contract";
 
 describe("NAV_SECTIONS", () => {
-  it("orders the three spaces Tasks, Agent team, Library", () => {
-    expect(NAV_SECTIONS.map((s) => s.id)).toEqual(["tasks", "agents", "library"]);
-    expect(NAV_SECTIONS.map((s) => s.label)).toEqual(["Tasks", "Agent team", "Library"]);
+  it("orders the task views, the team, then More", () => {
+    expect(NAV_SECTIONS.map((s) => s.id)).toEqual(["tasks", "agents", "more"]);
+    expect(NAV_SECTIONS.map((s) => s.label)).toEqual(["Tasks", "Agent team", "More"]);
   });
 
-  it("places every built destination in its space, in R1 order", () => {
-    expect(NAV_SECTIONS[0].routes).toEqual(["inbox", "today", "upcoming", "waiting", "completed"]);
-    expect(NAV_SECTIONS[1].routes).toEqual(["agents", "memories", "scratch"]);
-    expect(NAV_SECTIONS[2].routes).toEqual(["notes"]);
+  it("places every built destination in its group", () => {
+    expect(NAV_SECTIONS[0].routes).toEqual(["inbox", "today", "upcoming", "waiting"]);
+    expect(NAV_SECTIONS[1].routes).toEqual(["agents", "notes", "memories"]);
+    expect(NAV_SECTIONS[2].routes).toEqual(["completed", "search", "scratch"]);
   });
 
   it("names only real routes, each once", () => {
@@ -21,8 +21,7 @@ describe("NAV_SECTIONS", () => {
     expect(new Set(all).size).toBe(all.length);
   });
 
-  it("keeps search and settings out of the sections", () => {
-    expect(navRoutes()).not.toContain("search");
+  it("keeps settings out of the sections", () => {
     expect(navRoutes()).not.toContain("settings");
   });
 });
