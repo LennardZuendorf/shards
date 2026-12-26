@@ -3,8 +3,8 @@
 An always-on Shards MCP server for cloud agents, on Cloudflare Workers. The Worker handles HTTP,
 tokens and storage. The Rust core runs inside it as WebAssembly and applies every task rule.
 
-**State:** tested locally in the Workers runtime against a fake Todoist, never deployed. Use
-throwaway tasks until a deployed hub has passed acceptance.
+The tests run the hub in the local Workers runtime against a fake Todoist. No acceptance run against
+a deployed hub is recorded, so start with throwaway tasks.
 
 ## Deploy
 

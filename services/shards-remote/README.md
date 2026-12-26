@@ -9,8 +9,7 @@ MCP client ──tailnet──▶ shards-remote ──tailnet──▶ shards-ga
 ```
 
 > [!WARNING]
-> **Experimental and not deployed.** The code passes its local tests, but no image build, Vercel
-> deployment or real tailnet run has been recorded. The root `vercel.json` keeps it at zero instances.
+> **Only tested locally.** No image build, Vercel deployment or real tailnet run has been recorded. The root `vercel.json` keeps it at zero instances.
 > Connecting the repository to Vercel is not approval to activate it.
 
 Setting up the gateway and its grants is covered in [Private remote MCP](../../docs/private-remote-mcp.md).

@@ -39,7 +39,7 @@ server on macOS and Linux.
 
 | | Runs on |
 |---|---|
-| **CLI and MCP server** | macOS 13.3+ and Linux (glibc 2.35+), on ARM and x86-64 |
+| **CLI and MCP server** | macOS 13.3+ (ARM and x86-64); Linux x86-64 with glibc 2.35+ or ARM64 with glibc 2.39+ |
 | **Desktop app** | macOS 13.3+, on Apple Silicon and Intel |
 
 **Desktop app, with the CLI and MCP server**, from Homebrew:

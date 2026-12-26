@@ -4,9 +4,8 @@ The repository contains the TypeScript MCP service and its local Rust gateway. I
 official MCP TypeScript SDK with its Node adapter. Hono is not a separate application layer.
 All records remain in the local Markdown vault. The cloud holds no content replica.
 
-**Code-first status:** local implementation and integration tests are available. Docker image
-execution, real Tailscale networking and Vercel support are unverified. The root Vercel daemon
-has zero instances. No live service, tailnet change, deployment or installation has occurred.
+Local integration tests cover the service and gateway. Docker image execution, real Tailscale
+networking and Vercel support are unverified. The root Vercel daemon has zero instances.
 See the [feasibility receipt](research/private-remote-feasibility.md),
 [persistent contract](spec/tech/surfaces/tech-surfaces-private-remote-mcp-1.md#private-remote-mcp) and
 [deployment acceptance](spec/flows/delivery/plan-private-mcp-deployment-acceptance.md#private-mcp-deployment-acceptance).
@@ -54,8 +53,8 @@ stopped; never hand-edit an active registry. Use the CLI for grant/connector rot
 
 ```sh
 cargo build -p shards-gateway --locked
-./target/debug/shards-gateway connector issue --config /absolute/path/to/gateway.toml --connector-id vercel-trial --expires-at 2026-11-30T00:00:00Z
-./target/debug/shards-gateway grant issue --config /absolute/path/to/gateway.toml --grant-id codex-trial --actor codex --scope notes:write --scope tasks:write --scope memories:read --expires-at 2026-11-30T00:00:00Z
+./target/debug/shards-gateway connector issue --config /absolute/path/to/gateway.toml --connector-id vercel-trial --expires-at 2027-06-30T00:00:00Z
+./target/debug/shards-gateway grant issue --config /absolute/path/to/gateway.toml --grant-id codex-trial --actor codex --scope notes:write --scope tasks:write --scope memories:read --expires-at 2027-06-30T00:00:00Z
 ./target/debug/shards-gateway serve --config /absolute/path/to/gateway.toml
 ```
 
