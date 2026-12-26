@@ -249,7 +249,7 @@
   --brand: var(--sh-raise);
   --brand-soft: var(--sh-raise);
   --primary-soft: var(--sh-raise);
-  --surface-header: var(--sh-frame);
+  --surface-header: var(--sh-card);
   --row-hover: var(--sh-raise);
   --task-row-height: var(--task-row-h);
 }

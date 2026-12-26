@@ -103,10 +103,6 @@ function task(over: Partial<Task> = {}): Task {
   };
 }
 
-/** The text of every label chip on the row, in render order. */
-const chipNames = (html: string) =>
-  [...html.matchAll(/role="link"[^>]*>(?:<svg[\s\S]*?<\/svg>)?<span class="truncate">([^<]+)<\/span>/g)].map((m) => m[1]);
-
 const rowHtml = (t: Task) =>
   renderToStaticMarkup(
     <TooltipProvider>
@@ -119,18 +115,11 @@ beforeEach(() => {
   (globalThis as { window?: unknown }).window = { location: { hash: "" } };
 });
 
-describe("labels on a task row (P9)", () => {
-  it("shows one label chip per tag, in the task's own tag order", () => {
-    expect(chipNames(rowHtml(task({ tags: ["backend", "needs-input"] })))).toEqual(["backend", "needs-input"]);
-  });
-
-  it("shows no label chip on a task without tags", () => {
-    expect(chipNames(rowHtml(task()))).toEqual([]);
-    expect(rowHtml(task())).not.toContain('role="link"');
-  });
-
-  it("keeps the chips for a done task, so its labels stay readable on the row", () => {
-    expect(chipNames(rowHtml(task({ tags: ["ops"], status: "done", completed: "2026-11-10T09:00:00Z" })))).toEqual(["ops"]);
+describe("labels and the task row (P9)", () => {
+  it("keeps labels off the row: they live in the detail, the table and the menus", () => {
+    const html = rowHtml(task({ tags: ["backend", "ops"] }));
+    expect(html).not.toContain(">backend<");
+    expect(html).not.toContain('role="link"');
   });
 
   it("opens the label view when a chip is clicked", () => {

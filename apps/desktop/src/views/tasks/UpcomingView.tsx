@@ -93,7 +93,7 @@ export function UpcomingView() {
   };
 
   const strip = (
-    <div ref={weekStrip} className="sticky top-0 z-10 -mx-(--task-gutter) mb-2 bg-(--sh-frame) px-(--task-gutter) pt-1">
+    <div ref={weekStrip} className="sticky top-0 z-10 -mx-(--task-gutter) mb-2 bg-card px-(--task-gutter) pt-1">
       <div className="mb-2 flex items-center gap-1">
         <span className="text-[13px] font-semibold">
           {format(weekStart, "MMMM yyyy")}
@@ -172,7 +172,7 @@ export function UpcomingView() {
           groups={delivered}
           model={model}
           storageKey="upcoming"
-          rowProps={{ showProject: true, showDue: true, density: vo.options.density }}
+          rowProps={{ showDue: true, density: vo.options.density }}
           filters={{ value: vo.options.filters, onChange: vo.setFilters }}
         />
       )}

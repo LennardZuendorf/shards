@@ -19,7 +19,9 @@ import type { ViewLayout } from "@/lib/view-state";
 import { addDays, startOfDay } from "date-fns";
 import { toast } from "sonner";
 import { usePatchMany, useTaskActions } from "./actions";
+import { signalSummary } from "@/lib/row-signal";
 import { BulkBar } from "./BulkBar";
+import { useViewSignal } from "./signals";
 import { FilterEditorContext } from "./filter-editor";
 import { planIndent, planMove, planOutdent } from "./model";
 import {
@@ -78,9 +80,22 @@ export function TaskView({ title, subtitle, toolbar, icon, children, className, 
         <PageHeader title={title} subtitle={subtitle} actions={<><FocusToggle />{toolbar}</>} icon={icon} className={cn(below && "mb-2", focus && "[&_h1]:text-(length:--text-focus-title)")} />
         {below}
       </FilterEditorProvider>
+      <SignalLine />
       {children}
       <BulkBar />
     </div>
+  );
+}
+
+/** When several tasks share the view's strongest signal, the section says it once. */
+function SignalLine() {
+  const view = useViewSignal();
+  if (!view || view.count < 2) return null;
+  return (
+    <p data-view-signal="" className="mb-2 flex items-center gap-2.5 text-[13px] text-carnelian">
+      <span aria-hidden="true" className="size-1.5 rounded-full bg-carnelian" />
+      {signalSummary(view)}
+    </p>
   );
 }
 

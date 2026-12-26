@@ -115,26 +115,13 @@ describe("Todoist badge on a task row", () => {
     expect(rowHtml(task())).not.toContain("data-sync-state");
   });
 
-  it("shows the source and sync state of a linked task", () => {
-    const out = rowHtml(task({ source: "todoist", sync_state: "pending" }));
-    expect(out).toContain('data-sync-state="pending"');
-    expect(out).toContain("Todoist · pending");
+  it("stays quiet while a linked task is fine", () => {
+    expect(rowHtml(task({ source: "todoist", sync_state: "pending" }))).not.toContain("data-sync-state");
+    expect(rowHtml(task({ source: "todoist_readonly", sync_state: "synced" }))).not.toContain("data-sync-state");
   });
 
-  it("shows a read-only task as read-only", () => {
-    expect(rowHtml(task({ source: "todoist_readonly", sync_state: "synced" }))).toContain("Todoist · read-only");
-  });
-
-  it("puts the badge on the chips row, not inside the title", () => {
-    const out = rowHtml(task({ source: "todoist", sync_state: "synced", tags: ["ops"] }));
-    const title = out.slice(out.indexOf("data-task-title"), out.indexOf("data-sync-state"));
-    // The title element has closed before the badge starts.
-    expect(title).toContain("Ship the release</div>");
-    // Before the labels, so the labels stay the last chips on the row.
-    expect(out.indexOf("data-sync-state")).toBeLessThan(out.indexOf(">ops<"));
-  });
-
-  it("keeps the badge on a done task", () => {
-    expect(rowHtml(task({ source: "todoist", sync_state: "synced", status: "done" }))).toContain("data-sync-state");
+  it("names a conflict or a local edit of a read-only task in the who slot", () => {
+    expect(rowHtml(task({ source: "todoist", sync_state: "conflict" }))).toContain("Todoist · conflict");
+    expect(rowHtml(task({ source: "todoist_readonly", sync_state: "diverged" }))).toContain("edited here");
   });
 });

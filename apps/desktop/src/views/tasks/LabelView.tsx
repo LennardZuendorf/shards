@@ -100,7 +100,7 @@ export function LabelView() {
           storageKey={`label.${name}`}
           groups={delivered}
           model={model}
-          rowProps={{ showProject: vo.options.group !== "default" && vo.options.group !== "project", density: vo.options.density }}
+          rowProps={{ density: vo.options.density }}
           filters={{ value: vo.options.filters, onChange: vo.setFilters }}
         />
       )}

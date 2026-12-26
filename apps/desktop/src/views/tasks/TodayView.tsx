@@ -126,7 +126,7 @@ export function TodayView() {
       ) : layout === "board" ? (
         <TaskBoard project={null} storageKey="today" state={vo.state} ctx={vo.ctx} tasks={pool} completed={NO_TASKS} sections={NO_SECTIONS} />
       ) : (
-        <TaskList groups={delivered} model={model} storageKey="today" rowProps={{ showProject: true, density: vo.options.density }} filters={filters} />
+        <TaskList groups={delivered} model={model} storageKey="today" rowProps={{ density: vo.options.density }} filters={filters} />
       )}
     </TaskView>
   );

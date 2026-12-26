@@ -117,26 +117,26 @@ beforeEach(() => {
   (globalThis as { window?: unknown }).window = { location: { hash: "" } };
 });
 
-describe("a task queued for an agent (R16, P29)", () => {
-  it("reads Queued on a row assigned to an agent that nobody has taken", () => {
-    expect(rowHtml(task({ owner: "claude" }))).toContain(">Queued<");
+describe("who a row names (R16, P29)", () => {
+  const who = (t: Task) => /data-row-who=""[^>]*>([\s\S]*?)<\/span><\/div>/.exec(rowHtml(t))?.[1] ?? "";
+
+  it("names the agent a task waits for, without a status chip", () => {
+    expect(who(task({ owner: "claude" }))).toContain(">claude<");
+    expect(rowHtml(task({ owner: "claude" }))).not.toContain(">Queued<");
   });
 
-  it("says nothing of the sort when a human owns the same task — the negative control", () => {
-    expect(rowHtml(task({ owner: "lennard" }))).not.toContain(">Queued<");
+  it("says nothing about the person who is looking", () => {
+    expect(who(task({ owner: "lennard" }))).toBe("");
   });
 
-  it("never queues an owner the member list does not confirm, whatever its name suggests", () => {
-    // `guessMemberKind` reads any id containing "claude" as an agent. A human named claudette is
-    // not one, and a missing member entry (query pending, or failed) is not proof of an agent.
-    expect(rowHtml(task({ owner: "claudette" }))).not.toContain(">Queued<");
-    expect(rowHtml(task({ owner: "codex-fan-club" }))).not.toContain(">Queued<");
+  it("names the one who holds the task over its owner", () => {
+    const html = who(task({ owner: "maya", claimed_by: "codex", status: "claimed" }));
+    expect(html).toContain(">codex<");
+    expect(html).not.toContain(">maya<");
   });
 
-  it("still reads Queued when nothing else is on the row", () => {
-    // No project, no dates, no labels: the queue chip is the row's whole signal.
-    const html = rowHtml(task({ owner: "codex", title: "Triage the inbox" }));
-    expect(html).toContain(">Triage the inbox<");
-    expect(html).toContain(">Queued<");
+  it("says blocked or needs you instead of a name", () => {
+    expect(who(task({ owner: "maya", tags: ["needs-input"] }))).toContain("needs you");
+    expect(who(task({ owner: "maya", tags: ["needs-input"] }))).not.toContain(">maya<");
   });
 });

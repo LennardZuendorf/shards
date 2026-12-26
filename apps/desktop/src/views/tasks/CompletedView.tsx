@@ -93,7 +93,7 @@ export function CompletedView() {
               puts a finished task back in its lists.
             </span>
           </p>
-          <TaskList static storageKey="completed" groups={groups} rowProps={{ showProject: true, showCompleted: true }} />
+          <TaskList static storageKey="completed" groups={groups} rowProps={{ showCompleted: true }} />
         </>
       )}
     </TaskView>

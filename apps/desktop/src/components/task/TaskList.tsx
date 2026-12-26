@@ -39,7 +39,7 @@ import { GroupHeader } from "./GroupHeader";
 import { frameClass, headerTier, type GroupHeaderTier } from "./group-tier";
 import type { DropPlan } from "@/lib/task-dimensions";
 import type { GroupNode } from "@/lib/task-pipeline";
-import { useOpenIds, useOpenTaskMap, useProjectMap } from "./hooks";
+import { useOpenIds, useOpenTaskMap } from "./hooks";
 import { countTopLevel, descendantCount, ORDER_STEP, openBlockers, planReorder, statusDrop, type TaskNode } from "./model";
 import {
   clearVisibleOrder,
@@ -52,6 +52,7 @@ import {
   type RowPlace,
 } from "./selection";
 import { TaskComposer } from "./TaskComposer";
+import { useSignalSource } from "./signals";
 import { TaskRow, type TaskRowProps } from "./TaskRow";
 import { useTaskViewModel, type TaskViewModel } from "./useTaskTable";
 
@@ -74,7 +75,7 @@ export interface TaskListProps {
   model?: TaskViewModel<TaskGroupSpec>;
   /** localStorage key prefix for collapsed groups/parents. */
   storageKey: string;
-  rowProps?: Pick<TaskRowProps, "showProject" | "showSection" | "showDue" | "showCompleted" | "renderTitle" | "density">;
+  rowProps?: Pick<TaskRowProps, "showDue" | "showCompleted" | "renderTitle" | "density">;
   /** Disable drag & drop entirely (search results). */
   static?: boolean;
   /** Runs right before a drop writes its patch (sectioned lists pin their section order). */
@@ -138,7 +139,6 @@ function TaskListBody({ model, rowProps, static: staticProp, className, onBefore
   const isStatic = !!staticProp || pipeline.copies;
   const openIds = useOpenIds();
   const openMap = useOpenTaskMap();
-  const projects = useProjectMap();
   const patchMany = usePatchMany();
 
   const built: Built[] = useMemo(() => pipeline.leaves.map((n) => ({ spec: shownSpec(n), roots: n.roots, node: n })), [pipeline.leaves]);
@@ -191,6 +191,8 @@ function TaskListBody({ model, rowProps, static: staticProp, className, onBefore
 
   // The selection store's explicit source: shown rows in render order and every task this list holds.
   const source = useId();
+  const held = useMemo(() => [...nodeById.values()].map((n) => n.task), [nodeById]);
+  useSignalSource(held);
   useEffect(() => {
     registerTasks(source, [...nodeById.values()].map((n) => n.task));
     return () => unregisterTasks(source);
@@ -394,7 +396,6 @@ function TaskListBody({ model, rowProps, static: staticProp, className, onBefore
                         toggleParent={toggleParent}
                         openIds={openIds}
                         parentTitle={(n) => (n.orphanOf ? (openMap.get(n.orphanOf)?.title ?? n.orphanOf) : null)}
-                        projectOf={(t) => (t.project ? (projects.get(t.project) ?? null) : null)}
                         rowProps={rowProps}
                       />
                     );
@@ -441,7 +442,6 @@ function TaskListBody({ model, rowProps, static: staticProp, className, onBefore
               <TaskRow
                 task={activeNode.task}
                 subtaskCount={descendantCount(activeNode)}
-                project={activeNode.task.project ? (projects.get(activeNode.task.project) ?? null) : null}
                 blockedCount={openBlockers(activeNode.task, openIds).length}
                 drag={{ isOverlay: true }}
                 {...rowProps}
@@ -517,7 +517,6 @@ function SortableNode({
   toggleParent,
   openIds,
   parentTitle,
-  projectOf,
   rowProps,
 }: {
   node: TaskNode;
@@ -526,7 +525,6 @@ function SortableNode({
   toggleParent: (id: string) => void;
   openIds: ReadonlySet<string>;
   parentTitle: (n: TaskNode) => string | null;
-  projectOf: (t: Task) => import("@/lib/types").Project | null;
   rowProps?: TaskListProps["rowProps"];
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: node.task.id, disabled });
@@ -541,7 +539,6 @@ function SortableNode({
         toggleParent={toggleParent}
         openIds={openIds}
         parentTitle={parentTitle}
-        projectOf={projectOf}
         rowProps={rowProps}
       />
     </div>
@@ -556,7 +553,6 @@ function NodeRows({
   toggleParent,
   openIds,
   parentTitle,
-  projectOf,
   rowProps,
 }: {
   node: TaskNode;
@@ -566,7 +562,6 @@ function NodeRows({
   toggleParent: (id: string) => void;
   openIds: ReadonlySet<string>;
   parentTitle: (n: TaskNode) => string | null;
-  projectOf: (t: Task) => import("@/lib/types").Project | null;
   rowProps?: TaskListProps["rowProps"];
 }) {
   const collapsed = collapsedParents.has(node.task.id);
@@ -582,7 +577,6 @@ function NodeRows({
           onToggleCollapse={count ? () => toggleParent(node.task.id) : undefined}
           parentTitle={depth === 0 ? parentTitle(node) : null}
           blockedCount={openBlockers(node.task, openIds).length}
-          project={projectOf(node.task)}
           drag={drag}
           {...rowProps}
         />
@@ -597,8 +591,7 @@ function NodeRows({
             toggleParent={toggleParent}
             openIds={openIds}
             parentTitle={parentTitle}
-            projectOf={projectOf}
-            rowProps={rowProps}
+                rowProps={rowProps}
           />
         ))}
     </Fragment>

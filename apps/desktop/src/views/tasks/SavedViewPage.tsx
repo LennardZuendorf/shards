@@ -201,7 +201,7 @@ function SavedViewBody({ view }: { view: SavedView }) {
           storageKey={`view.${view.id}`}
           groups={groups}
           model={model}
-          rowProps={{ showProject: options.group !== "project", density: state.density }}
+          rowProps={{ density: state.density }}
           sorted={state.sorting.length > 0}
         />
       )}

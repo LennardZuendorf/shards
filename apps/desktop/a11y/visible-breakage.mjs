@@ -90,7 +90,7 @@ export async function runVisibleBreakage({ browser, baseUrl, fixtures: source, i
       });
     }
     const long = structuredClone(fixtures);
-    long.project.title = "Accessibility review of every surface before the autumn release cut";
+    long.project.title = "Accessibility review of every surface, table, board and dialog before the autumn release cut";
     await check(`long project title header ${width}`, { width, data: long }, async (page) => {
       await page.goto(`${baseUrl}/#/project/n-project1`);
       const header = page.locator("header", { has: page.getByRole("navigation", { name: "Breadcrumb" }) });

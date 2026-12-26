@@ -37,6 +37,7 @@ import { useFavoriteLabels } from "@/components/task/label-actions";
 import { useReorderProjects, type ProjectDialog } from "@/components/task/project-actions";
 import { ProjectDot } from "@/components/shared/ProjectDot";
 import { TodoistIndicator } from "@/components/todoist/TodoistIndicator";
+import { useViewSignal } from "@/components/task/signals";
 import { openManageViews, openNewView } from "@/components/views/dialog-store";
 import { SavedViewsHost } from "@/components/views/SavedViewsHost";
 import { useViewQueryContext } from "@/components/views/use-view-query";
@@ -298,6 +299,8 @@ export function AppSidebar() {
   const { state, isMobile } = useSidebar();
   const route = useRoute();
   const counts = useTaskCounts();
+  // The dot gives way while the open view shows its own signal.
+  const view = useViewSignal();
   const projects = useProjects();
   const labels = useLabels();
   const status = useHostStatus();
@@ -376,7 +379,7 @@ export function AppSidebar() {
           to={paths.waiting()}
           active={is(n)}
           badge={counts.waiting || null}
-          extra={counts.waiting ? <span aria-hidden data-nav-dot="" className="size-1.5 shrink-0 rounded-full bg-carnelian" /> : null}
+          extra={counts.waiting && view?.kind !== "needs-you" ? <span aria-hidden data-nav-dot="" className="size-1.5 shrink-0 rounded-full bg-carnelian" /> : null}
         />
       );
     return <NavItem key={n} name={n} to={(paths[n as "inbox"] as () => string)()} active={is(n)} />;

@@ -1,4 +1,4 @@
-/** Row chips (brand v3): needs-you is the only carnelian chip, blocked is muted, at most two pill chips. */
+/** A list row carries title, who and when; states are words. */
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { Task } from "@/lib/types";
@@ -101,31 +101,24 @@ const rowHtml = (t: Task) =>
 
 
 
-describe("task row chips", () => {
-  it("shows a blocked task as a muted blocked · n chip, never a coloured one", () => {
+describe("task row: title, who, when", () => {
+  it("mutes a blocked title and says the word, with no coloured marker", () => {
     const html = renderToStaticMarkup(
       <TooltipProvider>
         <TaskRow task={task({ blocked_by: ["t-2"] })} blockedCount={1} />
       </TooltipProvider>,
     );
-    expect(html).toContain("Blocked");
-    // The shipped row marks a blocked task with the warning tone, not a muted chip; the muted
-    // treatment belonged to the rebrand's pill row, which the layout gate rejected.
-    expect(html).toContain("text-warning");
+    expect(html).toContain(">blocked</span>");
+    expect(html).not.toContain("text-warning");
   });
-  it("marks blocked rows, and no longer renders a ready chip", () => {
-    // The chip row shows blocked state; a separate "ready" chip was dropped when the row was
-    // rebuilt around a single chips array, because it overflowed the row's metadata line.
-    expect(rowHtml(task({ ready: true, blocks: ["t-9"] }))).not.toContain(">ready<");
+  it("shows no chips for labels, priority or recurrence", () => {
+    const html = rowHtml(task({ tags: ["a", "b"], priority: "urgent", recur: "FREQ=DAILY;INTERVAL=1" }));
+    expect(html).not.toContain(">a<");
+    expect(html).toContain(">Repeats</span>");
   });
-  it("renders every label chip; the row no longer truncates at two", () => {
-    const html = rowHtml(task({ tags: ["a", "b", "c", "d"], claimed_by: "claude-code", status: "claimed" }));
-    expect(html).toContain(">d<");
-  });
-  it("drops the chalk-filled circle tint for open tasks and strikes done titles in muted text", () => {
+  it("strikes a done title in muted text", () => {
     const html = rowHtml(task({ status: "done", completed: "2026-11-02T00:00:00Z" }));
     expect(html).toContain("line-through");
     expect(html).toContain("text-muted-foreground");
-    expect(html).toContain("bg-foreground");
   });
 });

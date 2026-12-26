@@ -39,6 +39,7 @@ import { useOpenIds, usePersistentSet } from "./hooks";
 import { descendantCount, ORDER_STEP, openBlockers, type BoardStatus, type TaskNode } from "./model";
 import { completeAnimated, KEYBOARD_DRAG, setKeyboardDrag } from "./selection";
 import { TaskComposer } from "./TaskComposer";
+import { useSignalSource } from "./signals";
 import { TaskRow } from "./TaskRow";
 import { useUnsaved } from "@/lib/unsaved";
 
@@ -82,6 +83,7 @@ export function TaskBoard({ project, storageKey, reorderable = false, state, ctx
     () => buildBoard({ project, reorderable, tasks, completed, sections, state, ctx: boardCtx }),
     [project, reorderable, tasks, completed, sections, state, boardCtx],
   );
+  useSignalSource(tasks);
   const dimension = model.dimension;
   const [toggled, toggleColumn] = usePersistentSet(boardCollapseKey(project ?? storageKey ?? "list", dimension));
   const columns: Column[] = useMemo(
@@ -206,7 +208,7 @@ export function TaskBoard({ project, storageKey, reorderable = false, state, ctx
         <DragOverlay dropAnimation={{ duration: 160, easing: "cubic-bezier(0.2, 0, 0, 1)" }}>
           {activeNode ? (
             <div className="w-[288px] cursor-grabbing">
-              <TaskRow task={activeNode.task} variant="card" showProject={false} subtaskCount={descendantCount(activeNode)} drag={{ isOverlay: true }} />
+              <TaskRow task={activeNode.task} variant="card" subtaskCount={descendantCount(activeNode)} drag={{ isOverlay: true }} />
             </div>
           ) : null}
         </DragOverlay>,
@@ -337,7 +339,6 @@ function Card({ node, blocked }: { node: TaskNode; blocked: number }) {
       <TaskRow
         task={node.task}
         variant="card"
-        showProject={false}
         subtaskCount={descendantCount(node)}
         blockedCount={blocked}
         drag={{ attributes, listeners: listeners as never, isDragging }}
