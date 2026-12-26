@@ -384,15 +384,15 @@ activity, and offers undo.
 ### Requirement: Humans and agents are visually distinct (R15)
 
 Every place that shows an identity (avatars, pickers, activity, cards) SHALL render humans as
-circles with initials and agents as rounded squares with a bot glyph and a stable colour derived
-from the identity. Pickers MUST group Humans and Agents separately. An identity seen in files but
+circles with initials and agents as square tiles with one of the three mark glyphs, chosen by a
+stable hash of the identity, in moss unless the member sets a colour. The name stands beside it. Pickers MUST group Humans and Agents separately. An identity seen in files but
 not declared as a member MUST show as "unregistered".
 
 #### Scenario: Assignee picker
 
 - **Given** members lennard (human), claude and codex (agents)
 - **When** the operator opens the assignee picker
-- **Then** a "Humans" group lists lennard and an "Agents" group lists claude and codex with bot avatars
+- **Then** a "Humans" group lists lennard and an "Agents" group lists claude and codex with glyph tiles
 
 ### Requirement: Delegation and agent session state (R16)
 

@@ -3,7 +3,7 @@ type: feature-tech
 feature: desktop-app
 sibling: product.md
 parent: ../../tech/architecture/README.md
-updated: 2026-12-24
+updated: 2026-12-26
 ---
 
 # Feature: Desktop App — Architecture
@@ -386,7 +386,7 @@ export type ViewId = "inbox" | "today" | "upcoming" | "waiting" | `project:${str
 export interface ViewStateV2 { v: 2; layout: "list" | "table" | "board"; grouping: GroupBy[]; sorting: { by: SortBy; dir: "asc" | "desc" }[]; query: string; density: Density; columns: { visibility; order; sizing; pinned? } }
 export function viewOptionsKey(view: ViewId): string;   // "shards.view." + view
 export interface TreeNode { key: string; name: string; count: number; children: TreeNode[] }
-export const PREF_KEYS: { sidebarOpen; navCollapsed; notesTree };   // shards.sidebar.open, shards.sidebar.sections, shards.notes.tree
+export const PREF_KEYS: { sidebarOpen; navMore; notesTree };   // shards.sidebar.open, shards.sidebar.more, shards.notes.tree
 ```
 
 **Track ownership** (no file is owned by two tracks):

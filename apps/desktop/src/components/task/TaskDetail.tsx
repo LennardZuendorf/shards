@@ -169,6 +169,7 @@ function DetailActions({ task, actions }: { task: Task; actions: TaskActions }) 
 }
 
 function Loaded({ task, onClose }: { task: Task; onClose: () => void }) {
+  const view = useViewSignal();
   const actions = useTaskActions();
   const projects = useProjectMap();
   const project = task.project ? projects.get(task.project) : null;
@@ -230,7 +231,7 @@ function Loaded({ task, onClose }: { task: Task; onClose: () => void }) {
         {/* Todoist source and sync state; nothing for a local task. */}
         {syncBadge(task) && (
           <div className="mt-2 ml-[30px]">
-            <SyncBadge task={task} variant="detail" />
+            <SyncBadge task={task} variant="detail" className={view ? "text-muted-foreground" : undefined} />
           </div>
         )}
         <Description task={task} />
@@ -358,7 +359,10 @@ export function StatusLine({ task, actions }: { task: Task; actions: TaskActions
           <span className="text-sm text-foreground">
             {members.get(task.claimed_by)?.name ?? task.claimed_by}{" "}
             {task.tags.some((x) => NEEDS_INPUT_LABELS.includes(x)) ? (
-              "needs you"
+              <span className={cn("inline-flex items-center gap-1.5", !view && "text-carnelian")}>
+                {!view && <span aria-hidden="true" className="size-1.5 rounded-full bg-carnelian" />}
+                needs you
+              </span>
             ) : state === "error" ? (
               <span className={view ? "text-muted-foreground" : "text-carnelian"}>reported an error</span>
             ) : state === "awaiting" ? (

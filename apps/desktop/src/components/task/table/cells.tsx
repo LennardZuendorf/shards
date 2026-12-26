@@ -244,7 +244,13 @@ function SignalState({ task, state }: { task: Task; state: RowState }) {
   // A sync conflict counts as an error, so the row has to show it.
   if (own === "error" && task.sync_state === "conflict") return <SyncBadge task={task} className={carried === "error" ? "text-carnelian" : "text-muted-foreground"} />;
   // A question outranks an error, as on a list row.
-  const shown: RowState = own === "needs-you" ? { kind: "needs", label: "Needs you", blockers: 0 } : state;
+  // Waiting on another task without a question reads blocked, not "needs you".
+  const shown: RowState =
+    own === "needs-you"
+      ? { kind: "needs", label: "Needs you", blockers: 0 }
+      : state.kind === "needs"
+        ? { kind: "blocked", label: "Blocked", blockers: task.blocked_by_unsatisfied?.length ?? 0 }
+        : state;
   return <StateCell state={shown} quiet={carried !== "needs-you" && carried !== "error"} />;
 }
 

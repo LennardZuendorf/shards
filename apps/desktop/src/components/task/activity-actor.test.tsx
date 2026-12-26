@@ -151,7 +151,7 @@ describe("who works on it, in a sentence", () => {
       <TooltipProvider>
         <StatusLine task={task({ status: "claimed", claimed_by: "claude", ...over })} actions={{ me: "alice" } as never} />
       </TooltipProvider>,
-    ).replace(/<[^>]*>/g, "");
+    );
 
   it("says needs you only for an input request, and blocked for an open blocker", () => {
     expect(line({ tags: ["needs-input"] })).toContain("needs you");

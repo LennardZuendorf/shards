@@ -250,7 +250,8 @@ function TaskRowImpl({
   else if (signal === "error") who = <span className={hot}>error</span>;
   else if (blockedCount > 0) who = <span title={`Blocked by ${blockedCount} open task${blockedCount > 1 ? "s" : ""}`}>blocked</span>;
   else if (worker) who = <Person id={worker} active={worker === claimer && state === "working" && claimerKind === "agent"} />;
-  else if (syncBadge(task)?.tone === "warn") who = <SyncBadge task={task} />;
+  // Diverged or unknown is not a view signal, so it takes no carnelian.
+  else if (syncBadge(task)?.tone === "warn") who = <SyncBadge task={task} className="text-muted-foreground" />;
 
   // When: the date the row is waiting for, or the word "overdue" in its place.
   let when: ReactNode = null;

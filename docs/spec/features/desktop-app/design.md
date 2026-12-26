@@ -153,8 +153,9 @@ malformed saved preferences, external updates and errors as well as the illustra
 
 - The sketch shows content only. The frame, sidebar, rows and layouts follow the
   [layout page](../../tech/design-system/design-layout.md) and R1.
-- The sidebar has untitled groups, then a "More" row that folds Completed, projects, labels,
-  Scratchpads and Notes and remembers its state. A view behind More opens it. `[` collapses the
+- The sidebar has untitled groups (task views; Agents, Notes and Memories; projects), then a
+  "More" row that folds Completed, Search, Scratchpads, view actions, Add project and labels, and
+  remembers its state. A view behind More opens it. `[` collapses the
   sidebar, remembered across restarts. The active item's `selected` highlight slides; under
   reduced motion it jumps.
 - One sidebar, not a space switcher: a switcher hides Agents behind a mode change and makes `g a`
@@ -348,10 +349,10 @@ malformed saved preferences, external updates and errors as well as the illustra
   the column dimension it uses instead, and another caption says that levels beyond 0 apply to
   List and Table only.
 - Rows and cards: hover is `raise` at 55% over the card; selection is the full `raise`.
-- **Saved views:** the sidebar Tasks tray gains a "Views" group listing each saved view with its
+- **Saved views:** the sidebar lists each saved view after the projects with its
   count and a dot when its working state differs from the saved state. A view's menu offers
   Move up and Move down (no drag reorder), and `g v` opens the first view, or the manager when
-  none exist. A header strip on a modified saved view offers Save view, Update view, Save as new
+  none exist. New view and Manage views are under More. A header strip on a modified saved view offers Save view, Update view, Save as new
   and Reset. "Save as view" in the Filter menu turns the current list into a new saved view; a project list's
   scope is baked as `#<project id>`. A
   manager dialog lists views with their query and the same actions menu (rename, duplicate,

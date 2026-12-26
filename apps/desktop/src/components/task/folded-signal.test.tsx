@@ -113,5 +113,29 @@ describe("signals a surface draws", () => {
     const beside = await htmlOf(<><TaskList groups={[group]} storageKey="beside" /><section data-detail=""><StatusLine task={broke} actions={actions} /></section></>);
     expect(beside.split("data-detail")[1]).not.toContain("text-carnelian");
   });
+
+  it("accents needs you in a detail alone on screen, not beside a signalling list", async () => {
+    const actions = { me: "lennard" } as TaskActions;
+    const group: TaskGroupSpec = { key: "all", title: "All", label: "All", tasks: [asks], dropArgs: () => null };
+    expect(await htmlOf(<StatusLine task={asks} actions={actions} />)).toContain("text-carnelian");
+    const beside = await htmlOf(<><TaskList groups={[group]} storageKey="asked" /><section data-detail=""><StatusLine task={asks} actions={actions} /></section></>);
+    expect(beside.split("data-detail")[1]).not.toContain("carnelian");
+  });
+
+  it("leaves a diverged row's sync badge without the accent", async () => {
+    const diverged = { ...asks, id: "t-div", tags: [], status: "open", claimed_by: null, owner: null, source: "todoist", sync_state: "diverged" } as Task;
+    const html = await htmlOf(<TaskRow task={diverged} keepWho />);
+    expect(html).toContain('data-sync-state="diverged"');
+    expect(html).not.toContain("text-carnelian");
+    expect(html).not.toContain("text-(--sh-carnelian)");
+  });
+
+  it("says blocked in the State column for a task that asks nothing", async () => {
+    const waiting = { ...asks, id: "t-wait", tags: [], blocked_by: ["t-x"], blocked_by_unsatisfied: ["t-x"] } as Task;
+    const group: TaskGroupSpec = { key: "all", title: "All", label: "All", tasks: [waiting], dropArgs: () => null };
+    const html = await htmlOf(<WithStateColumn group={group} />);
+    expect(html).toContain('data-state-kind="blocked"');
+    expect(html).not.toContain("Needs you");
+  });
 });
 
