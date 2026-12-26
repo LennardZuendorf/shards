@@ -1,12 +1,11 @@
 import { ArchiveIcon, ChevronRightIcon, EllipsisIcon, SlidersHorizontalIcon, TriangleAlertIcon } from "lucide-react";
 import { SavedViewIcon, ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useReducedMotion } from "motion/react";
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Avatar } from "@/components/shared/Avatar";
 import { Kbd } from "@/components/shared/Kbd";
 import { ShardsLogo } from "@/components/shared/ShardsLogo";
 import { Button } from "@/components/ui/button";
-import { Collapsible as AnimCollapsible, CollapsibleContent as AnimCollapsibleContent } from "@/components/animate-ui/primitives/radix/collapsible";
 import { Highlight, HighlightItem } from "@/components/animate-ui/primitives/effects/highlight";
 import { SlidingNumber } from "@/components/animate-ui/primitives/texts/sliding-number";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -15,7 +14,6 @@ import {
   SidebarContent,
   SidebarFooter,
   SidebarGroup,
-  SidebarGroupAction,
   SidebarGroupContent,
   SidebarGroupLabel,
   SidebarHeader,
@@ -39,6 +37,7 @@ import { useFavoriteLabels } from "@/components/task/label-actions";
 import { useReorderProjects, type ProjectDialog } from "@/components/task/project-actions";
 import { ProjectDot } from "@/components/shared/ProjectDot";
 import { TodoistIndicator } from "@/components/todoist/TodoistIndicator";
+import { useViewSignal } from "@/components/task/signals";
 import { openManageViews, openNewView } from "@/components/views/dialog-store";
 import { SavedViewsHost } from "@/components/views/SavedViewsHost";
 import { useViewQueryContext } from "@/components/views/use-view-query";
@@ -47,23 +46,22 @@ import { useHotkey } from "@/lib/hotkeys";
 import { tasksForQuery, useSavedViews } from "@/lib/saved-views";
 import { explainError } from "@/lib/errors";
 import { useHostStatus, useLabels, useMemberMap, useMembers, useProjectCounts, useProjects, useTaskCounts, useTasks } from "@/lib/hooks";
-import { readCollapsed, shellRoutes, toggleCollapsed } from "@/lib/nav";
+import { shellRoutes } from "@/lib/nav";
 import { useConnection } from "@/lib/query";
 import { navigate, paths, useRoute, type RouteName } from "@/lib/router";
 import type { Project, Task } from "@/lib/types";
-import { type NavSectionId } from "@/lib/ui-contract";
+import { PREF_KEYS } from "@/lib/ui-contract";
 import type { SavedView } from "@/lib/view-state";
 import { cn } from "@/lib/utils";
-import { SIDEBAR_FOOTER, SIDEBAR_SECTIONS, SIDEBAR_TOP } from "./nav-lists";
+import { SIDEBAR_FOOTER, SIDEBAR_SECTIONS } from "./nav-lists";
 import { ProjectDragList, useProjectSortable } from "./project-drag";
 import { orderProjects } from "./project-order";
-import { openQuickAdd } from "./quickadd-store";
 import { preloadRoute, ROUTES } from "./routes";
 import { ThemeToggle } from "./ThemeControls";
-import { openCommandPalette } from "./ui-store";
 
+/** A nav row on the frame: muted at rest, tray on hover, the graphite selection with a ring when current. */
 const ACTIVE =
-  "data-active:bg-(--sh-selection) data-active:text-(--sh-selection-fg) data-active:font-medium";
+  "rounded-(--radius-nav) text-muted-foreground hover:bg-(--sh-tray) hover:text-foreground data-active:bg-(--sh-selection) data-active:text-foreground data-active:font-normal data-active:ring-1 data-active:ring-inset data-active:ring-(--sh-line-strong)";
 
 /** Nav routes share the selected surface with projects and saved views. */
 const ACTIVE_NAV = ACTIVE;
@@ -151,7 +149,7 @@ function NavItem({
 function SectionLabel({ children, open }: { children: ReactNode; open: boolean }) {
   return (
     <CollapsibleTrigger asChild>
-      <SidebarGroupLabel asChild className="group/label cursor-pointer gap-1 font-mono text-xs font-medium tracking-wide text-muted-foreground uppercase hover:text-sidebar-foreground">
+      <SidebarGroupLabel asChild className="group/label cursor-pointer gap-1 text-[13px] font-normal text-muted-foreground hover:text-foreground">
         <button type="button">
           {children}
           <ChevronRightIcon className={cn("ml-0.5 size-3! transition-transform duration-150", open && "rotate-90")} />
@@ -238,7 +236,7 @@ function ProjectRow({
               <span>{p.title}</span>
             </a>
           </SidebarMenuButton>
-          {count > 0 && (
+          {active && count > 0 && (
             <SidebarMenuBadge className="text-muted-foreground transition-opacity group-focus-within/menu-item:opacity-0 group-hover/menu-item:opacity-0">
               <Count n={count} />
             </SidebarMenuBadge>
@@ -297,10 +295,12 @@ function ViewRow({ view, active, count, modified, onDialog }: { view: SavedView;
   );
 }
 
-export function AppSidebar({ windowToolbar = false }: { windowToolbar?: boolean }) {
-  const { state, isMobile, openMobile } = useSidebar();
+export function AppSidebar() {
+  const { state, isMobile } = useSidebar();
   const route = useRoute();
   const counts = useTaskCounts();
+  // The dot gives way while the open view shows its own signal.
+  const view = useViewSignal();
   const projects = useProjects();
   const labels = useLabels();
   const status = useHostStatus();
@@ -308,7 +308,6 @@ export function AppSidebar({ windowToolbar = false }: { windowToolbar?: boolean 
   const membersLoaded = useMembers().isFetched;
   const open = useTasks();
   const conn = useConnection();
-  const [projOpen, setProjOpen] = usePersistedOpen("shards.sidebar.projects", true);
   const [labelOpen, setLabelOpen] = usePersistedOpen("shards.sidebar.labels", false);
   const [showArchived, setShowArchived] = usePersistedOpen("shards.sidebar.archived", false);
   const archivedCount = projects.data?.filter((p) => p.archived).length ?? 0;
@@ -319,7 +318,7 @@ export function AppSidebar({ windowToolbar = false }: { windowToolbar?: boolean 
   const [allLabels, setAllLabels] = useState(false);
   const [addProject, setAddProject] = useState(false);
   const [projectDialog, setProjectDialog] = useState<ProjectDialog>(null);
-  const [viewsOpen, setViewsOpen] = usePersistedOpen("shards.sidebar.views", true);
+  const [moreSaved, setMoreSaved] = usePersistedOpen(PREF_KEYS.navMore, false);
   const [viewDialog, setViewDialog] = useState<ViewDialog>(null);
   const saved = useSavedViews();
   const viewQuery = useViewQueryContext();
@@ -345,14 +344,6 @@ export function AppSidebar({ windowToolbar = false }: { windowToolbar?: boolean 
   // One counting rule everywhere (top-level open tasks), so the badge matches the project page.
   const projectCounts = useProjectCounts();
 
-  const workingAgents = useMemo(() => {
-    const ids = new Set<string>();
-    for (const t of open.data ?? []) {
-      if (t.status === "claimed" && t.claimed_by && members.get(t.claimed_by)?.kind !== "human") ids.add(t.claimed_by);
-    }
-    return ids.size;
-  }, [open.data, members]);
-
   const me = status.data?.me ?? null;
   const meMember = me ? members.get(me) : undefined;
   // Until members load, show a placeholder instead of the raw id in a hash colour.
@@ -367,9 +358,7 @@ export function AppSidebar({ windowToolbar = false }: { windowToolbar?: boolean 
   const otherLabels = labels.filter((l) => !favorites.includes(l.name));
   const shownLabels = [...favLabels, ...(allLabels ? otherLabels : otherLabels.slice(0, 8))];
   const is = (n: RouteName) => route.name === n;
-  const [collapsed, setCollapsed] = useState(() => readCollapsed());
   const highlighted = shellRoutes().includes(route.name) ? route.name : null;
-  const reduceMotion = useReducedMotion();
   const navItem = (n: RouteName) => {
     if (n === "inbox") return <NavItem key={n} name={n} to={paths.inbox()} active={is(n)} badge={counts.inbox} />;
     if (n === "today")
@@ -390,63 +379,53 @@ export function AppSidebar({ windowToolbar = false }: { windowToolbar?: boolean 
           to={paths.waiting()}
           active={is(n)}
           badge={counts.waiting || null}
-          extra={counts.waiting ? <span aria-hidden data-nav-dot="" className="size-1.5 shrink-0 rounded-full bg-carnelian" /> : null}
-        />
-      );
-    if (n === "agents")
-      return (
-        <NavItem
-          key={n}
-          name={n}
-          to={paths.agents()}
-          active={is(n)}
-          badge={workingAgents || null}
+          extra={counts.waiting && !view ? <span aria-hidden data-nav-dot="" className="size-1.5 shrink-0 rounded-full bg-carnelian" /> : null}
         />
       );
     return <NavItem key={n} name={n} to={(paths[n as "inbox"] as () => string)()} active={is(n)} />;
   };
 
-  const tasksExtra = (
-    <>
-        <Collapsible open={viewsOpen} onOpenChange={setViewsOpen} asChild>
-          <SidebarGroup className="px-0 py-1" data-saved-views="">
-            <SectionLabel open={viewsOpen}>Views</SectionLabel>
-            <SidebarGroupAction title="Manage views" aria-label="Manage views" onClick={openManageViews} className="top-2.5">
-              <SlidersHorizontalIcon />
-            </SidebarGroupAction>
-            <CollapsibleContent>
-              <SidebarGroupContent>
-                <SidebarMenu>
-                  {saved.views.map((v) => (
-                    <ViewRow
-                      key={v.id}
-                      view={v}
-                      active={route.name === "view" && route.params.id === v.id}
-                      count={viewCounts.get(v.id) ?? null}
-                      modified={saved.modified.has(v.id)}
-                      onDialog={setViewDialog}
-                    />
-                  ))}
-                  <SidebarMenuItem>
-                    <SidebarMenuButton onClick={() => openNewView()} className="text-muted-foreground">
-                      <ShardsGlyph.add />
-                      <span>New view</span>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                </SidebarMenu>
-              </SidebarGroupContent>
-            </CollapsibleContent>
-          </SidebarGroup>
-        </Collapsible>
+  const teamRoutes = SIDEBAR_SECTIONS.find((x) => x.id === "agents")?.routes ?? [];
+  const moreRoutes = SIDEBAR_SECTIONS.find((x) => x.id === "more")?.routes ?? [];
+  // A view that lives behind More opens it, so the current item is always on screen.
+  const inMore = moreRoutes.includes(route.name) || route.name === "label";
+  // Closing it on such a view is for this visit only, and never rewrites the saved choice.
+  const [closedOn, setClosedOn] = useState<string | null>(null);
+  useEffect(() => setClosedOn(null), [route.path]);
+  const moreOpen = inMore ? closedOn !== route.path : moreSaved;
+  const toggleMore = () => {
+    if (inMore) setClosedOn(moreOpen ? route.path : null);
+    else setMoreSaved(!moreOpen);
+  };
+  const dockedHidden = !isMobile && state === "collapsed";
+  return (
+    <Sidebar collapsible="offcanvas" inert={dockedHidden} aria-hidden={dockedHidden || undefined} className="h-auto border-r-0!">
+      <SidebarHeader className="gap-1 px-3 pt-4 pb-1">
+        <div data-tauri-drag-region="deep" className="titlebar-drag @container/brand flex h-8 items-center gap-1 px-1">
+          <ShardsLogo size={20} />
+          <span className="hidden font-heading text-xl font-medium tracking-[-0.05em] @min-[7.25rem]/brand:inline">shards</span>
+        </div>
+      </SidebarHeader>
 
-        <Collapsible open={projOpen} onOpenChange={setProjOpen} asChild>
-          <SidebarGroup className="px-0 py-1">
-            <SectionLabel open={projOpen}>Projects</SectionLabel>
-            <SidebarGroupAction title="Add project" aria-label="Add project" onClick={() => setAddProject(true)} className="top-2.5">
-              <ShardsGlyph.add />
-            </SidebarGroupAction>
-            <CollapsibleContent>
-              <SidebarGroupContent>
+      <SidebarContent className="gap-0 px-3">
+        <Highlight
+          controlledItems
+          mode="parent"
+          // No pill under an item that More has folded away.
+          value={highlighted && (moreOpen || !moreRoutes.includes(highlighted)) ? highlighted : null}
+          click={false}
+          exitDelay={0}
+          className="inset-0 rounded-(--radius-nav) bg-(--sh-selection) ring-1 ring-inset ring-(--sh-line-strong)"
+          containerClassName="flex flex-col gap-6 pt-2 pb-2"
+        >
+          <SidebarGroup className={cn("p-0", isMobile && "flint-tray p-2")}>
+            <SidebarGroupContent>
+              <SidebarMenu>{SIDEBAR_SECTIONS[0].routes.map(navItem)}</SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
+
+          <SidebarGroup className={cn("p-0", isMobile && "flint-tray p-2")}>
+            <SidebarGroupContent>
                 {/* The context wraps the list: its `role="status"` live region may not sit inside the `<ul>`. */}
                 <ProjectDragList projects={shown} onReorder={reorder.mutate}>
                   <SidebarMenu>
@@ -491,29 +470,60 @@ export function AppSidebar({ windowToolbar = false }: { windowToolbar?: boolean 
                     )}
                   </SidebarMenu>
                 </ProjectDragList>
-              </SidebarGroupContent>
-            </CollapsibleContent>
-          </SidebarGroup>
-        </Collapsible>
-
-        {open.isError && !open.data && (
-          <SidebarGroup className="py-1">
-            <SidebarGroupLabel className="font-mono text-xs font-medium tracking-wide text-muted-foreground uppercase">Labels</SidebarGroupLabel>
-            <SidebarGroupContent>
-              <SidebarMenu>
-                <LoadErrorRow what="labels" error={open.error} onRetry={() => void open.refetch()} />
-              </SidebarMenu>
+              {saved.views.length > 0 && (
+                <SidebarMenu data-saved-views="">
+                  {saved.views.map((v) => (
+                    <ViewRow
+                      key={v.id}
+                      view={v}
+                      active={route.name === "view" && route.params.id === v.id}
+                      count={viewCounts.get(v.id) ?? null}
+                      modified={saved.modified.has(v.id)}
+                      onDialog={setViewDialog}
+                    />
+                  ))}
+                </SidebarMenu>
+              )}
             </SidebarGroupContent>
           </SidebarGroup>
-        )}
 
-        <LabelDialogs
-          dialog={labelDialog}
-          onClose={() => setLabelDialog(null)}
-          onRenamed={(from, to) => {
-            if (route.name === "label" && route.params.name === from) navigate(paths.label(to));
-          }}
-        />
+          <SidebarGroup className={cn("p-0", isMobile && "flint-tray p-2")}>
+            <SidebarGroupContent>
+              <SidebarMenu>
+                {teamRoutes.map(navItem)}
+                <SidebarMenuItem>
+                  <SidebarMenuButton className={ACTIVE} aria-expanded={moreOpen} onClick={toggleMore}>
+                    <EllipsisIcon />
+                    <span>More</span>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              </SidebarMenu>
+              {moreOpen && (
+                <div data-sidebar-more="" className="pl-4">
+                  <SidebarMenu>
+                    {moreRoutes.map(navItem)}
+                    <SidebarMenuItem>
+                      <SidebarMenuButton onClick={() => openNewView()} className={ACTIVE}>
+                        <ShardsGlyph.add />
+                        <span>New view</span>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                    <SidebarMenuItem>
+                      <SidebarMenuButton onClick={openManageViews} className={ACTIVE} aria-label="Manage views">
+                        <SlidersHorizontalIcon />
+                        <span>Manage views</span>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                    {(projects.data?.length ?? 0) > 0 && (
+                      <SidebarMenuItem>
+                        <SidebarMenuButton onClick={() => setAddProject(true)} className={ACTIVE}>
+                          <ShardsGlyph.add />
+                          <span>Add project</span>
+                        </SidebarMenuButton>
+                      </SidebarMenuItem>
+                    )}
+                    {open.isError && !open.data && <LoadErrorRow what="labels" error={open.error} onRetry={() => void open.refetch()} />}
+                  </SidebarMenu>
         {labels.length > 0 && (
           <Collapsible open={labelOpen} onOpenChange={setLabelOpen} asChild>
             <SidebarGroup className="px-0 py-1">
@@ -561,110 +571,36 @@ export function AppSidebar({ windowToolbar = false }: { windowToolbar?: boolean 
             </SidebarGroup>
           </Collapsible>
         )}
-    </>
-  );
-
-  const dockedHidden = !isMobile && state === "collapsed";
-  return (
-    <Sidebar collapsible="offcanvas" inert={dockedHidden} aria-hidden={dockedHidden || undefined} className="h-auto border-sidebar-border [--sidebar:var(--sh-tray)]">
-      <SidebarHeader className="gap-1 px-3 pt-4 pb-1">
-        <div data-tauri-drag-region="deep" className="titlebar-drag @container/brand flex h-8 items-center gap-1 px-1">
-          <ShardsLogo size={20} variant="solid" />
-          <span className="hidden font-heading text-xl font-medium tracking-[-0.045em] @min-[7.25rem]/brand:inline">shards</span>
-          {!windowToolbar && (isMobile ? openMobile : state === "expanded") && <div className="ml-auto flex shrink-0 items-center">
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button variant="ghost" size="icon-sm" aria-label="Search" onClick={openCommandPalette}>
-                  <ShardsGlyph.search />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="bottom">
-                Search <Kbd keys="mod+k" inverted className="ml-1" />
-              </TooltipContent>
-            </Tooltip>
-          </div>}
-        </div>
-      </SidebarHeader>
-
-      <SidebarContent className="gap-3 px-3">
-        <Highlight
-          controlledItems
-          mode="parent"
-          value={highlighted}
-          click={false}
-          exitDelay={0}
-          className="inset-0 rounded-md bg-(--sh-selection)"
-          containerClassName="flex flex-col gap-2.5 pb-2"
-        >
-          <SidebarGroup className="pb-1">
-            <SidebarGroupContent>
-              <SidebarMenu>
-                {!windowToolbar && <SidebarMenuItem>
-                  <SidebarMenuButton
-                    onClick={() => openQuickAdd()}
-                    className="group/add font-medium text-foreground hover:bg-accent"
-                  >
-                    <span className="grid size-[18px] place-items-center rounded-full bg-primary text-primary-foreground transition-transform group-hover/add:scale-105">
-                      <ShardsGlyph.add className="size-3!" />
-                    </span>
-                    <span>Add task</span>
-                    <Kbd keys="q" className="ml-auto opacity-0 transition-opacity group-hover/add:opacity-100" />
-                  </SidebarMenuButton>
-                </SidebarMenuItem>}
-                {SIDEBAR_TOP.map((n) => (
-                  <NavItem key={n} name={n} to={(paths[n as "search"] as () => string)()} active={is(n)} />
-                ))}
-              </SidebarMenu>
+                </div>
+              )}
             </SidebarGroupContent>
           </SidebarGroup>
-
-          {SIDEBAR_SECTIONS.map((section) => {
-            const open = !collapsed.includes(section.id);
-            return (
-              <AnimCollapsible
-                key={section.id}
-                open={open}
-                onOpenChange={() => setCollapsed(toggleCollapsed(section.id))}
-                asChild
-              >
-                <SidebarGroup className={cn("p-2", isMobile && "flint-tray")}>
-                  <SectionLabel open={open}>{section.label}</SectionLabel>
-                  <AnimCollapsibleContent transition={reduceMotion ? { duration: 0 } : undefined}>
-                    <SidebarGroupContent>
-                      <SidebarMenu>{section.routes.map(navItem)}</SidebarMenu>
-                    </SidebarGroupContent>
-                    {section.id === ("tasks" satisfies NavSectionId) && tasksExtra}
-                  </AnimCollapsibleContent>
-                </SidebarGroup>
-              </AnimCollapsible>
-            );
-          })}
         </Highlight>
+        <LabelDialogs
+          dialog={labelDialog}
+          onClose={() => setLabelDialog(null)}
+          onRenamed={(from, to) => {
+            if (route.name === "label" && route.params.name === from) navigate(paths.label(to));
+          }}
+        />
       </SidebarContent>
 
-      <SidebarFooter className="gap-1 border-t border-(--sh-line-strong) px-3 py-3">
+      <SidebarFooter className="gap-1 px-3 py-3">
         <div className="flex items-center gap-2">
           {identityReady && me ? (
             <Avatar id={me} name={meMember?.name} kind={meMember?.kind ?? "human"} color={meMember?.color} avatar={meMember?.avatar} size="md" />
           ) : (
             <span className="size-7 rounded-full bg-muted" />
           )}
-          <div className="min-w-0 flex-1 leading-tight">
-            <div className="truncate text-sm font-medium">{identityReady ? (meMember?.name ?? me) : me ? "\u00a0" : "You"}</div>
-            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              <span
-                className={cn(
-                  "size-1.5 shrink-0 rounded-full",
-                  offline || refused ? "bg-destructive" : conn === "live" ? "bg-success" : "bg-muted-foreground",
-                )}
-              />
-              <span title={refused ? loadError?.hint : undefined}>{offline ? "Offline" : refused ? "Refused by host" : conn === "live" ? "Live" : "Connecting…"}</span>
-              {status.data?.vault && (
-                <span className="truncate" title={status.data.vault}>
-                  · {shortenPath(status.data.vault)}
-                </span>
-              )}
-            </div>
+          <div className="min-w-0 flex-1 leading-tight" title={status.data?.vault ? shortenPath(status.data.vault) : undefined}>
+            <div className="truncate text-[13px] text-muted-foreground">{identityReady ? (meMember?.name ?? me) : me ? "\u00a0" : "You"}</div>
+            {/* The sync state speaks only when something is off. */}
+            {(offline || refused || conn !== "live") && (
+              <div className="flex items-center gap-1.5 text-xs text-muted-foreground" title={refused ? loadError?.hint : undefined}>
+                <span className={cn("size-1.5 shrink-0 rounded-full", offline || refused ? "bg-destructive" : "bg-muted-foreground")} />
+                {offline ? "Offline" : refused ? "Refused by host" : "Connecting…"}
+              </div>
+            )}
           </div>
           <ThemeToggle />
           <Tooltip>

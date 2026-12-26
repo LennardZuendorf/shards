@@ -26,5 +26,4 @@ function toggleStore() {
 export const paletteStore = toggleStore();
 export const shortcutsStore = toggleStore();
 
-export const openCommandPalette = () => paletteStore.set(true);
 export const openShortcuts = () => shortcutsStore.set(true);

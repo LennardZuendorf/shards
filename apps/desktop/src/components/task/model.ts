@@ -488,24 +488,6 @@ export function completionActor(task: Task, stamp: { actor: string | null } | nu
   return task.completed && task.updated === task.completed ? (task.updated_by ?? null) : null;
 }
 
-/** First non-empty, non-heading line of a description, stripped of Markdown markers. */
-export function descriptionPreview(body: string | null | undefined, max = 140): string {
-  const { description } = splitBody(body);
-  for (const raw of description.split("\n")) {
-    const l = raw.trim();
-    if (!l || /^#{1,6}\s/.test(l) || /^(-{3,}|\*{3,})$/.test(l)) continue;
-    const s = l
-      .replace(/^[-*+]\s+(\[[ xX]\]\s+)?/, "")
-      .replace(/^\d+\.\s+/, "")
-      .replace(/^>\s?/, "")
-      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-      .replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, a: string, b?: string) => b ?? a)
-      .replace(/[*_`~]+/g, "");
-    return s.length > max ? `${s.slice(0, max - 1)}…` : s;
-  }
-  return "";
-}
-
 /* ------------------------------------------------------------- search */
 
 /** Split `text` into plain/highlighted parts for every whitespace-separated query term. */

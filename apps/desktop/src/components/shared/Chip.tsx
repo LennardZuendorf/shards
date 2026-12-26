@@ -13,11 +13,11 @@ export interface ChipProps {
 const TONE: Record<ChipTone, string> = {
   default: "border-(--sh-line-strong) text-foreground",
   muted: "border-(--sh-line-strong) text-muted-foreground",
-  // The only accent in a list: a carnelian outline with a dot.
-  needs: "border-carnelian text-carnelian",
+  // Carnelian is words and a dot, never the outline.
+  needs: "border-(--sh-line-strong) text-carnelian",
 };
 
-/** Brand v3 chip: lowercase mono 12, pill, 1px line-strong border; "needs you" is a carnelian outline with a dot. */
+/** Brand v3 chip: lowercase mono 12, pill, 1px line-strong border; "needs you" is carnelian words with a dot. */
 export function Chip({ tone = "default", children, className, title }: ChipProps) {
   return (
     <span

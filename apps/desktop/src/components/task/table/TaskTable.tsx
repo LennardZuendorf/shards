@@ -5,6 +5,7 @@
  * register with the selection store like `TaskList`. Reorder is keyboard only (no row drag).
  */
 import { EllipsisIcon } from "lucide-react";
+import { useSignalSource } from "../signals";
 import { memo, useEffect, useId, useMemo, useState, type CSSProperties } from "react";
 import { openTask, useDetail } from "@/app/detail";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -100,6 +101,9 @@ function TaskTableBody({ model, rowProps, static: staticProp, className, onBefor
     for (const leaf of pipeline.leaves) for (const t of leaf.tasks) m.set(t.id, t);
     return [...m.values()];
   }, [pipeline.leaves]);
+  // Only rows on screen carry the view's signal.
+  const onScreen = useMemo(() => rows.flatMap((r) => (r.kind === "task" ? [r.task] : [])), [rows]);
+  useSignalSource(onScreen);
   useEffect(() => {
     registerTasks(source, pool);
     return () => unregisterTasks(source);
@@ -174,7 +178,7 @@ function TaskTableBody({ model, rowProps, static: staticProp, className, onBefor
               </HeaderCell>
             );
           })}
-          <th scope="col" className="sticky top-0 z-20 h-(--task-head-h) border-b border-border bg-(--sh-frame) pr-3 text-right align-middle">
+          <th scope="col" className="sticky top-0 z-20 h-(--task-head-h) border-b border-border bg-card pr-3 text-right align-middle">
             <ColumnMenu table={table} columns={state.columns} />
           </th>
         </tr>
@@ -282,6 +286,9 @@ const TableTaskRow = memo(function TableTaskRow({ row, columns, compact, copy, t
     checked: done || completing,
     editing,
     compact,
+    stateShown: columns.some((c) => c.id === "state"),
+    dueShown: columns.some((c) => c.id === "due"),
+    deadlineShown: columns.some((c) => c.id === "deadline"),
     onCheck: () => (done ? actions.reopen(task) : completeAnimated(task, actions.complete)),
     onToggleParent: () => toggleParent(task.id),
     onEditDone: () => startEditing(null),
@@ -343,7 +350,7 @@ const TableTaskRow = memo(function TableTaskRow({ row, columns, compact, copy, t
         const style: CSSProperties | undefined = sticky ? { position: "sticky", left: c.left } : undefined;
         if (c.id === "select") {
           return (
-            <td key={c.id} style={style} className={cn(tdClass, "px-0 text-center", sticky && "z-[5] bg-(--sh-frame)")}>
+            <td key={c.id} style={style} className={cn(tdClass, "px-0 text-center", sticky && "z-[5] bg-card")}>
               <span className="flex items-center justify-center">
                 <Checkbox
                   aria-label={`Select “${task.title}”`}
@@ -362,7 +369,7 @@ const TableTaskRow = memo(function TableTaskRow({ row, columns, compact, copy, t
           );
         }
         return (
-          <td key={c.id} data-cell={c.id} style={style} className={cn(tdClass, pad, "relative overflow-hidden", sticky && "z-[5] bg-(--sh-frame)", raised && sticky && "bg-(--task-row-selected)")}>
+          <td key={c.id} data-cell={c.id} style={style} className={cn(tdClass, pad, "relative overflow-hidden", c.id === "title" ? "text-foreground" : "text-muted-foreground", sticky && "z-[5] bg-card", raised && sticky && "bg-(--task-row-selected)")}>
             <Cell id={c.id} ctx={ctx} />
             {/* The anchor fills the title cell, so the picker opens below or above the row, never on it. */}
             {c.id === "title" && !copy && <RowPickerPopover task={task} actions={actions} anchor="inset-0" align="start" />}

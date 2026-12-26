@@ -221,7 +221,7 @@ function Sidebar({
           data-sidebar="sidebar"
           id="desktop-navigation-pane"
           data-slot="sidebar-inner"
-          className="flex size-full flex-col bg-sidebar group-data-[variant=floating]:rounded-[16px] group-data-[variant=floating]:bg-(--sh-tray) group-data-[variant=floating]:ring-1 group-data-[variant=floating]:ring-sidebar-border"
+          className="flex size-full flex-col bg-sidebar group-data-[variant=floating]:rounded-(--radius-sheet) group-data-[variant=floating]:bg-(--sh-tray) group-data-[variant=floating]:ring-1 group-data-[variant=floating]:ring-sidebar-border"
         >
           {children}
         </div>

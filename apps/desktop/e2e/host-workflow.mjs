@@ -761,7 +761,7 @@ const main = async () => {
 
     const answered = await step("answer from the queue: the row leaves and the file carries the reply", async () => {
       await page.getByRole("textbox", { name: `Answer ${queue.title}` }).fill(queue.reply);
-      await page.getByRole("button", { name: "Answer & resume" }).click();
+      await page.getByRole("button", { name: "Send", exact: true }).click();
       // The UI drops the row optimistically, so the row leaving is not proof; the CLI and the
       // file are.
       await page.waitForFunction((id) => !document.querySelector(`[data-task-row="${id}"]`), queue.ask, { timeout: 15_000 });

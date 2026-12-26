@@ -1,13 +1,12 @@
 /**
- * Shards domain icons (brand v3): 24 grid, stroke 1.5, round caps/joins, no fill.
+ * Shards domain icons: 24 grid, round caps/joins, no fill, one colour. `index.css` sets the line.
  * Stored as typed shape data so they render as JSX, never as injected markup.
- * Only `claim` has an accent part (carnelian).
  */
 
 export type IconShape =
-  | { tag: "circle"; attrs: { cx: string; cy: string; r: string }; acc?: true }
-  | { tag: "rect"; attrs: { x: string; y: string; width: string; height: string; rx: string }; acc?: true }
-  | { tag: "path"; attrs: { d: string }; acc?: true };
+  | { tag: "circle"; attrs: { cx: string; cy: string; r: string } }
+  | { tag: "rect"; attrs: { x: string; y: string; width: string; height: string; rx: string } }
+  | { tag: "path"; attrs: { d: string } };
 
 export const SHARDS_ICONS = {
   task: [
@@ -19,7 +18,7 @@ export const SHARDS_ICONS = {
   ],
   claim: [
     { tag: "rect", attrs: { x: "3.5", y: "7", width: "13", height: "13", rx: "3" } },
-    { tag: "path", attrs: { d: "M15.5 3.5H20.5V8.5Z" }, acc: true },
+    { tag: "path", attrs: { d: "M15.5 3.5H20.5V8.5Z" } },
   ],
   release: [
     { tag: "rect", attrs: { x: "3.5", y: "7", width: "13", height: "13", rx: "3" } },
@@ -143,8 +142,8 @@ export function isProjectIcon(v: unknown): v is ProjectIcon {
 }
 
 /**
- * Project and saved-view markers: eight neutral line shards (24 grid, stroke 1.5), kept apart from
- * SHARDS_ICONS (the 31 domain/UI set). None has an accent part.
+ * Project and saved-view markers: eight neutral line shards (24 grid), kept apart from
+ * SHARDS_ICONS (the 31 domain/UI set).
  */
 export const PROJECT_SHARDS = {
   whole: [{ tag: "path", attrs: { d: "M14.5 3.5l.8 2.6q-1.2 2.8 1.6 4.6l2.6 6.8L5 20.5l1.3-8.5z" } }],

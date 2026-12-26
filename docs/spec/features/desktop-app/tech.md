@@ -3,7 +3,7 @@ type: feature-tech
 feature: desktop-app
 sibling: product.md
 parent: ../../tech/architecture/README.md
-updated: 2026-12-24
+updated: 2026-12-26
 ---
 
 # Feature: Desktop App — Architecture
@@ -386,7 +386,7 @@ export type ViewId = "inbox" | "today" | "upcoming" | "waiting" | `project:${str
 export interface ViewStateV2 { v: 2; layout: "list" | "table" | "board"; grouping: GroupBy[]; sorting: { by: SortBy; dir: "asc" | "desc" }[]; query: string; density: Density; columns: { visibility; order; sizing; pinned? } }
 export function viewOptionsKey(view: ViewId): string;   // "shards.view." + view
 export interface TreeNode { key: string; name: string; count: number; children: TreeNode[] }
-export const PREF_KEYS: { sidebarOpen; navCollapsed; notesTree };   // shards.sidebar.open, shards.sidebar.sections, shards.notes.tree
+export const PREF_KEYS: { sidebarOpen; navMore; notesTree };   // shards.sidebar.open, shards.sidebar.more, shards.notes.tree
 ```
 
 **Track ownership** (no file is owned by two tracks):
@@ -464,14 +464,14 @@ config key, no task field, no vault write. Durable notes:
   Filters and sort apply to the cards. A label level is refused as a column dimension (a task may
   carry several labels), and `boardCaption` in `board-model.ts` tells the operator which
   dimension the columns use instead and that levels beyond 0 apply to List and Table only.
-  The View menu offers List, Table and Board on Inbox, Today, Project, Label and saved views.
+  A layout switch beside the View button offers List, Table and Board on Inbox, Today, Project, Label and saved views.
   Upcoming, Waiting, Search and Completed stay List only. The first grouping level in View
   controls project board columns. The Filter menu offers Save as view, including on an empty query.
 - **Drops in nested List levels.** A drop whose merged plan changes status is refused with
   "Use the board to change status"; the board owns status moves.
 - **Saved views UI.** `components/views/` holds the dialogs (new, rename, edit query, delete,
   manage with JSON export and import), `ViewMenu` (Move up and Move down, no drag reorder) and the
-  `SavedViewPage` route `view:<id>`. The sidebar Tasks tray lists them with a count and a modified
+  `SavedViewPage` route `view:<id>`. The sidebar lists them after the projects with a count and a modified
   dot, and the `g v` chord opens the first view (the manager when none exist). The palette adds
   "Go to view" and "Save current view".
 - **Query matching.** Label, project and assignee names in a query and in filter chips match
@@ -480,11 +480,11 @@ config key, no task field, no vault write. Durable notes:
   ambiguous; the suggester, chips, filter menu and evaluator share one member resolver
   (`memberDirectory`). Stored view state is read only through the shared `lib/view-storage.ts`
   adapter.
-- **Task-surface tokens.** `styles/flint.css` defines `--task-row-h` (52px comfortable),
+- **Task-surface tokens.** `styles/flint.css` defines `--task-row-h` (48px comfortable),
   `--task-row-h-compact` (36px), `--task-gutter`, `--task-row-inset`, `--task-cell-px`,
   `--task-head-h`, `--task-gh1-h`, `--task-gh2-h`, `--task-query-h` and `--task-popover-pad`;
   values are in [design tokens](../../tech/design-system/design-tokens.md). Focus rows use
-  `max(46px, var(--task-row-h))`.
+  `max(48px, var(--task-row-h))`.
 - **Selection.** `components/task/selection.ts` gains `setVisibleOrder` and `registerTasks`; the
   DOM walk over `[data-task-row]` stays as the fallback (Waiting renders its own rows). The Table
   puts `data-task-row` on `<tr>`.
@@ -519,7 +519,7 @@ re-install that drops one patch turns CI red. Only the vendored files the app im
   `kindOf` answers "is this identity an agent?" for the owner; the row and the detail both pass
   only what the host's member list confirms (`members.get(id)?.kind`), never the name heuristic,
   so a human-owned task cannot read "Queued" while that list is loading. A task queued for an
-  agent therefore reads "Queued" on the row and in the detail, and `idle` stays the answer for a
+  agent therefore names that agent on the row and reads "Queued" in the detail, and `idle` stays the answer for a
   caller that holds no member map.
 - The Agents board (`components/agent/agent-utils.ts`, `buildBoard`) also counts an open task as
   awaiting a human when an open blocker is owned or claimed by a human (`isAwaitingHuman`).

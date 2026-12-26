@@ -33,7 +33,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { openTask, type DetailRendererProps } from "@/app/detail";
 import { hostTaskSetBody, taskAppend, taskGet } from "@/lib/api";
 import { guessMemberKind } from "@/lib/api/host";
-import { parseDue, relativeTime, timestampLabel, toDateKey, weekdayMonthDay } from "@/lib/dates";
+import { isOverdue, parseDue, relativeTime, timestampLabel, toDateKey, weekdayMonthDay } from "@/lib/dates";
 import { useLocalePrefs } from "@/lib/locale";
 import { createDescriptionAutosave, type DescriptionAutosave } from "@/lib/description-autosave";
 import { useMe, useMemberMap, useTask, useTasks } from "@/lib/hooks";
@@ -41,7 +41,7 @@ import { PRIORITY_META, asPriority } from "@/lib/priority";
 import { qk } from "@/lib/query";
 import { describeRecur } from "@/lib/recur";
 import { navigate, paths } from "@/lib/router";
-import { sessionState, statusLabel } from "@/lib/status";
+import { NEEDS_INPUT_LABELS, sessionState } from "@/lib/status";
 import type { Task } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { OpenInButton } from "@/components/shared/OpenIn";
@@ -60,11 +60,13 @@ import {
   ScheduleContent,
   TaskPickerContent,
 } from "./pickers";
+import { useViewSignal } from "./signals";
 import { completeAnimated } from "./selection";
 import { TaskComposer } from "./TaskComposer";
 import { TaskMenuItems } from "./TaskMenu";
 import { TaskRow } from "./TaskRow";
 import { useNow } from "@/lib/now";
+import { rowSignal } from "@/lib/row-signal";
 import { useDetailDraftController, useDetailDraftState } from "@/app/detail-draft-state";
 import { ProjectDot } from "@/components/shared/ProjectDot";
 import { handoffContext } from "@/lib/handoff-context";
@@ -124,9 +126,9 @@ export function TaskDetail({ id, onClose }: DetailRendererProps) {
   return <Loaded task={t} onClose={onClose} />;
 }
 
-function Shell({ children, onClose, header, actions }: { children: ReactNode; onClose: () => void; header?: ReactNode; actions?: ReactNode }) {
+function Shell({ children, onClose, header, actions, footer }: { children: ReactNode; onClose: () => void; header?: ReactNode; actions?: ReactNode; footer?: ReactNode }) {
   return (
-    <div data-task-detail className="flex h-full flex-col bg-(--sh-sheet)">
+    <div data-task-detail className="flex h-full flex-col">
       <div className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
         <div className="min-w-0 flex-1">{header}</div>
         {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
@@ -142,11 +144,32 @@ function Shell({ children, onClose, header, actions }: { children: ReactNode; on
         </Tooltip>
       </div>
       <ScrollPane label="Task content" detail viewportClassName="overscroll-contain">{children}</ScrollPane>
+      {footer && <div data-task-actions="" className="flex shrink-0 flex-wrap items-center gap-2 px-5 py-3">{footer}</div>}
     </div>
   );
 }
 
+/** The CLI's verbs: Finish first, then give the task back or take it. */
+function DetailActions({ task, actions }: { task: Task; actions: TaskActions }) {
+  const handoff = handoffContext(task, actions.me);
+  return (
+    <>
+      <Button onClick={() => completeAnimated(task, actions.complete)}>Finish</Button>
+      {task.claimed_by ? (
+        <Button variant="outline" onClick={() => actions.release(task)}>
+          {handoff.canTakeBack ? "Take back" : "Release"}
+        </Button>
+      ) : task.status === "open" ? (
+        <Button variant="outline" onClick={() => actions.claim(task)}>
+          Claim
+        </Button>
+      ) : null}
+    </>
+  );
+}
+
 function Loaded({ task, onClose }: { task: Task; onClose: () => void }) {
+  const view = useViewSignal();
   const actions = useTaskActions();
   const projects = useProjectMap();
   const project = task.project ? projects.get(task.project) : null;
@@ -190,7 +213,7 @@ function Loaded({ task, onClose }: { task: Task; onClose: () => void }) {
   );
 
   return (
-    <Shell onClose={onClose} header={header} actions={<>{moreActions}{task.path ? <OpenInButton absPath={task.path} compact /> : null}</>}>
+    <Shell onClose={onClose} header={header} actions={<>{moreActions}{task.path ? <OpenInButton absPath={task.path} compact /> : null}</>} footer={done ? null : <DetailActions task={task} actions={actions} />}>
       <div className="px-5 pt-5 pb-3">
         {task.parent && <ParentCrumb id={task.parent} />}
         <div className="flex items-start gap-3">
@@ -208,7 +231,7 @@ function Loaded({ task, onClose }: { task: Task; onClose: () => void }) {
         {/* Todoist source and sync state; nothing for a local task. */}
         {syncBadge(task) && (
           <div className="mt-2 ml-[30px]">
-            <SyncBadge task={task} variant="detail" />
+            <SyncBadge task={task} variant="detail" className={view || task.tags.some((x) => NEEDS_INPUT_LABELS.includes(x)) ? "text-muted-foreground" : undefined} />
           </div>
         )}
         <Description task={task} />
@@ -298,7 +321,7 @@ function TitleEditor({ task, actions }: { task: Task; actions: TaskActions }) {
           }
         }}
         className={cn(
-          "-mx-1.5 w-[calc(100%+0.75rem)] resize-none overflow-hidden rounded-md bg-transparent px-1.5 py-0.5 font-heading text-[26px] leading-tight font-medium tracking-[-0.03em] outline-none hover:bg-accent/50 focus:bg-transparent focus:ring-2 focus:ring-ring",
+          "-mx-1.5 w-[calc(100%+0.75rem)] resize-none overflow-hidden rounded-md bg-transparent px-1.5 py-0.5 font-heading text-(length:--text-sheet-title) leading-tight font-medium tracking-[-0.03em] outline-none hover:bg-accent/50 focus:bg-transparent focus:ring-2 focus:ring-ring",
           (task.status === "done" || task.status === "cancelled") && "text-muted-foreground line-through decoration-muted-foreground/50",
         )}
       />
@@ -309,7 +332,8 @@ function TitleEditor({ task, actions }: { task: Task; actions: TaskActions }) {
 
 export function StatusLine({ task, actions }: { task: Task; actions: TaskActions }) {
   const members = useMemberMap();
-  const handoff = handoffContext(task, actions.me);
+  // The view beside the detail keeps its one signal; the detail's words go neutral then.
+  const view = useViewSignal();
   // A task queued for an agent has a state to show although nobody holds it (R16). Only the
   // member list confirms an owner is an agent; a name heuristic is not proof of one.
   const state = sessionState(task, (id) => members.get(id)?.kind);
@@ -331,18 +355,23 @@ export function StatusLine({ task, actions }: { task: Task; actions: TaskActions
         </>
       ) : task.claimed_by ? (
         <>
-          {kind === "agent" ? (
-            <StatusBadge state={state} label={`${statusLabel(task, members).replace("In progress", state === "working" ? "Working" : "In progress")}`} />
-          ) : (
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-secondary px-2 py-0.5 font-medium text-foreground">
-              <ShardsGlyph.claim className="size-3" /> {statusLabel(task, members)}
-            </span>
-          )}
-          {task.owner && <span className="inline-flex items-center gap-1.5 font-mono text-muted-foreground"><MemberAvatar id={task.owner} size="xs" />{members.get(task.owner)?.name ?? task.owner}<span aria-hidden>→</span><MemberAvatar id={task.claimed_by} size="xs" />{members.get(task.claimed_by)?.name ?? task.claimed_by}</span>}
+          <MemberAvatar id={task.claimed_by} size="sm" active={state === "working" && kind === "agent"} />
+          <span className="text-sm text-foreground">
+            {members.get(task.claimed_by)?.name ?? task.claimed_by}{" "}
+            {task.tags.some((x) => NEEDS_INPUT_LABELS.includes(x)) ? (
+              <span className={cn("inline-flex items-center gap-1.5", !view && "text-carnelian")}>
+                {!view && <span aria-hidden="true" className="size-1.5 rounded-full bg-carnelian" />}
+                needs you
+              </span>
+            ) : state === "error" ? (
+              <span className={view ? "text-muted-foreground" : "text-carnelian"}>reported an error</span>
+            ) : state === "awaiting" ? (
+              "is blocked"
+            ) : (
+              "is working on it"
+            )}
+          </span>
           <HarnessChip task={task} />
-          <Button variant="ghost" size="xs" className="text-muted-foreground" onClick={() => actions.release(task)}>
-            {handoff.canTakeBack ? "Take back" : "Release"}
-          </Button>
         </>
       ) : queued ? (
         <StatusBadge state="queued" />
@@ -641,16 +670,24 @@ const placeholder = "text-muted-foreground";
 function Fields({ task, actions }: { task: Task; actions: TaskActions }) {
   const { weekStart } = useLocalePrefs();
   const now = useNow();
+  const view = useViewSignal();
+  const inactive = task.status === "done" || task.status === "cancelled";
+  // Alone on screen, the detail still carries one accent: its own strongest signal.
+  const hot = view ? null : rowSignal(task, now);
+  const lateDue = !inactive && isOverdue(task.due, now);
+  const lateDeadline = !inactive && isOverdue(task.deadline, now);
   const projects = useProjectMap();
   const project = task.project ? projects.get(task.project) : null;
   const [open, setOpen] = useState<string | null>(null);
+  const [all, setAll] = useState(false);
+  const priority = asPriority(task.priority);
   const pop = (key: string) => ({ open: open === key, onOpenChange: (o: boolean) => setOpen(o ? key : null) });
   const close = () => setOpen(null);
   const pm = PRIORITY_META[asPriority(task.priority)];
   const deadline = parseDue(task.deadline);
 
   return (
-    <div className="mx-3 space-y-0.5 rounded-xl border bg-muted/20 px-2 py-2">
+    <div data-task-fields="" className="space-y-0.5 px-3 py-2">
       <FieldRow icon={ShardsGlyph.project} label="Project">
         <Popover {...pop("project")}>
           <PopoverTrigger className={fieldBtn}>
@@ -675,10 +712,12 @@ function Fields({ task, actions }: { task: Task; actions: TaskActions }) {
         </Popover>
       </FieldRow>
 
+      {(all || open === "due" || task.due) && (
       <FieldRow icon={ShardsGlyph.due} label="Due">
         <Popover {...pop("due")}>
           <PopoverTrigger className={fieldBtn}>
-            {task.due ? <DueChip inactive={task.status === "done" || task.status === "cancelled"} due={task.due} recur={task.recur} recurFrom={task.recur_from} className="text-[13px]" /> : <span className={placeholder}>No date</span>}
+            {task.due ? <DueChip inactive={inactive} quiet={hot !== "overdue"} due={task.due} recur={task.recur} recurFrom={task.recur_from} className="text-[13px]" /> : <span className={placeholder}>No date</span>}
+            {lateDue && <span aria-hidden="true" className="text-xs text-muted-foreground">overdue</span>}
           </PopoverTrigger>
           <PopoverContent align="start" className="w-auto p-0">
             <ScheduleContent
@@ -693,7 +732,9 @@ function Fields({ task, actions }: { task: Task; actions: TaskActions }) {
         </Popover>
         {task.due && <ClearBtn label="Remove due date" onClick={() => actions.schedule(task, null)} />}
       </FieldRow>
+      )}
 
+      {(all || open === "recur" || task.recur) && (
       <FieldRow icon={ShardsGlyph.recur} label="Repeat">
         <Popover {...pop("recur")}>
           <PopoverTrigger className={fieldBtn}>
@@ -712,13 +753,16 @@ function Fields({ task, actions }: { task: Task; actions: TaskActions }) {
           </PopoverContent>
         </Popover>
       </FieldRow>
+      )}
 
+      {(all || open === "deadline" || task.deadline) && (
       <FieldRow icon={TargetIcon} label="Deadline">
         <Popover {...pop("deadline")}>
           <PopoverTrigger className={fieldBtn}>
             {task.deadline ? (
               <>
-                <DeadlineChip inactive={task.status === "done" || task.status === "cancelled"} deadline={task.deadline} className="text-[13px]" />
+                <DeadlineChip inactive={inactive} quiet={hot !== "overdue" || lateDue} deadline={task.deadline} className="text-[13px]" />
+                {lateDeadline && <span aria-hidden="true" className="text-xs text-muted-foreground">overdue</span>}
                 <span className="text-xs text-muted-foreground">{deadline && weekdayMonthDay(deadline.date)}</span>
               </>
             ) : (
@@ -740,7 +784,9 @@ function Fields({ task, actions }: { task: Task; actions: TaskActions }) {
         </Popover>
         {task.deadline && <ClearBtn label="Remove deadline" onClick={() => actions.setDeadline(task, null)} />}
       </FieldRow>
+      )}
 
+      {(all || priority !== "normal") && (
       <FieldRow icon={FlagIcon} label="Priority">
         <DropdownMenu>
           <DropdownMenuTrigger className={fieldBtn}>
@@ -753,7 +799,9 @@ function Fields({ task, actions }: { task: Task; actions: TaskActions }) {
           </DropdownMenuContent>
         </DropdownMenu>
       </FieldRow>
+      )}
 
+      {(all || open === "labels" || task.tags.length > 0) && (
       <FieldRow icon={ShardsGlyph.label} label="Labels">
         {task.tags.map((l) => (
           <LabelChip key={l} name={l} size="md" onRemove={() => actions.setLabels(task, task.tags.filter((x) => x !== l))} />
@@ -767,7 +815,9 @@ function Fields({ task, actions }: { task: Task; actions: TaskActions }) {
           </PopoverContent>
         </Popover>
       </FieldRow>
+      )}
 
+      {(all || open === "owner" || (task.owner && task.owner !== task.claimed_by)) && (
       <FieldRow icon={ShardsGlyph.human} label="Assignee">
         <Popover {...pop("owner")}>
           <PopoverTrigger className={fieldBtn}>
@@ -791,27 +841,11 @@ function Fields({ task, actions }: { task: Task; actions: TaskActions }) {
           </PopoverContent>
         </Popover>
       </FieldRow>
+      )}
 
-      <FieldRow icon={ShardsGlyph.claim} label="Working">
-        {task.claimed_by ? (
-          <>
-            <span className={cn(fieldBtn, "hover:bg-transparent")}>
-              <MemberAvatar id={task.claimed_by} size="sm" active={sessionState(task) === "working"} />
-              <MemberName id={task.claimed_by} />
-            </span>
-            <HarnessChip task={task} />
-            <Button variant="ghost" size="xs" className="text-muted-foreground" onClick={() => actions.release(task)}>
-              Release
-            </Button>
-          </>
-        ) : task.status === "open" ? (
-          <Button variant="ghost" size="xs" className="h-7 px-2 text-[13px] font-normal text-muted-foreground" onClick={() => actions.claim(task)}>
-            Claim as me
-          </Button>
-        ) : (
-          <span className={cn(placeholder, "px-2 text-[13px]")}>—</span>
-        )}
-      </FieldRow>
+      <Button variant="ghost" size="xs" aria-expanded={all} className="px-0 text-[13px] font-normal text-muted-foreground" onClick={() => setAll((v) => !v)}>
+        {all ? "Fewer fields" : "More fields"}
+      </Button>
     </div>
   );
 }
@@ -850,6 +884,7 @@ function Section({ title, count, right, children }: { title: string; count?: Rea
 }
 
 export function Subtasks({ task }: { task: Task }) {
+  const openIds = useOpenIds();
   const args = useMemo(() => ({ parent: task.id, status: "open,claimed,done,cancelled" }), [task.id]);
   const q = useTasks(args);
   const rows = useMemo(() => buildTree(q.data ?? [], compareManual).map((n) => n.task), [q.data]);
@@ -877,7 +912,7 @@ export function Subtasks({ task }: { task: Task }) {
       )}
       <div role="list" className="-mx-1">
         {visible.map((t) => (
-          <TaskRow key={t.id} task={t} showProject={false} />
+          <TaskRow key={t.id} task={t} keepWho quiet blockedCount={openBlockers(t, openIds).length} />
         ))}
       </div>
       <TaskComposer
@@ -917,7 +952,7 @@ function Dependencies({ task, actions }: { task: Task; actions: TaskActions }) {
     const isOpen = removable ? unsatisfied.includes(id) : openIds.has(id);
     return (
       <div key={id} className="group/dep flex h-8 items-center gap-2 rounded-md px-1.5 hover:bg-accent/50">
-        {isOpen ? <ShardsGlyph.blocked className="size-3.5 shrink-0 text-warning" /> : <ShardsGlyph.done className="size-3.5 shrink-0 text-muted-foreground" />}
+        {isOpen ? <TaskShape className="size-4 shrink-0 text-muted-foreground" /> : <ShardsGlyph.done className="size-3.5 shrink-0 text-muted-foreground" />}
         <button type="button" onClick={() => openTask(id)} className={cn("min-w-0 flex-1 truncate text-left text-[13px] hover:underline", !isOpen && "text-muted-foreground line-through")}>
           {t?.title ?? id}
         </button>
@@ -938,22 +973,31 @@ function Dependencies({ task, actions }: { task: Task; actions: TaskActions }) {
   return (
     <Section
       title="Dependencies"
-      count={unsatisfied.length ? <span className="text-warning">{unsatisfied.length} open</span> : undefined}
+      count={unsatisfied.length ? `${unsatisfied.length} open` : undefined}
       right={<AddBlocker task={task} actions={actions} open={adding} setOpen={setAdding} />}
     >
       {effective.length > 0 && (
         <>
-          <div className="mb-1 text-xs font-medium tracking-wide text-muted-foreground uppercase">Blocked by</div>
-          <div className="-mx-1.5 mb-2">{effective.map((id) => row(id, true))}</div>
+          <div className="mb-1 font-mono text-xs text-muted-foreground">blocked by</div>
+          <div className="-mx-1.5 mb-2 ml-1 border-l border-input pl-2">{effective.map((id) => row(id, true))}</div>
         </>
       )}
       {task.blocks.length > 0 && (
         <>
-          <div className="mb-1 text-xs font-medium tracking-wide text-muted-foreground uppercase">Blocks</div>
-          <div className="-mx-1.5">{task.blocks.map((id) => row(id, false))}</div>
+          <div className="mb-1 font-mono text-xs text-muted-foreground">blocks</div>
+          <div className="-mx-1.5 ml-1 border-l border-input pl-2">{task.blocks.map((id) => row(id, false))}</div>
         </>
       )}
     </Section>
+  );
+}
+
+/** The tasks piece of the mark, as an outline: a task in the dependency graph. */
+function TaskShape({ className }: { className?: string }) {
+  return (
+    <svg data-glyph viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinejoin="round" className={className} aria-hidden="true">
+      <path d="M17.1 12.7Q17.1 11.9 16.5 11.3L10.3 5.1Q9.7 4.5 8.8 4.5L7.8 4.5Q6.9 4.5 6.9 5.3L6.9 11.8Q6.9 12.6 7.6 13.1L16.4 19Q17.1 19.5 17.1 18.7Z" />
+    </svg>
   );
 }
 

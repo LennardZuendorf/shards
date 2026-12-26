@@ -137,6 +137,9 @@ export function DisplayMenu({ options, onChange, state, setState, defaultLabel, 
   };
 
   return (
+    <>
+    {/* The layout switch sits beside the title; everything else is behind View. */}
+    {children}
     <Popover>
       <PopoverTrigger asChild>
         <Button variant="ghost" size="sm" aria-label="View options" className="relative text-muted-foreground" data-display-trigger="">
@@ -145,7 +148,6 @@ export function DisplayMenu({ options, onChange, state, setState, defaultLabel, 
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" className="max-h-(--radix-popover-content-available-height) w-[min(22rem,calc(100vw-2rem))] overflow-y-auto space-y-4 rounded-(--radius-sheet) p-(--task-popover-pad)" data-display-menu="">
-        {children && <Section label="Layout">{children}</Section>}
         <Section label="Group by">
           {grouping.map((level, i) => (
             <div key={i} className="flex items-center gap-1" data-group-level={i + 1}>
@@ -268,5 +270,6 @@ export function DisplayMenu({ options, onChange, state, setState, defaultLabel, 
         )}
       </PopoverContent>
     </Popover>
+    </>
   );
 }

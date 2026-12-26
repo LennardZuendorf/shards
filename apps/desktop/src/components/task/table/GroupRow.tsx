@@ -45,7 +45,7 @@ export function GroupRow({ row, colSpan, level, top, aria, onToggle }: GroupRowP
   const heading = (
     <>
       {chevron}
-      <span className={cn("min-w-0 truncate", outer ? "text-[14.5px] font-semibold tracking-tight" : "text-[13.5px] font-medium", def?.dim && "font-medium text-muted-foreground", def?.tone === "danger" && "text-due-overdue")}>{title}</span>
+      <span className={cn("min-w-0 truncate", outer ? "text-[14.5px] font-semibold tracking-tight" : "text-[13.5px] font-medium", def?.dim && "font-medium text-muted-foreground")}>{title}</span>
       {g.count > 0 && <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">{g.count}</span>}
     </>
   );
@@ -55,10 +55,10 @@ export function GroupRow({ row, colSpan, level, top, aria, onToggle }: GroupRowP
         scope="row"
         colSpan={colSpan}
         style={{ top }}
-        className={cn("sticky z-10 bg-(--sh-frame) p-0 text-left font-normal", outer ? "h-(--task-gh1-h) py-1.5" : "h-(--task-gh2-h) border-b border-border/60")}
+        className={cn("sticky z-10 bg-card p-0 text-left font-normal", outer ? "h-(--task-gh1-h) py-1.5" : "h-(--task-gh2-h) border-b border-border/60")}
       >
         {outer ? (
-          <div className="sticky left-0 flex h-(--task-gh1-pill-h) max-w-[100cqw] min-w-0 items-center gap-2.5 rounded-xl bg-(--sh-tray) pr-4 pl-2.5">
+          <div className="sticky left-0 flex h-(--task-gh1-pill-h) max-w-[100cqw] min-w-0 items-center gap-2.5 rounded-xl bg-card pr-4 pl-2.5">
             {heading}
             <span className="ml-auto flex shrink-0 items-center gap-4 font-mono text-xs">
               <span className="hidden items-center gap-4 @[30rem]/tt:flex">

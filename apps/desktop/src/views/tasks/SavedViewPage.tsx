@@ -46,7 +46,7 @@ export function SavedViewPage() {
 function ViewNotFound() {
   useHeaderTitle(null);
   return (
-    <div className="mx-auto w-full max-w-[940px] px-(--task-gutter) pt-7 pb-10 sm:pt-9">
+    <div className="w-full max-w-[1104px] px-(--task-gutter) pt-7 pb-10 sm:pt-9">
       <PageHeader title="View not found" />
       <EmptyState
         icon={BookmarkIcon}
@@ -201,7 +201,7 @@ function SavedViewBody({ view }: { view: SavedView }) {
           storageKey={`view.${view.id}`}
           groups={groups}
           model={model}
-          rowProps={{ showProject: options.group !== "project", density: state.density }}
+          rowProps={{ density: state.density }}
           sorted={state.sorting.length > 0}
         />
       )}

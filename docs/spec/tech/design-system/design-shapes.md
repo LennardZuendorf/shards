@@ -1,28 +1,27 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-12-09
+updated: 2026-12-26
 ---
 
 # design: Shapes
 
 ## Shapes
 
-**Mark.** The Shards mark is R7.1, a worn shard drawn as a local vector from two fixed paths (body
-and flake) in the viewBox `0 -4 108 108`. The line variant, for 24px and larger, strokes the body
-at 1.5 in icon units and fills the flake carnelian. The solid variant serves 16 to 20px and the
-favicon. The native app uses the solid variant on its basalt tile at every size. The mark is never rotated, recoloured or given effects.
+**Mark.** Four fitted shards in one rounded square on a 100 grid: notes top left, tasks top right,
+memories bottom right, scratch bottom left. Only the tasks piece is carnelian; the one-colour
+version paints every piece in the text colour. At 24px and below the paths with wider gaps are
+used. The app icon and busy backgrounds use the tight frame. Clear space is a quarter of the mark
+on every side. The mark is never rotated, recoloured, outlined or given effects.
 
-**Radii.** The docked sidebar has square corners. Avatars and square chips use 6px,
-nav rows use 10px, task rows use 14px, and the docked detail card uses 16px. Other
-panels use 22px and art and cards use 28px. Controls and chips are pills.
+**Radii.** Agent tiles and square chips 6px, nav items 10px, rows and cards 14px, panels and
+sheets 20px. Controls are pills.
 
-**Identity.** People are circles with initials, or a PNG in a circle. An agent is a line-shard
-glyph (one of three, chosen by a stable hash of its id) in a square tile with radius 6. A member
-with `[[members]] avatar` set shows that PNG instead, square, cover-fit, in a line-strong ring.
-The default agent glyph uses the member’s configured colour or a stable hue derived from its id.
-The tile stays neutral in both themes.
-Names stay visible or available through an accessible label and tooltip.
+**Identity.** People are circles with initials, or a PNG in a circle. An agent is a square tile,
+radius 6, 28px or 20px in rows, with one of three shapes cut from the mark (notes, scratch,
+memories), chosen by a stable hash of its id. A member with `[[members]] avatar` set shows that PNG
+instead, square, cover-fit, in a line-strong ring. Names stay visible or available through an
+accessible label and tooltip.
 
 Projects use one of the eight shard icons, by default a stable hash of their id, decorative beside
 the name and always neutral. The UI offers no project colour swatches; a stored `color` stays in

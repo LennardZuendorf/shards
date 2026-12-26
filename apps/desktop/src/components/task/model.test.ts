@@ -12,7 +12,6 @@ import {
   compareByDue,
   compareManual,
   descendantCount,
-  descriptionPreview,
   flattenTree,
   groupBySection,
   highlight,
@@ -306,16 +305,6 @@ describe("parseComments", () => {
   });
 
   it("returns nothing for an empty tail", () => expect(parseComments("")).toEqual([]));
-});
-
-describe("descriptionPreview", () => {
-  it("returns the first meaningful line without markdown", () => {
-    expect(descriptionPreview("# Heading\n\n- [ ] **Check** the [docs](http://x) and [[Note|alias]]")).toBe(
-      "Check the docs and alias",
-    );
-    expect(descriptionPreview("## Comments\n2026-10-15T19:13:58Z\nhi")).toBe("");
-  });
-  it("truncates", () => expect(descriptionPreview("a".repeat(200), 10)).toBe(`${"a".repeat(9)}…`));
 });
 
 describe("highlight / matchesQuery", () => {

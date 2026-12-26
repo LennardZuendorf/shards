@@ -1234,6 +1234,20 @@ after credential repair. Never print the secret while diagnosing repository perm
 **Date:** 2026-12-25
 
 ---
+### A view-wide accent is a contract with every surface that draws it
+**Pattern:** one carnelian signal per view was built by registering each list's tasks. Six review rounds then found tasks that counted without being drawn (folded groups, hidden columns, subtasks, blocked rows) and rows that drew without counting.
+**Rule:** publish only what the surface renders, and render in words everything it publishes, in every layout and with columns hidden. A row no list publishes stays muted. Test each layout with one signalled task.
+**Tags:** desktop, design, signals, testing
+**Date:** 2026-12-26
+
+---
+### Checks outside CI go stale when the interface changes
+**Pattern:** a UI redesign left `e2e/daemon-surfaces.ts` waiting for removed status text and `a11y/focus-input.mjs` looking for a button that had moved behind a folded row. CI stayed green.
+**Rule:** when visible text or navigation changes, grep `apps/desktop/e2e` and `apps/desktop/a11y` for it and run the scripts CI does not call. Trust a browser suite's exit code: the breakage checks fail without printing `FAIL`.
+**Tags:** desktop, e2e, a11y, ci
+**Date:** 2026-12-26
+
+---
 ### A new field on a serialized client type can break a running daemon
 **Pattern:** two terminal-only fields were added to `Caps`, which every `cli.v1` request carries and which is `deny_unknown_fields`. Tests run one build on both sides, so they passed, while a daemon still running from the previous build would have refused every forwarded command.
 **Rule:** keep what only the client uses off the wire (`skip_serializing`), and pin the serialized keys of a request type in a test. A field the daemon must read needs capability gating, per the daemon compatibility note.

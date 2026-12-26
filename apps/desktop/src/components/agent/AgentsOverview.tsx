@@ -1,53 +1,20 @@
-import { ArrowUpRightIcon } from "lucide-react";
 import type { Unread } from "./hooks";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { HarnessChip } from "./HarnessChip";
 import { openTask } from "@/app/detail";
 import { Avatar } from "@/components/shared/Avatar";
 import { Link } from "@/components/shared/Link";
-import { Chip } from "@/components/shared/Chip";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { paths } from "@/lib/router";
-import type { Memory, Member } from "@/lib/types";
-import type { IdentityCard } from "./agent-utils";
-import { getNeedsYouItems } from "./agents-overview";
+import type { ViewSignal } from "@/lib/row-signal";
+import type { Memory, Member, Task } from "@/lib/types";
+import { askingTask, leadTask, stateBadge, stateFor, type IdentityCard } from "./agent-utils";
 
-export function NeedsYouSection({ agents }: { agents: IdentityCard[] }) {
-  const items = getNeedsYouItems({ agents });
-  if (!items.length) return null;
-  return (
-    <section aria-labelledby="needs-you-heading" className="rounded-[22px] border border-(--sh-line-strong) p-4 sm:p-5">
-      <div className="mb-3 flex items-center gap-2">
-        <ShardsGlyph.waiting className="size-4 text-foreground" />
-        <h2 id="needs-you-heading" className="text-sm font-semibold">Needs you</h2>
-        <span className="font-mono text-xs text-muted-foreground tabular-nums">{items.length}</span>
-      </div>
-      <ul className="divide-y divide-(--sh-line)">
-        {items.map(({ member, task }) => (
-          <li key={`${member.id}:${task.id}`} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-3 first:pt-0 last:pb-0">
-            <Avatar id={member.id} kind={member.kind} name={member.name} color={member.color} avatar={member.avatar} size="md" />
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[13px] font-medium">{member.name}</span>
-                <Chip tone="default">Needs input</Chip>
-              </div>
-              <button type="button" onClick={() => openTask(task.id)} className="mt-1 block max-w-full truncate text-left text-sm hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" title={task.title}>
-                {task.title || "Untitled task"}
-              </button>
-            </div>
-            <Button variant="outline" size="sm" onClick={() => openTask(task.id)}>
-              Open task <ArrowUpRightIcon />
-            </Button>
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
-function CurrentWork({ card }: { card: IdentityCard }) {
-  const work = card.claimed.length ? card.claimed : card.queue.slice(0, 1);
+function CurrentWork({ card, lead }: { card: IdentityCard; lead?: Task }) {
+  // The task behind the row's button is always named, and first.
+  const held = card.claimed.length ? card.claimed : card.queue.slice(0, 1);
+  const work = lead ? [lead, ...held.filter((t) => t.id !== lead.id)] : held;
   if (!work.length) return <span className="text-xs text-muted-foreground">No current task</span>;
   return (
     <ul className="min-w-0 space-y-1">
@@ -64,22 +31,38 @@ function CurrentWork({ card }: { card: IdentityCard }) {
   );
 }
 
-export function AgentCrewRow({ card, unread, isMe, onAssign }: { card: IdentityCard; unread?: Unread; isMe?: boolean; onAssign: (member: Member) => void }) {
+export function AgentCrewRow({ card, unread, isMe, signal, crew, onAssign }: { card: IdentityCard; unread?: Unread; isMe?: boolean; signal?: ViewSignal | null; crew?: ReadonlySet<string>; onAssign: (member: Member) => void }) {
   const m = card.member;
+  // A task one agent owns and another holds is on both rows; only the holder's row speaks for it.
+  const speaks = (t: Task) => !crew || (t.claimed_by && crew.has(t.claimed_by) ? t.claimed_by : t.owner) === m.id;
+  const mine = { awaiting: card.awaiting.filter(speaks), errored: card.errored.filter(speaks) };
+  // Its own tasks come before a shared one.
+  const about = leadTask(mine) ? mine : card;
+  // Answer only where there is a question; an agent behind a person's task just opens it.
+  const asks = askingTask(about);
+  const lead = leadTask(about);
+  // The row is loud only when it alone holds the view's one signal.
+  // A question outranks an error, as it does on a task row.
+  // State, lead task and button come from one set of tasks, so a shared task never sets this row.
+  const badge = stateBadge({ awaiting: about.awaiting, state: about === mine ? stateFor({ claimed: card.claimed, ...mine }) : card.state });
+  const state = badge.state;
+  const own = asks ? "needs-you" : state === "error" ? "error" : null;
+  const shared = !!lead && !speaks(lead);
+  const quiet = shared || (!!signal && !(signal.count === 1 && signal.kind === own));
   return (
-    <article className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-3 border-b border-border/70 px-3 py-3 last:border-b-0 xl:grid-cols-[auto_minmax(140px,0.8fr)_minmax(140px,1.3fr)_auto] xl:gap-4 xl:px-4">
+    <article className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-x-4 gap-y-3 border-b border-border py-5 xl:grid-cols-[auto_180px_minmax(140px,1fr)_auto]">
       <Avatar id={m.id} kind={m.kind} name={m.name} color={m.color} avatar={m.avatar} size="lg" active={card.state === "working"} />
       <div className="min-w-0">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <Link to={paths.agents(m.id)} className="truncate text-sm font-semibold hover:underline">{m.name}</Link>
           {isMe && <span className="rounded-md bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">You</span>}
-          <StatusBadge state={card.state} />
+          {/* Waiting only behind a person's task is blocked, not a question for you. */}
+          <StatusBadge {...badge} quiet={quiet || badge.quiet} />
         </div>
         <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">{m.id}</p>
       </div>
       <div className="col-span-2 min-w-0 xl:col-span-1">
-        <p className="mb-1 font-mono text-xs uppercase tracking-wider text-muted-foreground">Current task</p>
-        <CurrentWork card={card} />
+        <CurrentWork card={card} lead={lead} />
       </div>
       <div className="col-span-2 flex flex-wrap items-center gap-x-3 gap-y-2 pl-1 xl:col-span-1 xl:justify-end xl:pl-0">
         <Link to={`${paths.memories()}?owner=${encodeURIComponent(m.id)}`} className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
@@ -88,6 +71,11 @@ export function AgentCrewRow({ card, unread, isMe, onAssign }: { card: IdentityC
         <Link to={paths.scratch(m.id)} className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
           <ShardsGlyph.scratch className="size-3.5" /> {unread?.has("scratch") ? "—" : card.scratch} scratchpads
         </Link>
+        {asks && !shared ? (
+          <Button size="sm" onClick={() => openTask(asks.id)}>Answer</Button>
+        ) : lead ? (
+          <Button size="sm" variant="outline" onClick={() => openTask(lead.id)}>Open task</Button>
+        ) : null}
         <Button variant="ghost" size="sm" onClick={() => onAssign(m)}>Assign</Button>
       </div>
     </article>

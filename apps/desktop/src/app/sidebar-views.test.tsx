@@ -30,12 +30,13 @@ const mk = (id: string, over: Partial<Task>): Task =>
   }) as Task;
 
 const tasks = vi.hoisted(() => ({ list: [] as unknown[] }));
+const counts = vi.hoisted(() => ({ waiting: 0 }));
 const labels = vi.hoisted(() => ({ list: [] as { name: string; count: number }[] }));
 const members: Member[] = [{ id: "lennard", name: "Lennard", kind: "human" }];
 
 vi.mock("@/lib/hooks", () => ({
   useTasks: () => ({ data: tasks.list, isLoading: false, isError: false, error: null, refetch: vi.fn() }),
-  useTaskCounts: () => ({ inbox: 0, today: 0, overdue: 0, waiting: 0 }),
+  useTaskCounts: () => ({ inbox: 0, today: 0, overdue: 0, waiting: counts.waiting }),
   useProjects: () => ({ data: [], isLoading: false, isError: false, error: null }),
   useProjectCounts: () => null,
   useLabels: () => labels.list,
@@ -69,6 +70,7 @@ import { SidebarProvider } from "@/components/ui/sidebar";
 import { closeSavedViewsDialog, useSavedViewsDialog } from "@/components/views/dialog-store";
 import { savedViews } from "@/lib/saved-views";
 import { DEFAULT_VIEW_STATE } from "@/lib/view-state";
+import { useSignalSource } from "@/components/task/signals";
 import { AppSidebar } from "./Sidebar";
 
 let root: Root;
@@ -89,7 +91,7 @@ function render() {
   });
 }
 
-const group = () => document.querySelector<HTMLElement>("[data-saved-views]");
+const more = () => document.querySelector<HTMLElement>("[data-sidebar-more]");
 const rows = () => [...document.querySelectorAll<HTMLElement>("[data-view-row]")];
 const click = (el: Element) => act(() => void el.dispatchEvent(new MouseEvent("click", { bubbles: true })));
 
@@ -121,12 +123,14 @@ afterEach(() => {
 });
 
 describe("ttv/13 sidebar Views group", () => {
-  it("shows only the New view row in the empty Views list", () => {
+  it("keeps New view and Manage views behind More, closed at first, and remembers it", () => {
     render();
-    expect(group()?.querySelectorAll('[data-slot="sidebar-menu-item"]')).toHaveLength(1);
-    expect(group()?.textContent).toContain("New view");
+    expect(more()).toBeNull();
     expect(rows()).toHaveLength(0);
-    expect(document.querySelector('[aria-label="Manage views"]')).not.toBeNull();
+    click([...document.querySelectorAll("button")].find((b) => b.textContent === "More") as HTMLElement);
+    expect(more()?.textContent).toContain("New view");
+    expect(more()?.textContent).toContain("Manage views");
+    expect(localStorage.getItem("shards.sidebar.more")).toBe("1");
   });
 
   it("lists views in order with live counts over the loaded open and claimed tasks", () => {
@@ -181,18 +185,6 @@ describe("ttv/13 sidebar Views group", () => {
     expect(rows()[0].querySelector("a")?.getAttribute("data-active")).toBe("true");
   });
 
-  it("collapses like the other groups and remembers it", () => {
-    savedViews.create("Urgent");
-    render();
-    expect(rows()).toHaveLength(1);
-    const label = [...(group()?.querySelectorAll("button") ?? [])].find((b) => b.textContent === "Views") as HTMLElement;
-    click(label);
-    expect(rows()).toHaveLength(0);
-    expect(localStorage.getItem("shards.sidebar.views")).toBe("0");
-    click(label);
-    expect(rows()).toHaveLength(1);
-  });
-
   it("opens the hover menu with the view actions and runs them", async () => {
     const [a, b] = ["A", "B"].map((n) => savedViews.create(n) as string);
     render();
@@ -225,11 +217,12 @@ describe("ttv/13 sidebar Views group", () => {
       return null;
     };
     closeSavedViewsDialog();
+    localStorage.setItem("shards.sidebar.more", "1");
     render();
     const probeHost = document.createElement("div");
     const probe = createRoot(probeHost);
     act(() => probe.render(<Probe />));
-    click([...(group()?.querySelectorAll("button") ?? [])].find((b) => b.textContent === "New view") as HTMLElement);
+    click([...(more()?.querySelectorAll("button") ?? [])].find((b) => b.textContent === "New view") as HTMLElement);
     expect(seen).toMatchObject({ kind: "new", fromCurrent: false });
     click(document.querySelector('[aria-label="Manage views"]') as HTMLElement);
     expect((seen as unknown as { kind: string }).kind).toBe("manage");
@@ -269,6 +262,7 @@ describe("ttv/13 sidebar Views group", () => {
 });
 
 describe("sidebar Labels and Projects rows", () => {
+  beforeEach(() => localStorage.setItem("shards.sidebar.more", "1"));
   const labelsTrigger = () => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === "Labels") as HTMLElement;
   const labelRow = () => document.querySelector('a[href="#/label/ops"]');
 
@@ -300,9 +294,53 @@ describe("sidebar Labels and Projects rows", () => {
   });
 });
 
-describe("sidebar navigation names", () => {
-  it("names the palette button Search", () => {
+describe("sidebar More on a view it holds", () => {
+  const more = () => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "More") as HTMLElement;
+
+  it("closes on request without rewriting the saved choice", () => {
+    localStorage.setItem("shards.sidebar.more", "1");
+    window.location.hash = "#/completed";
     render();
-    expect(host.querySelector('button[aria-label="Search"]')).not.toBeNull();
+    expect(document.querySelector("[data-sidebar-more]")).not.toBeNull();
+    click(more());
+    expect(document.querySelector("[data-sidebar-more]")).toBeNull();
+    expect(document.querySelector('[data-slot="motion-highlight"]')).toBeNull();
+    expect(localStorage.getItem("shards.sidebar.more")).toBe("1");
+    click(more());
+    expect(document.querySelector("[data-sidebar-more]")).not.toBeNull();
+  });
+
+  it("opens again on the next visit to that view", () => {
+    window.location.hash = "#/completed";
+    render();
+    click(more());
+    for (const hash of ["#/today", "#/completed"])
+      act(() => {
+        window.location.hash = hash;
+        window.dispatchEvent(new HashChangeEvent("hashchange"));
+      });
+    expect(document.querySelector("[data-sidebar-more]")).not.toBeNull();
+  });
+});
+
+describe("the Waiting on me dot", () => {
+  const overdue = [mk("late", { due: "2000-01-01" })];
+  function Source() {
+    useSignalSource(overdue);
+    return null;
+  }
+
+  it("gives way while the open view shows its own signal", () => {
+    counts.waiting = 1;
+    try {
+      render();
+      expect(host.querySelector("[data-nav-dot]")).not.toBeNull();
+      const other = createRoot(document.createElement("div"));
+      act(() => other.render(<Source />));
+      expect(host.querySelector("[data-nav-dot]")).toBeNull();
+      act(() => other.unmount());
+    } finally {
+      counts.waiting = 0;
+    }
   });
 });

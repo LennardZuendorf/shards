@@ -3,7 +3,7 @@ type: feature-design
 feature: desktop-app
 sibling: product.md
 parent: ../../tech/design-system/README.md
-updated: 2026-12-25
+updated: 2026-12-26
 ---
 
 # Feature: Desktop App — Design
@@ -151,22 +151,21 @@ malformed saved preferences, external updates and errors as well as the illustra
 └──────────────────────┴──────────────────────────────────────────┴────────────────────────────┘
 ```
 
-- Sidebar uses the Flint frame and three trays, 224px; `[` collapses it (state remembered across restarts).
-- Section headers (TASKS, AGENT TEAM, LIBRARY) are `caption` `muted`, sentence case in copy and
-  small caps only in this sketch; clicking a header or its chevron folds the section (animate-ui
-  collapsible, remembered). The active item has a sliding `selected` highlight (animate-ui
-  sidebar); under reduced motion it jumps.
-- Why sections, not a space switcher: a switcher hides Agents behind a mode change, breaks the
-  consistent-navigation intent and makes `g a` change context. Sections keep every view one
-  click away and still separate the two spaces visually. Traffic-light inset at the
-  top in the native window; the header row is the window drag region.
-- Counts are `caption`, tabular numerals, `muted`; Today's count turns `due.overdue` when anything
-  is overdue. Agents shows a `session.working` dot with the number of working agents. Counts
-  change with a sliding number (animate-ui), a plain swap under reduced motion.
+- The sketch shows content only. The frame, sidebar, rows and layouts follow the
+  [layout page](../../tech/design-system/design-layout.md) and R1.
+- The sidebar has untitled groups (task views; projects and saved views; Agents, Notes and
+  Memories), then a "More" row that folds Completed, Search, Scratchpads, view actions, Add project and labels, and
+  remembers its state. A view behind More opens it. `[` collapses the
+  sidebar, remembered across restarts. The active item's `selected` highlight slides; under
+  reduced motion it jumps.
+- One sidebar, not a space switcher: a switcher hides Agents behind a mode change and makes `g a`
+  change context. The traffic-light inset sits at the top in the native window.
+- Counts are `caption`, tabular numerals, `muted`, and change with a sliding number (a plain swap
+  under reduced motion). Agents shows no working count.
 - Project rows carry a monochrome geometric mark; Labels list wraps as neutral chips.
-- Footer: operator avatar (`avatar-human`), settings, and the live indicator: `semantic.success`
-  dot "live", `muted` "connecting", `semantic.warning` "offline · refreshing on focus".
-- The list column is centred at max 760px inside its region; sticky view header (`title`).
+- Footer: operator avatar (`avatar-human`) and settings. A sync state shows only when it is not
+  live: "connecting" or "offline · refreshing on focus".
+- The task column is left aligned at max 1104px inside its region; sticky view header (`title`).
 - The sheet (`sheet`) slides from the right, overlays below 1100px, becomes a page below 768px.
 
 ---
@@ -174,19 +173,15 @@ malformed saved preferences, external updates and errors as well as the illustra
 ## Task row
 
 ```
- ○ Renew passport  ↻                          ⚑  Fri   ⌖ 31 Oct   @admin  Home   (c)◂(L)  ●
-   └ 2/5 subtasks · Blocked by 1
+ ○ Renew passport                                    claude-code     Fri
 ```
 
-- Checkbox: circle, ring in the priority colour (`priority.*`) with 10% fill; recurring tasks
-  show ↻ inside the row title area. Click completes; right-click opens priority/status menu.
-- Chips in order: priority flag (urgent/high only), due chip (`due.*` colour, relative text,
-  time when set), deadline chip (outline target glyph; `semantic.danger` when past,
-  `semantic.warning` within 2 days), labels (max 3, then +n), project (only outside its own
-  project), assignee avatar with the worker avatar overlapping when different, session dot
-  (`session.*`; pulsing only for working).
-- Second line only when it has content: subtask progress, blocked count, `needs input from you`.
-- Selected row: `selected` background, `ring` focus outline. Hover: `subtle`.
+- The row holds the title, who and when; the rules are on the
+  [components page](../../tech/design-system/design-components.md).
+- Checkbox: circle, ring in the priority colour (`priority.*`) with 10% fill. Click completes;
+  right-click opens the priority and status menu.
+- Priority, labels, recurrence, deadline and subtasks stay in the detail, table, menu and palette.
+- Selected row: graphite `--sh-selection`, `ring` focus outline. Hover: `raise`.
 - Done in place (undo window): strike-through, 60% opacity, then leaves.
 - Changed by someone else: a 600ms `selected` flash, nothing else (none under reduced motion).
 
@@ -222,8 +217,8 @@ malformed saved preferences, external updates and errors as well as the illustra
   + Add task  (due today)
 ```
 
-- Overdue header carries the bulk action on the right as a ghost button; its dates are
-  `due.overdue`.
+- Overdue header is neutral and carries the bulk action on the right as a ghost button; each row
+  says "overdue" in place of its date.
 - Groups sort by time, then priority, then manual order.
 - Empty: "Nothing due today." and, when Upcoming has items, "Next: Thu · 2 tasks ›".
 
@@ -288,10 +283,10 @@ malformed saved preferences, external updates and errors as well as the illustra
                      └──────────────────┘                    └─┘
 ```
 
-- Columns are 312px wide with a 16px radius, filled with `raise` at 42% and spaced 16px apart;
+- Columns are 312px wide with no fill, spaced 16px apart, and cards sit on `raise`;
   header `heading` + count; a collapsed column is a 48px strip with the rotated name and count
   (Later above).
-- Cards are the row content on two lines with 14px by 16px padding and a `line` ring; the drag
+- Cards are the row content on two lines with 14px by 16px padding and no ring; the drag
   overlay tilts 2° with the md shadow.
 - Group by Status: To do · In progress (each card names the worker) · Done · Cancelled (collapsed).
   Dropping an agent-held card on To do opens a small confirm popover anchored to the card: "Take
@@ -325,7 +320,7 @@ malformed saved preferences, external updates and errors as well as the illustra
   each level indented one step. Empty groups show only while dragging, as drop zones named "Move
   to <group>". Label groups show no drop zone between them. In a nested List level a drop that
   would change status is refused with "Use the board to change status".
-- Comfortable rows are 52px (`--task-row-h`) and compact rows 36px (`--task-row-h-compact`);
+- Comfortable rows are 48px (`--task-row-h`) and compact rows 36px (`--task-row-h-compact`);
   metadata stays on the second line.
 - Query bar: one 44px line under the header with an input-colour boundary, token highlighting,
   suggestions for terms and names, the result count at the right, and on an invalid query an
@@ -349,11 +344,11 @@ malformed saved preferences, external updates and errors as well as the illustra
   level cannot be a column (a task may carry several labels): the Board shows a caption naming
   the column dimension it uses instead, and another caption says that levels beyond 0 apply to
   List and Table only.
-- Rows and cards: hover is `raise` at 55% over the card; selection is the full `raise`.
-- **Saved views:** the sidebar Tasks tray gains a "Views" group listing each saved view with its
+- Rows and cards: hover is `raise`; selection is the graphite `--sh-selection`.
+- **Saved views:** the sidebar lists each saved view after the projects with its
   count and a dot when its working state differs from the saved state. A view's menu offers
   Move up and Move down (no drag reorder), and `g v` opens the first view, or the manager when
-  none exist. A header strip on a modified saved view offers Save view, Update view, Save as new
+  none exist. New view and Manage views are under More. A header strip on a modified saved view offers Save view, Update view, Save as new
   and Reset. "Save as view" in the Filter menu turns the current list into a new saved view; a project list's
   scope is baked as `#<project id>`. A
   manager dialog lists views with their query and the same actions menu (rename, duplicate,
@@ -381,14 +376,17 @@ malformed saved preferences, external updates and errors as well as the illustra
 ## Waiting on me
 
 ```
-  Waiting on me  3                                        Longest wait first
-  ● Rotate API key       (c) Needs input · 2 h   "Which vault?"   [ Answer & resume … ]
-  ● Nightly import       (x) Error · 1 h        "Token expired"   [ Answer & resume … ]
-  ○ Ship release         (x) Blocked by Approve changelog (you) · 3 h
+  Waiting on me                                   2 waiting · longest first
+  (c) Rotate API key      codex · Ops · ● needs you     waiting 2h ago
+      "Which vault?"      [ Answer codex            ] [ Send ]
+  (x) Nightly import      claude · Ops · error          waiting 1h ago
+      "Token expired"     [ Answer ]
+  (x) Ship release        claude · Web · blocked        waiting 3h ago
+      Blocked by Approve changelog (you)
 ```
 
-- The session dot and copy match the Agents view; the quoted text is the newest stamped line.
-- "Answer & resume" expands to a one-line input in the row; Enter sends, Esc collapses.
+- The longest answerable wait shows its field at once; the others open it from "Answer".
+- Enter or "Send" sends. A used field stays open when the queue reorders.
 - Empty: "Nothing is waiting on you."
 
 ---

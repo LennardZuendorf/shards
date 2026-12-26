@@ -3,6 +3,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useViewSignal } from "@/components/task/signals";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { CallError } from "@/lib/transport";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -132,3 +134,59 @@ describe("agent board states", () => {
     expect(host.textContent).not.toContain("Couldn’t load");
   });
 });
+
+describe("agents view signal", () => {
+  function Signal() {
+    return <p data-signal="">{useViewSignal()?.kind ?? "none"}</p>;
+  }
+  const late = (tags: string[]) => ({ id: "t-late", type: "task", title: "Late", tags, status: "claimed", priority: "normal", owner: "lennard", claimed_by: "bot", due: "2000-01-01", project: null, blocks: [], blocked_by: ["t-mine"], created: null, updated: null });
+  const mine = { ...late([]), id: "t-mine", status: "open", claimed_by: null, due: null, blocked_by: [] };
+
+  async function signalFor(tags: string[]) {
+    s.members = ok([{ id: "bot", name: "Bot", kind: "agent" }, { id: "lennard", name: "Lennard", kind: "human" }]);
+    s.open = ok([late(tags), mine]);
+    await act(async () => root.render(<QueryClientProvider client={new QueryClient()}><Signal /><AgentsView /></QueryClientProvider>));
+    return host.querySelector("[data-signal]")?.textContent;
+  }
+
+  it("takes no signal from an overdue task that only waits on a person", async () => {
+    expect(await signalFor([])).toBe("none");
+  });
+  it("takes it from a task that asks", async () => {
+    expect(await signalFor(["needs-input"])).toBe("needs-you");
+  });
+  it("lists the agent that asks above one with an error and a blocked task", async () => {
+    s.members = ok([{ id: "broke", name: "Broke", kind: "agent" }, { id: "asks", name: "Asks", kind: "agent" }, { id: "lennard", name: "Lennard", kind: "human" }]);
+    const own = (id: string, who: string, tags: string[], blocked_by: string[] = []) => ({ ...late(tags), id, claimed_by: who, due: null, blocked_by });
+    s.open = ok([own("t-err", "broke", ["error"]), own("t-wait", "broke", [], ["t-mine"]), own("t-ask", "asks", ["needs-input"]), mine]);
+    await act(async () => root.render(<QueryClientProvider client={new QueryClient()}><AgentsView /></QueryClientProvider>));
+    expect([...host.querySelectorAll("article a.font-semibold")].map((a) => a.textContent)).toEqual(["Asks", "Broke"]);
+  });
+  it("does not say needs you on the member page of an agent that only waits", async () => {
+    window.location.hash = "#/agents/bot";
+    s.members = ok([{ id: "bot", name: "Bot", kind: "agent" }, { id: "lennard", name: "Lennard", kind: "human" }]);
+    s.open = ok([late([]), mine]);
+    await act(async () => root.render(<QueryClientProvider client={new QueryClient()}><TooltipProvider><AgentsView /></TooltipProvider></QueryClientProvider>));
+    expect(host.textContent).toContain("blocked");
+    expect(host.textContent).not.toContain("needs you");
+  });
+  it("publishes what a member page's badge says, so the sidebar dot gives way", async () => {
+    window.location.hash = "#/agents/bot";
+    s.members = ok([{ id: "bot", name: "Bot", kind: "agent" }, { id: "lennard", name: "Lennard", kind: "human" }]);
+    s.open = ok([late(["needs-input"]), mine]);
+    function Signal() {
+      return <p data-signal="">{useViewSignal()?.kind ?? "none"}</p>;
+    }
+    await act(async () => root.render(<QueryClientProvider client={new QueryClient()}><TooltipProvider><Signal /><AgentsView /></TooltipProvider></QueryClientProvider>));
+    expect(host.querySelector("[data-signal]")?.textContent).toBe("needs-you");
+  });
+  it("keeps overdue dates muted on a member page", async () => {
+    window.location.hash = "#/agents/bot";
+    s.members = ok([{ id: "bot", name: "Bot", kind: "agent" }, { id: "lennard", name: "Lennard", kind: "human" }]);
+    s.open = ok([{ ...late([]), blocked_by: [] }]);
+    await act(async () => root.render(<QueryClientProvider client={new QueryClient()}><TooltipProvider><AgentsView /></TooltipProvider></QueryClientProvider>));
+    expect(host.textContent).toContain("Late");
+    expect(host.querySelector(".text-due-overdue")).toBeNull();
+  });
+});
+

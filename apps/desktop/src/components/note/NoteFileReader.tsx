@@ -47,7 +47,7 @@ export function NoteFileReader({ path, fallback, onClose }: { path: string; fall
     <article className="flex h-full min-h-0 flex-col" aria-label={file.title}>
       <header className="flex shrink-0 flex-wrap items-start gap-3 border-b px-7 py-6 md:px-10">
         <div className="min-w-0 flex-[1_1_16rem]">
-          <h2 className="break-words font-heading text-[26px] leading-tight font-medium tracking-[-0.03em] text-foreground">{file.title}</h2>
+          <h2 className="break-words font-heading text-(length:--text-sheet-title) leading-tight font-medium tracking-[-0.03em] text-foreground">{file.title}</h2>
           <p className="mt-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 font-mono text-xs text-muted-foreground">
             <span className="truncate font-mono" title={file.abs_path}>
               {file.path}
@@ -87,7 +87,7 @@ export function NoteFileReader({ path, fallback, onClose }: { path: string; fall
             <Skeleton className="h-4 w-4/5" />
           </div>
         ) : q.data.body.trim() ? (
-          <Markdown className="mx-auto max-w-3xl font-sans text-[15px] leading-[1.7]">{q.data.body}</Markdown>
+          <Markdown className="mx-auto max-w-[620px] font-sans text-[15px] leading-[1.65]">{q.data.body}</Markdown>
         ) : (
           <p className="text-sm text-muted-foreground">This file is empty.</p>
         )}

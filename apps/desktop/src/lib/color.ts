@@ -70,7 +70,7 @@ export interface AvatarFill {
 /** Neutral avatar tile with a coloured agent glyph and an optional member outline. */
 export function avatarFill(member: { id: string; kind?: MemberKind | null; color?: string | null }): AvatarFill & { outline: string | null } {
   const outline = member.color ? entityColor(member.id, member.color) : null;
-  const foreground = member.kind === "agent" ? outline ?? entityColor(member.id) : "var(--foreground)";
+  const foreground = member.kind === "agent" ? outline ?? "var(--sh-tone)" : "var(--foreground)";
   return { background: "var(--muted)", foreground, outline };
 }
 

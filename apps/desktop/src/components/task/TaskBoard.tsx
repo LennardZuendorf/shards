@@ -39,6 +39,7 @@ import { useOpenIds, usePersistentSet } from "./hooks";
 import { descendantCount, ORDER_STEP, openBlockers, type BoardStatus, type TaskNode } from "./model";
 import { completeAnimated, KEYBOARD_DRAG, setKeyboardDrag } from "./selection";
 import { TaskComposer } from "./TaskComposer";
+import { useSignalSource } from "./signals";
 import { TaskRow } from "./TaskRow";
 import { useUnsaved } from "@/lib/unsaved";
 
@@ -92,6 +93,9 @@ export function TaskBoard({ project, storageKey, reorderable = false, state, ctx
     const c = columns.find((x) => x.key === key);
     return c ? isColumnCollapsed(toggled, c) : false;
   };
+  // Only the cards on screen count: not a filtered card, a folded column or a nested subtask.
+  const onScreen = useMemo(() => columns.filter((c) => !isColumnCollapsed(toggled, c)).flatMap((c) => c.nodes.map((n) => n.task)), [columns, toggled]);
+  useSignalSource(onScreen);
 
   const nodeById = useMemo(() => {
     const m = new Map<string, TaskNode>();
@@ -206,7 +210,7 @@ export function TaskBoard({ project, storageKey, reorderable = false, state, ctx
         <DragOverlay dropAnimation={{ duration: 160, easing: "cubic-bezier(0.2, 0, 0, 1)" }}>
           {activeNode ? (
             <div className="w-[288px] cursor-grabbing">
-              <TaskRow task={activeNode.task} variant="card" showProject={false} subtaskCount={descendantCount(activeNode)} drag={{ isOverlay: true }} />
+              <TaskRow task={activeNode.task} variant="card" subtaskCount={descendantCount(activeNode)} drag={{ isOverlay: true }} />
             </div>
           ) : null}
         </DragOverlay>,
@@ -246,7 +250,7 @@ function BoardColumnView({
         data-board-column={column.key}
         data-collapsed=""
         className={cn(
-          "flex max-h-[calc(100svh-11rem)] min-h-48 w-12 shrink-0 flex-col items-center rounded-(--radius-sheet) bg-[color-mix(in_oklch,var(--sh-raise)_42%,transparent)] transition-colors",
+          "flex max-h-[calc(100svh-11rem)] min-h-48 w-12 shrink-0 flex-col items-center rounded-(--radius-sheet) transition-colors",
           isOver && column.accepts && "bg-accent ring-1 ring-ring",
           dragging && !column.accepts && "opacity-60",
         )}
@@ -272,12 +276,12 @@ function BoardColumnView({
       aria-label={column.title}
       data-board-column={column.key}
       className={cn(
-        "flex max-h-[calc(100svh-11rem)] w-[312px] shrink-0 flex-col rounded-(--radius-sheet) bg-[color-mix(in_oklch,var(--sh-raise)_42%,transparent)] transition-colors",
+        "flex max-h-[calc(100svh-11rem)] w-[312px] shrink-0 flex-col rounded-(--radius-sheet) transition-colors",
         (highlight || isOver) && column.accepts && "bg-accent ring-1 ring-ring",
         dragging && !column.accepts && "opacity-60",
       )}
     >
-      <header className="group/ch flex h-12 shrink-0 items-center gap-2.5 pr-3 pl-4">
+      <header className="group/ch flex h-10 shrink-0 items-center gap-2 px-1">
         <button
           type="button"
           onClick={onToggle}
@@ -288,7 +292,7 @@ function BoardColumnView({
           <ChevronDownIcon className="size-3.5" />
         </button>
         {column.icon}
-        <h2 className={cn("truncate text-sm font-semibold tracking-[-0.005em]", !column.key && "text-muted-foreground")}>{column.title}</h2>
+        <h2 className="truncate text-[13px] font-normal text-muted-foreground">{column.title}</h2>
         <span className="text-xs text-muted-foreground tabular-nums">{ids.length}</span>
         {column.addDefaults && (
           <Button variant="ghost" size="icon-xs" className="ml-auto text-muted-foreground" aria-label={`Add task to ${column.title}`} onClick={() => setAdding(true)}>
@@ -296,8 +300,8 @@ function BoardColumnView({
           </Button>
         )}
       </header>
-      <div className="flex min-h-12 flex-1 flex-col gap-3 overflow-y-auto px-3 pt-0.5 pb-3.5">
-        <div role={ids.length > 0 ? "list" : undefined} aria-label={ids.length > 0 ? `${column.title} tasks` : undefined} className="flex flex-col gap-3">
+      <div className="flex min-h-12 flex-1 flex-col gap-2 overflow-y-auto pt-0.5 pb-3.5">
+        <div role={ids.length > 0 ? "list" : undefined} aria-label={ids.length > 0 ? `${column.title} tasks` : undefined} className="flex flex-col gap-2">
         <SortableContext id={column.key} items={ids} strategy={verticalListSortingStrategy}>
           {ids.map((id) => {
             const node = nodeById.get(id);
@@ -337,7 +341,6 @@ function Card({ node, blocked }: { node: TaskNode; blocked: number }) {
       <TaskRow
         task={node.task}
         variant="card"
-        showProject={false}
         subtaskCount={descendantCount(node)}
         blockedCount={blocked}
         drag={{ attributes, listeners: listeners as never, isDragging }}

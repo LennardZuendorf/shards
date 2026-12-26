@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-12-25
+updated: 2026-12-26
 ---
 
 # design: Components
@@ -10,22 +10,22 @@ updated: 2026-12-25
 
 | Pattern | Rules |
 |---|---|
-| Task row | Completion control, readable title, project mark where relevant, worker/owner identity and due metadata; preserve priority, recurrence, labels, deadlines and subtask access |
-| Needs-you chip | Carnelian outline chip with a dot, the only carnelian element in a list; named actor, affected task and one real next action; no fabricated question or elapsed time |
-| Handoff strip | Show accountable owner and current worker separately; actions use existing assignment and release semantics |
-| Agent row | Glyph tile or member PNG, name/handle, derived state, current work and links to memories/scratch; no invented runtime or chat connection |
-| Note reader | Folders/Tags selector tabs with one visible tree; file list and filter beside a readable article; paths and active filters stay visible |
-| Palette | Contextual task actions precede general navigation only when an active task supplies that context |
+| Task row | Title, who, when, and nothing else; who is one of agent tile with name, person, "blocked" or "needs you". While the detail is open who leaves the row, except a needs-you or error signal. Completed rows also name their project. The date may be the nearer deadline, with a repeat mark when it recurs; a parent keeps its expander. Labels, priority and the rest stay in the detail, table, context menu and palette, all by keyboard too |
+| Task detail | Id, title, one sentence for who works on it, notes, set fields only, what it blocks, actions at the bottom (Finish, then Release) |
+| Task card | Title up to three lines, who left, date right; the column says the state |
+| Task table | Native table, sticky header and group rows, sort badges, column menu; muted except the title, ids and dates in mono |
+| Task board | 312px columns, 8px between cards on raise; filters and sort apply; label columns are refused with a caption |
+| Layout switch | List, Table, Board as a single-choice group of labelled buttons beside the title, selection fill on the current one |
+| Sidebar | Current item selection fill with a line-strong ring and `aria-current`; counts on Inbox, Today, Waiting on me, the current project, saved views and labels; one dot, on Waiting on me |
+| Agent tile and row | Shape tile or member PNG, name, derived state, current work and links to memories and scratch; no invented runtime or chat connection |
+| Waiting item | Agent tile, task, the question when the task carries one, and the existing actions; no fabricated question or elapsed time |
+| Buttons | One filled graphite primary per view, ghost secondary, plain cancel; labels are CLI verbs; destructive is ghost, ellipsis and a confirm that names what is deleted |
+| Palette | 620 wide; contextual task actions precede general navigation only when an active task supplies that context |
 | Toast | Other actors one at a time, 4s; the operator's own changes offer Undo for 7s (10s for deletions or with a second action); errors say what failed and the next action |
-| Buttons | One primary per view (fg fill, pill), ghost secondary; destructive is ghost, ellipsis and confirm; the confirming button may use carnelian, never a separate red |
-| Task layouts | The View menu offers Layout (List, Table, Board) on Inbox, Today, Project, Label and saved views; Upcoming, Waiting on me, Search and Completed stay List only. The first grouping level controls project board columns. Focus is available in List only |
-| Task table | Native table with sticky header and group rows, sort-index badges and a column menu; rows reuse the task row controls; keyboard-only reorder |
-| Task board | 312px columns on a 16px radius filled with raise at 42%, cards on a line ring; filters and sort apply; label columns are refused with a caption |
-| Row states | Hover is raise at 55% over the card; selection is a warm neutral raise with a line-strong ring; done is a muted-green filled circle with a check and muted struck title; at most two chips |
-| Query bar and saved views | One 44px bar with an input-colour boundary and inline errors; saved views are a sidebar group with a modified dot and a Move up / Move down menu |
-| Empty state | Compact factual text with a relevant next action, per [empty states](design-empty-states.md) |
-| Error state | Distinct from empty: a plain line icon, no art, explicit wording and the next action |
-| Waiting kind badges | `Needs input` and `Blocked` are neutral outline chips; only the needs-you chip has the carnelian outline |
-| Project marker | A neutral shard icon (hash default or the user's `icon`); the project menu and add-project dialog offer the eight icons and no colour swatches |
+| Query bar and saved views | One 44px bar with an input-colour boundary and inline errors; saved views have a modified dot and a Move up / Move down menu |
+| Field | Radius 14, input edge, 2px tone edge when focused, visible label; an error is one carnelian line below that says what to change |
+| Loading and error | Skeleton lines in the shape of the rows; a failed read says what failed, that the files are untouched, and Try again |
+| Empty state | One fact and one next step, per [empty states](design-empty-states.md) |
+| Project marker | A neutral shard icon (hash default or the user's `icon`); no colour swatches |
 
 Parent: [Section index](README.md).

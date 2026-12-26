@@ -34,6 +34,8 @@ import type { TaskGroupSpec } from "../TaskList";
 import { useTaskViewModel, type ViewStatePatch } from "../useTaskTable";
 import { ariaLevels, copyRows, keyboardResize, moveColumn, pinnedOffsets, rollup, rowState } from "./table-state";
 import { TaskTable } from "./TaskTable";
+import { useViewSignal } from "../signals";
+import { viewSignal } from "@/lib/row-signal";
 import { openRowPicker } from "../selection";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -311,6 +313,22 @@ describe("ttv/15 TaskTable columns", () => {
 });
 
 describe("ttv/15 TaskTable rows and selection", () => {
+  it("tells the view its signal, so the section can say it once", () => {
+    const held = mount();
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    roots.push({ root, host });
+    function Probe() {
+      return <p>{JSON.stringify(useViewSignal())}</p>;
+    }
+    act(() => root.render(<Probe />));
+    const shown = new Set(visibleRowIds());
+    const expected = viewSignal(POOL.filter((t) => shown.has(t.id)), NOW);
+    expect(expected).not.toBeNull();
+    expect(JSON.parse(host.textContent ?? "null")).toEqual(expected);
+    expect(held.host.querySelectorAll("tr[data-task-row]").length).toBeGreaterThan(0);
+  });
+
   it("anchors the row picker in the title cell", () => {
     const m = mount();
     const id = rowIds(m.host)[0] ?? "";
@@ -451,3 +469,13 @@ describe("ttv/15 TaskTable groups, subtasks and density", () => {
     expect(byText(host, "button", "Clear filters")).not.toBeNull();
   });
 });
+
+describe("group roll-up needs you", () => {
+  const base = { id: "t-r", type: "task", title: "R", status: "claimed", priority: "normal", owner: "codex", claimed_by: "codex", blocks: [], blocked_by: [], tags: [] } as unknown as Task;
+
+  it("counts a question, also beside an error, and not a task that only waits", () => {
+    expect(rollup([{ ...base, blocked_by: ["t-x"], blocked_by_unsatisfied: ["t-x"] }], NOW).needs).toBe(0);
+    expect(rollup([{ ...base, tags: ["needs-input", "error"] }], NOW).needs).toBe(1);
+  });
+});
+

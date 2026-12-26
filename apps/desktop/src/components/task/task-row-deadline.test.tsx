@@ -1,16 +1,14 @@
 /**
- * The deadline chip **on a task row** (desktop-app R9, P12): a row carrying both dates shows the
- * due chip and a separate, outlined deadline chip, so "due Friday, must ship Tuesday" reads at a
- * glance. A row whose deadline is today but whose due date is not still shows the deadline; the
- * chip must never stand in for the due date.
+ * The date slot **on a task row** (desktop-app R9): a row shows one date. The deadline takes it
+ * when it comes before the due date, marked with a target glyph.
  *
  * Rendered with `renderToStaticMarkup`; the stores around `TaskRow` are stubbed exactly as in
  * `task-row-labels.test.tsx`, so the chips, their order and their classes are the real components.
  */
-import { addDays, addYears } from "date-fns";
+import { addDays } from "date-fns";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { relativeDayLabel, toDateKey } from "@/lib/dates";
+import { toDateKey } from "@/lib/dates";
 import type { Task } from "@/lib/types";
 
 vi.mock("./selection", async (importOriginal) => {
@@ -109,13 +107,7 @@ const rowHtml = (t: Task) =>
     </TooltipProvider>,
   );
 
-/** The markup of the chip that carries `marker` as its title (up to the next titled chip). */
-function chip(html: string, marker: string): string | null {
-  const at = html.indexOf(marker);
-  if (at < 0) return null;
-  const next = html.indexOf('<span title="', at + marker.length);
-  return html.slice(at, next < 0 ? at + 700 : next);
-}
+const whenOf = (html: string) => /data-row-when="[^"]*"[^>]*>([\s\S]*?)<\/span><\/div>/.exec(html)?.[1] ?? "";
 
 const NOW = new Date();
 const TODAY = toDateKey(NOW);
@@ -127,52 +119,22 @@ beforeEach(() => {
   (globalThis as { window?: unknown }).window = { location: { hash: "" } };
 });
 
-describe("deadline chip on a task row (P12)", () => {
-  it("renders both dates: an outlined deadline chip after the due chip", () => {
-    const html = rowHtml(task({ due: NEXT_WEEK, deadline: TODAY }));
-    const due = chip(html, `title="${NEXT_WEEK}"`);
-    const deadline = chip(html, `title="Deadline ${TODAY}"`);
-
-    expect(due).toContain('data-icon="due"');
-    expect(deadline).toContain("lucide-target");
-    // Visually distinct: the deadline chip is an outline (ring), the due chip is bare text.
-    expect(deadline).toMatch(/ring-1/);
-    expect(due).not.toMatch(/ring-1/);
-    expect(html.indexOf(`title="${NEXT_WEEK}"`)).toBeLessThan(html.indexOf(`title="Deadline ${TODAY}"`));
+describe("the date on a task row", () => {
+  it("shows one date: a deadline that comes before the due date takes its place", () => {
+    const html = rowHtml(task({ due: NEXT_WEEK, deadline: TOMORROW }));
+    expect(html).toContain(`title="Deadline ${TOMORROW}"`);
+    expect(html).not.toContain(`title="${NEXT_WEEK}"`);
   });
 
-  it("reads the deadline on a deadline-today row", () => {
-    const deadline = chip(rowHtml(task({ due: NEXT_WEEK, deadline: TODAY })), `title="Deadline ${TODAY}"`);
-    expect(deadline).toContain(">Today<");
-  });
-
-  it("keeps the deadline separate from a due-today row: the deadline chip reads next week, not today", () => {
+  it("shows the due date when the deadline is later", () => {
     const html = rowHtml(task({ due: TODAY, deadline: NEXT_WEEK }));
-    const due = chip(html, `title="${TODAY}"`);
-    const deadline = chip(html, `title="Deadline ${NEXT_WEEK}"`);
-
-    expect(due).toContain(">Today<");
-    expect(deadline).toContain(`>${relativeDayLabel(new Date(`${NEXT_WEEK}T00:00`), NOW)}<`);
-    expect(deadline).not.toContain(">Today<");
-  });
-
-  it("shows an overdue deadline with warning color and its icon", () => {
-    const deadline = chip(rowHtml(task({ due: NEXT_WEEK, deadline: YESTERDAY })), `title="Overdue Deadline ${YESTERDAY}"`);
-    expect(deadline).toContain("text-due-overdue");
-    expect(deadline).toContain("lucide-triangle-alert");
-  });
-
-  it("shows chalk within two days and muted before, never carnelian", () => {
-    expect(chip(rowHtml(task({ deadline: TOMORROW })), `title="Deadline ${TOMORROW}"`)).toContain("text-foreground");
-    const later = toDateKey(addYears(NOW, 1));
-    const muted = chip(rowHtml(task({ deadline: later })), `title="Deadline ${later}"`);
-    expect(muted).toContain("text-muted-foreground");
-    expect(muted).not.toContain("text-foreground");
-  });
-
-  it("shows no deadline chip when the task has no deadline", () => {
-    const html = rowHtml(task({ due: TODAY }));
+    expect(whenOf(html)).toContain(">Today<");
     expect(html).not.toContain('title="Deadline');
-    expect(chip(html, `title="${TODAY}"`)).toContain('data-icon="due"');
+  });
+
+  it("says overdue in place of the date, in carnelian when the row alone carries it", () => {
+    const html = rowHtml(task({ due: NEXT_WEEK, deadline: YESTERDAY }));
+    expect(html).toContain(`class="text-carnelian" title="Overdue deadline ${YESTERDAY}"`);
+    expect(html).toContain(">overdue</span>");
   });
 });

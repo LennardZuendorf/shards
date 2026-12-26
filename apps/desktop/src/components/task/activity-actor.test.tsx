@@ -145,6 +145,23 @@ describe("parseTerminalStamp", () => {
 });
 
 
+describe("who works on it, in a sentence", () => {
+  const line = (over: Partial<Task>) =>
+    renderToStaticMarkup(
+      <TooltipProvider>
+        <StatusLine task={task({ status: "claimed", claimed_by: "claude", ...over })} actions={{ me: "alice" } as never} />
+      </TooltipProvider>,
+    );
+
+  it("says needs you only for an input request, and blocked for an open blocker", () => {
+    expect(line({ tags: ["needs-input"] })).toContain("needs you");
+    const blocked = line({ blocked_by: ["t-2"], blocked_by_unsatisfied: ["t-2"] });
+    expect(blocked).toContain("is blocked");
+    expect(blocked).not.toContain("needs you");
+    expect(line({})).toContain("is working on it");
+  });
+});
+
 describe("terminal task presentation", () => {
   it("shows cancellation without the green completion glyph", () => {
     const markup = renderToStaticMarkup(<StatusLine task={task({ status: "cancelled" })} actions={{ me: "alice", reopen: vi.fn() } as never} />);

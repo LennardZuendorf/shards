@@ -12,7 +12,6 @@ export const GO_ROUTES: RouteName[] = shellRoutes().filter((n) => n !== "search"
 /** Command palette "Go to" order. */
 export const PALETTE_ROUTES: RouteName[] = shellRoutes();
 
-/** Sidebar: search on top, the sections in order, settings in the footer. */
-export const SIDEBAR_TOP: RouteName[] = ["search"];
+/** Sidebar: the sections in order, settings in the footer. */
 export const SIDEBAR_SECTIONS = NAV_SECTIONS;
 export const SIDEBAR_FOOTER: RouteName[] = ["settings"];

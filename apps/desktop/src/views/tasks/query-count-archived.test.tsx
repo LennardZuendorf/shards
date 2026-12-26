@@ -111,6 +111,17 @@ describe("the query count is the list's pool", () => {
     expect(byText("span", "2 tasks(1 overdue)")).toBeTruthy();
   });
 
+  it("Today: the overdue number appears once, counted the way the rows say it", () => {
+    env.tasks = [mk("y", { due: yesterday }), mk("t", { due: `${today}T00:00` })];
+    draw(<TodayView />);
+    // A time that has passed counts too, and the signal line carries the number.
+    expect(q("[data-view-signal]")?.textContent).toBe("2 overdue");
+    expect(document.body.textContent).not.toContain("overdue)");
+    env.tasks = [mk("t", { due: `${today}T00:00` })];
+    draw(<TodayView />);
+    expect(document.body.textContent).toContain("(1 overdue)");
+  });
+
   it("Today: an archived project's task is in neither the rows nor the count", () => {
     draw(<TodayView />);
     expect(visibleRows()).toEqual(["d", "a"]);

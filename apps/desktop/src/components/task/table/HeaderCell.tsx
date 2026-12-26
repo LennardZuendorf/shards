@@ -35,7 +35,7 @@ export function HeaderCell<T>({ column, label, width, multiSort, onDraft, onResi
       aria-sort={sortable ? (dir ? ARIA_SORT[dir] : "none") : undefined}
       data-column={id}
       style={style}
-      className={cn("group/th sticky top-0 z-20 h-(--task-head-h) border-b border-border bg-(--sh-frame) px-(--task-cell-px) text-left align-middle font-mono text-xs font-medium tracking-[0.04em] text-muted-foreground uppercase", className)}
+      className={cn("group/th sticky top-0 z-20 h-(--task-head-h) border-b border-border bg-card px-(--task-cell-px) text-left align-middle text-[13px] font-normal text-muted-foreground", className)}
     >
       {children ??
         (sortable ? (
@@ -44,7 +44,7 @@ export function HeaderCell<T>({ column, label, width, multiSort, onDraft, onResi
             onClick={column.getToggleSortingHandler()}
             title="Click to sort, Shift-click to add a sort key"
             className={cn(
-              "inline-flex h-7 max-w-full min-w-0 items-center gap-1 rounded-md uppercase hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+              "inline-flex h-7 max-w-full min-w-0 items-center gap-1 rounded-md hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
               dir && "text-foreground",
             )}
           >

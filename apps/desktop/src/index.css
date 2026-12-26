@@ -26,6 +26,7 @@
   --color-chart-2: var(--chart-2);
   --color-chart-1: var(--chart-1);
   --color-ring: var(--ring);
+  --color-tone: var(--sh-tone);
   --color-carnelian: var(--carnelian);
   --color-carnelian-bg: var(--carnelian-bg);
   --color-line-strong: var(--line-strong);
@@ -93,9 +94,15 @@
 }
 
 @layer base {
-  /* One stroke weight: lucide icons render at 1.5 (brand v3). */
-  .lucide {
-    stroke-width: 1.5;
+  /* One line weight: every icon draws 1.25px on screen, at any size. */
+  .lucide,
+  [data-icon],
+  [data-shard],
+  [data-glyph] {
+    stroke-width: 1.25px;
+  }
+  :is(.lucide, [data-icon], [data-shard], [data-glyph]) * {
+    vector-effect: non-scaling-stroke;
   }
   * {
     @apply border-border outline-ring;
@@ -158,15 +165,15 @@
   outline: none;
 }
 
-/* The macOS overlay places its traffic lights at (16, 20). Reserve one drag
- * strip above the app, including sheets that render outside the shell. */
+/* The macOS overlay places its traffic lights at (16, 24). Reserve the 48px toolbar
+ * above the app, including sheets that render outside the shell. */
 .titlebar-drag {
   -webkit-user-select: none;
   user-select: none;
 }
 html[data-macos-titlebar="overlay"] {
-  --sh-window-titlebar: 40px;
-  --sh-window-content-top: calc(var(--sh-window-titlebar) + 0.5rem);
+  --sh-window-titlebar: 48px;
+  --sh-window-content-top: var(--sh-window-titlebar);
 }
 /* Unlayered, so it beats the toolbar's traffic-light padding. */
 html[data-fullscreen] [data-window-toolbar] {

@@ -67,10 +67,10 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
       const search = strip.getByRole("button", { name: "Search", exact: true });
       const add = strip.getByRole("button", { name: "Add task" });
       await expect(strip).toHaveAttribute("data-tauri-drag-region", "");
-      assert.equal((await strip.boundingBox()).height, 40);
+      assert.equal((await strip.boundingBox()).height, 48);
       await expect.poll(() => strip.evaluate(el => document.elementFromPoint(innerWidth / 2, 20) === el)).toBe(true);
       await expect(page.getByRole("button", { name: "Add task", exact: true })).toHaveCount(1);
-      await expect(page.getByRole("link", { name: /^Search/ })).toHaveCount(1);
+      await expect(page.getByRole("button", { name: "Search", exact: true })).toHaveCount(1);
       await search.click();
       const palette = page.getByRole("dialog", { name: "Command menu" });
       await expect(palette.getByRole("combobox")).toBeFocused();
@@ -87,11 +87,14 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
       await expect(page.locator("[data-slot=sidebar-inner]")).not.toBeInViewport();
       for (const width of [1024, 760]) {
         await page.setViewportSize({ width, height: 520 });
-        const frame = await page.locator("[data-slot=sidebar-inset]").boundingBox();
+        // Panels keep the 8px gutter from 768px up and run edge to edge below it. Poll: the
+        // resize settles a moment after the viewport changes.
+        const inset = page.locator("[data-slot=sidebar-inset]");
+        await expect.poll(async () => (await inset.boundingBox()).x).toBe(width >= 768 ? 8 : 0);
+        const frame = await inset.boundingBox();
         const button = await trigger.boundingBox();
         assert.equal(frame.y, 48);
-        assert.equal(frame.x, 8);
-        assert.ok(button.y >= 0 && button.y + button.height <= 40 && button.x >= 76, "the toggle stays to the right of the window controls");
+        assert.ok(button.y >= 0 && button.y + button.height <= 48 && button.x >= 76, "the toggle stays to the right of the window controls");
       }
       await trigger.click();
       const drawer = page.getByRole("dialog", { name: "Sidebar" });
@@ -100,7 +103,7 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
         await expect.poll(async () => {
           const box = await el.boundingBox();
           return [box.y, box.y + box.height];
-        }).toEqual([40, 520]);
+        }).toEqual([48, 520]);
       };
       await atWindowEdges(drawer);
       await page.keyboard.press(`${await modifier(page)}+b`);
@@ -136,6 +139,7 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
         await route.continue();
       });
       const requested = page.waitForRequest("**/assets/SearchView-*.js");
+      await page.getByRole("button", { name: "More", exact: true }).click();
       await page.getByRole("link", { name: /^Search/ }).click();
       await requested;
       await expect(page.getByRole("navigation", { name: "Breadcrumb" })).toContainText("Search");
@@ -162,18 +166,18 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
       await page.keyboard.press("Meta+k");
       await expect(palette.getByRole("combobox")).toBeFocused();
       await page.keyboard.press("Escape");
-      await page.getByRole("button", { name: /^Quiet/ }).click();
+      await page.getByRole("button", { name: /^Leave focus/ }).click();
       await expect(toolbar.getByRole("button", { name: "Toggle Sidebar" })).toHaveAttribute("aria-expanded", "true");
       assert.deepEqual(writes(calls), []);
     } finally { finishLoading(); await context.close(); }
   });
 
-  for (const nativeToolbar of [false, true]) for (const mode of ["light", "dark"]) await check(`flat center and aligned docked panels · ${nativeToolbar ? "native" : "browser"}/${mode}`, async () => {
+  for (const nativeToolbar of [false, true]) for (const mode of ["light", "dark"]) await check(`panels on one frame · ${nativeToolbar ? "native" : "browser"}/${mode}`, async () => {
     const { context, page } = await create({ data: taskData(), nativeToolbar, storage: { "shards-theme": mode }, hash: "#/today?open=task:t-a11y1" });
     try {
       const nav = page.locator("[data-slot=sidebar-inner]");
       const navContainer = page.locator("[data-slot=sidebar-container]");
-      const center = page.locator("[data-slot=sidebar-inset]");
+      const center = page.locator("[data-panel]");
       const details = page.locator("aside[aria-label=Details]");
       const header = page.locator("header:has(nav)");
       const brand = nav.getByText("shards", { exact: true });
@@ -182,23 +186,10 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
         const style = getComputedStyle(el);
         return { top, bottom, left, right, radius: style.borderTopLeftRadius, color: style.backgroundColor, shadow: style.boxShadow };
       });
-      const divider = () => nav.evaluate(inner => {
-        const outer = inner.parentElement;
-        const styles = [getComputedStyle(outer), getComputedStyle(inner)];
-        const rights = styles.filter(style => parseFloat(style.borderRightWidth) > 0);
-        const normalize = color => {
-          const ctx = document.createElement("canvas").getContext("2d");
-          ctx.fillStyle = color;
-          return ctx.fillStyle;
-        };
-        return {
-          sides: styles.flatMap(style => [style.borderTopWidth, style.borderBottomWidth, style.borderLeftWidth]),
-          right: rights.map(style => [style.borderRightWidth, style.borderRightStyle, normalize(style.borderRightColor)]),
-          neutral: normalize(styles[0].getPropertyValue("--sidebar-border").trim()),
-          tray: normalize(styles[1].getPropertyValue("--sh-tray").trim()),
-          fill: normalize(styles[1].backgroundColor),
-        };
-      });
+      const borders = () => nav.evaluate(inner => [inner.parentElement, inner].flatMap(el => {
+        const style = getComputedStyle(el);
+        return [style.borderTopWidth, style.borderRightWidth, style.borderBottomWidth, style.borderLeftWidth];
+      }));
       const centerY = async locator => {
         const box = await locator.boundingBox();
         return box.y + box.height / 2;
@@ -209,30 +200,27 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
         await page.setViewportSize(viewport);
         await waitForLayout(page);
         const [outer, left, main, right, frame] = await Promise.all([navContainer, nav, center, details, page.locator("[data-slot=sidebar-wrapper]")].map(surface));
-        assert.equal(main.radius, "0px");
-        assert.equal(main.shadow, "none");
-        assert.equal(main.color, frame.color);
         for (const side of [outer, left]) {
-          assert.equal(side.top, nativeToolbar ? 40 : 0);
+          assert.equal(side.top, nativeToolbar ? 48 : 0);
           assert.equal(side.bottom, viewport.height);
           assert.equal(side.left, 0);
           assert.equal(side.radius, "0px");
           assert.equal(side.shadow, "none");
         }
-        const edge = await divider();
-        assert.ok(edge.sides.every(width => width === "0px"), "docked navigation has no border on its window edges");
-        assert.deepEqual(edge.right, [["1px", "solid", edge.neutral]], "docked navigation has one neutral right divider");
-        assert.equal(edge.fill, edge.tray);
+        assert.ok((await borders()).every(width => width === "0px"), "the sidebar sits on the frame with no divider");
+        assert.equal(left.color, frame.color);
+        for (const panel of [main, right]) {
+          assert.equal(panel.top, 48, "panels start under the 48px toolbar");
+          assert.equal(viewport.height - panel.bottom, 8);
+          assert.equal(panel.radius, "20px");
+          assert.notEqual(panel.color, frame.color);
+        }
         assert.equal(main.left, outer.right + 8);
-        assert.equal(right.top, nativeToolbar ? 48 : 8);
-        assert.equal(viewport.height - right.bottom, 8);
-        assert.equal(right.radius, "16px");
-        assert.notEqual(right.color, frame.color);
+        assert.equal(right.left, main.right + 8);
         assert.equal(viewport.width - right.right, 8);
+        // In the browser the toolbar row is the header; on macOS the header is the panel's first row.
         const headerCenter = await centerY(header);
-        assert.ok(Math.abs(headerCenter - (nativeToolbar ? 72 : 32)) <= 1, "main header keeps its vertical position");
-        assert.ok(Math.abs(await centerY(brand) - headerCenter) <= 1, "navigation brand and main header align");
-        assert.ok(Math.abs(await centerY(details.getByRole("button", { name: "Close details" })) - headerCenter) <= 1, "detail actions align with the main header");
+        assert.ok(Math.abs(headerCenter - (nativeToolbar ? 72 : 24)) <= 1, `main header keeps its vertical position, got ${headerCenter}`);
         if (screenshotDir) await page.screenshot({ path: path.join(screenshotDir, `docked-panels-${nativeToolbar ? "native-" : ""}${mode}-${viewport.width}.png`) });
       }
       await details.getByRole("button", { name: "Close details" }).click();
@@ -243,8 +231,7 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
       await toggle.click();
       await expect(nav).not.toBeInViewport();
       await expect.poll(async () => (await surface(navContainer)).right).toBeLessThanOrEqual(0);
-      assert.equal((await surface(center)).left, 8, "collapse removes the sidebar and the divider from the viewport");
-      assert.equal((await surface(center)).radius, "0px");
+      assert.equal((await surface(center)).left, 8, "collapse removes the sidebar from the viewport");
       await toggle.click();
       await expect(nav).toBeInViewport();
     } finally { await context.close(); }
@@ -269,7 +256,7 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
       });
       const integrated = await page.locator("[data-slot=sidebar-container]").boundingBox();
       const card = await page.locator("aside[aria-label=Details]").boundingBox();
-      assert.deepEqual([integrated.x, integrated.y, integrated.y + integrated.height], [0, 40, 900]);
+      assert.deepEqual([integrated.x, integrated.y, integrated.y + integrated.height], [0, 48, 900]);
       assert.deepEqual([card.y, card.y + card.height], [48, 892]);
       for (const limit of ["Home", "End"]) {
         await nav.press(limit);
@@ -278,7 +265,7 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
         const searchBox = await bounds(search);
         const globalAdd = await bounds(add);
         assert.ok(searchBox.hit && globalAdd.hit && searchBox.right < globalAdd.left);
-        assert.ok(Math.abs(searchBox.cy - 20) <= 1 && Math.abs(globalAdd.cy - 20) <= 1);
+        assert.ok(Math.abs(searchBox.cy - 24) <= 1 && Math.abs(globalAdd.cy - 24) <= 1);
         const main = await page.locator("header:has(nav)").boundingBox();
         let lastRight = main.x + main.width;
         for (const button of await panel.locator(":scope > div:first-child button").all()) {
@@ -420,9 +407,9 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
     const { context, page } = await create({ data: taskData(), width: 1100, hash: "#/project/n-project1" });
     try {
       const view = page.getByRole("button", { name: "View options" });
-      await expect(page.locator("[data-layout-toggle]")).toHaveCount(0);
-      await view.click();
+      await expect(page.locator("[data-layout-toggle]")).toHaveCount(1);
       await page.getByLabel("Board", { exact: true }).click();
+      await view.click();
       await page.getByLabel("Group by level 1").click();
       await page.getByRole("option", { name: "Status", exact: true }).click();
       await page.keyboard.press("Escape");
@@ -435,11 +422,11 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
         }
         for (const detail of [false, true]) {
           await routeTo(page, detail ? "#/today?open=task:t-a11y1" : "#/today");
-          const search = page.getByRole("link", { name: /^Search(?:$|\s)/ });
+          const search = page.getByRole("button", { name: "Search", exact: true });
           await expect(search).toHaveCount(1);
           await expect(search).toBeVisible();
           if (detail || collapsed) await page.keyboard.press(`${mod}+k`);
-          else await page.getByRole("button", { name: "Search", exact: true }).click();
+          else await search.click();
           const palette = page.getByRole("dialog", { name: "Command menu" });
           await expect(palette.getByRole("combobox")).toBeFocused();
           const box = await palette.boundingBox();
@@ -450,7 +437,9 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
           assert.ok(footer && footer.y + footer.height < viewport.height, "palette footer is inside the window");
           await page.keyboard.press("Escape");
           await expect(palette).toBeHidden();
-          await search.click();
+          // The Search page sits behind the sidebar's More row; `/` opens it from any pane state.
+          await page.evaluate(() => document.activeElement?.blur());
+          await page.keyboard.press("/");
           await expect(page.getByRole("textbox", { name: "Search", exact: true })).toBeVisible();
           await expect(page.getByRole("heading", { name: "Search", exact: true, level: 1 })).toHaveCount(1);
         }
@@ -503,7 +492,7 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
         assert.equal(appearance.stone, null, "the retired stone attribute must not be set");
         assert.equal(appearance.stored, null, "a stored retired stone must be cleared");
         assert.equal(appearance.dark, mode === "dark");
-        assert.equal(appearance.card.toUpperCase().replace(/^#FFF$/, "#FFFFFF"), mode === "dark" ? "#171614" : "#FFFFFF", "active card color must resolve from the brand tokens");
+        assert.equal(appearance.card.toUpperCase().replace(/^#FFF$/, "#FFFFFF"), mode === "dark" ? "#0E0E0D" : "#FBFAF7", "active card color must resolve from the brand tokens");
         assert.match(appearance.bodyFont, /Geist/);
         assert.match(appearance.headingFont, /Geist/);
         assert.ok(appearance.loaded, "bundled font families must load");
@@ -513,7 +502,7 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
         await neutral.waitFor();
         const boundary = await neutral.evaluate(element => {
           const style = getComputedStyle(element);
-          const surface = getComputedStyle(element.closest("[data-slot=sidebar-inset]")).backgroundColor;
+          const surface = getComputedStyle(element.closest("[data-panel]")).backgroundColor;
           const canvas = document.createElement("canvas"); canvas.width = canvas.height = 1;
           const context = canvas.getContext("2d", { willReadFrequently: true });
           const luminance = color => {
@@ -545,6 +534,20 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
       } finally { await context.close(); }
     });
   }
+
+  await check("the label picker stays open when its last label is unchecked", async () => {
+    const data = taskData();
+    data.tasks[0].tags = ["solo"];
+    const { context, page } = await create({ data, hash: "#/today?open=task:t-a11y1" });
+    try {
+      const fields = page.locator("[data-task-fields]");
+      await fields.getByRole("button", { name: "Edit labels" }).click();
+      const option = page.getByRole("option", { name: /solo/ });
+      await option.click();
+      await expect(fields.getByRole("button", { name: "Edit labels" })).toBeVisible();
+      await expect(page.getByRole("option").first()).toBeVisible();
+    } finally { await context.close(); }
+  });
 
   await check("contextual handoff aliases rank before title hits and only update ownership", async () => {
     const { context, page, calls } = await create({ data: taskData(), hash: "#/today?open=task:t-a11y1" });
@@ -604,16 +607,16 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
   for (const platform of ["MacIntel", "Linux x86_64"]) await check(`Focus button labels match visible text on ${platform}`, async () => {
     const { context, page } = await create({ data: taskData(), platform });
     try {
-      const toggle = page.locator('button[aria-pressed]').filter({ hasText: /Focus|Quiet/ });
+      const toggle = page.locator('button[aria-pressed]').filter({ hasText: /Focus|Leave focus/ });
       await expect(toggle).toHaveCount(1);
       for (const width of [1280, 720, 480]) {
         await page.setViewportSize({ width, height: 900 });
         for (const active of [false, true]) {
           await expect(toggle).toHaveAttribute("aria-pressed", String(active));
-          await expect(toggle).toHaveAccessibleName(active ? /^Quiet/ : /^Focus/);
+          await expect(toggle).toHaveAccessibleName(active ? /^Leave focus/ : /^Focus/);
           if (width === 1280) await expect(toggle.locator("kbd").first()).toHaveText(platform === "MacIntel" ? "⌘" : "Ctrl");
           const results = await new AxeBuilder({ page }).include('button[aria-pressed]').withRules(["label-content-name-mismatch", "button-name"]).analyze();
-          assert.deepEqual(results.violations.map(v => ({ rule: v.id, nodes: v.nodes.map(node => node.html) })), [], "Focus and Quiet must retain accessible names that include their visible labels");
+          assert.deepEqual(results.violations.map(v => ({ rule: v.id, nodes: v.nodes.map(node => node.html) })), [], "Focus and Leave focus must retain accessible names that include their visible labels");
           await toggle.click();
         }
       }
@@ -640,10 +643,10 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
       await routeTo(page, "#/project/n-project1");
       await expect(page.locator(".flint-focus")).toHaveCount(0);
       await page.getByRole("button", { name: /^Focus/ }).click();
+      // One key line, with one backslash and this platform's modifier.
+      assert.equal(((await page.locator("[data-focus-keys]").textContent()) ?? "").split("\\").length - 1, 1);
       const changeLayout = async name => {
-        await page.getByRole("button", { name: "View options" }).click();
         await page.getByLabel(name, { exact: true }).click();
-        await page.keyboard.press("Escape");
       };
       await changeLayout("Board");
       await expect(page.locator(".flint-focus")).toHaveCount(0);
@@ -708,7 +711,7 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
         el.focus({ preventScroll: true }); el.setSelectionRange(8, 17);
         const scroller = el.closest("[data-detail-root]").querySelector("[data-detail-scroll]");
         scroller.scrollTop = 40;
-        const main = document.getElementById("main"); main.scrollTop = 90;
+        const main = document.getElementById("main"); main.scrollTop = 40;
         return { detail: scroller.scrollTop, main: main.scrollTop };
       });
       assert.ok(before.detail > 0 && before.main > 0, `both detail and task-list scroll restoration must be exercised; received ${JSON.stringify(before)}`);

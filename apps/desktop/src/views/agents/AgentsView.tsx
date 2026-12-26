@@ -2,6 +2,8 @@
  * Agent overview: needs-you tasks, compact crew rows, people and recent memories. Member detail
  * keeps the full queues and activity timeline.
  */
+import { askingTask, stateBadge } from "@/components/agent/agent-utils";
+import { NEEDS_INPUT_LABELS } from "@/lib/status";
 import { ArrowLeftIcon, UserPlusIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useMemo, useState } from "react";
@@ -9,10 +11,12 @@ import { HeaderActions, useHeaderTitle } from "@/app/header";
 import { AgentCard } from "@/components/agent/AgentCard";
 import { AgentSetupDialog } from "@/components/agent/AgentSetupDialog";
 import { AssignTaskDialog } from "@/components/agent/AssignTaskDialog";
-import { AgentCrewRow, NeedsYouSection, PeopleSection, RecentMemoriesSection } from "@/components/agent/AgentsOverview";
+import { AgentCrewRow, PeopleSection, RecentMemoriesSection } from "@/components/agent/AgentsOverview";
 import { useBoard, READY_ARGS } from "@/components/agent/hooks";
 import { useNow } from "@/components/agent/primitives";
 import "@/components/memory/register";
+import { useSignalSource, useViewSignal } from "@/components/task/signals";
+import { signalSummary } from "@/lib/row-signal";
 import "@/components/note/register";
 import "@/components/scratch/register";
 import { Avatar } from "@/components/shared/Avatar";
@@ -43,6 +47,17 @@ export function AgentsView() {
   const [assignTo, setAssignTo] = useState<Member | null>(null);
 
   const focused = id ? [...board.agents, ...board.humans].find((c) => c.member.id === id) : undefined;
+  // One carnelian per view: the asking and the failed tasks are this view's signal, so the sidebar
+  // dot gives way, and several are counted once above the crew.
+  const signalled = useMemo(
+    // A task that only waits on a person has no signal, overdue or not. A member page publishes
+    // what its own badge says.
+    () => board.agents.filter((c) => !id || c.member.id === id).flatMap((c) => [...c.awaiting.filter((t) => t.tags.some((x) => NEEDS_INPUT_LABELS.includes(x))), ...c.errored]),
+    [id, board],
+  );
+  useSignalSource(signalled);
+  const crew = useMemo(() => new Set(board.agents.map((c) => c.member.id)), [board]);
+  const signal = useViewSignal();
   useHeaderTitle(focused ? focused.member.name : null);
 
   const firstAgent = board.agents[0]?.member ?? null;
@@ -98,7 +113,7 @@ export function AgentsView() {
                 <DropdownMenuItem key={c.member.id} onSelect={() => setAssignTo(c.member)}>
                   <Avatar id={c.member.id} kind={c.member.kind} name={c.member.name} color={c.member.color} avatar={c.member.avatar} size="xs" />
                   <span className="truncate">{c.member.name}</span>
-                  <StatusBadge state={c.state} compact className="ml-auto" />
+                  <StatusBadge {...stateBadge(c)} compact className="ml-auto" />
                 </DropdownMenuItem>
               ))}
             </DropdownMenuContent>
@@ -108,14 +123,17 @@ export function AgentsView() {
 
       <div className="space-y-8 pb-8">
         {partial && <ReadError compact error={partial.error} what={partial.what} onRetry={partial.retry} />}
-        {!loading && <NeedsYouSection agents={board.agents} />}
-
         <section aria-labelledby="agents-heading">
-          <div className="mb-3 flex items-center gap-2">
-            <ShardsGlyph.agent className="size-4 text-muted-foreground" />
-            <h2 id="agents-heading" className="text-sm font-semibold">Crew</h2>
+          <div className="flex items-center gap-2">
+            <h2 id="agents-heading" className="text-[13px] font-normal text-muted-foreground">Crew</h2>
             {!loading && <span className="font-mono text-xs text-muted-foreground tabular-nums">{board.agents.length}</span>}
           </div>
+          {signal && signal.count > 1 && (
+            <p data-view-signal="" className="mt-2 flex items-center gap-2.5 text-[13px] text-carnelian">
+              <span aria-hidden="true" className="size-1.5 rounded-full bg-carnelian" />
+              {signalSummary(signal)}
+            </p>
+          )}
           {loading ? (
             <div className="space-y-2 rounded-xl border bg-card p-3" aria-busy="true" aria-label="Loading agents">
               <Skeleton className="h-16 rounded-lg" />
@@ -132,8 +150,8 @@ export function AgentsView() {
               />
             </div>
           ) : (
-            <div className="overflow-hidden rounded-xl border bg-card">
-              {board.agents.map((card) => <AgentCrewRow key={card.member.id} card={card} unread={unread} onAssign={setAssignTo} />)}
+            <div>
+              {[...board.agents].sort((a, b) => Number(!!askingTask(b)) - Number(!!askingTask(a))).map((card) => <AgentCrewRow key={card.member.id} signal={signal} crew={crew} card={card} unread={unread} onAssign={setAssignTo} />)}
             </div>
           )}
         </section>

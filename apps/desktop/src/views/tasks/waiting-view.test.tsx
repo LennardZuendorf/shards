@@ -117,7 +117,7 @@ describe("the Waiting on me queue (R39)", () => {
   });
 
   it("offers an answer box on a Needs input row", () => {
-    expect(render()).toContain("Answer &amp; resume");
+    expect(render()).toContain(">Send</button>");
   });
 
   it("drops a live task whose only blocker of mine sits in an archived project", () => {
@@ -145,6 +145,16 @@ describe("the Waiting on me queue (R39)", () => {
     } finally {
       data.tasks.pop();
       delete bodies["t-younger"];
+    }
+  });
+
+  it("still says needs you when an error waits beside the one input request", () => {
+    data.tasks.push(task("t-failed", { project: "n-active", tags: ["agent-error"] }));
+    try {
+      const html = render();
+      expect(html).toContain("needs you");
+    } finally {
+      data.tasks.pop();
     }
   });
 });

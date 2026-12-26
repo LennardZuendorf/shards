@@ -133,7 +133,7 @@ export function SectionedList({ project, tasks, completed, storageKey, options, 
         groups={delivered}
         model={model}
         storageKey={storageKey}
-        rowProps={{ showProject: false, density: options?.density }}
+        rowProps={{ density: options?.density }}
         onBeforeDrop={store.ensurePersisted}
         filters={options && onFilters ? { value: options.filters, onChange: onFilters } : undefined}
       />

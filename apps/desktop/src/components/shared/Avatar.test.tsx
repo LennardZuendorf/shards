@@ -10,13 +10,11 @@ describe("Avatar", () => {
     expect(glyphOf("claude-code")).toBe(glyphOf("claude-code"));
     expect(AGENT_GLYPHS).toContain(glyphOf("claude-code"));
   });
-  it("keeps the same agent colour across sizes and distinguishes the two Crew agents", () => {
+  it("draws an agent without a configured colour in graphite at every size", () => {
     const color = (id: string, size: "xs" | "lg") =>
       /<svg[^>]+style="color:([^"]+)"/.exec(renderToStaticMarkup(<Avatar id={id} kind="agent" size={size} />))?.[1];
-    const ops = color("product-ops-agent", "lg");
-    expect(ops).toBeTruthy();
-    expect(ops).toBe(color("product-ops-agent", "xs"));
-    expect(ops).not.toBe(color("product-analytics-agent", "lg"));
+    expect(color("product-ops-agent", "lg")).toBe("var(--sh-tone)");
+    expect(color("product-analytics-agent", "xs")).toBe("var(--sh-tone)");
   });
   it("uses all three glyphs across agents", () => {
     expect(new Set(Array.from({ length: 40 }, (_, i) => glyphOf(`agent-${i}`))).size).toBe(3);

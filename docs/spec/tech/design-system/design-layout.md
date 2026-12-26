@@ -1,55 +1,53 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-12-24
+updated: 2026-12-26
 ---
 
 # design: Layout
 
 ## Layout
 
-The sidebar starts at 224px. Its docked width is adjustable and saved locally. Tasks, Agent
-team and Library use spacing between sections in a continuous docked sidebar. The sidebar
-sits flush against the left and bottom window edges, with square corners and a 1px divider
-on the right. In the mobile drawer, each section has its own tray surface. A 1px separator above the footer
-separates navigation from operator identity, appearance, Settings and sync status. Tasks
-includes the existing project and label lists. Navigation to the Search page stays available
-in the sidebar. Both docked panes support pointer and keyboard resizing. Drawer and sheet
-widths follow the viewport.
+One window, one frame, panels inside. Panels have radius 20 and 8px between them and the window
+edge; a panel holds no boxes, only space and 13px section labels.
 
-The center content sits flat on the frame. The docked detail card has 16px corners, a
-subtle neutral fill, a hairline edge and 8px outer and bottom insets. Keep the sidebar
-header controls aligned vertically with the center and detail header controls.
+**Frame.** A 48px toolbar on the frame: window buttons and the sidebar toggle left, global Search
+(⌘K) and Add task right, each once; empty toolbar space drags the window. The sidebar sits straight
+on the frame with no panel and no divider. It starts at 224px; its docked width and the detail
+width are adjustable with pointer and keyboard and saved locally.
 
-The native macOS toolbar spans all three columns. The window buttons sit at y=20 and the
-sidebar toggle follows them. Global Search (⌘K) and Add task sit together on the right.
-Each global control appears once. Empty toolbar space drags the window. The docked sidebar
-starts at the toolbar edge at y=40. The center and docked detail still start at y=48. The
-route breadcrumb and contextual actions sit in the center column. The narrow drawer and detail
-sheet start at y=40 and retain their modal focus behavior. In the browser, docked navigation
-starts at the window top and the other columns keep their ordinary top inset.
+**Sidebar order.** Inbox, Today, Upcoming, Waiting on me; projects (and the saved views the person
+made); Agents, Notes, Memories, More. Groups are separated by 24px with no headings. More holds
+Completed, Search, Scratch, labels, New view, Manage views and Add project. The footer holds the person,
+appearance, Settings and the sync state in words when it is not live.
 
-Task lists use 48px comfortable rows and 36px
-compact rows. Existing saved density choices keep their meaning. Metadata may increase row
-height to prevent clipping. Focus rows are the larger of 46px and the
-comfortable row (48px), in a centered 620px content column. Actions reserve their own row space in
-hover and keyboard states. Wrapped metadata must not cover other metadata or vertically displace
-the title below its completion control.
+**Layouts.**
 
-Task surfaces share one rhythm. The page gutter is 16px, and 32px from the sm breakpoint. The
-query bar is 44px. Table rows and headers sit 24px inside the card edge, cells pad 12px (10px in
-the compact table), and the header row is 40px. A level-1 group header is 48px around a 36px
-pill; a level-2 header is 38px. Popovers pad 16px, the bulk bar 8px by 12px and the sidebar
-sections 8px. Board columns are 312px wide with a 16px gap; cards pad 14px by 16px. The smallest
-text on these surfaces is 12px.
+| Layout | Use | Measures |
+|---|---|---|
+| List | default for every view | rows fill the panel up to 1040; row 48, compact 36 |
+| List with detail | an open task next to its list | detail 372, gutter 8 |
+| Table | compare and sort; every field | row 48, compact 36 |
+| Board | move work between states | column 312, gap 16, scrolls sideways |
+| Focus | the same list, everything else hidden | column 620, centred |
+| Waiting on me | questions from agents | column 760 |
+| Agents | who holds what | name column 180, the one that needs you first |
+| Notes, memories | list beside a reading column | list 300, text 620, line height 1.65 |
 
-The detail surface starts at 372px and remembers its adjusted docked width. At 1100px and
-wider it occupies a reserved right column. Its body scrolls independently and the last
-content and controls remain reachable inside the bottom edge in short windows. The scroll edge
-uses a plain surface. A scrolling pane shows a "More below ↓" control while more content sits
-below, and activating it scrolls one page down. Below 1100px detail overlays the list
-with dialog focus handling. Below 768px it occupies the available width
-and the sidebar is a drawer. At 200% zoom, layout reflows; the app never scales a screenshot.
-Boards and wide tables may scroll horizontally within their own region, while the document does not overflow.
+The page title sits top left at the same place in List, Table, Board and Agents, with the actions top
+right. The List, Table and Board switch appears on Inbox, Today, projects, labels and saved views;
+Upcoming, Waiting on me, Search and Completed stay lists. Beside it, Filter opens the query bar and
+View holds group, sort, density and columns, with a neutral dot when a choice is not the default.
+Focus is a toggle on List that keeps filters, sorting and grouping and shows the title, a Leave
+focus button, the list and one line of keys. The query bar is 44px under the title while a filter
+is active or being written. The bulk bar replaces the header's right side while rows are selected.
+An empty area stays empty. A route's breadcrumb and actions sit in the toolbar row; on macOS they
+are the panel's first row. Notes and memories draw their columns as separate panels.
+
+**Narrow windows.** At 1100px and wider the detail is its own panel. Below 1100px it is a sheet
+over the list with a scrim and focus trap. Below 768px the sidebar is a drawer, panels go edge to
+edge with rounded top corners, who moves to a second line in the row, and detail is a full screen
+with a back button. At 200% zoom layout reflows. Boards and tables scroll inside their panel; the
+document never scrolls sideways. A scrolling pane shows "More below ↓" while content sits below.
 
 Parent: [Section index](README.md).
