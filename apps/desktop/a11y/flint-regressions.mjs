@@ -226,7 +226,7 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
         assert.equal(main.left, outer.right + 8);
         assert.equal(right.top, nativeToolbar ? 48 : 8);
         assert.equal(viewport.height - right.bottom, 8);
-        assert.equal(right.radius, "16px");
+        assert.equal(right.radius, "20px");
         assert.notEqual(right.color, frame.color);
         assert.equal(viewport.width - right.right, 8);
         const headerCenter = await centerY(header);
@@ -503,7 +503,7 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
         assert.equal(appearance.stone, null, "the retired stone attribute must not be set");
         assert.equal(appearance.stored, null, "a stored retired stone must be cleared");
         assert.equal(appearance.dark, mode === "dark");
-        assert.equal(appearance.card.toUpperCase().replace(/^#FFF$/, "#FFFFFF"), mode === "dark" ? "#171614" : "#FFFFFF", "active card color must resolve from the brand tokens");
+        assert.equal(appearance.card.toUpperCase().replace(/^#FFF$/, "#FFFFFF"), mode === "dark" ? "#0E0E0D" : "#FBFAF7", "active card color must resolve from the brand tokens");
         assert.match(appearance.bodyFont, /Geist/);
         assert.match(appearance.headingFont, /Geist/);
         assert.ok(appearance.loaded, "bundled font families must load");
@@ -708,7 +708,7 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
         el.focus({ preventScroll: true }); el.setSelectionRange(8, 17);
         const scroller = el.closest("[data-detail-root]").querySelector("[data-detail-scroll]");
         scroller.scrollTop = 40;
-        const main = document.getElementById("main"); main.scrollTop = 90;
+        const main = document.getElementById("main"); main.scrollTop = 40;
         return { detail: scroller.scrollTop, main: main.scrollTop };
       });
       assert.ok(before.detail > 0 && before.main > 0, `both detail and task-list scroll restoration must be exercised; received ${JSON.stringify(before)}`);
