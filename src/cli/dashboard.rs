@@ -39,6 +39,7 @@ use crate::domain::activity;
 use crate::domain::select::{Filter, SortKey};
 use crate::domain::tasks::{self, Availability};
 use crate::error::{Result, ShardsError};
+use crate::model::task::Task;
 
 /// How the dashboard is run.
 #[derive(Clone, Debug)]
@@ -157,14 +158,16 @@ pub struct DashFrame {
 pub fn snapshot(cfg: &Config, mine: bool) -> DashFrame {
     let report = crate::domain::lenses::status_report(cfg);
     let me: Option<&str> = cfg.agent();
+    // One scan of every task serves both the waiting agents and the recent rows' words.
+    let every = every_task(cfg);
     DashFrame {
-        agents: agent_rows(&report, mine, me, &waiting_identities(cfg)),
+        agents: agent_rows(&report, mine, me, &waiting_identities(cfg, &every)),
         tasks: TasksByState {
             ready: task_rows(cfg, mine, me, Availability::Ready, None),
             blocked: task_rows(cfg, mine, me, Availability::Blocked, None),
             claimed: task_rows(cfg, mine, me, Availability::Any, Some("claimed")),
         },
-        activity: activity_rows(cfg, mine),
+        activity: activity_rows(cfg, mine, &every),
         health: health_summary(&report, cfg),
     }
 }
@@ -199,14 +202,23 @@ fn agent_rows(
 /// The labels an agent sets on a task it holds when it waits for an answer.
 const NEEDS_INPUT_TAGS: [&str; 2] = ["needs-input", "awaiting-input"];
 
-/// Whoever holds (else owns) an open or claimed task tagged as waiting. Never the identity that
-/// reads `you`: your own task does not wait on you the way an agent's does.
-fn waiting_identities(cfg: &Config) -> HashSet<String> {
+/// Every task, open and done.
+fn every_task(cfg: &Config) -> Vec<Task> {
     let filter = Filter {
         sort: SortKey::Updated,
         limit: None,
         ..Filter::default()
     };
+    tasks::list(cfg, &filter, Availability::Any)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|view| view.item)
+        .collect()
+}
+
+/// Whoever holds (else owns) an open or claimed task tagged as waiting. Never the identity that
+/// reads `you`: your own task does not wait on you the way an agent's does.
+fn waiting_identities(cfg: &Config, every: &[Task]) -> HashSet<String> {
     // The same rule as `Ctx::you`: `[core].me`, else the acting identity.
     let you = cfg
         .core
@@ -214,17 +226,15 @@ fn waiting_identities(cfg: &Config) -> HashSet<String> {
         .as_deref()
         .filter(|name| !name.is_empty())
         .or_else(|| cfg.agent());
-    tasks::list(cfg, &filter, Availability::Any)
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|view| matches!(view.item.status.as_str(), "open" | "claimed"))
-        .filter(|view| {
-            view.item
-                .tags
+    every
+        .iter()
+        .filter(|task| matches!(task.status.as_str(), "open" | "claimed"))
+        .filter(|task| {
+            task.tags
                 .iter()
                 .any(|tag| NEEDS_INPUT_TAGS.contains(&tag.as_str()))
         })
-        .filter_map(|view| view.item.claimed_by.or(view.item.owner))
+        .filter_map(|task| task.claimed_by.clone().or_else(|| task.owner.clone()))
         .filter(|identity| you != Some(identity.as_str()))
         .collect()
 }
@@ -265,11 +275,12 @@ fn task_rows(
 
 /// The activity pane: the recent-activity lens, capped by its own default limit. `mine` is
 /// handed to the lens, which resolves the acting identity itself.
-fn activity_rows(cfg: &Config, mine: bool) -> Vec<ActivityRow> {
-    let ids = |status: &str| -> HashSet<String> {
-        task_rows(cfg, false, None, Availability::Any, Some(status))
-            .into_iter()
-            .map(|row| row.id)
+fn activity_rows(cfg: &Config, mine: bool, every: &[Task]) -> Vec<ActivityRow> {
+    let ids = |status: &str| -> HashSet<&str> {
+        every
+            .iter()
+            .filter(|task| task.status == status)
+            .map(|task| task.id.as_str())
             .collect()
     };
     let (done, cancelled) = (ids("done"), ids("cancelled"));
@@ -285,9 +296,9 @@ fn activity_rows(cfg: &Config, mine: bool) -> Vec<ActivityRow> {
     .iter()
     .map(|entry| {
         let mut row = to_activity_row(entry);
-        row.outcome = if done.contains(&row.id) {
+        row.outcome = if done.contains(row.id.as_str()) {
             "finished"
-        } else if cancelled.contains(&row.id) {
+        } else if cancelled.contains(row.id.as_str()) {
             "cancelled"
         } else if row.claimed_by.is_some() {
             "claimed"
@@ -2050,6 +2061,26 @@ mod tests {
         };
         assert_eq!(screen(&state, "2 need you").1, Color::Rgb(217, 95, 45));
         assert_eq!(screen(&state, "needs you").1, Color::Reset);
+    }
+
+    #[test]
+    fn a_failed_refresh_is_carnelian_only_when_no_agent_is() {
+        let mut state = DashState {
+            theme: Theme {
+                colour: true,
+                depth: Depth::Truecolor,
+                mark: false,
+            },
+            status: Some("refresh failed: x".to_string()),
+            ..DashState::default()
+        };
+        let carnelian = Color::Rgb(217, 95, 45);
+        assert_eq!(screen(&state, "refresh failed").1, carnelian);
+        state.frame.agents = vec![AgentRow {
+            needs_you: true,
+            ..agent("ops-agent")
+        }];
+        assert_eq!(screen(&state, "refresh failed").1, Color::Reset);
     }
 
     #[test]
