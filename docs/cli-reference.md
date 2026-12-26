@@ -5,8 +5,8 @@ the version you have installed. Back to the [README](../README.md).
 
 - [Basics](#basics): options, identity, output
 - [`task`](#shards-task) · [dependencies](#dependencies) · [agent loop](#an-agent-loop)
-- [`note`](#shards-note) · [`memory`](#shards-memory) · [`scratch`](#shards-scratch) · [`asset`](#shards-asset)
-- [`search`](#shards-search) · [`todoist`](#shards-todoist) · [`sync`](#shards-sync) · [overviews and admin](#overviews-and-admin) · [`daemon`](#shards-daemon)
+- [`note`](#shards-note) · [`memory`](#shards-memory) · [`scratch`](#shards-scratch) · [`asset`](#shards-asset) · [`agent`](#shards-agent)
+- [`search`](#shards-search) · [`todoist`](#shards-todoist) · [`sync`](#shards-sync) · [overviews and admin](#overviews-and-admin) · [`daemon`](#shards-daemon) · [`install`](#shards-install)
 - [Errors](#errors) · [deleting](#deleting)
 
 ## Basics
@@ -237,6 +237,17 @@ ready to pass to another program. `attach` embeds the asset in a note, task or m
 `remove` deletes the file for good, and refuses if something still uses it unless you pass `--force`. `gc`
 reports leftover files, and removes them with `--apply`.
 
+## `shards agent`
+
+```
+agent list
+agent show NAME
+agent new  NAME
+```
+
+Agent folders live in `agents/` beside the spaces. `new` creates the standard files that are missing and
+overwrites nothing. See [Workspaces](workspaces.md).
+
 ## `shards search`
 
 ```
@@ -369,6 +380,44 @@ After an upgrade, stop the daemon so that the next command starts the new versio
 
 If a command reports `outcome_unknown`, the connection was lost and the change may have been made. Read the item
 before you try again.
+
+## `shards install`
+
+```
+install [--agents claude,codex] [--dry-run] [--undo]
+install --local [DIR] [--dry-run] [--undo]
+```
+
+| Flag | Does |
+|---|---|
+| `--agents claude,codex` | Sets up only these agents. Default: every one found on PATH |
+| `--local [DIR]` | Writes the Shards instruction block into `DIR/AGENTS.md`, default this folder. Cannot be combined with `--agents` |
+| `--dry-run` | Prints every change and makes none |
+| `--undo` | Removes only what install added |
+
+- Without `--agents`, in a terminal, install lists the agents it found and lets you type numbers to leave some out.
+  Press Enter to keep them all.
+- For each agent it writes a local marketplace under `~/.shards/plugin/` and registers it through that agent's
+  own `plugin` commands. The plugin has the `shards` and `using-shards` skills and starts `shards-mcp`, with
+  `SHARDS_AGENT` set to `claude-code` or `codex`. It also sets `SHARDS_CONFIG_PATH` when you use a config other
+  than the default, and a later plain run keeps it; `--config` chooses again. `--vault` and `$SHARDS_VAULT` are not
+  carried into the plugin. `shards-mcp` must be on PATH or beside `shards`.
+- A separate `CLAUDE_CONFIG_DIR` or `CODEX_HOME` gets its own marketplace folder, so profiles do not affect each other.
+- A plugin you disabled stays disabled when install updates it.
+- The plugin it installs has no hooks. The guarded plugin is built separately; see [MCP reference](mcp-reference.md#local-agent-harness).
+- If an entry named `shards` already exists in the agent and install did not create it, install leaves it alone and says so.
+- When a config exists, the agent's identity is added to `[tasks].collections`. `--undo` does not remove it.
+  A running daemon is stopped so that it reads the new list, and started again if it was kept running or serves a
+  hub or the network. Restart the desktop app if it is open.
+- `--undo` unregisters the plugin and deletes its marketplace folder. With `--local`, it removes the marked blocks,
+  and deletes a file that is left empty.
+- `--local` writes the block between `<!-- shards:instructions:start -->` and `<!-- shards:instructions:end -->`.
+  It adds `@AGENTS.md` to `CLAUDE.md` inside its own marked block. It skips `CLAUDE.md` when that file is a link to
+  `AGENTS.md`, or already imports it. If `CLAUDE.md` is a link to another file, add `@AGENTS.md` to that file by hand.
+- Markers and `@AGENTS.md` lines inside a code fence are ignored.
+- If the markers are unpaired, out of order or repeated, a code fence is left open, or a file is not UTF-8, install
+  refuses and writes nothing.
+- Exit status is 1 when an agent's own command failed.
 
 ## Errors
 

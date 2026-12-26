@@ -424,29 +424,36 @@ fn a_week_offline_loses_nothing_and_reconnects_with_every_edit_delivered_once() 
     std::fs::remove_file(lock_path(f)).expect("release the lock");
 
     // A4: a short watch run keeps failing, never dies, and backs off 30, 60, 120 schedule seconds.
+    // Assert the deadlines the watcher persisted, never the moment this thread saw them: a stalled
+    // poller can delay or miss an observation, but cannot move a `next_due`.
     let before_watch = failures(f);
+    let started = chrono::Utc::now();
     let mut watcher = spawn_watch(f);
-    let mut seen: Vec<Instant> = Vec::new();
+    // (failures of this watcher, the `next_due` published with that count)
+    let mut dues: Vec<(u64, chrono::DateTime<chrono::Utc>)> = vec![(0, started)];
     wait_for("four watch failures", || {
-        let count = failures(f);
-        while (seen.len() as u64) < count.saturating_sub(before_watch) {
-            seen.push(Instant::now());
+        let status = status(f);
+        let count = status["consecutive_failures"].as_u64().unwrap_or(0);
+        let count = count.saturating_sub(before_watch);
+        if count > dues[dues.len() - 1].0 {
+            let due = status["next_due"].as_str().expect("next_due");
+            let due = chrono::DateTime::parse_from_rfc3339(due).expect("an RFC 3339 stamp");
+            dues.push((count, due.with_timezone(&chrono::Utc)));
         }
-        seen.len() >= 4
+        count >= 4
     });
-    let gaps: Vec<Duration> = seen.windows(2).map(|pair| pair[1] - pair[0]).collect();
-    assert!(
-        gaps[0] >= Duration::from_millis(250),
-        "30 s backoff (300 ms scaled): {gaps:?}"
-    );
-    assert!(
-        gaps[1] >= Duration::from_millis(550),
-        "60 s backoff: {gaps:?}"
-    );
-    assert!(
-        gaps[2] >= Duration::from_millis(1100),
-        "120 s backoff: {gaps:?}"
-    );
+    // Failure n starts no earlier than the deadline before it and publishes `its end + step n`, so
+    // two deadlines are at least the steps between them apart. 30, 60, 120, 240 schedule seconds
+    // at 10 ms each.
+    let steps = [300, 600, 1200, 2400];
+    for pair in dues.windows(2) {
+        let ((from, earlier), (to, later)) = (pair[0], pair[1]);
+        let wait: i64 = steps[from as usize..to as usize].iter().sum();
+        assert!(
+            later - earlier >= chrono::Duration::milliseconds(wait),
+            "failures {from}..{to} backed off less than {wait} ms: {dues:?}"
+        );
+    }
     assert!(watcher.alive(), "a failed sync never ends the loop");
     // The event follows the status write by a hair: wait for the fourth one.
     let error_events = |w: &Watcher| {

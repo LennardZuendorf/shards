@@ -9,7 +9,7 @@ use crate::error::Result;
 #[cfg(not(target_family = "wasm"))]
 mod native;
 #[cfg(not(target_family = "wasm"))]
-pub use native::{atomic_write, fresh_file_mode, replace_unchanged};
+pub use native::{atomic_write, create_new, fresh_file_mode, replace_unchanged};
 
 /// Replace `path` through a rename. The hub commits the whole in-memory tree to its database
 /// after the call, so there is no mode to keep and nothing to sync here.

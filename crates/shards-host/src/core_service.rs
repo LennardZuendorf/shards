@@ -233,6 +233,9 @@ impl CoreLock {
 impl Drop for CoreLock {
     fn drop(&mut self) {
         self.clear_state();
+        // Closing is not enough: a child forked by another thread shares this open file, and
+        // with it the lock, until it execs.
+        let _ = flock(&self._file, FlockOperation::Unlock);
     }
 }
 
@@ -401,6 +404,21 @@ mod tests {
             CoreLock::try_acquire(tmp.path()).unwrap().is_some(),
             "released"
         );
+    }
+
+    #[test]
+    fn dropping_the_lock_releases_it_while_a_child_still_holds_the_descriptor() {
+        find_home_first();
+        let tmp = tempfile::tempdir().unwrap();
+        let lock = CoreLock::try_acquire(tmp.path()).unwrap().unwrap();
+        // What a process forked by another thread holds until it execs: the same open file.
+        let inherited = lock._file.try_clone().unwrap();
+        drop(lock);
+        assert!(
+            CoreLock::try_acquire(tmp.path()).unwrap().is_some(),
+            "released"
+        );
+        drop(inherited);
     }
 
     #[test]

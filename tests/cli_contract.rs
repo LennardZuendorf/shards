@@ -55,6 +55,7 @@ fn a_sub_app_with_no_subcommand_prints_its_help_to_stdout_and_exits_two() {
         ("scratch", "Keep this session's working state, per agent."),
         ("asset", "Store files beside the vault, content-addressed."),
         ("config", "Inspect and edit the shards config."),
+        ("agent", "Agent folders: list them"),
     ] {
         let out = fixture.cmd().arg(command).output().expect("run shards");
         assert_eq!(out.status.code(), Some(2), "{command}");
@@ -74,6 +75,7 @@ const GROUP_JSON_HINTS: &[(&str, &str)] = &[
     ("memory", "memory list"),
     ("scratch", "scratch list"),
     ("asset", "asset list"),
+    ("agent", "agent list"),
     ("config", "config show"),
     ("daemon", "daemon status"),
 ];
@@ -190,6 +192,7 @@ fn root_help_lists_the_commands_in_the_fixed_order() {
         "memory",
         "scratch",
         "asset",
+        "agent",
         "init",
         "status",
         "reindex",

@@ -1,6 +1,7 @@
 //! Domain logic, one module per space plus the shared selection primitives.
 
 pub mod activity;
+pub mod agents;
 pub mod assets;
 pub mod claim_session;
 pub mod context;

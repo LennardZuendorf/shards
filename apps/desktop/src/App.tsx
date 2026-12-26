@@ -8,6 +8,7 @@ import { startLocaleSync } from "@/lib/locale";
 import { queryClient } from "@/lib/query";
 import { AppShell } from "@/app/AppShell";
 import { ThemeSync } from "@/app/ThemeControls";
+import { SetupGate } from "@/views/setup/SetupGate";
 
 /** R38: one listener for the locale overrides; date formatters read the store and subscribe themselves. */
 function LocaleSync() {
@@ -25,7 +26,9 @@ export default function App() {
       <MotionConfig reducedMotion="user">
         <QueryClientProvider client={queryClient}>
           <TooltipProvider delayDuration={400}>
-            <AppShell />
+            <SetupGate>
+              <AppShell />
+            </SetupGate>
             <Toaster position="bottom-left" closeButton={false} visibleToasts={TOAST_VISIBLE} duration={TOAST_MS} offset={16} />
           </TooltipProvider>
         </QueryClientProvider>

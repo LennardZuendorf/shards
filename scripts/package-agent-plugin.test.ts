@@ -13,6 +13,13 @@ function setup(t:TestContext) {
  const root=fs.mkdtempSync(path.join(fs.realpathSync(tmpdir()),'shards-package-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
  const binary=path.join(root,'shards-harness');const data=Buffer.alloc(32);data.writeUInt32LE(0xfeedfacf,0);data.writeUInt32LE(0x0100000c,4);data.writeUInt32LE(2,12);fs.writeFileSync(binary,data,{mode:0o755});fs.copyFileSync(binary,path.join(root,'shards-daemon'));return {root,binary};
 }
+test('source plugin runs shards-mcp from PATH and auto-loads no hooks',()=>{
+ for(const [file,extra] of [['.mcp.json',{}],['mcp.json',{type:'stdio'}]] as const)
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(source,file),'utf8')).mcpServers.shards,{command:'shards-mcp',args:[],...extra});
+ assert.ok(!fs.existsSync(path.join(source,'hooks')));
+ const codex=JSON.parse(fs.readFileSync(path.join(source,'.codex-plugin/plugin.json'),'utf8'));
+ assert.equal(codex.name,'shards');assert.equal(codex.version,releaseVersion);assert.equal(codex.mcpServers,'./mcp.json');assert.equal(codex.skills,'./skills/');assert.equal(codex.hooks,undefined);
+});
 test('per-host legacy layouts ship native executable, verified metadata and two skills',t=>{
  const {root,binary}=setup(t);
  for(const host of ['claude','codex'] as const) {
@@ -26,6 +33,8 @@ test('per-host legacy layouts ship native executable, verified metadata and two 
   const mcp=JSON.parse(fs.readFileSync(path.join(out,host==='claude'?'.mcp.json':'mcp.json'),'utf8')).mcpServers.shards;
   assert.equal(mcp.command,host==='claude'?'${CLAUDE_PLUGIN_ROOT}/bin/shards-harness':'${PLUGIN_ROOT}/bin/shards-harness');assert.deepEqual(mcp.args,['--mcp']);
   assert.ok(!fs.existsSync(path.join(out,host==='claude'?'.codex-plugin':'.claude-plugin')));
+  assert.deepEqual(fs.readdirSync(path.join(out,'hooks')),[host==='claude'?'hooks.json':'codex.json']);
+  assert.ok(!fs.existsSync(path.join(out,'guard')));
  }
 });
 test('deterministic artifacts and exclusive output',t=>{
@@ -74,7 +83,7 @@ test('prepared release packages both native hosts with synchronized plugin versi
  fs.cpSync(source,path.join(repo,'plugins/shards'),{recursive:true});
  const prepared=spawnSync(process.execPath,[path.join(repo,'scripts/release/version.mjs'),'prepare','0.3.0'],{encoding:'utf8'});
  assert.equal(prepared.status,0,prepared.stderr);
- for(const relative of ['plugin.json','.claude-plugin/plugin.json'])assert.equal(JSON.parse(fs.readFileSync(path.join(repo,'plugins/shards',relative),'utf8')).version,'0.3.0');
+ for(const relative of ['plugin.json','.claude-plugin/plugin.json','.codex-plugin/plugin.json'])assert.equal(JSON.parse(fs.readFileSync(path.join(repo,'plugins/shards',relative),'utf8')).version,'0.3.0');
  for(const host of ['claude','codex']) {
   const output=path.join(root,'prepared-'+host);
   const result=spawnSync(process.execPath,[path.join(repo,'scripts/package-agent-plugin.ts'),'--host',host,'--output',output,'--binary',binary],{encoding:'utf8'});
@@ -153,7 +162,7 @@ test('bound hooks reject unsupported execution fields',t=>{
  const {root,binary}=setup(t),config=path.join(root,'config');fs.writeFileSync(config,'');
  const copy=path.join(root,'source');fs.cpSync(source,copy,{recursive:true});
  for(const field of [{args:['x']},{shell:'powershell'}]) {
-  const file=path.join(copy,'hooks/hooks.json');const hooks=JSON.parse(fs.readFileSync(path.join(source,'hooks/hooks.json'),'utf8'));Object.assign(hooks.hooks.SessionStart[0].hooks[0],field);fs.writeFileSync(file,JSON.stringify(hooks));
+  const file=path.join(copy,'guard/hooks.json');const hooks=JSON.parse(fs.readFileSync(path.join(source,'guard/hooks.json'),'utf8'));Object.assign(hooks.hooks.SessionStart[0].hooks[0],field);fs.writeFileSync(file,JSON.stringify(hooks));
   const output=path.join(root,'bad');assert.throws(()=>packagePlugin({source:copy,output,host:'claude',binary,marketplace:true,config,vault:root,agent:'test'}),/unsupported bound hook execution/);assert.ok(!fs.existsSync(output));
  }
 });

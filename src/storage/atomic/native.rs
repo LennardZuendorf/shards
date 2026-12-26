@@ -49,6 +49,29 @@ fn replace(path: &Path, contents: &str, ready: impl FnOnce() -> Result<bool>) ->
     Ok(true)
 }
 
+/// Write `contents` to `path` only if nothing is there, in one step: the file appears complete
+/// or not at all, and `false` means something already had the name.
+pub fn create_new(path: &Path, contents: &str) -> Result<bool> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(parent)?;
+    let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+    temp.write_all(contents.as_bytes())?;
+    temp.flush()?;
+    match_destination_mode(temp.as_file(), path);
+    temp.as_file().sync_all()?;
+    match temp.persist_noclobber(path) {
+        Ok(_) => {
+            fsync_dir(parent);
+            Ok(true)
+        }
+        Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        Err(e) => Err(ShardsError::Io(e.error)),
+    }
+}
+
 /// The mode a brand-new file gets: `0o666 & !umask`.
 ///
 /// The process umask is read exactly once and cached. Reading it is a process-global

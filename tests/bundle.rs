@@ -43,7 +43,8 @@ const WORKFLOW_SKILL: &str = "plugins/shards/skills/using-shards/SKILL.md";
 const SKILLS: [&str; 2] = [SKILL, WORKFLOW_SKILL];
 const PLUGIN_JSON: &str = "plugins/shards/.claude-plugin/plugin.json";
 const MCP_JSON: &str = "plugins/shards/.mcp.json";
-const BUNDLED_HOOKS: &str = "plugins/shards/hooks/hooks.json";
+const BUNDLED_HOOKS: &str = "plugins/shards/guard/hooks.json";
+const CODEX_JSON: &str = "plugins/shards/.codex-plugin/plugin.json";
 const CANONICAL_HOOKS: &str = "hooks/session_start.json";
 const MARKETPLACE: &str = ".claude-plugin/marketplace.json";
 
@@ -227,20 +228,45 @@ fn all_native_binaries_are_built() {
 }
 
 #[test]
-fn the_mcp_json_uses_enrollment_aware_wrapper() {
-    for (path, root) in [
-        (MCP_JSON, "${CLAUDE_PLUGIN_ROOT}"),
-        ("plugins/shards/mcp.json", "${PLUGIN_ROOT}"),
-    ] {
+fn the_source_mcp_json_runs_shards_mcp_from_path() {
+    for path in [MCP_JSON, "plugins/shards/mcp.json"] {
         let json = read_json(path);
         let servers = json["mcpServers"].as_object().unwrap();
         assert_eq!(servers.len(), 1);
         let server = &servers["shards"];
-        assert_eq!(server["command"], format!("{root}/bin/shards-harness"));
-        assert_eq!(server["args"], serde_json::json!(["--mcp"]));
+        assert_eq!(server["command"], "shards-mcp");
+        assert_eq!(server["args"], serde_json::json!([]));
         if path.ends_with("/mcp.json") {
+            // Codex reads the root `plugin.json` first, and takes its servers only from an
+            // `mcp.json` that declares the Agent Plugins schema.
+            assert_eq!(
+                json["$schema"],
+                "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json"
+            );
             assert_eq!(server["type"], "stdio");
         }
+    }
+}
+
+#[test]
+fn the_codex_manifest_registers_the_server_and_skills_without_hooks() {
+    let codex = read_json(CODEX_JSON);
+    let root = read_json("plugins/shards/plugin.json");
+    assert_eq!(codex["name"], root["name"]);
+    assert_eq!(codex["version"], root["version"]);
+    assert_eq!(codex["mcpServers"], "./mcp.json");
+    assert_eq!(codex["skills"], "./skills/");
+    assert!(codex.get("hooks").is_none());
+}
+
+#[test]
+fn the_source_plugin_auto_loads_no_hooks() {
+    // Both hosts discover `hooks/hooks.json` on their own; the guarded build adds it back.
+    assert!(!repo_root().join("plugins/shards/hooks").exists());
+    for path in [PLUGIN_JSON, CODEX_JSON, "plugins/shards/plugin.json"] {
+        let text = read(path);
+        assert!(!text.contains("\"extensions\""), "{path}");
+        assert!(!text.contains("\"hooks\""), "{path}");
     }
 }
 
@@ -251,6 +277,7 @@ fn only_real_binaries_appear_as_command_words_in_bundle_json() {
         BUNDLED_HOOKS,
         CANONICAL_HOOKS,
         PLUGIN_JSON,
+        CODEX_JSON,
         MARKETPLACE,
     ] {
         let text = read(rel);
@@ -270,7 +297,7 @@ fn both_hook_files_are_byte_identical() {
     assert_eq!(read(BUNDLED_HOOKS), read(CANONICAL_HOOKS));
     for (path, root, host) in [
         (CANONICAL_HOOKS, "${CLAUDE_PLUGIN_ROOT}", "claude"),
-        ("plugins/shards/hooks/codex.json", "${PLUGIN_ROOT}", "codex"),
+        ("plugins/shards/guard/codex.json", "${PLUGIN_ROOT}", "codex"),
     ] {
         let json = read_json(path);
         for event in [
@@ -291,10 +318,6 @@ fn both_hook_files_are_byte_identical() {
     let codex = read_json("plugins/shards/plugin.json");
     assert_eq!(codex["name"], claude["name"]);
     assert_eq!(codex["version"], claude["version"]);
-    assert_eq!(
-        codex["extensions"]["com.openai"]["hooks"],
-        "./hooks/codex.json"
-    );
 }
 
 #[test]
@@ -557,15 +580,63 @@ fn the_skill_describes_the_tag_grammar_correctly() {
     );
 }
 
+#[test]
+fn the_skill_tags_a_task_that_waits_or_failed() {
+    let body = Skill::load().body;
+    for needle in ["+needs-input", "+agent-error", "-needs-input,-agent-error"] {
+        assert!(body.contains(needle), "SKILL.md never mentions {needle}");
+    }
+    assert!(!body.contains("has no daemon"));
+    assert!(body.contains("shards-daemon"));
+}
+
+#[test]
+fn both_skills_open_with_the_triggers_and_the_limits() {
+    for path in SKILLS {
+        let body = Skill::load_from(path).body;
+        let first = body
+            .find("\n## ")
+            .map(|at| &body[at + 1..])
+            .unwrap_or_default();
+        assert!(first.starts_with("## When to use Shards"), "{path}");
+        for needle in [
+            "| When | Do |",
+            "No task for",
+            "Never",
+            "Coding needs no task",
+            "Memory needs no adoption",
+            "shards:instructions",
+            "enrolled",
+            "only when asked",
+        ] {
+            assert!(body.contains(needle), "{path} never says {needle}");
+        }
+    }
+}
+
+#[test]
+fn the_install_flags_the_skill_names_exist() {
+    let section = Skill::load().command_surface().to_string();
+    for flag in ["--local", "--agents", "--dry-run", "--undo"] {
+        assert!(section.contains(flag), "SKILL.md should name `{flag}`");
+        assert!(
+            help_for(&["install"]).contains(flag),
+            "install lacks {flag}"
+        );
+    }
+}
+
 // ---------------------------------------------------------------------------------------
 // SKILL.md vs the live clap tree
 // ---------------------------------------------------------------------------------------
 
 /// The verb families the command-surface section must document, in `{a,b,c}` form.
-const EXPECTED_FAMILIES: [&str; 6] = ["note", "task", "memory", "scratch", "asset", "config"];
+const EXPECTED_FAMILIES: [&str; 8] = [
+    "note", "task", "memory", "scratch", "asset", "config", "sync", "todoist",
+];
 
 /// Top-level leaves the command-surface section must name.
-const EXPECTED_LEAVES: [&str; 8] = [
+const EXPECTED_LEAVES: [&str; 9] = [
     "search",
     "recent-activity",
     "build-context",
@@ -574,6 +645,7 @@ const EXPECTED_LEAVES: [&str; 8] = [
     "session-start",
     "init",
     "watch",
+    "install",
 ];
 
 #[test]
@@ -584,7 +656,7 @@ fn every_command_group_the_skill_names_exists_in_the_clap_tree() {
     assert_eq!(
         families,
         EXPECTED_FAMILIES.iter().map(|s| s.to_string()).collect(),
-        "the command-surface section must document exactly the five spaces plus config"
+        "the command-surface section must document the five spaces, config, sync and todoist"
     );
 
     let root = subcommands(&[]);

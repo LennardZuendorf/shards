@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-shards-setup-status"
+description = "Enables the shards_setup_status command without any pre-configured scope."
+commands.allow = ["shards_setup_status"]
+
+[[permission]]
+identifier = "deny-shards-setup-status"
+description = "Denies the shards_setup_status command without any pre-configured scope."
+commands.deny = ["shards_setup_status"]

@@ -1,6 +1,6 @@
 ---
 type: hub
-updated: 2026-12-04
+updated: 2026-12-25
 ---
 
 # CLI and MCP conventions — Product
@@ -14,6 +14,7 @@ Current contracts and decisions for product-cli.
 - [Output classes](product-cli-output-classes.md).
 - [Errors and degradation](product-cli-errors-and-degradation.md).
 - [Which space wins](product-cli-which-space-wins.md).
+- [Install and adoption](product-cli-install.md).
 - [MCP surface](product-cli-mcp-surface.md).
 - [Terminal dashboard](product-cli-terminal-dashboard.md).
 - [Requirements (1/11)](product-cli-requirements-1.md).

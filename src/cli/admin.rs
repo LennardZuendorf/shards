@@ -522,6 +522,16 @@ pub fn effective_config(cfg: &Config, cfg_path: &Path) -> Json {
     tasks.insert("strict".to_string(), Json::Bool(cfg.tasks.strict));
     root.insert("tasks".to_string(), Json::Object(tasks));
 
+    let mut agents = Map::new();
+    agents.insert(
+        "dir".to_string(),
+        match &cfg.agents_dir {
+            Some(dir) => Json::String(dir.display().to_string()),
+            None => Json::Bool(false),
+        },
+    );
+    root.insert("agents".to_string(), Json::Object(agents));
+
     // Only when the config has a `[todoist]` table, like the reader. Nothing here is a secret:
     // `token_env` is a variable name, never the token.
     if let Some(todoist) = &cfg.todoist {
@@ -769,6 +779,36 @@ pub fn remove_config_table(cfg_path: &Path, table: &str) -> Result<()> {
         crate::storage::atomic_write(cfg_path, &doc.to_string())?;
     }
     Ok(())
+}
+
+/// Add `names` to a restricted `[tasks].collections`, keeping the file as it is. An empty or
+/// absent roster stays open. Returns the names that were missing; `write` false only reports.
+pub(crate) fn add_to_roster(cfg_path: &Path, names: &[&str], write: bool) -> Result<Vec<String>> {
+    let _guard = write.then(|| lock_config(cfg_path)).transpose()?;
+    let text = std::fs::read_to_string(cfg_path)?;
+    let mut doc = text.parse::<toml_edit::DocumentMut>().map_err(|e| {
+        ShardsError::Validation(format!("invalid config at {}: {e}", cfg_path.display()))
+    })?;
+    let Some(roster) = doc
+        .get_mut("tasks")
+        .and_then(|tasks| tasks.get_mut("collections"))
+        .and_then(toml_edit::Item::as_array_mut)
+        .filter(|roster| !roster.is_empty())
+    else {
+        return Ok(Vec::new());
+    };
+    let missing: Vec<String> = names
+        .iter()
+        .filter(|name| !roster.iter().any(|v| v.as_str() == Some(name)))
+        .map(ToString::to_string)
+        .collect();
+    for name in &missing {
+        roster.push(name.as_str());
+    }
+    if write && !missing.is_empty() {
+        crate::storage::atomic_write(&crate::storage::realpath(cfg_path), &doc.to_string())?;
+    }
+    Ok(missing)
 }
 
 fn lock_config(path: &Path) -> Result<crate::storage::lock::LockGuard> {
@@ -1075,7 +1115,8 @@ mod tests {
                 "core",
                 "spaces",
                 "search",
-                "tasks"
+                "tasks",
+                "agents"
             ]
         );
         assert_eq!(payload["core"]["agent"], Json::String("test-agent".into()));

@@ -87,6 +87,12 @@ fn race(f: &VaultFixture, argvs: &[Vec<String>]) -> Vec<i32> {
                     "shards {argv:?}: {}",
                     String::from_utf8_lossy(&output.stderr)
                 );
+                // Why the daemon closed is only in its log, which outlives the temp dir unread.
+                if String::from_utf8_lossy(&output.stderr).contains("shutting down") {
+                    let log = shards::core_spawn::state_dir(&f.vault)
+                        .and_then(|dir| std::fs::read_to_string(dir.join("core.log")).ok());
+                    eprintln!("daemon log: {}", log.unwrap_or_default());
+                }
             }
             output.status.code().unwrap_or(-1)
         })

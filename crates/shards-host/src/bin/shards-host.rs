@@ -2367,11 +2367,12 @@ async fn serve(
         tokio::try_join!(unix, tcp, net).map(|_| ())
     };
     tokio::pin!(servers);
+    let mut cause = "";
     let stopped_early = tokio::select! {
         result = &mut servers => Some(result),
-        () = signal => None,
-        () = core.quit.notified() => None,
-        () = core.idle_exit() => None,
+        () = signal => { cause = "signal"; None }
+        () = core.quit.notified() => { cause = "shutdown request"; None }
+        () = core.idle_exit() => { cause = "idle"; None }
     };
     core.lifecycle
         .lock()
@@ -2386,7 +2387,7 @@ async fn serve(
         }
         Some(Ok(())) => 0,
         None => {
-            eprintln!("shards-daemon: shutting down");
+            eprintln!("shards-daemon: shutting down ({cause})");
             // SSE leases may stay connected. Limit their grace independently of
             // admitted jobs, which can run long after the last HTTP request finished.
             let _ = tokio::time::timeout(SHUTDOWN_GRACE, &mut servers).await;

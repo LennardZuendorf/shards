@@ -92,9 +92,9 @@ interface RecurMatch {
 /** Match a recurrence phrase at the start of `rest` (the text right after `every ` / `every! `). */
 function matchRecurrence(rest: string): RecurMatch | null {
   let m: RegExpExecArray | null;
-  // "month on the 1st" / "month on the 15th"
-  if ((m = /^(?:(\d+)\s+months?|month)\s+on\s+the\s+(\d{1,2})(?:st|nd|rd|th)?\b/i.exec(rest))) {
-    const day = Number(m[2]);
+  // "month on the 1st" / "month on 15th"; without "the" the ordinal suffix is required.
+  if ((m = /^(?:(\d+)\s+months?|month)\s+on\s+(?:the\s+(\d{1,2})(?:st|nd|rd|th)?|(\d{1,2})(?:st|nd|rd|th))\b/i.exec(rest))) {
+    const day = Number(m[2] ?? m[3]);
     if (day >= 1 && day <= 31) return { rule: { freq: "MONTHLY", interval: Number(m[1] ?? 1), bymonthdays: [day] }, length: m[0].length };
   }
   // "15th" / "1st of the month"

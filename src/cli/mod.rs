@@ -5,11 +5,13 @@
 //! non-admin subcommand, then merged by [`crate::ctx::Ctx::coalesce`] (the R6 flag contract).
 
 pub mod admin;
+pub mod agent;
 pub mod asset;
 pub mod daemon_capabilities;
 pub mod daemon_request;
 pub mod dashboard;
 pub mod forward;
+pub mod install;
 pub mod lens;
 pub mod memory;
 pub mod note;
@@ -158,6 +160,11 @@ pub enum Command {
     Asset(AssetArgs),
     #[command(
         display_order = 7,
+        about = "Agent folders: list them, show their routines and tasks."
+    )]
+    Agent(AgentArgs),
+    #[command(
+        display_order = 7,
         about = "Write ~/.shards/config.toml (or $SHARDS_CONFIG_PATH); --force to overwrite."
     )]
     #[serde(skip)]
@@ -231,6 +238,12 @@ pub enum Command {
     #[command(display_order = 22, about = "Manage the local vault daemon.")]
     #[serde(skip)]
     Daemon(DaemonArgs),
+    #[command(
+        display_order = 23,
+        about = "Register Shards with Claude Code and Codex, or write its instructions into a folder."
+    )]
+    #[serde(skip)]
+    Install(InstallArgs),
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1117,6 +1130,45 @@ pub enum MemorySub {
 // scratch
 // ---------------------------------------------------------------------------------------
 
+/// `shards agent`.
+#[derive(Args, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
+pub struct AgentArgs {
+    #[command(subcommand)]
+    pub sub: Option<AgentSub>,
+}
+
+/// `shards agent …` in registration order.
+#[derive(Subcommand, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
+pub enum AgentSub {
+    #[command(display_order = 1, about = "List agent folders.")]
+    List {
+        #[command(flatten)]
+        out: OutFlags,
+    },
+    #[command(
+        display_order = 2,
+        about = "Show an agent's files, routines and unfinished tasks."
+    )]
+    Show {
+        #[arg(help = "Agent name (its folder name).")]
+        name: String,
+        #[command(flatten)]
+        out: OutFlags,
+    },
+    #[command(
+        display_order = 3,
+        about = "Create an agent folder, or add the standard files it lacks."
+    )]
+    New {
+        #[arg(help = "Agent name: lowercase letters, digits and '-'.")]
+        name: String,
+        #[command(flatten)]
+        out: OutFlags,
+    },
+}
+
 /// `shards scratch`.
 #[derive(Args, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "snake_case")]
@@ -1944,6 +1996,34 @@ pub enum ConfigSub {
     },
 }
 
+/// `shards install`.
+#[derive(Args, Debug)]
+pub struct InstallArgs {
+    #[arg(
+        long,
+        value_name = "AGENTS",
+        value_delimiter = ',',
+        value_parser = ["claude", "codex"],
+        conflicts_with = "local",
+        help = "Agents to set up, comma-separated (default: every one found on PATH)."
+    )]
+    pub agents: Vec<String>,
+    #[arg(
+        long,
+        value_name = "DIR",
+        num_args = 0..=1,
+        default_missing_value = ".",
+        help = "Write the Shards instruction block into DIR/AGENTS.md (default: this folder)."
+    )]
+    pub local: Option<PathBuf>,
+    #[arg(long = "dry-run", help = "Print every change and make none.")]
+    pub dry_run: bool,
+    #[arg(long, help = "Remove only what install added.")]
+    pub undo: bool,
+    #[command(flatten)]
+    pub out: OutFlags,
+}
+
 /// `shards completions`.
 #[derive(Args, Debug)]
 pub struct CompletionsArgs {
@@ -2119,6 +2199,7 @@ const JSON_SUBCOMMAND: &[(&str, Option<&str>)] = &[
     ("memory", Some("list")),
     ("scratch", Some("list")),
     ("asset", Some("list")),
+    ("agent", Some("list")),
     ("sync", Some("status")),
     ("config", Some("show")),
     ("daemon", Some("status")),
@@ -2185,6 +2266,10 @@ pub fn dispatch(ctx: &mut Ctx, command: Command) -> Result<i32> {
             None => bare_group(ctx, "asset"),
             Some(sub) => asset::run(ctx, sub).map(|()| 0),
         },
+        Command::Agent(args) => match args.sub {
+            None => bare_group(ctx, "agent"),
+            Some(sub) => agent::run(ctx, sub).map(|()| 0),
+        },
         Command::Init(args) => admin::init(ctx, args).map(|()| 0),
         Command::Status(args) => admin::status(ctx, args).map(|()| 0),
         Command::Reindex(args) => admin::reindex(ctx, args).map(|()| 0),
@@ -2206,6 +2291,7 @@ pub fn dispatch(ctx: &mut Ctx, command: Command) -> Result<i32> {
             Some(sub) => admin::config(ctx, sub).map(|()| 0),
         },
         Command::Completions(args) => admin::completions(ctx, args).map(|()| 0),
+        Command::Install(args) => install::run(ctx, args),
         Command::Mcp(args) => Ok(crate::mcp::serve_as(
             &mut std::io::stdin().lock(),
             &mut std::io::stdout(),
@@ -2261,6 +2347,7 @@ mod tests {
                 "memory",
                 "scratch",
                 "asset",
+                "agent",
                 "init",
                 "status",
                 "reindex",
@@ -2276,7 +2363,8 @@ mod tests {
                 "config",
                 "completions",
                 "mcp",
-                "daemon"
+                "daemon",
+                "install"
             ]
         );
     }
