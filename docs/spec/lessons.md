@@ -1254,3 +1254,8 @@ after credential repair. Never print the secret while diagnosing repository perm
 **Tags:** cli, daemon, compatibility, serde
 **Date:** 2026-12-26
 **Pinned-by:** the_wire_form_an_older_daemon_reads_is_unchanged (src/style.rs)
+
+### A virtualizer that joins a scrolled pane scrolls it
+**Pattern:** task lists were windowed with one virtualizer per group over the shared `#main` scroller. `@tanstack/react-virtual` writes its `initialOffset` (0) to the element when it attaches, so expanding a group or passing 80 rows would have thrown a long list back to the top. jsdom tests at offset 0 passed; a review found it.
+**Rule:** pass `initialOffset` with the element's current `scrollTop`, and test windowing on a pane that is already scrolled.
+**Tags:** desktop, virtualisation, scroll, testing
