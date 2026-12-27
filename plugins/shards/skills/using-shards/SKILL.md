@@ -224,7 +224,9 @@ Cancellation requires actual abandonment and operator approval. A failed attempt
 
 ## Scheduled runs
 
-Shards never starts an agent. When a schedule starts you with no one watching:
+Shards never starts an agent. When a schedule starts you with no one watching, these steps need an identity
+that only that schedule uses, such as `worker`. Under a shared one (`claude-code`, `codex`), leave existing
+claims alone: they may belong to a live session. Take only an open, ready task.
 
 1. Take one task. Resume one whose `claimed_by` is you first; otherwise pick from
    `shards_task_list {mine:true,status:"open",ready:true,limit:-1}` and skip `needs-input` and `agent-error`.

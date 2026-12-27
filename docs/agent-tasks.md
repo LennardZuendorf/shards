@@ -101,11 +101,12 @@ Save as `~/shards-worker/run.sh` and make it executable (`chmod +x`). It needs [
 set -eu
 # Cron has a short PATH. Add the folders that hold shards, claude and jq.
 PATH="$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
-cd "$(dirname "$0")"
+dir=$(cd "$(dirname "$0")" && pwd)
+prompt=$(cat "$dir/prompt.md")
 
-# One run at a time. After a crash or a reboot mid-run, remove the folder by hand.
-mkdir lock 2>/dev/null || exit 0
-trap 'rmdir lock' EXIT
+# One run at a time. After a crash or a reboot mid-run, remove the lock folder by hand.
+mkdir "$dir/lock" 2>/dev/null || exit 0
+trap 'rmdir "$dir/lock"' EXIT
 
 # --mine lists what the worker owns or has claimed, so check who holds each one. A leading --owner
 # would also filter by owner and miss a claim on a task that was reassigned.
@@ -117,8 +118,11 @@ ready=$(printf '%s' "$open" |
   jq '[.tasks[] | select(.tags | any(. == "needs-input" or . == "agent-error") | not)] | length')
 [ "$held" -gt 0 ] || [ "$ready" -gt 0 ] || exit 0
 
-claude -p "$(cat prompt.md)" \
-  --mcp-config mcp.json --strict-mcp-config \
+# The folder the agent works in. Change it for tasks about files elsewhere.
+cd "$dir"
+
+claude -p "$prompt" \
+  --mcp-config "$dir/mcp.json" --strict-mcp-config \
   --permission-mode dontAsk \
   --allowedTools "mcp__shards" \
   --disallowedTools "mcp__shards__shards_task_cancel,mcp__shards__shards_memory_forget" \
@@ -137,7 +141,7 @@ What the flags do:
   if `shards install` registered another one.
 - `--permission-mode dontAsk` denies anything that would ask you. Only the Shards tools are allowed here, so
   a task that needs to edit files or run commands ends as `needs-input` or `agent-error`. Add the tools it
-  needs to `--allowedTools`, and `cd` to the folder it should work in. Allow rules in your Claude Code
+  needs to `--allowedTools`, and change the `cd` line to the folder it should work in. Allow rules in your Claude Code
   settings apply too.
 - `--max-budget-usd` caps one run.
 
@@ -178,7 +182,7 @@ SHARDS_AGENT = "worker"
 In `run.sh`, replace the `claude` command with:
 
 ```sh
-codex exec -p shards-worker --skip-git-repo-check --sandbox read-only "$(cat prompt.md)" < /dev/null
+codex exec -p shards-worker --skip-git-repo-check --sandbox read-only "$prompt" < /dev/null
 ```
 
 `default_tools_approval_mode = "approve"` is required. Without it, `codex exec` cancels every Shards call
