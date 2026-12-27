@@ -15,14 +15,11 @@ of this section and in [plan.md](../../flows/delivery/README.md) § Spec vs Impl
 `Host::call(tool, args) -> Result<Json, CallError>` (blocking; transports run it on a blocking
 thread). Success is `{value, list}` on both transports: `value` is the core's raw result (an
 object, or a bare array for list tools) and `list` says which. `shards_*` names go to
-`mcp::tools::Server::call` unchanged (43 tools; v2 adds parameters, not tools), except that `shards_task_list` and `shards_task_get` replies gain `source` and `sync_state` ([features/todoist-sync/tech.md](../../features/todoist-sync/tech.md)). `host_*` names go
+`mcp::tools::Server::call` unchanged (43 tools; v2 adds parameters, not tools; `shards_task_list` `all: true` lifts the `limit` cap and ignores `limit`, as `task list --all` does), except that `shards_task_list` and `shards_task_get` replies gain `source` and `sync_state` ([features/todoist-sync/tech.md](../../features/todoist-sync/tech.md)). `host_*` names go
 to the UI-only table. Failure is `CallError`, serialised as `{kind: "domain", message}`, where
 `message` is the core's JSON error envelope as a string (`kind`, `message`, `next_action`,
 structured fields), or `{kind: "unknown", message}` for a host fault. Tauri: command
 `shards_call(tool, args)` (async + `spawn_blocking`). HTTP: `POST /api/call/{tool}`, body = args.
-
-**Uncapped task list.** `shards_task_list` caps at `limit` (default 20). `all: true` returns every
-match and ignores `limit`, as `task list --all` does.
 
 `HOST_TOOLS` has 20 names: 19 tools plus one alias. Every tool is UI-only (pinned by
 `agent_mcp_never_dispatches_a_host_tool`).
