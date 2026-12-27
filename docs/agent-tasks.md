@@ -107,10 +107,11 @@ cd "$(dirname "$0")"
 mkdir lock 2>/dev/null || exit 0
 trap 'rmdir lock' EXIT
 
-# --mine also lists your tasks that someone else has claimed, so check who holds each one.
-held=$(shards --owner worker task list --mine --status claimed --all --json |
+# --mine lists what the worker owns or has claimed, so check who holds each one. A leading --owner
+# would also filter by owner and miss a claim on a task that was reassigned.
+held=$(SHARDS_AGENT=worker shards task list --mine --status claimed --all --json |
   jq '[.tasks[] | select(.claimed_by == "worker")] | length')
-ready=$(shards --owner worker task list --mine --ready --all --json |
+ready=$(SHARDS_AGENT=worker shards task list --mine --ready --all --json |
   jq '[.tasks[] | select(.tags | any(. == "needs-input" or . == "agent-error") | not)] | length')
 [ "$held" -gt 0 ] || [ "$ready" -gt 0 ] || exit 0
 
@@ -216,7 +217,7 @@ The next run takes the task again and reads your answer. `agent-error` works the
 |---|---|
 | Nothing runs | Run `run.sh` by hand. A leftover `lock` folder stops every run |
 | The run says nothing to do | `shards --owner worker task list --mine --ready` shows the queue |
-| A task stays claimed | The next run resumes it. To take it back, reassign it first (`shards task update ID --owner me`), then `shards task release ID --force`. Release alone puts it back in the agent's queue |
+| A task stays claimed | The next run resumes it. To take it back, reassign it first (`shards task update ID --owner YOUR-NAME`), then `shards task release ID --force`. Release alone puts it back in the agent's queue |
 | Tasks end as `agent-error` | Read the comment. Often a tool the run was not allowed to use |
 
 Shards does not limit how often an agent runs or what it costs. The schedule and the budget do.
