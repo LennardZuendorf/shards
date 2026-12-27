@@ -27,8 +27,6 @@ export interface GroupDef {
   defaultCollapsed?: boolean;
   /** Muted header tone (e.g. empty day). */
   dim?: boolean;
-  /** Header accent (e.g. overdue red). */
-  tone?: "default" | "danger";
   /** Plain-text name for screen readers when the rendered title is not a string. */
   label?: string;
   /** View options leave this group as delivered, at the end (delegated, completed). */

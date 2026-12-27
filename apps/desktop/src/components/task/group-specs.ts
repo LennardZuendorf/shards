@@ -62,7 +62,7 @@ export function todaySets(all: readonly Task[], now: Date, scope: TaskScope, me:
 export function todayGroups({ overdue, today }: TodaySets, now: Date): TaskGroupSpec[] {
   const groups: TaskGroupSpec[] = [];
   if (overdue.length) {
-    groups.push({ key: "overdue", title: "Overdue", tone: "danger", tasks: overdue, compare: compareByToday, dropArgs: () => null });
+    groups.push({ key: "overdue", title: "Overdue", tasks: overdue, compare: compareByToday, dropArgs: () => null });
   }
   groups.push({
     key: "today",
@@ -129,7 +129,7 @@ export function upcomingGroups(
     } else later.push(t);
   }
   const groups: TaskGroupSpec[] = [];
-  if (overdue.length) groups.push({ key: "overdue", title: "Overdue", tone: "danger", tasks: overdue, compare: compareByDue, dropArgs: () => null });
+  if (overdue.length) groups.push({ key: "overdue", title: "Overdue", tasks: overdue, compare: compareByDue, dropArgs: () => null });
   for (const d of days) {
     const tasks = byDay.get(d.key) ?? [];
     groups.push({
