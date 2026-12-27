@@ -3,7 +3,7 @@ type: feature-product
 feature: task-model-v2
 sibling: tech.md
 parent: ../../concepts/product/README.md
-updated: 2026-11-30
+updated: 2026-12-27
 ---
 
 # Feature: Task Model v2 — Product
@@ -524,8 +524,9 @@ The config SHALL accept a `[[members]]` list. Each entry has:
 - an optional display name, which defaults to the id;
 - an optional color in the form `#RRGGBB`.
 
-Owner validation SHALL accept the union of `[tasks].collections` and the member ids. When both are
-empty, any owner SHALL be accepted, as today. An invalid entry SHALL fail config loading with its
+When `[tasks].collections` is not empty, owner validation SHALL accept the union of it and the
+member ids. When it is empty, any owner SHALL be accepted, so a lone human member does not refuse
+every agent. An invalid entry SHALL fail config loading with its
 position and the reason.
 
 #### Scenario: Member id is a valid owner

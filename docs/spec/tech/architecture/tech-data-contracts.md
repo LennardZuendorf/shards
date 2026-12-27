@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-12-10
+updated: 2026-12-27
 ---
 
 # tech: Data Contracts
@@ -32,14 +32,15 @@ models are unchanged (→ [tech-core.md](../core/README.md) § Entity fields).
 
 **Project note `icon`.** A project note may carry an optional `icon` key, one of `whole`, `scar`, `split`, `flake`, `facet`, `cluster`, `edge`, `chip`. It is written only through `host_project_update`; the core ignores it. A missing, unknown or invalid value means the marker defaults to a stable hash of the project id. A stored `color` stays in the file untouched and the project marker ignores it ([icons](../design-system/design-icons.md)).
 
-**Identity config.** `[[members]]` = `id`, `kind` (`human`\|`agent`), `name`, optional `color`;
-optional host-only `avatar` (path to a PNG, resolved against the config directory or the vault, sandboxed and size-capped, returned by `host_members` as a `data:` URL; the core `Config` ignores it). `[tasks].collections` stays the validation list. `[core].me` names the human operator. Delivered:
-only `shards-host` reads `[core].me` and `[[members]]` (`crates/shards-host/src/members.rs`); the
-core `Config` ignores both, so the CLI/MCP actor is `--owner` > `$SHARDS_AGENT` > `$MESH_AGENT`
-(0.3.x only) > `[core].agent`. At the daemon milestone, requests carry each client's effective identity. The daemon must never change its process environment to adopt one. Planned (task-model-v2/8): the core reads both and `[core].me` joins
-that chain before `[core].agent`; [product-cli.md](../../flows/cli/README.md) § Configuration and identity
-precedence owns the rule. `shards-host` currently sets `$SHARDS_AGENT = [core].me` at start (§ Host Tool
-Contract); with no `me` it inherits the shell's `$SHARDS_AGENT` (gap: the spec says it ignores it).
+**Identity config.** `[[members]]` = `id` (required, unique), `kind` (`human`\|`agent`), `name`,
+optional `color` (`#RRGGBB`) and a host-only `avatar` (PNG path, sandboxed and size-capped, returned
+by `host_members` as a `data:` URL). The core refuses a bad entry with its position (exit 2); a
+`kind` left out is allowed and the host guesses it for display. `[tasks].collections` stays the
+validation switch: member ids widen a non-empty list, and an empty list accepts any owner, so the
+one `[[members]]` row `shards init` writes never locks agents out. `[core].me` names the human
+operator; the CLI/MCP actor is `--owner` > `$SHARDS_AGENT` > `[core].me` > `[core].agent`
+([precedence](../../flows/cli/product-cli-configuration-and-identity-precedence.md)). The daemon
+never changes its process environment to adopt an identity.
 
 **Vault-internal state.** `.shards/` at the vault root, skipped by the walk: `sync/` (SQLite:
 bases, HLCs, cursor), `conflicts/`, and `trash/` — the delete fallback, which keeps a file's old

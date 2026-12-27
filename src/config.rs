@@ -123,6 +123,8 @@ impl Default for SearchConfig {
 #[derive(Clone, Debug, Default)]
 pub struct TasksConfig {
     pub collections: Vec<String>,
+    /// The `[[members]]` ids. They widen a non-empty `collections`.
+    pub members: Vec<String>,
     pub strict: bool,
 }
 
@@ -250,6 +252,12 @@ impl Config {
         for actor in &self.tasks.collections {
             field(actor.as_bytes());
         }
+        // Members only widen a list of collections, so without one they are not authority.
+        if !self.tasks.collections.is_empty() {
+            for member in &self.tasks.members {
+                field(member.as_bytes());
+            }
+        }
         format!("{:x}", hash.finalize())
     }
 
@@ -274,6 +282,46 @@ impl Config {
     pub fn root(&self, space: Space) -> Result<&Path> {
         self.spaces.root(space)
     }
+}
+
+/// The ids of `[[members]]`. A kind left out is allowed; the host guesses it for display.
+fn member_ids(table: &toml::Table) -> Result<Vec<String>> {
+    let Some(raw) = table.get("members") else {
+        return Ok(Vec::new());
+    };
+    let rows = raw
+        .as_array()
+        .ok_or_else(|| ShardsError::validation("[[members]] must be a list of tables"))?;
+    let mut ids: Vec<String> = Vec::new();
+    for (position, row) in (1..).zip(rows) {
+        let refuse = |reason: &str| {
+            ShardsError::Validation(format!("[[members]] entry {position}: {reason}"))
+        };
+        let row = row.as_table().ok_or_else(|| refuse("must be a table"))?;
+        let text = |key: &str| {
+            row.get(key)
+                .map(|v| v.as_str().map(str::trim).unwrap_or(""))
+        };
+        let id = text("id")
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| refuse("id is required"))?;
+        if ids.iter().any(|seen| seen == id) {
+            return Err(refuse("id is used twice"));
+        }
+        if text("kind").is_some_and(|kind| kind != "human" && kind != "agent") {
+            return Err(refuse("kind must be human or agent"));
+        }
+        let hex = |colour: &str| {
+            colour.strip_prefix('#').is_some_and(|digits| {
+                digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_hexdigit())
+            })
+        };
+        if text("color").is_some_and(|colour| !hex(colour)) {
+            return Err(refuse("color must be #RRGGBB"));
+        }
+        ids.push(id.to_string());
+    }
+    Ok(ids)
 }
 
 /// Where the config file lives: `--config`, then `$SHARDS_CONFIG_PATH`, then `~/.shards/config.toml`
@@ -617,7 +665,9 @@ pub fn from_table(table: &toml::Table, vault_flag: Option<&Path>) -> Result<Conf
         spaces: table_strings(search_raw, "spaces").unwrap_or(defaults.spaces),
     };
 
+    let members = member_ids(table)?;
     let tasks = TasksConfig {
+        members,
         collections: table_strings(tasks_raw, "collections").unwrap_or_default(),
         strict: tasks_raw
             .get("strict")
@@ -1178,6 +1228,51 @@ mod tests {
             crate::storage::realpath(dir.path())
         );
         assert!(!cfg.spaces.enabled(Space::Scratch));
+    }
+
+    #[test]
+    fn members_widen_collections_and_never_switch_validation_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let with = |collections: &str| {
+            let text = format!(
+                "[core]\nvault_path = \"{}\"\n[tasks]\ncollections = {collections}\n\
+                 [[members]]\nid = \"flights-agent\"\nkind = \"agent\"\n",
+                dir.path().display()
+            );
+            from_table(&text.parse().unwrap(), None).unwrap()
+        };
+        let owner = |cfg: &Config, name| crate::domain::owner::validate_owner(cfg, Some(name));
+        let listed = with("[\"alice\"]");
+        owner(&listed, "flights-agent").unwrap();
+        owner(&listed, "alice").unwrap();
+        assert!(owner(&listed, "ghost").is_err());
+        owner(&with("[]"), "ghost").unwrap();
+    }
+
+    #[test]
+    fn a_bad_member_entry_is_refused_by_position() {
+        let dir = tempfile::tempdir().unwrap();
+        let refusal = |second: &str| {
+            let text = format!(
+                "[core]\nvault_path = \"{}\"\n[[members]]\nid = \"a\"\n[[members]]\n{second}\n",
+                dir.path().display()
+            );
+            let error = from_table(&text.parse().unwrap(), None).unwrap_err();
+            assert_eq!(error.code(), 2);
+            error.to_string()
+        };
+        for (entry, reason) in [
+            (
+                "id = \"b\"\nkind = \"robot\"",
+                "kind must be human or agent",
+            ),
+            ("id = \" \"", "id is required"),
+            ("name = \"B\"", "id is required"),
+            ("id = \"a\"", "id is used twice"),
+            ("id = \"b\"\ncolor = \"red\"", "color must be #RRGGBB"),
+        ] {
+            assert_eq!(refusal(entry), format!("[[members]] entry 2: {reason}"));
+        }
     }
 
     #[test]
