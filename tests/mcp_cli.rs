@@ -392,6 +392,19 @@ fn the_shim_binary_speaks_the_same_protocol() {
 // ---------------------------------------------------------------------------------------
 
 #[test]
+fn task_list_all_lifts_the_cap_like_the_cli_flag() {
+    let f = VaultFixture::new();
+    for n in 0..23 {
+        seed_task(&f, &format!("Task {n}"));
+    }
+    let count = |arguments: Json| list(&tool(&f, "shards_task_list", arguments)).len();
+    assert_eq!(count(serde_json::json!({})), 20);
+    assert_eq!(count(serde_json::json!({"all": true})), 23);
+    assert_eq!(count(serde_json::json!({"all": true, "limit": 5})), 23);
+    assert_eq!(count(serde_json::json!({"all": true, "status": "open"})), 23);
+}
+
+#[test]
 fn the_tool_list_is_forty_three_names_in_registration_order() {
     let f = VaultFixture::new();
     let all = tools(&f);

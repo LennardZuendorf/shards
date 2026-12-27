@@ -555,7 +555,7 @@ pub fn decode(tool: &str, args: &Json) -> Result<(GlobalOpts, Command)> {
                 section: a.text("section")?,
                 sort: a.text("sort")?,
                 limit: a.int("limit", 20)?,
-                all: false,
+                all: a.flag("all")?,
                 out,
             })
         }

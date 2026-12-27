@@ -690,7 +690,12 @@ impl Server {
             None if available || ready => "priority".to_string(),
             None => "updated".to_string(),
         };
-        let limit = a.int_or("limit", 20)?;
+        // A negative limit is the engine's "no cap".
+        let limit = if a.flag("all")? {
+            -1
+        } else {
+            a.int_or("limit", 20)?
+        };
         let statuses = match a.str("status")? {
             Some(value) => tasks::parse_status_csv(&value)?,
             None => None,

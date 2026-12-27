@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-12-10
+updated: 2026-12-27
 ---
 
 # tech: Host Tool Contract (1/2)
@@ -20,6 +20,9 @@ to the UI-only table. Failure is `CallError`, serialised as `{kind: "domain", me
 `message` is the core's JSON error envelope as a string (`kind`, `message`, `next_action`,
 structured fields), or `{kind: "unknown", message}` for a host fault. Tauri: command
 `shards_call(tool, args)` (async + `spawn_blocking`). HTTP: `POST /api/call/{tool}`, body = args.
+
+**Uncapped task list.** `shards_task_list` caps at `limit` (default 20). `all: true` returns every
+match and ignores `limit`, as `task list --all` does.
 
 `HOST_TOOLS` has 20 names: 19 tools plus one alias. Every tool is UI-only (pinned by
 `agent_mcp_never_dispatches_a_host_tool`).
