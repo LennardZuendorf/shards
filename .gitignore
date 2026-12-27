@@ -41,3 +41,6 @@ Thumbs.db
 
 # transient git worktrees created for isolated agent runs
 .claude/worktrees/
+
+# vibe session state (local only)
+.vibe/run/

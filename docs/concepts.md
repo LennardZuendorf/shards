@@ -81,8 +81,9 @@ itself. That works for agents you trust on your own machine. It is not access co
 A task can wait for others. It is **ready** when it is open, unclaimed and nothing it waits for is still
 unfinished. A recurring task that is not due yet is not ready either.
 
-`shards task next --claim` picks the ready task that is due soonest and claims it in one step, which makes
-it a safe starting point for an agent loop. When you finish a task, Shards tells you which ones it
+`shards task next --claim --mine` picks the ready task of yours that is due soonest and claims it in one
+step, which makes it a safe starting point for an [agent loop](agent-tasks.md). Without `--mine` it takes
+anyone's. When you finish a task, Shards tells you which ones it
 unblocked.
 
 Readiness is worked out on every read and never saved, so it cannot go stale. If you edit `blocked_by` by

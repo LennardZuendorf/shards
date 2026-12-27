@@ -1,6 +1,6 @@
 ---
 type: flow
-updated: 2026-12-25
+updated: 2026-12-27
 ---
 
 # product-cli: Install and adoption
@@ -15,6 +15,8 @@ updated: 2026-12-25
   `@AGENTS.md` import into `CLAUDE.md` when it would not otherwise be read.
 - `--dry-run` changes nothing. `--undo` removes only what `install` added. A second run changes nothing.
 - It runs in the CLI process, without the daemon, and is not an MCP tool.
+- It connects an agent and starts nothing. No Shards process launches or wakes an agent; scheduled
+  work is set up in the host, as `docs/agent-tasks.md` describes.
 
 ## When agents use Shards
 

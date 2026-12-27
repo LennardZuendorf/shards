@@ -222,6 +222,22 @@ Pass `expected_due` equal to the observed `due`, or `""` when absent.
 If finish times out, inspect current task state before any retry. Do not advance an occurrence twice.
 Cancellation requires actual abandonment and operator approval. A failed attempt is not abandonment.
 
+## Scheduled runs
+
+Shards never starts an agent. When a schedule starts you with no one watching, these steps need an identity
+that only that schedule uses, such as `worker`. Under a shared one (`claude-code`, `codex`), leave existing
+claims alone: they may belong to a live session. Take only an open, ready task.
+
+1. Take one task. Resume one whose `claimed_by` is you first; otherwise pick from
+   `shards_task_list {mine:true,status:"open",ready:true,limit:-1}` and skip `needs-input` and `agent-error`.
+2. Claim with `strict:true` and without `harness` or `session`, so a later run can resume after a crash.
+   Where the guard hooks run, they require both: claim as in Start or resume. If a task you already
+   held is refused as blocked, append why, release it and pick another.
+3. End finished, or released with the question or failure appended and tagged. Never end holding a claim.
+4. With an empty queue, stop. Do not look for other work.
+
+The schedule and the full prompt are in `docs/agent-tasks.md` of the Shards repository.
+
 ## Coordinate independent work
 
 The coordinator owns one deliverable task.
