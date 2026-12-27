@@ -1,6 +1,6 @@
 ---
 type: flow
-updated: 2026-12-10
+updated: 2026-12-27
 ---
 
 # plan: Open Reviews and Known Gaps
@@ -17,6 +17,6 @@ updated: 2026-12-10
   - In the pre-cutover implementation, the desktop observer and the CLI watcher use different locks. The [daemon rollout](plan-resident-core-rollout.md) moves watch operations and shared change delivery to the vault service.
 - **Name collision (known risk, accepted).** Crystal ships a `shards` binary; `shards` and `shard`
   are taken on crates.io and npm. The owner chose the name anyway (D1). Mitigation:
-  `publish = false`, install from source or the app bundle; the trademark knockout gates 14.
+  `publish = false`, install from source or the app bundle.
 
 Parent: [Section index](README.md).

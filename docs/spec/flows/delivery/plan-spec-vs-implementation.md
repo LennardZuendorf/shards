@@ -1,6 +1,6 @@
 ---
 type: flow
-updated: 2026-12-10
+updated: 2026-12-27
 ---
 
 # plan: Spec vs Implementation
@@ -18,7 +18,7 @@ meanwhile. Each one has a recommended default and a date in § Decision register
 
 | Gap | Feature / unit | Notes |
 |---|---|---|
-| Rebrand residue open: `tests/compat_env_cli.rs` does not exist, and the trademark knockout search is unrecorded | shards-rebrand/3–5, 8 | The rename itself is on main (`Cargo.toml` `name = "shards"`, 29fc017). The planned 0.3.0 bump is moot: the workspace version is 0.2.0 and v0.2.0 is the latest tag (pre-release, 2026-11-20, no release assets) |
+| Rebrand residue open: `tests/compat_env_cli.rs` does not exist | shards-rebrand/3–5, 8 | The rename itself is on main (`Cargo.toml` `name = "shards"`, 29fc017). The planned 0.3.0 bump is moot: the workspace version is 0.2.0 and v0.2.0 is the latest tag (pre-release, 2026-11-20, no release assets) |
 | The host tool's baseline is optional: `host_task_set_body` without `expect_sha256` still replaces a body unconditionally | desktop-app/1, /12 | DR1's default (2026-10-22: "adopt `expected_body_sha256` on every body replace") is applied on the CLI and app paths: `task set-body --expect-sha256` and the editor's autosave both send the hash, the host calls `tasks::set_body_sealed`, and a stale write is refused with the `conflict` kind and kept in `tasks/.conflicts/` (`src/domain/tasks.rs`, `crates/shards-host/src/tools.rs:137-138`, `apps/desktop/src/lib/api/host.ts:66`; `tests/task_body_conflict_cli.rs`, `description-autosave.test.ts`). What is left is the hatch: `expect_sha256` stays optional, so a caller that omits it writes unguarded (`tools.rs:135-136`) |
 | **decide** DR2 — The host `Origin` check accepts any loopback `http` port | desktop-app/5 | Spec asked for an allowlist; token + `x-shards-client` mitigate; another localhost page can use the Vite proxy |
 | **decide** DR3 — Without `[core].me` the host acts as the shell's `$SHARDS_AGENT` | desktop-app/1, task-model-v2/8 | Spec: `Config::operator()` ignores the env; the host still falls back to `[core].agent` / `$SHARDS_AGENT` (`crates/shards-host/src/tools.rs:223-227`) |
