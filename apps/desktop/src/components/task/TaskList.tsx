@@ -197,6 +197,12 @@ function TaskListBody({ model, rowProps, static: staticProp, className, onBefore
   const onScreen = useMemo(() => pipeline.rows.flatMap((r) => (r.kind === "task" ? [r.task] : [])), [pipeline.rows]);
   useSignalSource(onScreen);
   const windowed = onScreen.length > VIRTUAL_THRESHOLD;
+  // A label level draws a task in several groups: only its first shown row may take the accent.
+  const firstShown = useMemo(() => {
+    const first = new Map<string, string>();
+    for (const r of pipeline.rows) if (r.kind === "task" && !first.has(r.taskId)) first.set(r.taskId, r.groupPath.at(-1) ?? "");
+    return first;
+  }, [pipeline.rows]);
   useEffect(() => {
     registerTasks(source, [...nodeById.values()].map((n) => n.task));
     return () => unregisterTasks(source);
@@ -401,6 +407,7 @@ function TaskListBody({ model, rowProps, static: staticProp, className, onBefore
                         openIds={openIds}
                         parentTitle={(n) => (n.orphanOf ? (openMap.get(n.orphanOf)?.title ?? n.orphanOf) : null)}
                         rowProps={rowProps}
+                        copy={(id) => pipeline.copies && firstShown.get(id) !== spec.key}
                       />
                     )}
                   />
@@ -580,6 +587,7 @@ function SortableNode({
   openIds,
   parentTitle,
   rowProps,
+  copy,
 }: {
   node: TaskNode;
   disabled: boolean;
@@ -588,6 +596,8 @@ function SortableNode({
   openIds: ReadonlySet<string>;
   parentTitle: (n: TaskNode) => string | null;
   rowProps?: TaskListProps["rowProps"];
+  /** A row that repeats one drawn above. */
+  copy: (id: string) => boolean;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: node.task.id, disabled });
   const style = { transform: CSS.Translate.toString(transform), transition };
@@ -602,6 +612,7 @@ function SortableNode({
         openIds={openIds}
         parentTitle={parentTitle}
         rowProps={rowProps}
+        copy={copy}
       />
     </div>
   );
@@ -616,6 +627,7 @@ function NodeRows({
   openIds,
   parentTitle,
   rowProps,
+  copy,
 }: {
   node: TaskNode;
   depth: number;
@@ -625,6 +637,7 @@ function NodeRows({
   openIds: ReadonlySet<string>;
   parentTitle: (n: TaskNode) => string | null;
   rowProps?: TaskListProps["rowProps"];
+  copy: (id: string) => boolean;
 }) {
   const collapsed = collapsedParents.has(node.task.id);
   const count = descendantCount(node);
@@ -640,6 +653,7 @@ function NodeRows({
           parentTitle={depth === 0 ? parentTitle(node) : null}
           blockedCount={openBlockers(node.task, openIds).length}
           drag={drag}
+          quiet={copy(node.task.id)}
           {...rowProps}
         />
       </div>
@@ -653,7 +667,8 @@ function NodeRows({
             toggleParent={toggleParent}
             openIds={openIds}
             parentTitle={parentTitle}
-                rowProps={rowProps}
+            rowProps={rowProps}
+            copy={copy}
           />
         ))}
     </Fragment>
