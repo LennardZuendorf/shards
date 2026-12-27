@@ -1,13 +1,13 @@
 ---
 type: concept
-updated: 2026-12-04
+updated: 2026-12-27
 ---
 
 # product: Open questions
 
 ## Open questions
 
-1. **Trademark.** Knockout search (EUIPO, USPTO, DPMA; classes 9, 42) and domain check at gate 14; full clearance before the public beta.
+1. *Resolved 2026-12-27:* trademark. No search or clearance; the repository LICENSE is what Shards ships with (owner).
 2. **Dates.** Scheduled/start dates, durations, time-blocking: decide in app-polish with the calendar.
 3. *Resolved 2026-10-15:* measurement. No client telemetry → [product-roadmap.md](../roadmap/README.md) § Measurement.
 4. **Hosted OAuth.** Built-in authorization server first (current lean), or an external IdP first?
