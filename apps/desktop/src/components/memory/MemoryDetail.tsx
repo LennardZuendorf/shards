@@ -35,7 +35,7 @@ import { useMemberMap, useProjects } from "@/lib/hooks";
 import { MEMORY_KINDS, type Memory, type MemoryKind } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { ExpiryBadge, ImportanceDots, KIND_META, KindIcon, kindMeta } from "./badges";
-import { isBodyConflict, useAppendMemory, useForgetMemory, useMemory, useSetMemoryBody, useUpdateMemory } from "./hooks";
+import { isBodyConflict, useAppendMemory, useForgetMemory, useLatestMemory, useMemory, useSetMemoryBody, useUpdateMemory } from "./hooks";
 import { MemoryDialog } from "./MemoryDialog";
 import { MemoryLinks } from "./MemoryLinks";
 import { expiryState, recallEligibility, supersessionChain } from "./memory-utils";
@@ -498,18 +498,19 @@ function BodySection({ memory, loading }: { memory: Memory; loading: boolean }) 
   // The source moved under the draft: saving needs an explicit choice (R26). Not judged until the
   // body has been read; the core trims a body on both ends.
   const moved = mode === "edit" && !saving && !loading && (refused || body.trim() !== base.trim());
-  /** `overwrite`: the operator chose their draft over the newer body, so no baseline is sent. */
-  const save = async (overwrite = false) => {
+  const readLatest = useLatestMemory();
+  /** `over`: the newer memory the operator chose to replace with their draft; no baseline is sent. */
+  const save = async (over?: Memory) => {
     if (loading || saving || (mode === "append" && !draft.trim())) return;
-    if (moved && !overwrite) return;
-    if (mode !== "append" && draft === body) {
+    if (moved && !over) return;
+    if (mode !== "append" && draft === (over?.body ?? body)) {
       setMode("view");
       return;
     }
     setSaving(true);
     try {
       if (mode === "append") await append.mutateAsync({ memory, text: draft, timestamp: true });
-      else await setBody.mutateAsync({ memory, body: draft, expected: overwrite ? undefined : await bodySha256(base.trim()) });
+      else await setBody.mutateAsync({ memory: over ?? memory, body: draft, expected: over ? undefined : await bodySha256(base.trim()) });
       setRefused(false);
       if (!drafts || (drafts.read("memory-body-draft", draft) === draft && drafts.read("memory-body-mode", mode) === mode)) {
         setMode("view");
@@ -576,12 +577,15 @@ function BodySection({ memory, loading }: { memory: Memory; loading: boolean }) 
           {moved && (
             <SourceConflictNotice
               field="body"
-              onKeep={() => void save(true)}
-              onReload={() => {
-                setDraft(body);
-                setBase(body);
-                setRefused(false);
-              }}
+              onKeep={() => void readLatest(memory.id).then((latest) => latest && save(latest))}
+              onReload={() =>
+                void readLatest(memory.id).then((latest) => {
+                  if (!latest) return;
+                  setDraft(latest.body ?? "");
+                  setBase(latest.body ?? "");
+                  setRefused(false);
+                })
+              }
             />
           )}
           {mode === "edit" && appendOnly && (

@@ -152,4 +152,21 @@ describe("memory body save", () => {
     expect(disk.writes).toHaveLength(1);
     expect(host.textContent).not.toContain("changed on disk");
   });
+
+  it("never answers a refusal with the body from before it", async () => {
+    let read = () => {};
+    disk.reading = null;
+    await click("Edit");
+    await type("mine");
+    disk.body = "theirs";
+    // The read after the refusal has not landed: the cache still holds "first".
+    disk.reading = new Promise<void>((done) => (read = done));
+    await click("Save");
+    await vi.waitFor(() => expect(host.textContent).toContain("changed on disk"));
+    await click("Use latest");
+    expect(area()!.value).toBe("mine");
+    await act(async () => read());
+    await vi.waitFor(() => expect(area()!.value).toBe("theirs"));
+  });
 });
+

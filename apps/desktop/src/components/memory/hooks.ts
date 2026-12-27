@@ -36,6 +36,23 @@ export function useMemory(id: string | null | undefined) {
 }
 
 /**
+ * Read a memory again, into the cache `useMemory` draws from: both choices after a refused save
+ * need the other writer's body, and right after the refusal the cache still holds the old one.
+ * Resolves `null` (and says why) when the read fails.
+ */
+export function useLatestMemory() {
+  const client = useQueryClient();
+  return async (id: string): Promise<Memory | null> => {
+    try {
+      return await client.fetchQuery({ queryKey: qk.memories.detail(id), queryFn: () => memoryGet(id), staleTime: 0 });
+    } catch (e) {
+      toast.error(describeError(e, "Reading the latest body"));
+      return null;
+    }
+  };
+}
+
+/**
  * One `shards_graph` call per selected memory: its outgoing neighbours plus every entity that
  * links to it. `direction: "both"` builds the reverse index once, so this is a single
  * whole-vault metadata scan — never one call per list row.
