@@ -37,7 +37,10 @@ pub use select::{select, select_counted, Filter, FromMeta, SortKey, SortValue, S
 pub use tags::{apply_tag_spec, TAG_SPEC_SEMANTICS};
 pub use wikilinks::{backlinks_by_title, find_dangling, resolve_wikilinks, title_index};
 
+use crate::config::Config;
 use crate::error::{Result, ShardsError};
+use crate::fm::{write_doc, Doc, Value};
+use std::path::Path;
 
 /// Refuse a blank `title` — the one message shape for every write path that sets one.
 ///
@@ -54,4 +57,47 @@ pub fn reject_blank_title(title: &str) -> Result<()> {
         )));
     }
     Ok(())
+}
+
+/// The baseline check of a note or memory body write, run under the entity lock.
+///
+/// Like `tasks::set_body_checked`: when `expected` no longer matches the body on disk, nothing
+/// is written, the draft is kept under `<root>/.conflicts/` (dot-prefixed, so never walked) and
+/// the refusal names who the vault says wrote last.
+pub(crate) fn refuse_stale_body(
+    cfg: &Config,
+    root: &Path,
+    id: &str,
+    doc: &Doc,
+    draft: &str,
+    expected: Option<&str>,
+) -> Result<()> {
+    let Some(expected) = expected else {
+        return Ok(());
+    };
+    let current = tasks::body_sha256(&doc.body);
+    if expected.trim().eq_ignore_ascii_case(&current) {
+        return Ok(());
+    }
+    let dir = root.join(".conflicts");
+    std::fs::create_dir_all(&dir)?;
+    let stamp = crate::timefmt::iso_z(&crate::timefmt::now_utc()).replace(':', "-");
+    let kept = tasks::free_archive_path(&dir, &format!("{id}.{stamp}"));
+    let mut copy = doc.clone();
+    copy.body = draft.to_string();
+    write_doc(&cfg.spaces, &kept, &copy)?;
+    let text = |key: &str| doc.meta.get(key).and_then(Value::as_scalar_text);
+    Err(ShardsError::Conflict {
+        target: id.to_string(),
+        current_sha256: current,
+        updated: text("updated"),
+        holder: text("claimed_by").or_else(|| text("owner")),
+        kept,
+    })
+}
+
+/// [`tasks::body_sha256`] of the body a read of `doc` answers once it is written: the baseline
+/// the next checked write passes.
+pub(crate) fn sealed_body_sha256(doc: &Doc) -> String {
+    tasks::body_sha256(&crate::fm::load::split_frontmatter(&crate::fm::dump_doc(doc)).1)
 }

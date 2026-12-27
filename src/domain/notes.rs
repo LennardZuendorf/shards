@@ -23,7 +23,8 @@ use crate::timefmt::{iso_z, now_utc};
 use crate::domain::select::{matches_filters, reject_blank_extras, select, FromMeta};
 pub use crate::domain::AppendOpts;
 use crate::domain::{
-    apply_tag_spec, effective_owner, is_blank, resolve_wikilinks, validate_owner, Filter,
+    apply_tag_spec, effective_owner, is_blank, refuse_stale_body, resolve_wikilinks,
+    sealed_body_sha256, validate_owner, Filter,
 };
 
 /// How many near-miss ids a not-found error carries.
@@ -901,7 +902,15 @@ pub fn delete_raw(cfg: &Config, target: &str) -> Result<(String, PathBuf, String
 
 /// Replace a note's Markdown body, keeping its frontmatter: the `append` write path with the
 /// body swapped. An identical body is a no-op that never rewrites the file.
-pub fn set_body(cfg: &Config, target: &str, body: &str) -> Result<Note> {
+///
+/// Returns the sha256 of the body the file holds afterwards. With `expected`, the write is
+/// refused when the body on disk no longer hashes to it (`domain::refuse_stale_body`).
+pub fn set_body(
+    cfg: &Config,
+    target: &str,
+    body: &str,
+    expected: Option<&str>,
+) -> Result<(Note, String)> {
     let note_id = resolve_id(cfg, target)?;
     let root = cfg.root(Space::Notes)?.to_path_buf();
     let _guard = hold(&entity_lock(&root, &note_id)?)?;
@@ -910,13 +919,15 @@ pub fn set_body(cfg: &Config, target: &str, body: &str) -> Result<Note> {
         return Err(note_not_found(target));
     };
     if doc.body == body.trim() {
-        return Note::from_meta(&doc.meta).ok_or_else(|| note_not_found(target));
+        let note = Note::from_meta(&doc.meta).ok_or_else(|| note_not_found(target))?;
+        return Ok((note, sealed_body_sha256(&doc)));
     }
+    refuse_stale_body(cfg, &root, &note_id, &doc, body, expected)?;
     doc.body = body.to_string();
     restamp(cfg, &mut doc);
     let note = Note::from_meta(&doc.meta).ok_or_else(|| note_not_found(target))?;
     write_doc(&cfg.spaces, &path, &ordered(&NOTE_FIELDS, &doc))?;
-    Ok(note)
+    Ok((note, sealed_body_sha256(&doc)))
 }
 
 /// Frontmatter keys the core owns; [`set_meta`] refuses them (their own verbs keep the

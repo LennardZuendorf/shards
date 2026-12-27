@@ -1609,3 +1609,71 @@ fn desktop_task_reads_project_full_graph_readiness() {
     assert_eq!(detail["ready"], true);
     assert_eq!(detail["available_ready"], false);
 }
+
+#[test]
+fn note_and_memory_body_writes_over_a_changed_body_are_refused_and_keep_the_draft() {
+    let v = vault();
+    for (new, get, set, folder) in [
+        (
+            "shards_note_new",
+            "shards_note_get",
+            "host_note_set_body",
+            "notes",
+        ),
+        (
+            "shards_memory_new",
+            "shards_memory_get",
+            "host_memory_set_body",
+            "memories",
+        ),
+    ] {
+        let id = v.value(new, json!({ "title": "Raced", "body": "original" }))["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let key = if folder == "notes" { "id" } else { "target" };
+        let read_body = || v.value(get, json!({ key: id }))["body"].clone();
+        let baseline = shards::domain::tasks::body_sha256("original");
+
+        // The write whose baseline still holds lands, and answers the next baseline.
+        let out = v.value(
+            set,
+            json!({ "id": id, "body": "theirs  \n\n", "expect_sha256": baseline }),
+        );
+        let theirs = read_body();
+        assert_eq!(
+            out["body_sha256"],
+            json!(shards::domain::tasks::body_sha256(theirs.as_str().unwrap())),
+            "{set}"
+        );
+
+        let refused = v.err(
+            set,
+            json!({ "id": id, "body": "my stale draft", "expect_sha256": baseline }),
+        );
+        assert_eq!(refused["kind"], json!("conflict"), "{set}");
+        assert_eq!(refused["current_sha256"], out["body_sha256"], "{set}");
+        let noun = folder.trim_end_matches('s').trim_end_matches("ie");
+        let message = refused["error"].as_str().unwrap_or_default();
+        assert!(!message.starts_with("task "), "{noun}: {refused}");
+        assert_eq!(
+            read_body(),
+            theirs,
+            "{set}: a refused write changes nothing"
+        );
+        let kept: Vec<PathBuf> = std::fs::read_dir(v.abs(&format!("{folder}/.conflicts")))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        assert_eq!(kept.len(), 1, "{set}");
+        assert!(read(&kept[0]).contains("my stale draft"), "{set}");
+
+        // Writing the body the file already holds is not a conflict, and no baseline overwrites.
+        v.value(
+            set,
+            json!({ "id": id, "body": theirs, "expect_sha256": baseline }),
+        );
+        v.value(set, json!({ "id": id, "body": "overwritten" }));
+        assert_eq!(read_body(), json!("overwritten"), "{set}");
+    }
+}

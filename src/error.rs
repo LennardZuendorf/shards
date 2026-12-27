@@ -32,8 +32,13 @@ fn conflict_text(target: &str, updated: Option<&str>, holder: Option<&str>, kept
     let at = updated
         .map(|u| format!(" (updated {u})"))
         .unwrap_or_default();
+    let noun = match target.get(..2) {
+        Some("n-") => "note",
+        Some("m-") => "memory",
+        _ => "task",
+    };
     format!(
-        "task {target} changed on disk{by}{at} since it was read — the write was refused, the \
+        "{noun} {target} changed on disk{by}{at} since it was read — the write was refused, the \
          file is unchanged, and the draft is kept at {}",
         kept.display()
     )
@@ -97,7 +102,7 @@ pub enum ShardsError {
         conflict_text(target, updated.as_deref(), holder.as_deref(), kept)
     )]
     Conflict {
-        /// The task whose description was refused.
+        /// The task, note or memory whose body was refused.
         target: String,
         /// sha256 of the description the file holds now.
         current_sha256: String,

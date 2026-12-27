@@ -26,7 +26,11 @@ fn vault() -> Vault {
     std::fs::create_dir_all(root.join("tasks")).unwrap();
     std::fs::create_dir_all(base.join("conf")).unwrap();
     let cfg = base.join("conf/config.toml");
-    std::fs::write(&cfg, format!("[core]\nvault_path = \"{}\"\n", root.display())).unwrap();
+    std::fs::write(
+        &cfg,
+        format!("[core]\nvault_path = \"{}\"\n", root.display()),
+    )
+    .unwrap();
     Vault {
         _dir: dir,
         root,
