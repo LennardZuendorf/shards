@@ -179,9 +179,10 @@ In enrolled projects, also validate this execution's adapter binding through `us
 Ask when concurrent ownership is unresolved. Never take a live claim; one untouched for two days
 is abandoned, and `takeover: true` is how you recover it (see "Ownership is a cooperation
 convention" below).
-`shards_task_next` can select ready, unclaimed work. It does not resolve ambiguous session ownership.
+`shards_task_next` can select ready, unclaimed work. Pass `mine:true`, or it may take another owner's task.
+It does not resolve ambiguous session ownership.
 
-That call is the entry point of a loop, not a one-off: `shards_task_next` with `claim: true` →
+That call is the entry point of a loop, not a one-off: `shards_task_next` with `claim: true, mine: true` →
 work → `shards_task_finish` with an `outcome` → repeat while it keeps handing you work. The loop
 ends when the answer is `no ready task` (the CLI's `shards task next` exits 3) — the queue is
 drained, so stop; that is a normal ending, not a failed call. If you cannot finish what you took,
@@ -253,6 +254,9 @@ The rules above assume you have already decided the vault is the right place. Of
   Do not mirror each checklist item as another task.
 
 ## Ownership is a cooperation convention, not proof of identity
+
+`[[members]]` in the config gives an id a display name, kind and colour for the desktop app. Pass the
+id, never the display name, as `owner` or `claimer`.
 
 `owner` and `claimed_by` are plain strings a caller supplies. `owner` is checked for spelling
 against `[tasks].collections` when that roster is non-empty — a value check, never a check on who

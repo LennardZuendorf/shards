@@ -17,7 +17,8 @@ works with any MCP client that can start a local server. For agents in the cloud
 }
 ```
 
-`SHARDS_AGENT` is the name the agent works under. Give each agent its own. `shards mcp` starts the same server.
+`SHARDS_AGENT` is the name the agent works under. Give each agent its own. `shards mcp` starts the same server. Per-host setup is in
+[Connect coding agents](agents.md).
 
 When a client connects, the server tells the agent its name, the vault path, which search is active and how
 to claim work. If the config is missing or broken, the server still starts and each tool call explains the
@@ -47,7 +48,9 @@ when to ask you.
 
 \* Safe to repeat with the same input. **Bold** tools are marked destructive.
 
-- `shards_task_next` with `claim: true` is the best way to start work. It finds a ready task and claims it.
+- `shards_task_next` with `claim: true` finds a ready task and claims it. Pass `mine: true` to take only
+  tasks assigned to this agent. It picks by priority first, where the CLI's `task next` picks by due date.
+- Nothing here starts an agent. See [Agents that take tasks](agent-tasks.md).
 - `shards_task_finish` is not safe to repeat for a recurring task, because each call moves it to the next
   date. Pass the due date you saw as `expected_due` to prevent a double finish.
 - `shards_guide` explains how to claim and hand over work.

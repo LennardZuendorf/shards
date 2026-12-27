@@ -525,3 +525,16 @@ playbook shipped to the agents that consume Shards, and `tests/bundle.rs` pins i
 ---
 
 **Remember:** spec first, then ASK → PLAN → CONFIRM → EXECUTE. Quality and simplicity over speed.
+
+<!-- vibe:active-rules:start -->
+<!-- Generated from the spec lessons.md by `vibe flow render active-rules --write`. Do not edit
+     by hand; edit lessons.md and re-run during compound. Top 5, pinned first. -->
+
+### Active Rules
+
+- 📌 **A new field on a serialized client type can break a running daemon** — keep what only the client uses off the wire (`skip_serializing`), and pin the serialized keys of a request type in a test. A field the daemon must read needs capability gating, per the daemon compatibility note.
+- 📌 **Accessibility names must cover platform-specific visible labels** — Derive text-button names from their contents. Retain screen-reader text when a narrow
+- 📌 **Delayed checkpoints need capacity as well as sequence guards** — judge lifecycle headroom against the proposed receipt's work/checkpoint relationship, not only its reference count. A callback that leaves newer work dirty cannot consume the current-checkpoint recovery slot. Reject that receipt mutation without advancing its captured sequence or deleting its original reservation. Exercise overlapping and repeated stale callbacks, including callbacks older than recorded checkpoint evidence, through actual current checkpoint, retirement and next binding.
+- 📌 **Invocation guards must distinguish commands from literal arguments** — classify the actual entrypoint invocation, then test literal searches, reads and test commands through normal permissions. Retain positive invocation cases for supported shell wrappers and exact one-use external grants; never emit a native permission allow decision.
+- 📌 **Receipt limits must preserve an executable exit path** — reserve checkpoint and retirement headroom before admitting work. Support already-valid full persisted state. Keep each active generation bounded and retain retired-generation evidence for replay checks. Verify last admitted work through actual checkpoint, retirement and next binding, including delayed/failed callbacks and partial persistence. Build legacy recovery fixtures independently from the new admission rule.
+<!-- vibe:active-rules:end -->
