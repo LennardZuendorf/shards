@@ -320,6 +320,22 @@ describe("ttv/15 TaskTable columns", () => {
     rect.mockRestore();
   });
 
+  it("never shrinks a title wider than the largest column width when asked to grow it", () => {
+    const rect = vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({ width: 900 } as DOMRect);
+    const m = mount();
+    const handle = () => q(m.host, '[data-resize-handle="title"]');
+    expect(handle()?.getAttribute("aria-valuemax")).toBe("900");
+    key(handle(), "ArrowRight");
+    key(handle(), "End");
+    pointer(handle(), "pointerdown", 100);
+    pointer(handle(), "pointermove", 140);
+    pointer(handle(), "pointerup", 140);
+    expect(m.state.columns.sizing.title).toBe(360);
+    key(handle(), "ArrowLeft");
+    expect(m.state.columns.sizing.title).toBe(800);
+    rect.mockRestore();
+  });
+
   it("keeps the header over its cells when a stored pin gains the Id column", () => {
     const columns = parseViewState({ v: 2, columns: { ...beforeWho(), pinned: ["select", "title"] } }, "inbox").columns;
     const { host } = mount({ state: { columns } });

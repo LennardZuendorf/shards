@@ -80,7 +80,8 @@ export function HeaderCell<T>({ column, label, width: set, fluid = false, multiS
           aria-label={`Resize ${label}`}
           aria-valuenow={width}
           aria-valuemin={minWidthOf(id)}
-          aria-valuemax={COLUMN_MAX_WIDTH}
+          // A title filling a wide window can measure past the largest width someone can set.
+          aria-valuemax={Math.max(COLUMN_MAX_WIDTH, width)}
           tabIndex={0}
           data-resize-handle={id}
           onClick={(e) => e.stopPropagation()}
@@ -94,7 +95,10 @@ export function HeaderCell<T>({ column, label, width: set, fluid = false, multiS
           onPointerMove={(e) => {
             const d = drag.current;
             if (!d) return;
-            d.last = clampWidth(id, d.w + e.clientX - d.x);
+            const delta = e.clientX - d.x;
+            const next = clampWidth(id, d.w + delta);
+            // Growing never narrows a column that is already past the clamp.
+            d.last = delta > 0 ? Math.max(d.w, next) : next;
             onDraft(id, d.last);
           }}
           onPointerUp={(e) => {
@@ -114,7 +118,8 @@ export function HeaderCell<T>({ column, label, width: set, fluid = false, multiS
             if (next === null) return;
             e.preventDefault();
             e.stopPropagation();
-            if (next !== from) onResize(id, next);
+            const narrows = next < from && (e.key === "ArrowRight" || e.key === "End");
+            if (next !== from && !narrows) onResize(id, next);
           }}
           className="absolute top-1.5 right-0 bottom-1.5 w-2 cursor-col-resize touch-none rounded-sm after:absolute after:inset-y-0 after:right-[3px] after:w-px after:bg-border after:opacity-0 group-hover/th:after:opacity-100 hover:after:bg-ring focus-visible:outline-none focus-visible:after:bg-ring focus-visible:after:opacity-100"
         />

@@ -499,7 +499,7 @@ function BodySection({ memory, loading }: { memory: Memory; loading: boolean }) 
   // body has been read; the core trims a body on both ends.
   const moved = mode === "edit" && !saving && !loading && (refused || body.trim() !== base.trim());
   const readLatest = useLatestMemory();
-  /** `over`: the newer memory the operator chose to replace with their draft; no baseline is sent. */
+  /** `over`: the newer memory the operator chose to replace with their draft; it is the baseline. */
   const save = async (over?: Memory) => {
     if (loading || saving || (mode === "append" && !draft.trim())) return;
     if (moved && !over) return;
@@ -510,7 +510,7 @@ function BodySection({ memory, loading }: { memory: Memory; loading: boolean }) 
     setSaving(true);
     try {
       if (mode === "append") await append.mutateAsync({ memory, text: draft, timestamp: true });
-      else await setBody.mutateAsync({ memory: over ?? memory, body: draft, expected: over ? undefined : await bodySha256(base.trim()) });
+      else await setBody.mutateAsync({ memory: over ?? memory, body: draft, expected: await bodySha256((over ? (over.body ?? "") : base).trim()) });
       setRefused(false);
       if (!drafts || (drafts.read("memory-body-draft", draft) === draft && drafts.read("memory-body-mode", mode) === mode)) {
         setMode("view");

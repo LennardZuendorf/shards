@@ -103,6 +103,20 @@ describe("memory body save", () => {
     expect(disk.body).toBe("mine");
   });
 
+  it("refuses again when a third body lands between the choice and the save", async () => {
+    await saveOverTheirs();
+    let land = () => {};
+    disk.hold = new Promise<void>((done) => (land = done));
+    await click("Use my body");
+    await vi.waitFor(() => expect(disk.writes).toHaveLength(2));
+    disk.body = "a third";
+    await act(async () => land());
+    await vi.waitFor(() => expect(host.textContent).toContain("changed on disk"));
+    expect(disk.writes[1]).toEqual(["mine", await bodySha256("theirs")]);
+    expect(disk.body).toBe("a third");
+    expect(area()!.value).toBe("mine");
+  });
+
   it("is not a conflict when the operator keeps typing while their own save runs", async () => {
     await click("Edit");
     await type("mine\n\n");

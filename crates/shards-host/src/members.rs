@@ -1,5 +1,6 @@
-//! `[[members]]` and `[core].me`: the host reads these straight from the config TOML, because
-//! the core `Config` does not model them (unknown tables are ignored there by design).
+//! `[[members]]` and `[core].me` for display: the host reads names, kinds, colours and avatars
+//! straight from the config TOML. The core reads only the ids, as valid owners, and refuses a bad
+//! or repeated entry (`shards::config`).
 
 use std::path::Path;
 
@@ -25,7 +26,7 @@ pub struct Member {
 pub struct HostConfig {
     /// `[core].me`, when present and non-empty.
     pub me: Option<String>,
-    /// Every well-formed `[[members]]` row, in file order. Duplicated ids keep the first row.
+    /// Every well-formed `[[members]]` row, in file order.
     pub members: Vec<Member>,
 }
 

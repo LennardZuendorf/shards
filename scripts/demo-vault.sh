@@ -97,13 +97,13 @@ OFF_WEEKDAY=0; [ "$dow_today" -ge 6 ] && OFF_WEEKDAY="$OFF_MON"
 # --- config ------------------------------------------------------------------------------
 SHARDS_CONFIG_PATH="$CFG" "$BIN" init --path "$VAULT" --agent lennard \
   --collections lennard,maya,claude-code,flights-agent,ops-agent --engine builtin >/dev/null
-# `config set` only knows core keys; [core].me and [[members]] are host keys, appended here.
+# [core].me and [[members]] are not `config set` keys, so they are appended here.
 tmp="$(mktemp "$DIR/.config.XXXXXX")"
 awk '{ print } /^agent = / { print "me = \"lennard\"" }' "$CFG" >"$tmp" && mv "$tmp" "$CFG"
 cat >>"$CFG" <<'TOML'
 
-# Display names, kinds and colours for the desktop app. [tasks].collections stays the
-# validation roster; members only enrich it.
+# Display names, kinds and colours for the desktop app. The core reads the ids, which widen
+# [tasks].collections and must not repeat.
 [[members]]
 id = "lennard"
 kind = "human"
