@@ -61,7 +61,7 @@ fn note_path(f: &VaultFixture, id: &str) -> String {
 }
 
 /// Spawn every argv at once, then collect the exit codes in spawn order. The daemon runs eight
-/// calls at a time and refuses one that waits too long before starting it, so that one runs again.
+/// calls at a time; a command that finds no free slot waits for one.
 fn race(f: &VaultFixture, argvs: &[Vec<String>]) -> Vec<i32> {
     let children: Vec<_> = argvs
         .iter()
@@ -74,14 +74,7 @@ fn race(f: &VaultFixture, argvs: &[Vec<String>]) -> Vec<i32> {
         .into_iter()
         .zip(argvs)
         .map(|(child, argv)| {
-            let mut output = child.wait_with_output().expect("wait");
-            for _ in 0..20 {
-                if !String::from_utf8_lossy(&output.stderr).contains("daemon is busy") {
-                    break;
-                }
-                let again: Vec<&str> = argv.iter().map(String::as_str).collect();
-                output = cmd(f, &again).output().expect("run shards again");
-            }
+            let output = child.wait_with_output().expect("wait");
             if !output.status.success() {
                 eprintln!(
                     "shards {argv:?}: {}",

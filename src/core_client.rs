@@ -61,6 +61,10 @@ pub const DEFAULT_DEADLINE: Duration = Duration::from_secs(5);
 /// JSON once inside its stdout field. Leave room for metadata while bounding every reply.
 pub const MAX_REPLY_BYTES: usize = 32 * 1024 * 1024;
 
+/// The daemon's refusal when it had no free slot. Nothing was started, so sending the call
+/// again is safe, mutations included.
+pub const OVERLOADED: &str = "daemon is busy with other operations; nothing was started, try again";
+
 /// Every failure the shared core client can report.
 #[derive(Debug, thiserror::Error)]
 pub enum CoreClientError {
