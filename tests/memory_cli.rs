@@ -2302,8 +2302,9 @@ fn json_is_accepted_on_either_side_of_the_command_name() {
             vec!["--json", "memory", "list"],
         ),
         (
-            vec!["memory", "recall", "widget", "--json"],
-            vec!["--json", "memory", "recall", "widget"],
+            // Without decay: the recency term moves with the clock between the two runs.
+            vec!["memory", "recall", "widget", "--no-decay", "--json"],
+            vec!["--json", "memory", "recall", "widget", "--no-decay"],
         ),
     ];
     for (local, global) in pairs {

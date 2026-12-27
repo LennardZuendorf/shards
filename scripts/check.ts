@@ -72,7 +72,7 @@ function lint() {
     pnpm(APP, 'exec', 'tsc', '--ignoreConfig', '--noEmit', '--strict', '--target', 'esnext', '--module', 'preserve',
       '--moduleResolution', 'bundler', '--allowImportingTsExtensions', '--types', 'node', '--typeRoots', './node_modules/@types',
       ...['package-agent-plugin.ts', 'package-agent-plugin.test.ts', 'changes.ts', 'changes.test.ts', 'check.ts',
-        'e2e-binaries.ts', 'release/daemon-soak.ts', 'release/daemon-upgrade.ts',
+        'e2e-binaries.ts', 'bundle-size.ts', 'release/daemon-soak.ts', 'release/daemon-upgrade.ts',
         'release/daemon-upgrade-promotion.test.ts', 'release/daemon-upgrade-desktop.test.ts'].map(file => `../../scripts/${file}`));
   }
   if (has('all')) {
@@ -136,10 +136,15 @@ function e2e() {
   if (desktop) {
     install(APP);
     pnpm(APP, 'build');
+    run('node', ['scripts/bundle-size.ts']);
     pnpm(APP, 'e2e');
     run('node', ['apps/desktop/a11y/run.mjs']);
   }
-  if (has('rust')) run('node', ['scripts/e2e-binaries.ts']);
+  if (has('rust')) {
+    run('node', ['scripts/e2e-binaries.ts']);
+    // The host call budgets hold for a release build, so they run here and not in `test`.
+    run('cargo', ['test', '--release', '--locked', '-p', 'shards-host', '--test', 'timing', '--', '--nocapture']);
+  }
 }
 
 const checks: Record<string, () => void> = { spec, lint, test, macos: () => macos(), e2e };

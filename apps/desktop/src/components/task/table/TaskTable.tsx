@@ -6,19 +6,20 @@
  */
 import { EllipsisIcon } from "lucide-react";
 import { useSignalSource } from "../signals";
-import { memo, useEffect, useId, useMemo, useState, type CSSProperties } from "react";
+import { Fragment, memo, useEffect, useId, useMemo, useState, type CSSProperties, type Ref } from "react";
 import { openTask, useDetail } from "@/app/detail";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Table, TableBody, TableHeader } from "@/components/ui/table";
+import { useVirtualRows, VIRTUAL_THRESHOLD } from "@/components/shared/virtual-rows";
 import { useMemberMap } from "@/lib/hooks";
 import { columnSpec } from "@/lib/task-columns";
 import type { TaskRowItem } from "@/lib/task-pipeline";
 import type { Project } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { filtersActive } from "@/lib/view-options";
-import type { ColumnId } from "@/lib/view-state";
+import { DEFAULT_COLUMN_SIZING, type ColumnId } from "@/lib/view-state";
 import { useTaskActions } from "../actions";
 import { FilteredToZero } from "../FilterChips";
 import { useOpenIds, useProjectMap } from "../hooks";
@@ -35,10 +36,12 @@ import {
   startEditing,
   toggleMulti,
   unregisterTasks,
+  useCursorRows,
   useHasSelection,
   useIsCompleting,
   useIsEditing,
   useIsMultiSelected,
+  useIsPicking,
   useIsSelected,
   useMultiCount,
   useRegisterRow,
@@ -57,7 +60,9 @@ import { ariaLevels, copyRows, groupTops, needsTreegrid, pinnedOffsets, rowState
 export type TaskTableProps = TaskListProps;
 
 /** The trailing column: the column menu in the header, row actions in the body. */
-const ACTIONS_WIDTH = 48;
+const ACTIONS_WIDTH = 32;
+/** What the flexible title keeps before the table scrolls sideways. */
+const TITLE_ROOM = 200;
 
 interface ShownColumn {
   id: ColumnId;
@@ -81,7 +86,6 @@ function TaskTableBody({ model, rowProps, static: staticProp, className, onBefor
   const isStatic = !!staticProp || pipeline.copies;
   const rows = pipeline.rows;
   const density = rowProps?.density ?? state.density;
-  const compact = density === "compact";
   const openIds = useOpenIds();
   const projects = useProjectMap();
   const [draft, setDraft] = useState<{ id: ColumnId; width: number } | null>(null);
@@ -122,7 +126,9 @@ function TaskTableBody({ model, rowProps, static: staticProp, className, onBefor
     const offsets = pinnedOffsets(cols);
     return cols.map(({ id, label, width }) => ({ id, label, width, left: offsets.get(id) }));
   }, [leafColumns, draft]);
-  const total = shown.reduce((s, c) => s + c.width, 0) + ACTIONS_WIDTH;
+  // The title takes the room that is left, unless someone set its width.
+  const fluid = (c: ShownColumn) => c.id === "title" && c.width === DEFAULT_COLUMN_SIZING.title && draft?.id !== c.id;
+  const total = shown.reduce((s, c) => s + (fluid(c) ? TITLE_ROOM : c.width), 0) + ACTIONS_WIDTH;
   const multiSort = state.sorting.length > 1;
 
   const treegrid = needsTreegrid(rows);
@@ -131,33 +137,65 @@ function TaskTableBody({ model, rowProps, static: staticProp, className, onBefor
   const tops = useMemo(() => groupTops(rows, levels, HEADER_HEIGHT, GROUP_L1_HEIGHT), [rows, levels]);
   const colSpan = shown.length + 1;
 
+  // A long table scrolls inside its own container and mounts a window of rows.
+  const indexOf = useMemo(() => {
+    const m = new Map<string, number>();
+    rows.forEach((r, i) => r.kind === "task" && !m.has(r.taskId) && m.set(r.taskId, i));
+    return m;
+  }, [rows]);
+  const cursor = useCursorRows(indexOf);
+  const { setAnchor, virtualised, rows: drawn, tail, measure: measureRow } = useVirtualRows({
+    count: rows.length,
+    enabled: rows.length > VIRTUAL_THRESHOLD,
+    estimate: ESTIMATED_ROW,
+    getKey: (i) => rows[i]?.id ?? String(i),
+    scroller: (body) => body.closest<HTMLElement>("[data-virtual-scroll]"),
+    // The sticky headers of the first row in view stay mounted above it.
+    keep: (start) => {
+      const sticky: (number | undefined)[] = [];
+      for (let i = 0; i <= start && i < rows.length; i++) {
+        if (rows[i]?.kind !== "group") continue;
+        if ((levels[i] ?? 1) <= 1) sticky.splice(0, sticky.length, i);
+        else sticky[1] = i;
+      }
+      return [...cursor, ...sticky.filter((i) => i !== undefined)];
+    },
+  });
+  const spacer = (height: number) => (
+    <tr aria-hidden="true">
+      <td colSpan={colSpan} className="p-0" style={{ height }} />
+    </tr>
+  );
+
   if (filters && filtersActive(filters.value) && !pipeline.leaves.some((l) => l.tasks.length > 0)) {
     return <FilteredToZero filters={filters.value} onChange={filters.onChange} />;
   }
 
   const stickyStyle = (c: ShownColumn): CSSProperties | undefined => (c.left === undefined ? undefined : { position: "sticky", left: c.left });
-  const resize = (id: ColumnId, width: number) => table.setColumnSizing((s) => ({ ...s, [id]: width }));
+  // The default width is what marks the title as filling the room, so a set width steps off it.
+  const resize = (id: ColumnId, width: number) =>
+    table.setColumnSizing((s) => ({ ...s, [id]: id === "title" && width === DEFAULT_COLUMN_SIZING.title ? width + 1 : width }));
 
   return (
     <Table
       role={treegrid ? "treegrid" : undefined}
       aria-label="Tasks"
-      aria-rowcount={treegrid ? rows.length + 1 : undefined}
+      aria-rowcount={treegrid || virtualised ? rows.length + 1 : undefined}
       data-density={density}
       data-task-table=""
-      containerProps={{ "data-zoom-horizontal-scroll-ok": "" }}
+      containerProps={{ "data-zoom-horizontal-scroll-ok": "", "data-virtual-scroll": "" }}
       containerClassName={cn("@container/tt -mx-(--task-gutter) max-h-[calc(100dvh-12rem)] w-auto min-w-0 scroll-px-[min(var(--task-row-inset),var(--task-gutter))] scroll-pt-[calc(var(--task-head-h)+var(--task-gh1-h)+var(--task-gh2-h))] overflow-auto border-t border-border px-[min(var(--task-row-inset),var(--task-gutter))] pb-10", className)}
       className="table-fixed border-separate border-spacing-0"
       style={{ width: `max(100%, ${total}px)` }}
     >
       <colgroup>
         {shown.map((c) => (
-          <col key={c.id} style={{ width: c.width }} />
+          <col key={c.id} style={fluid(c) ? undefined : { width: c.width }} />
         ))}
-        <col />
+        <col style={shown.some(fluid) ? { width: ACTIONS_WIDTH } : undefined} />
       </colgroup>
       <TableHeader className="[&_tr]:border-0">
-        <tr aria-rowindex={treegrid ? 1 : undefined}>
+        <tr aria-rowindex={treegrid || virtualised ? 1 : undefined}>
           {table.getHeaderGroups()[0]?.headers.map((h) => {
             const c = shown.find((s) => s.id === h.column.id);
             if (!c) return null;
@@ -168,33 +206,37 @@ function TaskTableBody({ model, rowProps, static: staticProp, className, onBefor
                 column={h.column}
                 label={c.label}
                 width={c.width}
+                fluid={fluid(c)}
                 multiSort={multiSort}
                 onDraft={(id, width) => setDraft(width === null ? null : { id, width })}
                 onResize={resize}
                 style={stickyStyle(c)}
-                className={cn(sticky && "z-30", c.id === "select" && "px-0 text-center")}
+                // The title header lines up with the title text, past the completion circle.
+                className={cn(sticky && "z-30", c.id === "select" && "px-0 text-center", c.id === "title" && "pl-[calc(var(--task-cell-px)+1.5rem)]")}
               >
                 {c.id === "select" ? <SelectAll ids={pipeline.visibleTaskIds} /> : undefined}
               </HeaderCell>
             );
           })}
-          <th scope="col" className="sticky top-0 z-20 h-(--task-head-h) border-b border-border bg-card pr-3 text-right align-middle">
+          <th scope="col" className="sticky top-0 z-20 h-(--task-head-h) border-b border-border bg-card pr-1 text-right align-middle">
             <ColumnMenu table={table} columns={state.columns} />
           </th>
         </tr>
       </TableHeader>
-      <TableBody className="[&_tr:last-child]:border-0">
-        {rows.map((r, i) => {
-          const aria = treegrid ? { level: levels[i], rowIndex: i + 2 } : {};
-          if (r.kind === "group") {
-            return <GroupRow key={r.id} row={r} colSpan={colSpan} level={levels[i] ?? 1} top={tops[i] ?? HEADER_HEIGHT} aria={aria} onToggle={() => toggleGroup(r.group.key)} />;
-          }
-          return (
-            <TableTaskRow
-              key={r.id}
+      <TableBody ref={setAnchor} className="[&_tr:last-child]:border-0">
+        {drawn.map(({ index: i, gap }) => {
+          const r = rows[i];
+          if (!r) return null;
+          const aria = { level: treegrid ? levels[i] : undefined, rowIndex: treegrid || virtualised ? i + 2 : undefined };
+          const measure = { index: virtualised ? i : undefined, ref: measureRow };
+          const row =
+            r.kind === "group" ? (
+              <GroupRow {...measure} row={r} colSpan={colSpan} level={levels[i] ?? 1} top={tops[i] ?? HEADER_HEIGHT} aria={aria} onToggle={() => toggleGroup(r.group.key)} />
+            ) : (
+              <TableTaskRow
+                {...measure}
               row={r}
               columns={shown}
-              compact={compact}
               copy={copies.has(r.id)}
               treegrid={treegrid}
               ariaLevel={aria.level}
@@ -203,8 +245,15 @@ function TaskTableBody({ model, rowProps, static: staticProp, className, onBefor
               openIds={openIds}
               toggleParent={toggleParent}
             />
+            );
+          return (
+            <Fragment key={r.id}>
+              {gap > 0 && spacer(gap)}
+              {row}
+            </Fragment>
           );
         })}
+        {tail > 0 && spacer(tail)}
       </TableBody>
     </Table>
   );
@@ -243,7 +292,6 @@ function SelectAll({ ids }: { ids: readonly string[] }) {
 interface TableTaskRowProps {
   row: TaskRowItem;
   columns: readonly ShownColumn[];
-  compact: boolean;
   /** A label copy of a task shown above: never the tab stop. */
   copy: boolean;
   treegrid: boolean;
@@ -252,14 +300,20 @@ interface TableTaskRowProps {
   project: Project | null;
   openIds: ReadonlySet<string>;
   toggleParent: (id: string) => void;
+  ref?: Ref<HTMLTableRowElement>;
+  index?: number;
 }
 
-const cellBase = "border-0 align-middle transition-colors duration-(--dur-instant) group-hover/tr:bg-(--task-row-hover) first:rounded-l-xl last:rounded-r-xl";
+/** The compact row height; measured once mounted. */
+const ESTIMATED_ROW = 36;
+
+/** One line at the compact row height, with a hairline to the next row. */
+const cellBase = "h-(--task-row-h-compact) border-b border-border py-0 align-middle text-[13px] transition-colors duration-(--dur-instant) group-hover/tr:bg-(--task-row-hover)";
 
 /** The square selection box, apart from the round completion circle. */
 const SELECT_BOX = "rounded-[5px] border-[1.5px] dark:bg-transparent";
 
-const TableTaskRow = memo(function TableTaskRow({ row, columns, compact, copy, treegrid, ariaLevel, ariaRowIndex, project, openIds, toggleParent }: TableTaskRowProps) {
+const TableTaskRow = memo(function TableTaskRow({ row, columns, copy, treegrid, ariaLevel, ariaRowIndex, project, openIds, toggleParent, ref, index }: TableTaskRowProps) {
   const task = row.task;
   const actions = useTaskActions();
   const members = useMemberMap();
@@ -267,6 +321,7 @@ const TableTaskRow = memo(function TableTaskRow({ row, columns, compact, copy, t
   const selected = useIsSelected(task.id);
   const picked = useIsMultiSelected(task.id);
   const anySelected = useHasSelection();
+  const picking = useIsPicking();
   const editing = useIsEditing(task.id);
   const completing = useIsCompleting(task.id);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -285,7 +340,7 @@ const TableTaskRow = memo(function TableTaskRow({ row, columns, compact, copy, t
     actions,
     checked: done || completing,
     editing,
-    compact,
+    copy,
     stateShown: columns.some((c) => c.id === "state"),
     dueShown: columns.some((c) => c.id === "due"),
     deadlineShown: columns.some((c) => c.id === "deadline"),
@@ -294,13 +349,14 @@ const TableTaskRow = memo(function TableTaskRow({ row, columns, compact, copy, t
     onEditDone: () => startEditing(null),
   };
   const pad = "px-(--task-cell-px)";
-  const tdClass = cn(cellBase, raised && "bg-(--task-row-selected) group-hover/tr:bg-(--task-row-selected)", compact ? "h-(--task-row-h-compact) py-1" : "h-(--task-row-h) py-2");
+  const tdClass = cn(cellBase, raised && "bg-(--task-row-selected) group-hover/tr:bg-(--task-row-selected) first:rounded-l-lg last:rounded-r-lg");
 
   const tr = (
     <tr
+      ref={ref}
+      data-index={index}
       data-task-row={task.id}
       data-row-id={row.id}
-      data-density={compact ? "compact" : undefined}
       data-selected={selected || undefined}
       data-picked={picked || undefined}
       aria-label={task.title}
@@ -354,7 +410,8 @@ const TableTaskRow = memo(function TableTaskRow({ row, columns, compact, copy, t
               <span className="flex items-center justify-center">
                 <Checkbox
                   aria-label={`Select “${task.title}”`}
-                  className={SELECT_BOX}
+                  // Shown on the row in use and while anything is picked.
+                  className={cn(SELECT_BOX, !picking && !selected && "opacity-0 group-hover/tr:opacity-100 group-focus-within/tr:opacity-100 [@media(hover:none)]:opacity-100")}
                   checked={picked}
                   tabIndex={-1}
                   onClick={(e) => {
@@ -376,12 +433,12 @@ const TableTaskRow = memo(function TableTaskRow({ row, columns, compact, copy, t
           </td>
         );
       })}
-      <td className={cn(tdClass, "pr-2 text-right")}>
+      <td className={cn(tdClass, "pr-1 text-right")}>
         <div onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} className={cn("inline-flex opacity-0 transition-opacity group-hover/tr:opacity-100 group-focus-within/tr:opacity-100", (menuOpen || selected) && "opacity-100")}>
           <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
             <DropdownMenuTrigger
               aria-label="More actions"
-              className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
             >
               <EllipsisIcon className="size-4" />
             </DropdownMenuTrigger>

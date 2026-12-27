@@ -391,11 +391,22 @@ export function AppSidebar() {
   const inMore = moreRoutes.includes(route.name) || route.name === "label";
   // Closing it on such a view is for this visit only, and never rewrites the saved choice.
   const [closedOn, setClosedOn] = useState<string | null>(null);
-  useEffect(() => setClosedOn(null), [route.path]);
+  const [labelsClosedOn, setLabelsClosedOn] = useState<string | null>(null);
+  useEffect(() => {
+    setClosedOn(null);
+    setLabelsClosedOn(null);
+  }, [route.path]);
   const moreOpen = inMore ? closedOn !== route.path : moreSaved;
   const toggleMore = () => {
     if (inMore) setClosedOn(moreOpen ? route.path : null);
     else setMoreSaved(!moreOpen);
+  };
+  // The same on a label page: the Labels list is open, whatever the saved choice.
+  const onLabel = route.name === "label";
+  const labelsOpen = onLabel ? labelsClosedOn !== route.path : labelOpen;
+  const setLabelsOpen = (open: boolean) => {
+    if (onLabel) setLabelsClosedOn(open ? null : route.path);
+    else setLabelOpen(open);
   };
   const dockedHidden = !isMobile && state === "collapsed";
   return (
@@ -525,9 +536,9 @@ export function AppSidebar() {
                     {open.isError && !open.data && <LoadErrorRow what="labels" error={open.error} onRetry={() => void open.refetch()} />}
                   </SidebarMenu>
         {labels.length > 0 && (
-          <Collapsible open={labelOpen} onOpenChange={setLabelOpen} asChild>
+          <Collapsible open={labelsOpen} onOpenChange={setLabelsOpen} asChild>
             <SidebarGroup className="px-0 py-1">
-              <SectionLabel open={labelOpen}>Labels</SectionLabel>
+              <SectionLabel open={labelsOpen}>Labels</SectionLabel>
               <CollapsibleContent>
                 <SidebarGroupContent>
                   <SidebarMenu>

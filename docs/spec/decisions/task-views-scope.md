@@ -1,6 +1,6 @@
 ---
 type: decision
-updated: 2026-11-30
+updated: 2026-12-27
 ---
 
 # Task views scope
@@ -14,7 +14,7 @@ Decisions that bound the List, Table and Board views. Contract: R6, R43 and R44 
   The Board refuses a label level as columns, because a task may carry several labels.
 - **Table reorder is keyboard-only** (`⌥↑`, `⌥↓`, the indent keys). Rows are not draggable.
 - **Manual order is unchanged.** Manual means no sort keys; any sort key disables reorder.
-- **Virtualisation is out of scope.** Task lists stay unvirtualised; desktop-app/21 owns it.
+- **Virtualisation is out of scope.** desktop-app/21 owns it (built 2026-12-27).
 - **Saved views are local per-device query destinations.** They live in the browser's storage,
   never in the vault, and export and import as JSON ([saved view](../concepts/saved-view.md)).
 - **Names are never the stored identity.** Member and project references persist as ids when a

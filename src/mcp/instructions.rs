@@ -71,13 +71,26 @@ fn roster_section(cfg: Option<&Config>, shown: usize) -> String {
 Empty roster: any owner spelling accepted."
             .to_string();
     }
-    let head: Vec<&str> = roster.iter().take(shown).map(String::as_str).collect();
+    let members: Vec<&String> = cfg
+        .tasks
+        .members
+        .iter()
+        .filter(|id| !roster.contains(id))
+        .collect();
+    let source = if members.is_empty() {
+        "[tasks].collections"
+    } else {
+        "[tasks].collections, [[members]]"
+    };
+    let all = roster.iter().chain(members);
+    let total = all.clone().count();
+    let head: Vec<&str> = all.take(shown).map(String::as_str).collect();
     let mut body = head.join(", ");
-    let hidden = roster.len().saturating_sub(head.len());
+    let hidden = total.saturating_sub(head.len());
     if hidden > 0 {
         body.push_str(&format!(" (+{hidden} more)"));
     }
-    format!("## Valid owners ([tasks].collections)\n{body}")
+    format!("## Valid owners ({source})\n{body}")
 }
 
 fn vault_section(cfg: Option<&Config>) -> String {
@@ -354,6 +367,20 @@ mod tests {
         assert!(text.contains("degrades"));
         assert!(text.contains("silently"));
         assert!(text.contains("shards_health"));
+    }
+
+    #[test]
+    fn members_are_listed_as_valid_owners_with_the_roster() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cfg = config_for(dir.path());
+        cfg.tasks.members = vec!["alice".into(), "flights-agent".into()];
+        // Members widen a roster; without one any owner is accepted.
+        assert!(roster_section(Some(&cfg), MAX_ROSTER_SHOWN).contains("any owner"));
+        cfg.tasks.collections = vec!["alice".into()];
+        assert_eq!(
+            roster_section(Some(&cfg), MAX_ROSTER_SHOWN),
+            "## Valid owners ([tasks].collections, [[members]])\nalice, flights-agent"
+        );
     }
 
     #[test]

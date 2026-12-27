@@ -178,7 +178,7 @@ scriptable verbs in the CLI and MCP. No database is the source of truth.
 | **Shards hub** (16h, `services/shards-hub` + `crates/shards-hub`) | Always-on MCP for cloud agents on Cloudflare Workers. The Rust core runs as WASM in one Durable Object per vault. | Syncs tasks with linked laptops and runs their Todoist sync. Built and tested locally, not deployed. TypeScript owns HTTP, tokens and storage only. |
 | **Private remote MCP** (16p, local implementation) | TypeScript `services/shards-remote` with official MCP SDK/Node adapter; local Rust `crates/shards-gateway` executes against the vault. | No UI or cloud replica. Gateway owns actor/space grants. Vercel daemon is inactive; image and real Tailscale/Vercel acceptance remain open. See `docs/private-remote-mcp.md`. |
 | **Agents** (Claude Code, Cowork agents, …) | Consumers | Call Shards through the CLI (`--json`) and the 43 `shards_*` MCP tools. |
-| **`$SHARDS_AGENT`** / `[core].me` | Acting identity: per agent session, or the configured human | Drives `--owner` defaults and `--mine`. It is validated against `[tasks].collections` across every space, and `[[members]]` adds display names and kinds. `MESH_*` is read as a fallback for one release. |
+| **`$SHARDS_AGENT`** / `[core].me` | Acting identity: per agent session, or the configured human | Drives `--owner` defaults and `--mine`. It is validated against `[tasks].collections` across every space, and `[[members]]` adds display names and kinds. |
 | **`shards watch`** | Foreground subscription to daemon-owned reconciliation and index maintenance | An accelerator, never a dependency. Every command behaves identically with no watcher running. |
 
 ---
@@ -381,7 +381,7 @@ shards/
 │   ├── bin/shards-mcp.rs            # shim binary the plugin bundle wires up
 │   ├── bin/shards-harness.rs        # native hook/MCP adapter; private bin/harness/ modules
 │   ├── error.rs                     # ShardsError; code() IS the exit status
-│   ├── config.rs spaces.rs          # config load (+ MESH_* / ~/.mesh fallbacks) + five-space sandbox
+│   ├── config.rs spaces.rs          # config load + five-space sandbox
 │   ├── ids.rs timefmt.rs text.rs render.rs
 │   ├── fm/                          # frontmatter: value, load (yaml-rust2), canonical emit, doc
 │   ├── storage/                     # atomic write, O_EXCL locks, sandbox, THE walk

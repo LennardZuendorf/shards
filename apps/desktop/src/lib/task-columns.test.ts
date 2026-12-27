@@ -28,7 +28,7 @@ function mk(id: string, over: Partial<Task> = {}): Task {
 
 describe("ttv/5 column registry", () => {
   it("lists every column once in default order", () => {
-    expect(COLUMNS.map((c) => c.id)).toEqual(["select", "title", "state", "priority", "owner", "heldBy", "due", "deadline", "labels", "project", "section", "created", "updated"]);
+    expect(COLUMNS.map((c) => c.id)).toEqual(["select", "id", "title", "state", "who", "due", "priority", "labels", "owner", "heldBy", "deadline", "project", "section", "created", "updated"]);
     expect(new Set(COLUMNS.map((c) => c.id)).size).toBe(COLUMNS.length);
   });
 

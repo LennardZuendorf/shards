@@ -1,6 +1,6 @@
 ---
 type: concept
-updated: 2026-12-10
+updated: 2026-12-27
 ---
 
 # product-roadmap: Risks and mitigations
@@ -21,7 +21,7 @@ updated: 2026-12-10
 | **Scope creep.** Matching Todoist, Linear and Mem0 at once. | High / high | Binary gates. The parity matrix is the scope contract. Every row outside it reads "not planned". |
 | **Trust gap before sync.** Local owner and claimer are honour-system strings. | Certain / medium | No "multiplayer" in copy until verified identities ship. Locally, document identity as a convention. |
 | **One-maintainer bandwidth.** | High / high | Agents build through Shards. Small arcs with binary gates and the slip rule. Multiplayer (XL) starts only after ≥ 100 paying Personal Sync subscribers. |
-| **Breaking existing mesh users in the rename.** | Medium / medium | One release of fallback to `MESH_*` and `~/.mesh`. Upgrade notes. No tool-name aliases. |
+| **Breaking existing mesh users in the rename.** | Medium / medium | One release of fallback to `MESH_*` and `~/.mesh`, now removed. Upgrade notes. No tool-name aliases. |
 | **Signing and notarization cost and friction** | Medium / low | Ad-hoc DMG for design partners in Now; signing in app-polish (AP8), before the public beta. |
 
 Parent: [Section index](README.md).

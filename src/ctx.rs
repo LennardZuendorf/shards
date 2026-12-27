@@ -84,6 +84,11 @@ impl Ctx {
             .ok_or_else(|| ShardsError::Validation("config was not loaded".to_string()))
     }
 
+    /// The config, if a verb has loaded it.
+    pub fn loaded_cfg(&self) -> Option<&Config> {
+        self.cfg.get()
+    }
+
     /// Merge a subcommand's local `--json` / `--quiet` / `--owner` into the globals.
     pub fn coalesce(&mut self, json: bool, quiet: bool, owner: Option<String>) {
         self.g.coalesce(json, quiet, owner);

@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-11-02
+updated: 2026-12-27
 ---
 
 # tech-core: Risks
@@ -17,6 +17,6 @@ updated: 2026-11-02
 | Windows | POSIX-first; desktop targets macOS then Linux; Windows needs `cfg(windows)` lock/mode shims first |
 | Untrusted content | Multi-root sandbox on every resolved path; agent content is never shell input |
 | Unbounded memory growth | Nothing prunes memories by design; expiry and supersession control visibility |
-| Rename churn (`mesh` → `shards`) | Plain substring replace, then grep for doubled tokens (lessons: word-boundary regex, self-referential phrase); one-release `MESH_*` / `~/.mesh` fallbacks |
+| Rename churn (`mesh` → `shards`) | Plain substring replace, then grep for doubled tokens (lessons: word-boundary regex, self-referential phrase) |
 
 Parent: [Section index](README.md).

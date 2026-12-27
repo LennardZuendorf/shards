@@ -41,7 +41,7 @@ pub const ROOT_ABOUT: &str =
     "Five spaces over one shared Markdown folder — notes and memories recall, tasks coordinate, scratch and assets hold the working surface.";
 
 const OWNER_WRITE_HELP: &str =
-    "Owner identity (checked against [tasks].collections when that roster is non-empty).";
+    "Owner identity (checked against [tasks].collections and [[members]] when that roster is non-empty).";
 const OWNER_FILTER_HELP: &str = "Filter by exact owner.";
 const TAGS_CSV_HELP: &str = "Comma-separated tags.";
 const TAGS_FILTER_HELP: &str = "Comma-separated tag filter (AND).";
@@ -522,7 +522,7 @@ pub enum TaskSub {
         #[arg(
             long,
             value_name = "TEXT",
-            help = "Reassign owner (checked against [tasks].collections when non-empty)."
+            help = "Reassign owner (checked against [tasks].collections and [[members]] when non-empty)."
         )]
         owner: Option<String>,
         #[arg(
@@ -990,7 +990,7 @@ pub enum MemorySub {
         #[arg(
             long,
             value_name = "TEXT",
-            help = "Reassign owner (checked against [tasks].collections when non-empty)."
+            help = "Reassign owner (checked against [tasks].collections and [[members]] when non-empty)."
         )]
         owner: Option<String>,
         #[command(flatten)]

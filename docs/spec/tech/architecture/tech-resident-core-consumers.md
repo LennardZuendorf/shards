@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-12-10
+updated: 2026-12-27
 ---
 
 # Daemon clients
@@ -35,6 +35,8 @@ authorization failure without opening the vault to complete the request. [Lifecy
   and profile. An initialized local MCP session holds a live lease until disconnect; its adapter releases it on EOF or death. The UI holds its lease through its event subscription. A reconnecting UI invalidates its queries, refetches committed data and keeps drafts.
 - The daemon refuses incompatible protocol or binary major versions, naming both versions and the
   recovery action. Compatible clients [discover available features](tech-resident-core-compatibility.md#discovering-operations) before using optional operations or inputs.
+- A call that finds all eight slots taken is refused with `core_busy` before any work. The CLI
+  sends it again until its deadline, mutations included, since nothing was started.
 - A wedged read returns `core_timeout` (exit 1). Domain errors retain existing codes. A network
   scope refusal is `scope_denied` (exit 2). The operator can inspect or stop the daemon through
   `shards daemon status` or `shards daemon stop`.

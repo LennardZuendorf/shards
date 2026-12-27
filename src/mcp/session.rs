@@ -56,7 +56,11 @@ impl Session {
         self.client_name = client_name;
         self.active = None;
         match self.ctx.cfg() {
-            Ok(_) => {
+            Ok(cfg) => {
+                // stdout carries the protocol; the operator reads stderr.
+                for warning in &cfg.tasks.member_warnings {
+                    eprintln!("shards: {warning}");
+                }
                 self.discover()?;
             }
             Err(ShardsError::ConfigMissing { .. }) => {}

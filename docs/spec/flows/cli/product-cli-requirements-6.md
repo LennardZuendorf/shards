@@ -1,25 +1,19 @@
 ---
 type: flow
-updated: 2026-11-02
+updated: 2026-12-27
 ---
 
 # product-cli: Requirements (6/10)
 
-### Requirement: Rebrand compatibility bridge (CLI-R5)
+### Requirement: No rename fallbacks (CLI-R5)
 
-For one release, each `SHARDS_*` variable and `~/.shards` path SHALL fall back to its `MESH_*`
-or `~/.mesh` counterpart when unset or absent, and the `SHARDS_*` value MUST win when both exist.
+Only `SHARDS_*` variables and `~/.shards` paths SHALL be read. The `MESH_*` variables and
+`~/.mesh`, bridged for one release after the rename, are not read.
 
-#### Scenario: Legacy agent variable
+#### Scenario: Legacy names
 
-- **GIVEN** `$MESH_AGENT` is "ops-agent" and `$SHARDS_AGENT` is unset
-- **WHEN** the agent creates a task
-- **THEN** the task owner is "ops-agent"
-
-#### Scenario: Both set
-
-- **GIVEN** `$MESH_VAULT` and `$SHARDS_VAULT` name different folders
-- **WHEN** any command runs
-- **THEN** it reads the `$SHARDS_VAULT` folder
+- **GIVEN** `$MESH_CONFIG_PATH` and `~/.mesh/config.toml` point at a config and no `~/.shards` config exists
+- **WHEN** a command runs without `--config`
+- **THEN** it reports that no config was found at `~/.shards/config.toml`
 
 Parent: [Section index](README.md).

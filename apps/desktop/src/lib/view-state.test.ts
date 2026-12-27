@@ -49,7 +49,7 @@ describe("ttv/2 defaults", () => {
   });
 
   it("lists every column once with a width and a visibility", () => {
-    expect(COLUMN_IDS).toEqual(["select", "title", "state", "priority", "owner", "heldBy", "due", "deadline", "labels", "project", "section", "created", "updated"]);
+    expect(COLUMN_IDS).toEqual(["select", "id", "title", "state", "who", "due", "priority", "labels", "owner", "heldBy", "deadline", "project", "section", "created", "updated"]);
     expect([...DEFAULT_COLUMN_ORDER]).toEqual([...COLUMN_IDS]);
     expect(Object.keys(DEFAULT_COLUMN_VISIBILITY).sort()).toEqual([...COLUMN_IDS].sort());
     expect(Object.keys(DEFAULT_COLUMN_SIZING).sort()).toEqual([...COLUMN_IDS].sort());
@@ -201,6 +201,27 @@ describe("ttv/2 v2 parsing", () => {
     expect(s([null])).toEqual([]);
     expect(s({})).toEqual([]);
     expect(s([{ by: "due", dir: "desc" }, { by: "priority", dir: "asc" }])).toHaveLength(2);
+  });
+
+  const OLD = ["select", "title", "state", "priority", "owner", "heldBy", "due", "deadline", "labels", "project", "section", "created", "updated"];
+  const OLD_SHOWN = ["select", "title", "priority", "owner", "due", "labels", "project"];
+  const oldColumns = (over: { order?: string[]; visibility?: Record<string, boolean>; sizing?: Record<string, number> } = {}) => ({
+    order: over.order ?? OLD,
+    visibility: { ...Object.fromEntries(OLD.map((id) => [id, OLD_SHOWN.includes(id)])), ...over.visibility },
+    sizing: { select: 40, title: 360, state: 110, priority: 100, owner: 130, heldBy: 130, due: 120, deadline: 120, labels: 170, project: 150, section: 140, created: 120, updated: 120, ...over.sizing },
+  });
+
+  it("moves untouched columns from before the Id and Who columns to the new defaults", () => {
+    expect(parseViewState({ v: 2, columns: oldColumns() }, INBOX).columns).toEqual(DEFAULT_VIEW_STATE.columns);
+  });
+
+  it("keeps what the person changed in columns from before the Id and Who columns", () => {
+    const order = ["select", "title", "due", ...OLD.filter((id) => !["select", "title", "due"].includes(id))];
+    const c = parseViewState({ v: 2, columns: oldColumns({ order, visibility: { created: true, labels: false }, sizing: { priority: 222 } }) }, INBOX).columns;
+    expect(c.order).toEqual(["select", "id", "title", "due", "state", "who", "priority", "owner", "heldBy", "deadline", "labels", "project", "section", "created", "updated"]);
+    expect(c.visibility).toEqual({ ...DEFAULT_VIEW_STATE.columns.visibility, created: true, labels: false });
+    expect(c.sizing).toEqual({ ...DEFAULT_VIEW_STATE.columns.sizing, priority: 222 });
+    expect(parseViewState({ v: 2, columns: { ...oldColumns(), pinned: ["select", "title"] } }, INBOX).columns.pinned).toEqual(["select", "id", "title"]);
   });
 
   it("repairs columns entry by entry", () => {

@@ -3,7 +3,7 @@ type: feature-design
 feature: desktop-app
 sibling: product.md
 parent: ../../tech/design-system/README.md
-updated: 2026-12-26
+updated: 2026-12-27
 ---
 
 # Feature: Desktop App — Design
@@ -86,8 +86,8 @@ choice persists with the existing local notes-tree preferences. File paths remai
 The filter, file list, reader and external-editor controls remain available. The article omits unsupported
 recalled-by text; existing wikilinks keep their real navigation.
 
-The browser favicon and native application icons use the same two-facet Flint mark as the
-sidebar. Native icons use a neutral rounded tile, with readable contrast at Dock and small
+The browser favicon and native application icons use the same mark of four fitted shards as
+the sidebar. Native icons use a neutral rounded tile, with readable contrast at Dock and small
 launcher sizes. Generated sizes come from one repository-owned vector source.
 
 Memories retains filters, scope/kind/importance/expiry, correction, superseding, forget and recall.
@@ -128,25 +128,19 @@ malformed saved preferences, external updates and errors as well as the illustra
 ```
 ┌──────────────────────┬──────────────────────────────────────────┬────────────────────────────┐
 │ ● ● ●   Shards    [ │  Today             ≡ List ▦ Table ⊞ Board │  (detail sheet, 420px)     │
-│ ─────────────────── │  Wed 15 Oct · 7 tasks                      │                            │
-│ ⌕ Search        /   │                                            │                            │
-│ TASKS             ▾ │  ▾ Overdue  3              Reschedule ›    │                            │
-│ ▣ Inbox          4  │  ○ Pay invoice    ⚑ Yesterday  @admin  (L) │                            │
-│ ◷ Today          7  │  ...                                       │                            │
-│ ▦ Upcoming          │                                            │                            │
-│ ⧗ Waiting on me  2  │  ▾ Today  4                                │                            │
-│ ✓ Completed         │  ○ Renew passport  10:00  Home     [c]●    │                            │
-│ ▾ Projects        + │  ...                                       │                            │
-│   ● Home         6  │                                            │                            │
-│   ● Shards launch 11│                                            │                            │
-│ ▸ Labels            │                                            │                            │
-│ AGENT TEAM        ▾ │                                            │                            │
-│ ◈ Agents        ●2  │                                            │                            │
-│ ✦ Memories          │                                            │                            │
-│ ✎ Scratchpads       │                                            │                            │
-│ LIBRARY           ▾ │                                            │                            │
+│                     │  Wed 15 Oct · 7 tasks                      │                            │
+│ ▣ Inbox          4  │                                            │                            │
+│ ◷ Today          7  │  ▾ Overdue  3              Reschedule ›    │                            │
+│ ▦ Upcoming          │  ○ Pay invoice                    overdue  │                            │
+│ ⧗ Waiting on me  2  │  ...                                       │                            │
+│                     │  ▾ Today  4                                │                            │
+│ ● Home           6  │  ○ Renew passport       claude     10:00   │                            │
+│ ● Shards launch     │  ...                                       │                            │
+│                     │                                            │                            │
+│ ◈ Agents            │                                            │                            │
 │ ▤ Notes             │                                            │                            │
-│ ─────────────────── │                                            │                            │
+│ ✦ Memories          │                                            │                            │
+│ ⋯ More              │                                            │                            │
 │ (L) lennard   ⚙     │  ● live                         ⌘K  q  ?   │                            │
 └──────────────────────┴──────────────────────────────────────────┴────────────────────────────┘
 ```
@@ -193,8 +187,8 @@ malformed saved preferences, external updates and errors as well as the illustra
   Inbox                                                           Sort: Newest ▾
   4 tasks · triage what agents and quick add dropped here
   ───────────────────────────────────────────────────────────────────────────────
-  ○ Look into flaky deploy test              created by (c) claude · 2h       Move ›
-  ○ Buy stamps                       @errand                                   Move ›
+  ○ Look into flaky deploy test                        claude-code
+  ○ Buy stamps
   + Add task
 ```
 
@@ -333,13 +327,17 @@ malformed saved preferences, external updates and errors as well as the illustra
   project as its id, an ambiguous member as an id) with a hint line for validity and match count,
   while chips and the manager preview show titles and display names. Popovers pad 16px.
 - **Table layout:** native table with a 40px sticky header row inset 24px from the card edge.
-  Columns Task, Priority, Owner, Due, Labels and Project show by default; State, Held by,
-  Deadline, Section, Created and Updated are optional. Clicking a header sorts by it, Shift-click
-  adds a sort key, and a 16px index badge shows each key's order. The Columns menu in the table
-  header sets visibility, order and width. Cells pad 12px (10px compact). Group rows are sticky
-  inset pills (36px pill in a 48px level-1 row, 38px for level 2) with roll-up counts; rows
-  reuse the list row controls (priority checkbox, due chip, label chip, avatar). Rows are not
-  draggable, reorder is keyboard only, and Focus is unavailable.
+  Each task is one plain-text line, 36px high at both densities, with a hairline below. Columns Id,
+  Title, State, Who, Due, Priority and Labels show by default; Owner, Held by, Deadline, Project,
+  Section, Created and Updated are optional. Who is the holder, else the owner. No pills, avatar
+  tiles or priority flags: labels read `ci, bug` (each opens its label), priority is a word (blank
+  when normal) and an empty cell is blank. The selection box, completion circle and row menu show
+  on the row in use, while rows are picked and always without hover; the circle also on a finished
+  row. Clicking a header sorts by it, Shift-click adds a sort key, and a 16px index badge shows
+  each key's order. The Columns menu in the table header sets visibility, order and width. Cells
+  pad 12px (10px compact). Group rows are sticky inset pills (36px pill in a 48px level-1 row,
+  38px for level 2) with roll-up counts. Rows are not draggable, reorder is keyboard only, and
+  Focus is unavailable.
 - **Board layout:** columns are grouping level 0; filters and sort apply to the cards. A label
   level cannot be a column (a task may carry several labels): the Board shows a caption naming
   the column dimension it uses instead, and another caption says that levels beyond 0 apply to
@@ -409,7 +407,7 @@ malformed saved preferences, external updates and errors as well as the illustra
 ```
   @admin                                                       3 open tasks
   ── Home ──────────────────────────────────────────────────────────── 2
-    ○ Pay invoice                        ⚑ Yesterday
+    ○ Pay invoice                        overdue
   ── Shards launch ─────────────────────────────────────────────────── 1
 ```
 
@@ -423,7 +421,7 @@ malformed saved preferences, external updates and errors as well as the illustra
 ```
   ⌕ passport_______________________________________   ☐ Include scratchpads
   TASKS 1
-    ○ Renew passport                        Fri    Home
+    ○ Renew passport                                Fri
   NOTES 1
     ▤ Travel checklist        "…passport photo in the drawer…"    updated 3d
   MEMORIES 1
@@ -502,8 +500,8 @@ malformed saved preferences, external updates and errors as well as the illustra
             └───────────────────────────────────────────────────────────────┘
 ```
 
-- Centred dialog 640px wide at 20% from the top, lg shadow, 40% scrim. Opened by `q`, the
-  sidebar "+", any "+ Add task" row (with that context), and (planned) the system-wide shortcut.
+- Centred dialog 640px wide at 20% from the top, lg shadow, 40% scrim. Opened by `q`, any
+  "+ Add task" row (with that context), and (planned) the system-wide shortcut.
 - Tokens render inline as chips in `mono` (root quick-add colours: project `fg` with its dot, section
   `muted`, label neutral, priority in its `priority.*` colour, dates `semantic.info`, recurrence
   with ↻, assignee in identity colour, deadline `semantic.danger` outline). Planned, not built:
@@ -772,7 +770,7 @@ Read-only. Shards is for tasks; notes are context, written in the operator's own
 | Space off | "Memories are turned off in this vault." · Open settings |
 | Host offline (browser) | "Can’t reach the Shards daemon." · Retry |
 | Unknown project | "No project “Hmoe” — added to <current project or Inbox>." (delivered) |
-| Session states | Queued · Working · Needs input · Error · Done |
+| Session states | Queued · Working · Needs input · Blocked · Error · Done |
 
 Sentence case, verb first, actor and time named; no emoji, no exclamation marks (root copy rules).
 

@@ -392,6 +392,43 @@ fn the_shim_binary_speaks_the_same_protocol() {
 // ---------------------------------------------------------------------------------------
 
 #[test]
+fn task_list_all_lifts_the_cap_like_the_cli_flag() {
+    let f = VaultFixture::new();
+    for n in 0..23 {
+        seed_task(&f, &format!("Task {n}"));
+    }
+    let count = |arguments: Json| list(&tool(&f, "shards_task_list", arguments)).len();
+    assert_eq!(count(serde_json::json!({})), 20);
+    assert_eq!(count(serde_json::json!({"all": true})), 23);
+    assert_eq!(count(serde_json::json!({"all": true, "limit": 5})), 23);
+    assert_eq!(
+        count(serde_json::json!({"all": true, "status": "open"})),
+        23
+    );
+}
+
+#[test]
+fn a_bad_member_entry_is_warned_about_off_the_protocol_stream() {
+    let f = VaultFixture::new();
+    let mut config = std::fs::read_to_string(&f.config).expect("config");
+    config.push_str("\n[[members]]\nkind = \"agent\"\n");
+    std::fs::write(&f.config, config).expect("write config");
+    let out = f
+        .cmd()
+        .arg("mcp")
+        .write_stdin(script(&[initialize()]))
+        .output()
+        .expect("run shards mcp");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("[[members]] entry 1: id is required"),
+        "{stderr}"
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(!stdout.contains("[[members]] entry"), "{stdout}");
+}
+
+#[test]
 fn the_tool_list_is_forty_three_names_in_registration_order() {
     let f = VaultFixture::new();
     let all = tools(&f);

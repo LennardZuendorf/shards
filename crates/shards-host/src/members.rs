@@ -1,5 +1,6 @@
-//! `[[members]]` and `[core].me`: the host reads these straight from the config TOML, because
-//! the core `Config` does not model them (unknown tables are ignored there by design).
+//! `[[members]]` and `[core].me` for display: the host reads names, kinds, colours and avatars
+//! straight from the config TOML. The core reads only the ids, as valid owners, and refuses a bad
+//! or repeated entry (`shards::config`).
 
 use std::path::Path;
 
@@ -25,7 +26,7 @@ pub struct Member {
 pub struct HostConfig {
     /// `[core].me`, when present and non-empty.
     pub me: Option<String>,
-    /// Every well-formed `[[members]]` row, in file order. Duplicated ids keep the first row.
+    /// Every well-formed `[[members]]` row, in file order.
     pub members: Vec<Member>,
 }
 
@@ -82,7 +83,7 @@ pub fn parse_host_config(text: &str) -> HostConfig {
                 .get("color")
                 .and_then(|v| v.as_str())
                 .map(str::trim)
-                .filter(|s| !s.is_empty())
+                .filter(|s| is_rrggbb(s))
                 .map(str::to_string);
             let avatar = row
                 .get("avatar")
@@ -100,6 +101,13 @@ pub fn parse_host_config(text: &str) -> HostConfig {
         }
     }
     HostConfig { me, members }
+}
+
+/// The one colour form a row takes; the core warns about any other.
+fn is_rrggbb(colour: &str) -> bool {
+    colour
+        .strip_prefix('#')
+        .is_some_and(|d| d.len() == 6 && d.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 /// The kind heuristic for an identity no `[[members]]` row describes.
@@ -160,6 +168,12 @@ name = "duplicate, skipped"
         assert_eq!(cfg.members[0].color.as_deref(), Some("#7c3aed"));
         assert_eq!(cfg.members[1].kind, "agent");
         assert_eq!(cfg.members[1].name, "ops-agent");
+    }
+
+    #[test]
+    fn a_color_that_is_not_rrggbb_is_left_out() {
+        let cfg = parse_host_config("[[members]]\nid = \"a\"\ncolor = \"#fff\"\n");
+        assert_eq!(cfg.members[0].color, None);
     }
 
     #[test]

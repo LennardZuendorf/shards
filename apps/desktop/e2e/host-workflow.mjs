@@ -24,7 +24,8 @@
  *                    wrote nothing, and that answering it leaves the row, the tag and a stamped
  *                    reply in the file.
  *   5. after every workflow runs `shards --vault <vault> task list|search --json` on that same
- *      vault and asserts an **id equality** with the id the DOM reported — never a visible label.
+ *      vault and asserts an **id equality** with the id the DOM reported — never a visible label;
+ *   6. times twenty CLI writes until the open view shows them, against the live refresh budget.
  *
  * Step 5 is the point of every workflow: the UI can look right while the mutation never reached
  * the vault. A fixture can fake the row; it cannot fake the file the CLI reads.
@@ -53,6 +54,10 @@ const root = path.resolve(desktopDir, "../..");
 
 /** The workflows, in user order. */
 const WORKFLOWS = ["create", "edit", "move", "complete", "search", "completed", "waiting"];
+
+/** Live refresh (tech-performance-budgets.md): an outside write is on screen within this, p95. */
+const LIVE_P95_MS = 500;
+const LIVE_WRITES = 20;
 
 const argv = process.argv.slice(2);
 const flag = (name) => argv.includes(`--${name}`);
@@ -792,6 +797,30 @@ const main = async () => {
       uiId: queue.ask,
       cliId: answered.id,
       detail: `queue listed only ${queue.ask}; answered, tag cleared, stamped in the file`,
+    });
+
+    /* ------------------------------------------------------- live refresh */
+
+    await step("an outside write reaches the open view within the live refresh budget", async () => {
+      const id = (await cli("task", "new", "Live 0", "--quiet")).trim();
+      await page.goto(`${appUrl}/#/inbox`, { waitUntil: "domcontentloaded" });
+      await rowOf(id).waitFor({ timeout: 20_000 });
+      const took = [];
+      for (let i = 1; i <= LIVE_WRITES; i++) {
+        const next = `Live ${i} written`;
+        await cli("task", "update", id, "--title", next);
+        const written = Date.now();
+        await page.waitForFunction(
+          ([task, text]) => document.querySelector(`[data-task-row="${task}"]`)?.textContent.includes(text),
+          [id, next],
+          { polling: "raf", timeout: 10_000 },
+        );
+        took.push(Date.now() - written);
+      }
+      took.sort((a, b) => a - b);
+      const p95 = took[Math.ceil(took.length * 0.95) - 1];
+      console.log(`live refresh after ${LIVE_WRITES} CLI writes: median ${took[took.length >> 1]} ms, p95 ${p95} ms (budget ${LIVE_P95_MS} ms)`);
+      if (p95 > LIVE_P95_MS) throw new Error(`live refresh p95 ${p95} ms is over the ${LIVE_P95_MS} ms budget: ${took.join(", ")}`);
     });
 
     /* ------------------------------------------------------------ the tally */

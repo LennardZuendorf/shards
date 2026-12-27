@@ -2,7 +2,7 @@
 
 #[cfg(test)]
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value as Json};
 
@@ -12,7 +12,7 @@ use crate::cli::{
     TaskSub,
 };
 use crate::config::resolve_config_path;
-use crate::core_client::{CoreClient, CoreClientError, Shape};
+use crate::core_client::{CoreClient, CoreClientError, Shape, OVERLOADED};
 use crate::core_connection::{client_error, connect};
 #[cfg(test)]
 use crate::core_connection::{parse_url, spawn_error};
@@ -28,6 +28,8 @@ pub use crate::core_connection::{
 /// One deadline, in milliseconds, for every forwarded call.
 pub const ENV_TIMEOUT_MS: &str = "SHARDS_CORE_TIMEOUT_MS";
 
+/// The pause before a call refused for want of a slot goes out again.
+const OVERLOAD_PAUSE: Duration = Duration::from_millis(50);
 /// A read waits at most this long for the core.
 pub const READ_DEADLINE: Duration = Duration::from_secs(5);
 /// A mutation may legitimately wait out the 15 s entity-lock budget inside the core.
@@ -158,6 +160,7 @@ pub fn run(ctx: &mut Ctx, command: Command) -> Result<i32> {
     let actor = ctx.actor().map(str::to_owned);
     let mut client = connect(&vault, &config)?;
     let mut retry_connection = true;
+    let mut queued_since = None;
     loop {
         let mut args = serde_json::to_value(&request)
             .map_err(|e| ShardsError::validation(format!("invalid CLI request: {e}")))?;
@@ -177,6 +180,9 @@ pub fn run(ctx: &mut Ctx, command: Command) -> Result<i32> {
         );
         match result.and_then(|reply| render_reply(ctx, reply)) {
             Ok(exit) => return Ok(exit),
+            Err(ref error) if waits_for_a_slot(error, &mut queued_since, budget) => {
+                std::thread::sleep(OVERLOAD_PAUSE);
+            }
             Err(error) if retry_connection && error.before_send() => {
                 retry_connection = false;
                 client = connect(&vault, &config)?;
@@ -202,6 +208,20 @@ pub fn run(ctx: &mut Ctx, command: Command) -> Result<i32> {
             Err(error) => return Err(client_error(error)),
         }
     }
+}
+
+/// Whether to send the call again: the daemon had no free slot, and this command has not yet
+/// waited out its deadline.
+fn waits_for_a_slot(
+    error: &CoreClientError,
+    since: &mut Option<Instant>,
+    budget: Duration,
+) -> bool {
+    let CoreClientError::Refused { envelope, .. } = error else {
+        return false;
+    };
+    envelope.get("message").and_then(Json::as_str) == Some(OVERLOADED)
+        && since.get_or_insert_with(Instant::now).elapsed() < budget
 }
 
 fn render_reply(
@@ -555,7 +575,7 @@ pub fn decode(tool: &str, args: &Json) -> Result<(GlobalOpts, Command)> {
                 section: a.text("section")?,
                 sort: a.text("sort")?,
                 limit: a.int("limit", 20)?,
-                all: false,
+                all: a.flag("all")?,
                 out,
             })
         }
@@ -633,6 +653,30 @@ mod tests {
         let err = decode("shards_note_list", &serde_json::json!({})).unwrap_err();
         assert!(err.to_string().contains("no CLI shape"), "{err}");
         assert_eq!(err.code(), 2);
+    }
+
+    #[test]
+    fn a_call_refused_for_want_of_a_slot_goes_out_again_within_the_deadline() {
+        let refused = |message: &str| CoreClientError::Refused {
+            envelope: serde_json::json!({"kind": "core_busy", "message": message}),
+            code: Some(1),
+            status: 503,
+        };
+        let budget = Duration::from_secs(5);
+        let mut since = None;
+        assert!(waits_for_a_slot(&refused(OVERLOADED), &mut since, budget));
+        assert!(waits_for_a_slot(&refused(OVERLOADED), &mut since, budget));
+        assert!(!waits_for_a_slot(
+            &refused(OVERLOADED),
+            &mut since,
+            Duration::ZERO
+        ));
+        // A daemon that is closing, or busy with calls a stop waits for, is not a free slot.
+        assert!(!waits_for_a_slot(
+            &refused("daemon is shutting down"),
+            &mut None,
+            budget
+        ));
     }
 
     #[test]

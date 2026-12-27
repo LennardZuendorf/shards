@@ -516,7 +516,6 @@ impl Theme {
             }
             Depth::Ansi256 => Color::Indexed(shades.ansi256),
             Depth::Ansi16 => match shades.sgr16 {
-                32 => Color::Green,
                 33 => Color::Yellow,
                 37 => Color::Gray,
                 _ => Color::DarkGray,
@@ -934,9 +933,13 @@ fn mark_lines(theme: Theme) -> Vec<Line<'static>> {
 
 /// `left`, then `right` flush with the edge. The last span of `left` is cut to make room, but
 /// `left` keeps at least half the line: after that `right` is cut, so a label never vanishes.
+/// The words that ask for you are never cut: there `left` gives up its half.
 fn ends(mut left: Vec<Span<'static>>, right: Span<'static>, width: usize) -> Line<'static> {
     let used: usize = left.iter().map(Span::width).sum();
-    let floor = used.min(width / 2);
+    let mut floor = used.min(width / 2);
+    if right.content.contains(" need") || right.content.starts_with("need") {
+        floor = floor.min(width.saturating_sub(right.width() + 1));
+    }
     let most = width.saturating_sub(floor + 1);
     let right = if right.width() > most {
         Span::styled(cut_to(&right.content, most), right.style)
@@ -990,18 +993,13 @@ fn needs_you_style(state: &DashState) -> Style {
     }
 }
 
-/// Draw one pane: a bold title, moss when focused, then its rows from the scroll offset.
+/// Draw one pane: a bold title, underlined when focused, then its rows from the scroll offset.
 fn render_pane(frame: &mut Frame, area: Rect, pane: usize, state: &DashState) {
     let width = usize::from(area.width);
     let title = pane_title(pane);
     let mut style = bold_style();
     if state.focus == pane {
-        // Without colour the focus still has to show.
-        style = if state.theme.colour {
-            style.patch(state.theme.hue(Hue::Moss))
-        } else {
-            style.add_modifier(Modifier::UNDERLINED)
-        };
+        style = style.add_modifier(Modifier::UNDERLINED);
     }
     let heading = vec![Span::styled(title, style)];
     // Several at once: one title says it, and the rows stay quiet. It is the agents' title
@@ -1052,10 +1050,10 @@ fn pane_title(pane: usize) -> &'static str {
     PANE_TITLES.get(pane).copied().unwrap_or("")
 }
 
-/// An identity as a row shows it: `you` in moss for your own.
+/// An identity as a row shows it: `you` in bold for your own.
 fn who(state: &DashState, identity: &str, other: Style) -> Span<'static> {
     if state.me.as_deref() == Some(identity) {
-        Span::styled(YOU, state.theme.hue(Hue::Moss))
+        Span::styled(YOU, bold_style())
     } else {
         Span::styled(identity.to_string(), other)
     }
@@ -2065,7 +2063,7 @@ mod tests {
         let (text, piece) = screen(&state, "▐▙");
         assert!(text.contains("███▌▐▙"), "{text}");
         assert_eq!(piece, Color::Rgb(217, 95, 45));
-        assert_eq!(screen(&state, "Tasks").1, Color::Rgb(135, 147, 117));
+        assert_eq!(screen(&state, "Tasks").1, Color::Reset);
         for border in ["│", "┌", "─"] {
             assert!(!text.contains(border), "no boxes: {text}");
         }
@@ -2103,6 +2101,35 @@ mod tests {
         };
         let rows = pane_lines(&state, 1, 30);
         assert_eq!(rows[0].to_string(), format!("you{}idle", " ".repeat(23)));
+        // Bold and no hue sets it apart at every depth, with colour or without.
+        assert_eq!(rows[0].spans[0].style, bold_style());
+    }
+
+    #[test]
+    fn the_focused_pane_title_is_underlined_with_or_without_colour() {
+        for colour in [true, false] {
+            let state = DashState {
+                theme: Theme {
+                    colour,
+                    depth: Depth::Ansi16,
+                    mark: false,
+                },
+                ..DashState::default()
+            };
+            let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+            terminal
+                .draw(|frame| draw_ui(frame, &state, Duration::from_secs(2)))
+                .unwrap();
+            let underlined: String = terminal
+                .backend()
+                .buffer()
+                .content
+                .iter()
+                .filter(|cell| cell.modifier.contains(Modifier::UNDERLINED))
+                .map(|cell| cell.symbol())
+                .collect();
+            assert_eq!(underlined, "Tasks", "colour: {colour}");
+        }
     }
 
     #[test]
@@ -2342,6 +2369,26 @@ mod tests {
             String::from_utf8_lossy(&screen.out),
             "\x1b[33m\x1b[32m\x1b[37m\x1b[90m"
         );
+    }
+
+    #[test]
+    fn needs_you_is_never_cut_in_a_narrow_pane() {
+        let state = DashState {
+            frame: DashFrame {
+                agents: vec![AgentRow {
+                    needs_you: true,
+                    ..agent("flights-agent")
+                }],
+                ..DashFrame::default()
+            },
+            ..DashState::default()
+        };
+        // A 40-column screen gives each pane about this much.
+        for width in [18, 19, 12] {
+            let row = pane_lines(&state, 1, width)[0].to_string();
+            assert!(row.ends_with(" needs you"), "{width}: {row}");
+            assert_eq!(Span::raw(row.as_str()).width(), width, "{row}");
+        }
     }
 
     #[test]
