@@ -109,9 +109,11 @@ trap 'rmdir lock' EXIT
 
 # --mine lists what the worker owns or has claimed, so check who holds each one. A leading --owner
 # would also filter by owner and miss a claim on a task that was reassigned.
-held=$(SHARDS_AGENT=worker shards task list --mine --status claimed --all --json |
-  jq '[.tasks[] | select(.claimed_by == "worker")] | length')
-ready=$(SHARDS_AGENT=worker shards task list --mine --ready --all --json |
+# Each list is stored first, so that a failing shards command stops the script with an error.
+claimed=$(SHARDS_AGENT=worker shards task list --mine --status claimed --all --json)
+open=$(SHARDS_AGENT=worker shards task list --mine --ready --all --json)
+held=$(printf '%s' "$claimed" | jq '[.tasks[] | select(.claimed_by == "worker")] | length')
+ready=$(printf '%s' "$open" |
   jq '[.tasks[] | select(.tags | any(. == "needs-input" or . == "agent-error") | not)] | length')
 [ "$held" -gt 0 ] || [ "$ready" -gt 0 ] || exit 0
 
