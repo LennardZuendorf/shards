@@ -50,7 +50,7 @@ const STATE_WORD: Record<RowState["kind"], string> = {
   done: "done",
 };
 
-export function StateCell({ state, quiet = false }: { state: RowState; quiet?: boolean }) {
+function StateCell({ state, quiet = false }: { state: RowState; quiet?: boolean }) {
   const hot = !quiet && (state.kind === "needs" || state.kind === "error");
   const word = state.kind === "done" ? state.label.toLowerCase() : STATE_WORD[state.kind];
   return (
@@ -139,7 +139,7 @@ function TitleEditor({ task, actions, onDone }: { task: Task; actions: TaskActio
   );
 }
 
-export function TitleCell(c: CellContext) {
+function TitleCell(c: CellContext) {
   const { row, task } = c;
   const done = task.status === "done" || task.status === "cancelled";
   return (
