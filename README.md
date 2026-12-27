@@ -239,6 +239,8 @@ For other MCP clients, any client that can start a local server works. Add this 
 ```
 
 Give each agent its own `SHARDS_AGENT` name. The server tells the agent who it is and how to claim work.
+To give people and agents readable names and colours in the app, add
+[`[[members]]`](docs/configuration.md#people-and-agents-in-the-desktop-app) to the config.
 There are other ways in:
 
 | For | Use |

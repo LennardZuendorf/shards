@@ -255,6 +255,9 @@ The rules above assume you have already decided the vault is the right place. Of
 
 ## Ownership is a cooperation convention, not proof of identity
 
+`[[members]]` in the config gives an id a display name, kind and colour for the desktop app. Pass the
+id, never the display name, as `owner` or `claimer`.
+
 `owner` and `claimed_by` are plain strings a caller supplies. `owner` is checked for spelling
 against `[tasks].collections` when that roster is non-empty — a value check, never a check on who
 is actually calling — and `claimed_by` is never checked against the roster either way. Any agent
