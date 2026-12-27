@@ -1,7 +1,8 @@
 // Run with Node 24+: node scripts/release/daemon-upgrade.ts OLD_BIN NEW_BIN
 // Alternatively pass tools archives with SHARDS_UPGRADE_OLD_SHA256 and
 // SHARDS_UPGRADE_NEW_SHA256 set to independently recorded digests. Optional arguments:
-// compatible|single-build-rehearsal|major-mismatch|protocol-mismatch, feature-fixture.json.
+// compatible|migration|single-build-rehearsal|major-mismatch|protocol-mismatch|predecessor-mismatch,
+// feature-fixture.json.
 // This runner stages the tools installation; native desktop acceptance runs separately.
 import assert from 'node:assert/strict';
 import { parseArchiveName } from './archive-name.ts';
@@ -32,7 +33,8 @@ async function hashFile(path: string) {
   return hash.digest('hex');
 }
 
-async function installation(path: string, destination: string, expectedHash?: string): Promise<Input> {
+async function installation(path: string, destination: string, expectedHash?: string,
+  options: { allowDaemonless?: boolean } = {}): Promise<Input> {
   const absolute = await realpath(path);
   if ((await lstat(absolute)).isDirectory()) return { bin: absolute };
   assert.match(expectedHash ?? '', /^[0-9a-f]{64}$/, 'supply a trusted archive SHA-256 for each archive');
@@ -49,7 +51,18 @@ async function installation(path: string, destination: string, expectedHash?: st
   };
   verifier.assertNativeTarget(target);
   const bin = join(verifier.extractArchive(absolute, destination), 'bin');
-  for (const name of tools) verifier.verifyArchitecture(join(bin, name), target);
+  const present: string[] = [];
+  for (const name of tools) {
+    try { await lstat(join(bin, name)); present.push(name); }
+    catch (error) { if ((error as { code?: string }).code !== 'ENOENT') throw error; }
+  }
+  assert(present.includes('shards'), 'archive is missing bin/shards');
+  if (!options.allowDaemonless) {
+    for (const name of tools) assert(present.includes(name), 'archive is missing bin/' + name);
+  } else {
+    assert(!present.includes('shards-daemon'), 'migration predecessor must be a daemonless package');
+  }
+  for (const name of present) verifier.verifyArchitecture(join(bin, name), target);
   return { bin, archive: absolute, archiveSha256: hash, target, expectedVersion };
 }
 
@@ -59,7 +72,10 @@ async function identify(input: Input) {
   assert.match(version, /^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/);
   if (input.expectedVersion) assert.equal(version, input.expectedVersion);
   const binaries: Record<string, string> = {};
-  for (const name of tools) binaries[name] = await hashFile(join(bin, name));
+  for (const name of tools) {
+    try { binaries[name] = await hashFile(join(bin, name)); }
+    catch (error) { if ((error as { code?: string }).code !== 'ENOENT') throw error; }
+  }
   return { ...input, version, binaries };
 }
 
@@ -187,7 +203,7 @@ async function relay(origin: URL) {
   };
 }
 
-type Mode = 'compatible' | 'single-build-rehearsal' | 'protocol-mismatch' | 'major-mismatch' | 'predecessor-mismatch';
+type Mode = 'compatible' | 'migration' | 'single-build-rehearsal' | 'protocol-mismatch' | 'major-mismatch' | 'predecessor-mismatch';
 
 // Send the previous client's captured read descriptor to the verified owner. Requesting the
 // additive response explicitly lets the test inspect the actual field as well as CLI output.
@@ -260,9 +276,10 @@ async function acceptance(previous: Input, candidate: Input, mode: Mode, feature
   assert(!fixture || mode === 'compatible', 'feature checks require a genuine compatible release pair');
   const [old, next] = await Promise.all([identify(previous), identify(candidate)]);
   if (mode === 'single-build-rehearsal') assert.deepEqual(old.binaries, next.binaries, 'single-build rehearsal requires the same binaries');
-  else if (mode === 'protocol-mismatch' || mode === 'predecessor-mismatch') assert.notDeepEqual(old.binaries, next.binaries);
+  else if (mode === 'protocol-mismatch' || mode === 'predecessor-mismatch' || mode === 'migration') assert.notDeepEqual(old.binaries, next.binaries);
   else assert.notEqual(old.version, next.version, 'two independently versioned installations required');
-  if (mode !== 'predecessor-mismatch') assert.equal(old.version.split('.')[0] !== next.version.split('.')[0], mode === 'major-mismatch',
+  if (mode === 'migration') assert.equal(old.binaries['shards-daemon'], undefined, 'migration requires a daemonless predecessor package');
+  if (mode !== 'predecessor-mismatch' && mode !== 'migration') assert.equal(old.version.split('.')[0] !== next.version.split('.')[0], mode === 'major-mismatch',
     'the release majors must match the selected control');
   const root = await mkdtemp('/tmp/shards-up-');
   const stage = join(root, 'bin'), vault = join(root, 'vault'), runtime = join(root, 'runtime');
@@ -275,10 +292,8 @@ async function acceptance(previous: Input, candidate: Input, mode: Mode, feature
   let native: DesktopProbe | undefined;
   let activeMcp: Mcp | undefined, proxy: Awaited<ReturnType<typeof relay>> | undefined;
   try {
-    for (const dir of [stage, vault, runtime]) await mkdir(dir);
-    await writeFile(config, '[core]\nvault_path = ' + JSON.stringify(vault) + '\nme = "upgrade-agent"\n[tasks]\ncollections = []\n');
-    const key = createHash('sha256').update(await realpath(vault)).digest('hex').slice(0, 16);
-    const stateDirs = [join(runtime, 'shards', key), join(userInfo().homedir, '.shards/run', key), join(root, '.shards/run', key)];
+    for (const dir of [stage, runtime]) await mkdir(dir);
+    let stateDirs: string[] = [];
     async function manifest() {
       for (const dir of stateDirs) {
         let content: string;
@@ -287,6 +302,59 @@ async function acceptance(previous: Input, candidate: Input, mode: Mode, feature
         return { ...JSON.parse(content), dir };
       }
     }
+    if (mode === 'migration') {
+      // The published predecessor shipped no daemon package. Drive its CLI through the legacy
+      // linked branch (SHARDS_CORE=off) on a new vault, then hand the same vault to the
+      // candidate daemon. The branch step proves both sides share one on-disk vault.
+      const legacy = (args: string[], extra: Env = {}) =>
+        cli(old.bin, ['--config', config, ...args], { SHARDS_CORE: 'off', ...extra });
+      await legacy(['init', '--path', vault, '--agent', 'upgrade-agent', '--no-hybrid']);
+      const pre = JSON.parse(await legacy(['--json', 'note', 'new', 'predecessor migration marker', '--body', 'pre-migration-body']));
+      assert.match(pre.id, /^n-[\w-]+$/);
+      const preRead = JSON.parse(await legacy(['--json', 'note', 'get', pre.id]));
+      assert.match(preRead.body, /pre-migration-body/, 'predecessor CLI read-after-write failed');
+      const key = createHash('sha256').update(await realpath(vault)).digest('hex').slice(0, 16);
+      stateDirs = [join(runtime, 'shards', key), join(userInfo().homedir, '.shards/run', key), join(root, '.shards/run', key)];
+      await install(next.bin, stage);
+      child = spawn(join(stage, 'shards-daemon'), ['--port', '0'], { env, stdio: ['ignore', 'ignore', 'inherit'] });
+      const first = await until(async () => {
+        assert(child?.exitCode == null, 'candidate daemon exited before readiness');
+        const current = await manifest();
+        return current?.listener && current.pid === child?.pid && current.version === next.version ? current : undefined;
+      }, 'candidate daemon discovery');
+      // The candidate daemon reads what the daemonless predecessor wrote.
+      const migrated = JSON.parse(await cli(stage, ['--json', 'note', 'get', pre.id]));
+      assert.match(migrated.body, /pre-migration-body/, 'candidate daemon could not read predecessor data');
+      // Legacy linked branch writes while the daemon serves; the daemon reads it back.
+      const legacyWrite = JSON.parse(await legacy(['--json', 'note', 'new', 'legacy branch marker', '--body', 'legacy-branch-body']));
+      assert.match(await cli(stage, ['--json', 'note', 'get', legacyWrite.id]), /legacy-branch-body/);
+      // Daemon branch writes; the predecessor CLI reads it after write.
+      const daemonWrite = JSON.parse(await cli(stage, ['--json', 'note', 'new', 'candidate daemon marker', '--body', 'candidate-daemon-body']));
+      assert.match(await legacy(['--json', 'note', 'get', daemonWrite.id]), /candidate-daemon-body/);
+      native = await desktopProbe(env, next, first);
+      await cli(stage, ['daemon', 'stop']);
+      await until(async () => child?.exitCode !== null || child?.signalCode !== null ? true : undefined, 'candidate daemon exit');
+      await cli(stage, ['daemon', 'start']);
+      const second = await until(async () => {
+        const current = await manifest();
+        return current?.version === next.version && current.pid !== first.pid ? current : undefined;
+      }, 'candidate daemon reconnect');
+      assert.notEqual(second.pid, first.pid);
+      assert.equal(second.vault, first.vault);
+      assert.equal(second.protocol, first.protocol);
+      assert.match(JSON.parse(await cli(stage, ['--json', 'note', 'get', pre.id])).body, /pre-migration-body/);
+      assert.match(await legacy(['--json', 'note', 'get', daemonWrite.id]), /candidate-daemon-body/);
+      await restricted(next.bin, env);
+      const desktop = await native?.afterRestart(second.pid);
+      console.log(JSON.stringify({ schema: 1, kind: 'migration', provenance, platform: process.platform, arch: process.arch,
+        old, next, vault: first.vault, protocols: [first.protocol, second.protocol],
+        daemonPids: [first.pid, second.pid], desktop }));
+      return;
+    }
+    await mkdir(vault);
+    await writeFile(config, '[core]\nvault_path = ' + JSON.stringify(vault) + '\nme = "upgrade-agent"\n[tasks]\ncollections = []\n');
+    const key = createHash('sha256').update(await realpath(vault)).digest('hex').slice(0, 16);
+    stateDirs = [join(runtime, 'shards', key), join(userInfo().homedir, '.shards/run', key), join(root, '.shards/run', key)];
     await install(old.bin, stage);
     child = spawn(join(stage, 'shards-daemon'), ['--port', '0'], { env, stdio: ['ignore', 'ignore', 'inherit'] });
     const first = await until(async () => {
@@ -473,11 +541,12 @@ async function acceptance(previous: Input, candidate: Input, mode: Mode, feature
 const [previous, candidate] = process.argv.slice(2);
 assert(previous && candidate, 'usage: node scripts/release/daemon-upgrade.ts OLD_BIN NEW_BIN');
 const mode = process.argv[4]?.replace(/^--/, '') ?? 'compatible';
-assert(mode === 'compatible' || mode === 'single-build-rehearsal' || mode === 'protocol-mismatch' || mode === 'major-mismatch' || mode === 'predecessor-mismatch',
-  'available modes: compatible, single-build-rehearsal, protocol-mismatch, major-mismatch, predecessor-mismatch');
+assert(mode === 'compatible' || mode === 'migration' || mode === 'single-build-rehearsal' || mode === 'protocol-mismatch' || mode === 'major-mismatch' || mode === 'predecessor-mismatch',
+  'available modes: compatible, migration, single-build-rehearsal, protocol-mismatch, major-mismatch, predecessor-mismatch');
 const extraction = await mkdtemp('/tmp/shards-up-inputs-');
 try {
-  const old = await installation(resolve(previous), join(extraction, 'old'), process.env.SHARDS_UPGRADE_OLD_SHA256);
+  const old = await installation(resolve(previous), join(extraction, 'old'), process.env.SHARDS_UPGRADE_OLD_SHA256,
+    { allowDaemonless: mode === 'migration' });
   const next = await installation(resolve(candidate), join(extraction, 'new'), process.env.SHARDS_UPGRADE_NEW_SHA256);
   old.sourceSha = process.env.SHARDS_UPGRADE_OLD_SOURCE_SHA;
   old.sourceRef = process.env.SHARDS_UPGRADE_OLD_SOURCE_REF;
