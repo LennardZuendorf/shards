@@ -201,7 +201,11 @@ export async function startDesktopUpgrade({ dmg, sha256, target, version, env, o
       await until(async () => await action("visible", outgoing) === "visible", "the draft in the native input");
       assert.equal(await action("submit"), "done");
       await until(async () => {
-        const tasks = await cli("task", "list");
+        const listing = await cli("task", "list");
+        // `task list --json` returns {tasks, total} since the 0.7.0 output change
+        // (docs/compatibility.md). Accept the bare list too so an older candidate still verifies.
+        const tasks = Array.isArray(listing) ? listing : listing?.tasks;
+        assert(Array.isArray(tasks), "task list returned no tasks array");
         const matches = tasks.filter((task: { title: string }) => task.title === outgoing);
         assert(matches.length <= 1, "duplicate native write");
         return matches.length === 1;
