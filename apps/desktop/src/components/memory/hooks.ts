@@ -168,6 +168,8 @@ export function useCreateMemory() {
   });
 }
 
+export const isBodyConflict = (e: unknown) => (e as { kind?: unknown } | null)?.kind === "conflict";
+
 /**
  * Replace the body (`host_memory_set_body`). On a host without it, rethrows a CallError the
  * editor turns into "append-only on this host".
@@ -176,15 +178,17 @@ export function useSetMemoryBody() {
   const client = useQueryClient();
   return useMutation({
     meta: { silent: true },
-    mutationFn: ({ memory, body }: { memory: Memory; body: string }) => hostMemorySetBody(memory.id, body),
+    mutationFn: ({ memory, body, expected }: { memory: Memory; body: string; expected?: string }) => hostMemorySetBody(memory.id, body, expected),
     onMutate: async ({ memory, body }) => ({ snap: await patchMemoryCaches(client, memory.id, (m) => ({ ...m, body })) }),
     onError: (e, _v, ctx) => {
       restore(client, ctx?.snap);
-      if (!isUnknownTool(e)) toast.error(describeError(e, "Saving the body"));
+      // A refused write over another writer's change is answered in the editor.
+      if (!isUnknownTool(e) && !isBodyConflict(e)) toast.error(describeError(e, "Saving the body"));
     },
-    onSuccess: (_r, { memory, body }) => {
+    onSuccess: (saved, { memory, body }) => {
       const before = memory.body ?? "";
-      toastWithUndo("Memory body saved", () => hostMemorySetBody(memory.id, before), { description: body.length < before.length ? "Text was removed" : undefined });
+      // Undo is refused, too, once someone else has written over this save.
+      toastWithUndo("Memory body saved", () => hostMemorySetBody(memory.id, before, saved.body_sha256), { description: body.length < before.length ? "Text was removed" : undefined });
     },
     onSettled: settle(client),
   });
