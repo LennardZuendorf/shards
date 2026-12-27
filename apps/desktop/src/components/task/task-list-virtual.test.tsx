@@ -193,3 +193,37 @@ describe("a windowed list below content that grows", () => {
     expect(mounted().length).toBeGreaterThan(0);
   });
 });
+
+describe("a windowed list attached to a scrolled pane", () => {
+  it("leaves the pane where it is, on crossing the threshold and on expanding a group", async () => {
+    // jsdom has no scrolling: keep the offset a write asks for.
+    main.scrollTo = ((options: ScrollToOptions) => void (main.scrollTop = options.top ?? 0)) as typeof main.scrollTo;
+    await draw(many.slice(0, 80));
+    main.scrollTop = 900;
+    await draw(many.slice(0, 81));
+    expect(main.scrollTop).toBe(900);
+
+    const both = (folded: boolean) =>
+      act(async () =>
+        root.render(
+          <QueryClientProvider client={new QueryClient()}>
+            <TooltipProvider>
+              <TaskList
+                key={String(folded)}
+                storageKey={`fold.${folded}`}
+                groups={[
+                  { key: "a", title: "All", tasks: many.slice(0, 100) },
+                  { key: "b", title: "Later", tasks: many.slice(100, 200), defaultCollapsed: true },
+                ]}
+              />
+            </TooltipProvider>
+          </QueryClientProvider>,
+        ),
+      );
+    await both(true);
+    main.scrollTop = 900;
+    await act(async () => main.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!.click());
+    expect(main.scrollTop).toBe(900);
+  });
+});
+

@@ -73,6 +73,9 @@ export function useVirtualRows({ count, enabled, estimate, getKey, scroller, kee
     // A row measured before it has a layout reads 0, which would mount the whole list.
     measureElement: (element, entry, instance) => measureElement(element, entry, instance) || estimate,
     getItemKey: getKey,
+    // Attaching scrolls the pane to this offset: a list that joins a scrolled pane (a group
+    // expanded, a list grown past the threshold) must leave it where it is.
+    initialOffset: () => scrollElement?.scrollTop ?? 0,
     scrollMargin: margin,
     overscan: OVERSCAN,
     rangeExtractor: (range: Range) => {
