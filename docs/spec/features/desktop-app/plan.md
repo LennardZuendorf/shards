@@ -3,7 +3,7 @@ type: feature-plan
 feature: desktop-app
 sibling: tech.md
 parent: ../../flows/delivery/README.md
-updated: 2026-12-11
+updated: 2026-12-27
 ---
 
 # Feature: Desktop App — Implementation Plan
@@ -1976,21 +1976,21 @@ introduced above, `docs/screenshots/*`, `README.md` where screenshots/copy chang
 | desktop-app/1 | 3, 4, 24 | — |
 | desktop-app/2 | every harness verification | — |
 | desktop-app/3 | 4, 5, 6, 23, 31 | 1 |
-| desktop-app/4 | 5, 6 | 1, 3 |
+| desktop-app/4 | PARTIAL | watcher works (live refresh seen in browser and Tauri); creates folders, absolute paths; `crates/shards-host/tests/watcher.rs` (2026-12-27) |
 | desktop-app/5 | 8 | 3, 4 |
 | desktop-app/6 | 23, 30 | 3, 4 |
 | desktop-app/7 | 9 | — |
-| desktop-app/8 | 9, 23 | 5 |
+| desktop-app/8 | PARTIAL | `lib/transport.ts`, `lib/query.ts`; undo stack of 50 (`lib/undo-toast.test.ts`, 2026-12-27); exact, refusing undo open |
 | desktop-app/9 | 10, 15, 16, 19 | 7, 8 |
 | desktop-app/10 | 11, 12, 20, 25, 27 | 9 |
-| desktop-app/12 | 13, 14, 17 | 10 |
+| desktop-app/12 | PARTIAL | detail pane, subtasks, blockers, comments; description and memory body conflict guards (`description-autosave.test.ts`, `memory-body-conflict.test.tsx`) |
 | desktop-app/17 | 32 | 12 |
 | desktop-app/13 | 26 | 12 |
 | desktop-app/14 | 18, 20, 25, 29 | 12, 24 |
 | desktop-app/15 | 18 | 9 |
-| desktop-app/19 | 28 | 9 |
-| desktop-app/20 | 21, 30 | 10, 14 |
-| desktop-app/21 | 22 | 11–20, 25–30, 41 |
+| desktop-app/19 | PARTIAL | Settings view, empty-vault onboarding (`onboarding.test.ts`), "Change folder…" calls `host_pick_vault` (`views/settings/ChangeVaultButton.test.tsx`); `host_config_set` open |
+| desktop-app/20 | PARTIAL | SSE + Tauri events invalidate by space; `e2e/host-workflow.mjs` holds live refresh to 500 ms p95 (340 ms measured, 2026-12-27) |
+| desktop-app/21 | PARTIAL | keyboard map (tech.md § Keyboard); lists over 80 rows virtualised (`task-list-virtual.test.tsx`, `memories-virtual.test.tsx`); CI budgets (root tech.md § Performance Budgets), host call targets not met |
 | desktop-app/23 | 22, 28 | 3, 6, 8 |
 | desktop-app/24 | 14, 22, 29 | 1 |
 | desktop-app/25 | 21, 22 | 10, 14 |

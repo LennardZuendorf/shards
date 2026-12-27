@@ -3,7 +3,7 @@ type: feature-tech
 feature: desktop-app
 sibling: product.md
 parent: ../../tech/architecture/README.md
-updated: 2026-12-26
+updated: 2026-12-27
 ---
 
 # Feature: Desktop App — Architecture
@@ -75,7 +75,7 @@ scripts/demo-vault.sh            # demo vault + config through the shards CLI (-
 |---|---|---|
 | S0 operator identity | `shards_host::adopt_configured_identity` reads `[core].me` from the config file and sets `$SHARDS_AGENT` once at process start (host `main`, Tauri `run`) | `[core].me` in the core `Config`, `Config::operator()`, `config set core.me`; with no `me` the host inherits the shell's `$SHARDS_AGENT` |
 | S1 dispatch with a given config | Core `Server::call_with` and principal-aware `call_in` with immutable `CallCtx` (private MCP, 2026-10-30) | Host adoption/caching: the host still builds `Server::new(config, vault)` and reloads config on every call |
-| S2 body replace | `{tasks,notes,memories}::set_body(cfg, target, body)`: under the entity lock, keep frontmatter, bump `updated`, skip an identical body. Task bodies also take a baseline: `tasks::set_body_checked` / `host_task_set_body { expect_sha256 }` refuse a stale write with the `conflict` kind and keep the draft in `tasks/.conflicts/` | the baseline on note and memory bodies; replace-as-write for scratch |
+| S2 body replace | `{tasks,notes,memories}::set_body(cfg, target, body)`: under the entity lock, keep frontmatter, bump `updated`, skip an identical body. Task bodies also take a baseline: `tasks::set_body_checked` / `host_task_set_body { expect_sha256 }` refuse a stale write with the `conflict` kind and keep the draft in `tasks/.conflicts/`. `host_note_set_body` and `host_memory_set_body` take the same baseline (2026-12-27) and keep the draft in their own space's `.conflicts/` | replace-as-write for scratch |
 | S3 remove returning content | `tasks::delete_raw`, `notes::delete_raw`, `memories::forget_raw`, `scratch::clear_raw` → `(id, path, content)` inside the entity lock | one generic `entity::remove_returning` |
 | S4 restore | host-side `restore_target` + `storage::raw::write_new` (create only) | replace with `expected_sha256`, the `@<space>/` path form |
 | S5 project meta | `notes::set_meta(cfg, target, &[(key, Option<Value>)])` (any non-core key; one locked atomic write); `host_project_update` validates `title`, `color`, `archived`, `order`, `sections`, `renames`; `host_projects` returns the note's `order` so the app can plan a drag, and `from_note` (false for an id only a task names), which keeps a row with no note out of a reorder plan | the baseline on note and memory bodies (S2) |
@@ -171,9 +171,10 @@ retries only `offline` errors, twice).
   `shards_task_update` (`""` for fields that were unset, `src/lib/patch.ts`). A recurring finish
   undoes with `{ status: "open", due: <old>, deadline: <old> }`; a one-off finish undoes with
   reopen.
-- One undo slot (`src/lib/query.ts`): the toast's Undo button or ⌘Z within 30 s; a used entry
-  cannot run twice; every undo invalidates all queries. Undo is not hash-guarded: it overwrites
-  any write made since.
+- An undo stack of 50 (`src/lib/query.ts`): each toast's Undo button runs its own entry, ⌘Z the
+  newest of the last 30 s; an entry cannot run twice, undos write one after another, and each
+  invalidates all queries. Undo is not hash-guarded, so it overwrites a write made since; a
+  memory body undo is the exception and is refused.
 
 ### Watcher
 
@@ -284,14 +285,15 @@ Kept as the target design; each item is a row in [plan.md](plan.md) § Spec vs I
   exact pre-image through `host_restore { rel_path, content, id, expected_sha256 }` (replace when
   the current file hash matches, else `conflict`; a moved copy unlinked by `(dev, ino)` CAS);
   creates undo through the matching delete; `task_block`/`unblock` undo through the edges the call
-  changed; calls that write `blocks`/`blocked_by` mirrors return no undo. Undo stack of 50.
-- **Body preconditions for task bodies (built 2026-11-23).** `host_task_set_body { id, body,
+  changed; calls that write `blocks`/`blocked_by` mirrors return no undo.
+- **Body preconditions (tasks built 2026-11-23, notes and memories 2026-12-27).** `host_task_set_body { id, body,
   expect_sha256? }`; a stale baseline → the `conflict` kind (exit 4; over HTTP a `422` `CallError`
   like every domain failure, no kind-to-status map yet) naming `updated` and
   holder, with the refused draft kept under `tasks/.conflicts/`; identical body → no write. The
   desktop autosave sends the `body_sha256` it read and shows Reload / Overwrite on conflict.
-  Still designed, not built: the same precondition on `host_note_set_body` and
-  `host_memory_set_body`, and body replace for scratch.
+  `host_note_set_body` and `host_memory_set_body` take the same `expect_sha256` and answer
+  `body_sha256`; the memory editor sends the hash of the body it started from and offers its own
+  text or the latest one. Still designed, not built: body replace for scratch.
 - **Operator dispatch.** `Server::call_with(cfg.with_agent(operator), …)` with a cached
   `Arc<Config>` reloaded on config events; `$SHARDS_AGENT` ignored by construction.
 - **More host tools.** `host_config_set { key: core.me | core.vault_path, value }`,
@@ -304,7 +306,7 @@ Kept as the target design; each item is a row in [plan.md](plan.md) § Spec vs I
 - **Shell.** `global-shortcut` (`CmdOrCtrl+Shift+Space` quick add), a `quickadd` window and its
   capability, `dmg` bundle (app-polish).
 - **Frontend.** Hash-guarded editors, change flash on external edits, ≥ 60-phrase quick-add corpus
-  with a 95 % gate, token disable and `\` escape in quick add, list virtualisation for 5k rows.
+  with a 95 % gate, token disable and `\` escape in quick add.
 - **Delete to the OS Trash (R25, D6 amended 2026-10-16; built 2026-11-23).** All four host
   deleters read the raw bytes under the entity lock as today, then move the file to the platform
   Trash through `storage::trash` — the same helper the core and CLI use, so the core now trashes
@@ -401,9 +403,8 @@ export const PREF_KEYS: { sidebarOpen; navMore; notesTree };   // shards.sidebar
 | Redesign sweep | 41 | every remaining file with a raw `oklch()`, `entityColor` avatar fill or `primary`-as-accent class |
 
 **New dependencies** (exact versions pinned at install, recorded in `package.json` and AGENTS.md
-§ 3): `motion` and `react-use-measure` 2.1.7 (both pulled by animate-ui items; the latter by `sliding-number`), `@tanstack/react-virtual` 3.x (notes list; task
-lists keep dnd-kit and stay unvirtualised until desktop-app/21; virtualisation is out of scope for
-task-table-views), `@tanstack/react-table` 8.21.3 (task views; exact pin). animate-ui items install with
+§ 3): `motion` and `react-use-measure` 2.1.7 (both pulled by animate-ui items; the latter by `sliding-number`), `@tanstack/react-virtual` 3.x (notes, memories
+and task lists over 80 rows, `components/shared/virtual-rows.ts`), `@tanstack/react-table` 8.21.3 (task views; exact pin). animate-ui items install with
 `pnpm dlx shadcn@latest add @animate-ui/<item>` from `apps/desktop` (registry already in the
 shadcn index); the CLI's overwrite prompts for existing `components/ui/*` are answered No, never
 `--overwrite`. Two items need a type-only import fix under `verbatimModuleSyntax`.
@@ -491,7 +492,7 @@ config key, no task field, no vault write. Durable notes:
 - **Focus.** `canFocus(route, layout)` is true only for the List layout on Inbox, Today,
   Upcoming, project and label routes; Board, Table and saved views are never eligible.
   `TaskView` takes the layout as a prop (default Board when `wide`, else List).
-- **Performance.** Rows stay unvirtualised (desktop-app/21 owns that). The 2,000-task timing pin
+- **Performance.** Lists over 80 rows mount a window of them (2026-12-27). The 2,000-task timing pin
   stays at most 8 ms for the pure pipeline; row-creation cost at 2k and 5k is measured in the
   engine spike and escalated to the owner if it breaks the first-render budget.
 
@@ -646,7 +647,7 @@ delivery; release-mode timing budgets; a ≥ 60-phrase quick-add corpus with a 9
 | O(n²) readiness on `ready`/`blocked` lists at 5k tasks | The app never requests those filters; detail uses one `task_get`. The index-once fix sits in the core's task paths (task-model-v2/5) |
 | `cargo add tauri` pulls the 3.0 alpha | `~2.12` pin; plugins pinned `2.x`; JS `@tauri-apps/api ~2.12.4` |
 | Dropped FSEvents on iCloud or Dropbox vaults | SSE reconnect invalidates everything. Gap: `refetchOnWindowFocus` is off |
-| Human and agent edit the same body | Task bodies: `expect_sha256` refusal, the `conflict` kind and the kept draft (landed 2026-11-23). Gap: note and memory bodies still last-write-wins |
+| Human and agent edit the same body | Task bodies: `expect_sha256` refusal, the `conflict` kind and the kept draft (landed 2026-11-23). Note and memory bodies take the same baseline (2026-12-27) |
 | Undo overwrites a write made since | Gap: undo is not hash-guarded; delete undo is create-only, so it cannot clobber |
 | `[workspace]` makes a bare `cargo test` build the desktop crate | `default-members = ["."]`; CI excludes `shards-desktop` from `check` and runs it in `desktop` |
 | No agent sets `needs-input` or `agent-error`, so Awaiting input and Error rarely show | S7 text not built; the app also reads `awaiting-input`, `error`, `failed` |
@@ -661,12 +662,7 @@ delivery; release-mode timing budgets; a ≥ 60-phrase quick-add corpus with a 9
 
 ## Open Questions
 
-1. **Body precondition beyond task bodies.** Answered for tasks: `host_task_set_body { expect_sha256 }`
-   refuses a stale write with `conflict` and keeps the draft, and the desktop autosave sends the
-   `body_sha256` it read (task-model-v2/tech.md). Still open: note and memory bodies have no
-   precondition — add the same baseline there before those editors are used on a vault agents
-   write to.
-2. **Origin allowlist.** The spec asked for the host's own origin plus the Vite dev origin; the
+1. **Origin allowlist.** The spec asked for the host's own origin plus the Vite dev origin; the
    code accepts any loopback `http` origin so parallel worktrees can each run Vite on their own
    port. Options: pass the allowed Vite origin to the host (`--allow-origin`), or keep it and rely
    on the token. Owner decision.
