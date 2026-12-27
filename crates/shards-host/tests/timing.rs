@@ -60,7 +60,7 @@ fn p95(mut run: impl FnMut(usize)) -> Duration {
             start.elapsed()
         })
         .collect();
-    took.sort_unstable();
+    took.sort();
     took[RUNS * 95 / 100 - 1]
 }
 
