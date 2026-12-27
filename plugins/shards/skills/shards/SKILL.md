@@ -182,7 +182,7 @@ convention" below).
 `shards_task_next` can select ready, unclaimed work. Pass `mine:true`, or it may take another owner's task.
 It does not resolve ambiguous session ownership.
 
-That call is the entry point of a loop, not a one-off: `shards_task_next` with `claim: true` →
+That call is the entry point of a loop, not a one-off: `shards_task_next` with `claim: true, mine: true` →
 work → `shards_task_finish` with an `outcome` → repeat while it keeps handing you work. The loop
 ends when the answer is `no ready task` (the CLI's `shards task next` exits 3) — the queue is
 drained, so stop; that is a normal ending, not a failed call. If you cannot finish what you took,

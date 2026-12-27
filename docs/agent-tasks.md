@@ -53,7 +53,7 @@ You are the agent "worker". Work through ONE task from your Shards queue, using 
 
 1. Call shards_session_start to read your context.
 2. Find a task, in this order:
-   a. shards_task_list {"mine": true, "status": "claimed"}: a task you still hold from an interrupted run. Resume it.
+   a. shards_task_list {"mine": true, "status": "claimed"}: a task whose claimed_by is "worker" is one you still hold from an interrupted run. Resume it. Ignore tasks someone else has claimed.
    b. Otherwise shards_task_list {"mine": true, "status": "open", "ready": true, "sort": "priority", "limit": -1}. Skip every task tagged needs-input or agent-error. Take the first one left.
    If there is none, reply "Nothing to do." and stop. Do not create or look for other work.
 3. Claim it with shards_task_claim {"task_id": ..., "strict": true}. Do not pass harness or session. Check that the result shows status "claimed" and claimed_by "worker". If not, stop.
@@ -108,10 +108,12 @@ cd "$(dirname "$0")"
 mkdir lock 2>/dev/null || exit 0
 trap 'rmdir lock' EXIT
 
-held=$(shards --owner worker --quiet task list --mine --status claimed --all)
+# --mine also lists your tasks that someone else has claimed, so check who holds each one.
+held=$(shards --owner worker task list --mine --status claimed --all --json |
+  jq '[.tasks[] | select(.claimed_by == "worker")] | length')
 ready=$(shards --owner worker task list --mine --ready --all --json |
   jq '[.tasks[] | select(.tags | any(. == "needs-input" or . == "agent-error") | not)] | length')
-[ -n "$held" ] || [ "$ready" -gt 0 ] || exit 0
+[ "$held" -gt 0 ] || [ "$ready" -gt 0 ] || exit 0
 
 claude -p "$(cat prompt.md)" \
   --mcp-config mcp.json --strict-mcp-config \
@@ -215,7 +217,7 @@ The next run takes the task again and reads your answer. `agent-error` works the
 |---|---|
 | Nothing runs | Run `run.sh` by hand. A leftover `lock` folder stops every run |
 | The run says nothing to do | `shards --owner worker task list --mine --ready` shows the queue |
-| A task stays claimed | The next run resumes it. To take it back: `shards task release ID --force` |
+| A task stays claimed | The next run resumes it. To take it back, reassign it first (`shards task update ID --owner me`), then `shards task release ID --force`. Release alone puts it back in the agent's queue |
 | Tasks end as `agent-error` | Read the comment. Often a tool the run was not allowed to use |
 
 Shards does not limit how often an agent runs or what it costs. The schedule and the budget do.
