@@ -98,7 +98,7 @@ export function MemoriesView() {
     goMemory(next.id, query, true);
   };
 
-  const { setAnchor, virtualised, rows, tail, measure } = useVirtualRows({
+  const { setAnchor, rows, tail, measure } = useVirtualRows({
     count: result.items.length,
     enabled: result.items.length > VIRTUAL_THRESHOLD,
     estimate: ESTIMATED_ROW,
@@ -107,11 +107,12 @@ export function MemoriesView() {
     // The open memory stays mounted, so it can be scrolled to and keeps the focus.
     keep: () => (index >= 0 ? [index] : []),
   });
+  // A deep link's row is drawn only once the windowed list has measured its scroller.
+  const openDrawn = rows.some((r) => r.index === index);
   useEffect(() => {
     if (!id) return;
     listRef.current?.querySelector(`[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest" });
-    // `virtualised`: a deep link's row mounts only once the list is windowed.
-  }, [id, virtualised]);
+  }, [id, openDrawn]);
 
   useHotkey("j", () => move(1), { description: "Next memory", group: "Memories", enabled: tab === "list" });
   useHotkey("k", () => move(-1), { description: "Previous memory", group: "Memories", enabled: tab === "list" });

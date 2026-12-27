@@ -1613,18 +1613,20 @@ fn desktop_task_reads_project_full_graph_readiness() {
 #[test]
 fn note_and_memory_body_writes_over_a_changed_body_are_refused_and_keep_the_draft() {
     let v = vault();
-    for (new, get, set, folder) in [
+    for (new, get, set, folder, noun) in [
         (
             "shards_note_new",
             "shards_note_get",
             "host_note_set_body",
             "notes",
+            "note",
         ),
         (
             "shards_memory_new",
             "shards_memory_get",
             "host_memory_set_body",
             "memories",
+            "memory",
         ),
     ] {
         let id = v.value(new, json!({ "title": "Raced", "body": "original" }))["id"]
@@ -1653,9 +1655,10 @@ fn note_and_memory_body_writes_over_a_changed_body_are_refused_and_keep_the_draf
         );
         assert_eq!(refused["kind"], json!("conflict"), "{set}");
         assert_eq!(refused["current_sha256"], out["body_sha256"], "{set}");
-        let noun = folder.trim_end_matches('s').trim_end_matches("ie");
-        let message = refused["error"].as_str().unwrap_or_default();
-        assert!(!message.starts_with("task "), "{noun}: {refused}");
+        let message = refused["message"].as_str().unwrap();
+        assert!(message.starts_with(&format!("{noun} {id} ")), "{refused}");
+        let advice = refused["next_action"].as_str().unwrap();
+        assert!(!advice.contains("task"), "{refused}");
         assert_eq!(
             read_body(),
             theirs,

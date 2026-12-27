@@ -400,7 +400,7 @@ impl ShardsError {
             "ambiguous_slug" => "retry using one of the listed ids instead of the slug",
             "not_found" => "check the id and retry, or list to find the right one",
             "conflict" => {
-                "re-read the task and retry with the sha the envelope reports — or keep the draft \
+                "re-read it and retry with the sha the envelope reports — or keep the draft \
                  at `kept` and overwrite deliberately"
             }
             "malformed" => {

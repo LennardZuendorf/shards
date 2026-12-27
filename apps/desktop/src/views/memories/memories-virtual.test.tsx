@@ -65,7 +65,12 @@ describe("a long memory list", () => {
 
   it("keeps the open memory mounted however far down it is", async () => {
     route.id = "m-0599";
+    const scrolled: (string | undefined)[] = [];
+    Element.prototype.scrollIntoView = function (this: HTMLElement) {
+      scrolled.push(this.dataset.id);
+    };
     await draw();
+    expect(scrolled).toContain("m-0599");
     expect(mounted()).toContain("m-0599");
     expect(mounted().length).toBeLessThanOrEqual(80);
   });
