@@ -221,7 +221,7 @@ describe("ttv/2 v2 parsing", () => {
     expect(c.order).toEqual(["select", "id", "title", "due", "state", "who", "priority", "owner", "heldBy", "deadline", "labels", "project", "section", "created", "updated"]);
     expect(c.visibility).toEqual({ ...DEFAULT_VIEW_STATE.columns.visibility, created: true, labels: false });
     expect(c.sizing).toEqual({ ...DEFAULT_VIEW_STATE.columns.sizing, priority: 222 });
-    expect(parseViewState({ v: 2, columns: { ...oldColumns(), pinned: ["select", "title"] } }, INBOX).columns.pinned).toEqual(["select", "title", "id"]);
+    expect(parseViewState({ v: 2, columns: { ...oldColumns(), pinned: ["select", "title"] } }, INBOX).columns.pinned).toEqual(["select", "id", "title"]);
   });
 
   it("repairs columns entry by entry", () => {

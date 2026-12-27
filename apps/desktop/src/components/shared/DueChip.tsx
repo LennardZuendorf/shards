@@ -40,6 +40,8 @@ export function DueChip({ due, inactive = false, quiet = false, recur, recurFrom
       title={title}
       className={cn(
         "inline-flex items-center gap-1 font-mono text-xs whitespace-nowrap tabular-nums",
+        // Narrowed, the date gives way and the repeat mark stays.
+        variant === "plain" && "max-w-full",
         (inactive || quiet) && tone === "overdue" ? "text-muted-foreground" : dueToneClass(tone),
         variant === "pill" && "rounded-full border border-(--sh-line-strong) px-2 py-0.5",
         className,
@@ -48,7 +50,7 @@ export function DueChip({ due, inactive = false, quiet = false, recur, recurFrom
       {overdue && variant !== "plain" && <TriangleAlertIcon aria-hidden="true" className="size-3 shrink-0" />}
       {variant !== "plain" && <Icon className="size-3 shrink-0" />}
       {overdue && <span className="sr-only">Overdue </span>}
-      <span>{dueLabel(due, at)}</span>
+      <span className={cn(variant === "plain" && "truncate")}>{dueLabel(due, at)}</span>
       {recur && variant === "plain" && <Icon aria-hidden className="size-3 shrink-0" />}
     </span>
   );

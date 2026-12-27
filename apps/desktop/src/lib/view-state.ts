@@ -90,7 +90,7 @@ export const DEFAULT_COLUMN_SIZING: Readonly<Record<ColumnId, number>> = {
   title: 360,
   state: 92,
   who: 112,
-  due: 96,
+  due: 136,
   priority: 80,
   labels: 140,
   owner: 130,
@@ -222,7 +222,8 @@ function fromBeforeWho(raw: Record<string, unknown>): Record<string, unknown> {
     visibility: changed(raw.visibility, (id) => BEFORE_WHO.shown.includes(id)),
     sizing: changed(raw.sizing, (id) => BEFORE_WHO.sizing[id]),
     // The pinned prefix reaches the title, which now sits behind the Id.
-    pinned: Array.isArray(raw.pinned) && raw.pinned.includes("title") ? [...raw.pinned, "id"] : raw.pinned,
+    // Headers follow this array's order and cells the column order, so `id` goes before `title`.
+    pinned: Array.isArray(raw.pinned) ? raw.pinned.flatMap((id) => (id === "title" ? ["id", "title"] : [id])) : raw.pinned,
   };
 }
 

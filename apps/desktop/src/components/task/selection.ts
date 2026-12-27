@@ -386,6 +386,11 @@ export function useIsMultiSelected(id: string): boolean {
   return useSyncExternalStore(subscribe, () => multi.has(id));
 }
 
+/** True while any row is picked: rows re-render when picking starts or ends, not per row. */
+export function useIsPicking(): boolean {
+  return useSyncExternalStore(subscribe, () => multi.size > 0);
+}
+
 export function useMultiCount(): number {
   return useSyncExternalStore(subscribe, () => multi.size);
 }

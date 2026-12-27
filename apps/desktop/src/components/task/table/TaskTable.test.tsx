@@ -27,7 +27,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { buildViewFixtures, NOW, POOL, type ViewFixture } from "@/lib/golden-fixtures";
 import type { Task } from "@/lib/types";
 import type { TaskFilters } from "@/lib/ui-contract";
-import { DEFAULT_VIEW_STATE, type ViewStateV2 } from "@/lib/view-state";
+import { DEFAULT_VIEW_STATE, parseViewState, type ViewStateV2 } from "@/lib/view-state";
 import { planMove } from "../model";
 import { clearMulti, extendSelection, moveSelection, multiIds, rowPlace, select, selectedId, toggleMulti, visibleRowIds } from "../selection";
 import type { TaskGroupSpec } from "../TaskList";
@@ -104,6 +104,12 @@ function mount(opts: { fx?: ViewFixture; state?: Partial<ViewStateV2>; delivered
     },
   };
 }
+
+/** A column set as a build before Id and Who stored it. */
+const beforeWho = () => {
+  const order = ["select", "title", "state", "priority", "owner", "heldBy", "due", "deadline", "labels", "project", "section", "created", "updated"];
+  return { order, visibility: {}, sizing: {} };
+};
 
 const q = <E extends Element = HTMLElement>(root: ParentNode, sel: string) => root.querySelector<E & HTMLElement>(sel);
 const qa = (root: ParentNode, sel: string) => [...root.querySelectorAll<HTMLElement>(sel)];
@@ -296,6 +302,31 @@ describe("ttv/15 TaskTable columns", () => {
     expect(handle()?.getAttribute("aria-valuenow")).toBe("132");
     pointer(handle(), "pointerup", 160);
     expect(m.state.columns.sizing.priority).toBe(132);
+  });
+
+  it("resizes the title that fills the free room from the width it has on screen", () => {
+    const rect = vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({ width: 700 } as DOMRect);
+    const m = mount();
+    const handle = () => q(m.host, '[data-resize-handle="title"]');
+    expect(handle()?.getAttribute("aria-valuenow")).toBe("700");
+    key(handle(), "ArrowRight");
+    expect(m.state.columns.sizing.title).toBe(716);
+    const n = mount();
+    const other = q(n.host, '[data-resize-handle="title"]');
+    pointer(other, "pointerdown", 100);
+    pointer(other, "pointermove", 140);
+    pointer(other, "pointerup", 140);
+    expect(n.state.columns.sizing.title).toBe(740);
+    rect.mockRestore();
+  });
+
+  it("keeps the header over its cells when a stored pin gains the Id column", () => {
+    const columns = parseViewState({ v: 2, columns: { ...beforeWho(), pinned: ["select", "title"] } }, "inbox").columns;
+    const { host } = mount({ state: { columns } });
+    const heads = qa(host, "thead th").flatMap((h) => h.dataset.column ?? []);
+    const cells = qa(q(host, "tr[data-task-row]") ?? host, "td[data-cell]").map((td) => td.dataset.cell);
+    expect(heads.slice(1)).toEqual(cells);
+    expect(th(host, "title")?.style.position).toBe("sticky");
   });
 
   it("keeps widths and visibility per view state (A to B)", () => {

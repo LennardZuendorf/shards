@@ -1,7 +1,7 @@
 /** A Table column header (ttv/15): sort button with index badge, and the resize handle. */
 import type { Column } from "@tanstack/react-table";
 import { ArrowDownIcon, ArrowUpIcon } from "lucide-react";
-import { useRef, type CSSProperties, type ReactNode } from "react";
+import { useRef, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { COLUMN_MAX_WIDTH, type ColumnId } from "@/lib/view-state";
 import { cn } from "@/lib/utils";
 import { clampWidth, keyboardResize, minWidthOf } from "./table-state";
@@ -10,6 +10,8 @@ export interface HeaderCellProps<T> {
   column: Column<T, unknown>;
   label: string;
   width: number;
+  /** The column fills the free room, so `width` is not what it measures on screen. */
+  fluid?: boolean;
   /** More than one sort key: show the index badges. */
   multiSort: boolean;
   /** Live width while the handle is dragged; `null` ends the drag. */
@@ -22,15 +24,25 @@ export interface HeaderCellProps<T> {
 
 const ARIA_SORT = { asc: "ascending", desc: "descending" } as const;
 
-export function HeaderCell<T>({ column, label, width, multiSort, onDraft, onResize, style, className, children }: HeaderCellProps<T>) {
+export function HeaderCell<T>({ column, label, width: set, fluid = false, multiSort, onDraft, onResize, style, className, children }: HeaderCellProps<T>) {
   const id = column.id as ColumnId;
   const sortable = column.getCanSort();
   const dir = column.getIsSorted();
   const index = column.getSortIndex();
   const drag = useRef<{ x: number; w: number; last: number } | null>(null);
+  const cell = useRef<HTMLTableCellElement>(null);
+  const onScreen = () => (fluid && Math.round(cell.current?.getBoundingClientRect().width ?? 0)) || set;
+  // Resizing and the reported value start from what is on screen.
+  const width = useSyncExternalStore((changed) => {
+    if (!fluid || !cell.current || typeof ResizeObserver === "undefined") return () => {};
+    const observer = new ResizeObserver(changed);
+    observer.observe(cell.current);
+    return () => observer.disconnect();
+  }, onScreen);
 
   return (
     <th
+      ref={cell}
       scope="col"
       aria-sort={sortable ? (dir ? ARIA_SORT[dir] : "none") : undefined}
       data-column={id}
@@ -76,7 +88,8 @@ export function HeaderCell<T>({ column, label, width, multiSort, onDraft, onResi
             e.preventDefault();
             e.stopPropagation();
             e.currentTarget.setPointerCapture?.(e.pointerId);
-            drag.current = { x: e.clientX, w: width, last: width };
+            const from = onScreen();
+            drag.current = { x: e.clientX, w: from, last: from };
           }}
           onPointerMove={(e) => {
             const d = drag.current;
@@ -96,11 +109,12 @@ export function HeaderCell<T>({ column, label, width, multiSort, onDraft, onResi
             onDraft(id, null);
           }}
           onKeyDown={(e) => {
-            const next = keyboardResize(id, width, e.key, e.shiftKey);
+            const from = onScreen();
+            const next = keyboardResize(id, from, e.key, e.shiftKey);
             if (next === null) return;
             e.preventDefault();
             e.stopPropagation();
-            if (next !== width) onResize(id, next);
+            if (next !== from) onResize(id, next);
           }}
           className="absolute top-1.5 right-0 bottom-1.5 w-2 cursor-col-resize touch-none rounded-sm after:absolute after:inset-y-0 after:right-[3px] after:w-px after:bg-border after:opacity-0 group-hover/th:after:opacity-100 hover:after:bg-ring focus-visible:outline-none focus-visible:after:bg-ring focus-visible:after:opacity-100"
         />

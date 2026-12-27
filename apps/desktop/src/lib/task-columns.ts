@@ -52,7 +52,7 @@ export const COLUMNS: readonly ColumnSpec[] = [
   col("title", "Title", 360, 160, { hideable: false, sortable: true, sortKey: "title" }),
   col("state", "State", 92, 80),
   col("who", "Who", 112, 80, { sortable: true, sortKey: "who" }),
-  col("due", "Due", 96, 80, { sortable: true, sortKey: "due", groupable: "due" }),
+  col("due", "Due", 136, 80, { sortable: true, sortKey: "due", groupable: "due" }),
   col("priority", "Priority", 80, 72, { sortable: true, sortKey: "priority", groupable: "priority" }),
   col("labels", "Labels", 140, 80, { groupable: "label" }),
   col("owner", "Owner", 130, 80, { sortable: true, sortKey: "owner", groupable: "assignee" }),

@@ -39,6 +39,7 @@ import {
   useIsCompleting,
   useIsEditing,
   useIsMultiSelected,
+  useIsPicking,
   useIsSelected,
   useMultiCount,
   useRegisterRow,
@@ -124,7 +125,7 @@ function TaskTableBody({ model, rowProps, static: staticProp, className, onBefor
     return cols.map(({ id, label, width }) => ({ id, label, width, left: offsets.get(id) }));
   }, [leafColumns, draft]);
   // The title takes the room that is left, unless someone set its width.
-  const fluid = (c: ShownColumn) => c.id === "title" && c.width === DEFAULT_COLUMN_SIZING.title;
+  const fluid = (c: ShownColumn) => c.id === "title" && c.width === DEFAULT_COLUMN_SIZING.title && draft?.id !== c.id;
   const total = shown.reduce((s, c) => s + (fluid(c) ? TITLE_ROOM : c.width), 0) + ACTIONS_WIDTH;
   const multiSort = state.sorting.length > 1;
 
@@ -139,7 +140,9 @@ function TaskTableBody({ model, rowProps, static: staticProp, className, onBefor
   }
 
   const stickyStyle = (c: ShownColumn): CSSProperties | undefined => (c.left === undefined ? undefined : { position: "sticky", left: c.left });
-  const resize = (id: ColumnId, width: number) => table.setColumnSizing((s) => ({ ...s, [id]: width }));
+  // The default width is what marks the title as filling the room, so a set width steps off it.
+  const resize = (id: ColumnId, width: number) =>
+    table.setColumnSizing((s) => ({ ...s, [id]: id === "title" && width === DEFAULT_COLUMN_SIZING.title ? width + 1 : width }));
 
   return (
     <Table
@@ -171,6 +174,7 @@ function TaskTableBody({ model, rowProps, static: staticProp, className, onBefor
                 column={h.column}
                 label={c.label}
                 width={c.width}
+                fluid={fluid(c)}
                 multiSort={multiSort}
                 onDraft={(id, width) => setDraft(width === null ? null : { id, width })}
                 onResize={resize}
@@ -270,7 +274,7 @@ const TableTaskRow = memo(function TableTaskRow({ row, columns, copy, treegrid, 
   const selected = useIsSelected(task.id);
   const picked = useIsMultiSelected(task.id);
   const anySelected = useHasSelection();
-  const picking = useMultiCount() > 0;
+  const picking = useIsPicking();
   const editing = useIsEditing(task.id);
   const completing = useIsCompleting(task.id);
   const [menuOpen, setMenuOpen] = useState(false);
