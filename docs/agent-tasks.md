@@ -17,7 +17,7 @@ Use a name that only the scheduled agent works under, here `worker`. An interact
 name would share its claims.
 
 ```bash
-shards task new "Draft the welcome note" --owner worker --body "Write a note titled 'Welcome' with two sentences."
+shards task new "Draft the welcome note" --owner worker --priority high --body "Write a note titled 'Welcome' with two sentences."
 ```
 
 `--owner` after `new` assigns the task to the agent; you stay its creator. A task you create without `--owner`
@@ -52,10 +52,10 @@ You are the agent "worker". Work through ONE task from your Shards queue, using 
 
 1. Call shards_session_start to read your context.
 2. Find a task, in this order:
-   a. shards_task_list {"mine": true, "status": "claimed"}: a task whose claimed_by is "worker" is one you still hold from an interrupted run. Resume it. Ignore tasks someone else has claimed.
+   a. shards_task_list {"mine": true, "status": "claimed", "limit": -1}: a task whose claimed_by is "worker" is one you still hold from an interrupted run. Resume it. Ignore tasks someone else has claimed.
    b. Otherwise shards_task_list {"mine": true, "status": "open", "ready": true, "sort": "priority", "limit": -1}. Skip every task tagged needs-input or agent-error. Take the first one left.
    If there is none, reply "Nothing to do." and stop. Do not create or look for other work.
-3. Claim it with shards_task_claim {"task_id": ..., "strict": true}. Do not pass harness or session. Check that the result shows status "claimed" and claimed_by "worker". If not, stop.
+3. Claim it with shards_task_claim {"task_id": ..., "strict": true}. Do not pass harness or session. Check that the result shows status "claimed" and claimed_by "worker". If not, stop. If a task you already held is refused as blocked, append why, call shards_task_release, and continue with 2b.
 4. Read it with shards_task_get, including its comments: an answer from the owner may be there.
 5. Record your plan with shards_task_append {"task_id": ..., "text": ..., "timestamp": true}. Then do the work the task describes, and nothing else.
 6. End the run in exactly one of these ways. Never leave the task claimed.

@@ -227,9 +227,10 @@ Cancellation requires actual abandonment and operator approval. A failed attempt
 Shards never starts an agent. When a schedule starts you with no one watching:
 
 1. Take one task. Resume one whose `claimed_by` is you first; otherwise pick from
-   `shards_task_list {mine:true,status:"open",ready:true}` and skip `needs-input` and `agent-error`.
+   `shards_task_list {mine:true,status:"open",ready:true,limit:-1}` and skip `needs-input` and `agent-error`.
 2. Claim with `strict:true` and without `harness` or `session`, so a later run can resume after a crash.
-   Where the guard hooks run, they require both: claim as in Start or resume.
+   Where the guard hooks run, they require both: claim as in Start or resume. If a task you already
+   held is refused as blocked, append why, release it and pick another.
 3. End finished, or released with the question or failure appended and tagged. Never end holding a claim.
 4. With an empty queue, stop. Do not look for other work.
 
