@@ -1,7 +1,7 @@
 /** A Table group row (ttv/15): a sticky row header; level 1 is an inset pill with roll-ups. */
 import { ChevronRightIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import type { GroupRow as PipelineGroupRow } from "@/lib/task-pipeline";
 import { cn } from "@/lib/utils";
 import type { TaskGroupSpec } from "../TaskList";
@@ -19,9 +19,12 @@ export interface GroupRowProps {
   top: number;
   aria: { level?: number; rowIndex?: number };
   onToggle: () => void;
+  /** Set on a windowed table, which measures its rows. */
+  ref?: Ref<HTMLTableRowElement>;
+  index?: number;
 }
 
-export function GroupRow({ row, colSpan, level, top, aria, onToggle }: GroupRowProps) {
+export function GroupRow({ row, colSpan, level, top, aria, onToggle, ref, index }: GroupRowProps) {
   const g = row.group;
   const def = g.def as TaskGroupSpec | undefined;
   const title: ReactNode = def?.title ?? g.title;
@@ -50,7 +53,7 @@ export function GroupRow({ row, colSpan, level, top, aria, onToggle }: GroupRowP
     </>
   );
   return (
-    <tr data-group-row={g.key} aria-level={aria.level} aria-expanded={aria.level !== undefined && collapsible ? !row.collapsed : undefined} aria-rowindex={aria.rowIndex}>
+    <tr ref={ref} data-index={index} data-group-row={g.key} aria-level={aria.level} aria-expanded={aria.level !== undefined && collapsible ? !row.collapsed : undefined} aria-rowindex={aria.rowIndex}>
       <th
         scope="row"
         colSpan={colSpan}

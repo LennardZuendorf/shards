@@ -36,6 +36,8 @@ export interface CellContext {
   /** An overdue date in a hidden column is said by the title instead. */
   dueShown: boolean;
   deadlineShown: boolean;
+  /** A label copy of a task shown above: it never takes the view's carnelian. */
+  copy: boolean;
 }
 
 /** State in one word. Ready reads `open`, work someone holds reads `claimed`. */
@@ -182,7 +184,7 @@ function TitleCell(c: CellContext) {
           {row.subtaskCount}
         </button>
       )}
-      <SignalMark task={task} stateShown={c.stateShown} dueShown={c.dueShown} deadlineShown={c.deadlineShown} />
+      <SignalMark task={task} stateShown={c.stateShown} dueShown={c.dueShown} deadlineShown={c.deadlineShown} copy={c.copy} />
     </div>
   );
 }
@@ -197,7 +199,7 @@ export function Cell({ id, ctx: c }: { id: Exclude<ColumnId, "select">; ctx: Cel
     case "title":
       return <TitleCell {...c} />;
     case "state":
-      return <SignalState task={task} state={c.state} />;
+      return <SignalState task={task} state={c.state} copy={c.copy} />;
     case "who":
       return <WhoCell task={task} members={c.members} />;
     case "priority":
@@ -208,9 +210,9 @@ export function Cell({ id, ctx: c }: { id: Exclude<ColumnId, "select">; ctx: Cel
     case "heldBy":
       return <Person id={task.claimed_by} members={c.members} />;
     case "due":
-      return task.due || task.recur ? <DateCell task={task} kind="due" /> : null;
+      return task.due || task.recur ? <DateCell task={task} kind="due" copy={c.copy} /> : null;
     case "deadline":
-      return task.deadline ? <DateCell task={task} kind="deadline" /> : null;
+      return task.deadline ? <DateCell task={task} kind="deadline" copy={c.copy} /> : null;
     case "labels":
       return task.tags.length ? <LabelsCell tags={task.tags} /> : null;
     case "project":
@@ -225,8 +227,9 @@ export function Cell({ id, ctx: c }: { id: Exclude<ColumnId, "select">; ctx: Cel
 }
 
 /** The row's signal in words, for the case where no shown column says it. */
-function SignalMark({ task, stateShown, dueShown, deadlineShown }: { task: Task; stateShown: boolean; dueShown: boolean; deadlineShown: boolean }) {
-  const carried = useCarriedSignal(task);
+function SignalMark({ task, stateShown, dueShown, deadlineShown, copy }: { task: Task; stateShown: boolean; dueShown: boolean; deadlineShown: boolean; copy: boolean }) {
+  const held = useCarriedSignal(task);
+  const carried = copy ? null : held;
   const now = useNow();
   const own = rowSignal(task, now);
   if (!own) return null;
@@ -243,8 +246,9 @@ function SignalMark({ task, stateShown, dueShown, deadlineShown }: { task: Task;
   );
 }
 
-function SignalState({ task, state }: { task: Task; state: RowState }) {
-  const carried = useCarriedSignal(task);
+function SignalState({ task, state, copy }: { task: Task; state: RowState; copy: boolean }) {
+  const held = useCarriedSignal(task);
+  const carried = copy ? null : held;
   const own = rowSignal(task, useNow());
   // A sync conflict counts as an error, so the row has to show it.
   if (own === "error" && task.sync_state === "conflict") return <SyncBadge task={task} className={carried === "error" ? "text-carnelian" : "text-muted-foreground"} />;
@@ -260,8 +264,9 @@ function SignalState({ task, state }: { task: Task; state: RowState }) {
 }
 
 /** A table date: overdue is carnelian only when this row alone holds the view's signal. */
-function DateCell({ task, kind }: { task: Task; kind: "due" | "deadline" }) {
-  const quiet = useCarriedSignal(task) !== "overdue";
+function DateCell({ task, kind, copy }: { task: Task; kind: "due" | "deadline"; copy: boolean }) {
+  const carried = useCarriedSignal(task);
+  const quiet = copy || carried !== "overdue";
   const inactive = task.status === "done" || task.status === "cancelled";
   return kind === "due" ? (
     <DueChip variant="plain" inactive={inactive} quiet={quiet} due={task.due} recur={task.recur} recurFrom={task.recur_from} />

@@ -2,6 +2,7 @@ import { ScrollPane } from "@/components/shared/ScrollPane";
 /** Memory detail/editor panel: properties, body editor, supersession chain, forget. */
 import { isNotFound } from "@/lib/errors";
 import { ReadError } from "@/components/shared/ReadError";
+import { bodySha256 } from "@/lib/body-hash";
 import { AlertTriangleIcon, ArrowRightIcon, CalendarClockIcon, CircleSlashIcon, ClockIcon, CopyIcon, FileIcon, GaugeIcon, LinkIcon, LockIcon, MoreHorizontalIcon, PencilIcon, ReplaceIcon, ShapesIcon, Trash2Icon, XIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
@@ -34,7 +35,7 @@ import { useMemberMap, useProjects } from "@/lib/hooks";
 import { MEMORY_KINDS, type Memory, type MemoryKind } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { ExpiryBadge, ImportanceDots, KIND_META, KindIcon, kindMeta } from "./badges";
-import { useAppendMemory, useForgetMemory, useMemory, useSetMemoryBody, useUpdateMemory } from "./hooks";
+import { isBodyConflict, useAppendMemory, useForgetMemory, useLatestMemory, useMemory, useSetMemoryBody, useUpdateMemory } from "./hooks";
 import { MemoryDialog } from "./MemoryDialog";
 import { MemoryLinks } from "./MemoryLinks";
 import { expiryState, recallEligibility, supersessionChain } from "./memory-utils";
@@ -482,6 +483,7 @@ function BodySection({ memory, loading }: { memory: Memory; loading: boolean }) 
   const [draft, setDraft] = useDetailDraftState("memory-body-draft", "");
   const [base, setBase] = useDetailDraftState("memory-body-base", "");
   const [appendOnly, setAppendOnly] = useDetailDraftState("memory-body-append-only", false);
+  const [refused, setRefused] = useDetailDraftState("memory-body-refused", false);
   const body = memory.body ?? "";
   const unsavedKey = `memory:${memory.id}:body`;
   useUnsaved(unsavedKey, mode !== "view" && (mode === "append" ? draft.trim() !== "" : draft !== base), { retained: true });
@@ -489,28 +491,40 @@ function BodySection({ memory, loading }: { memory: Memory; loading: boolean }) 
   const startEdit = () => {
     setBase(body);
     setDraft(body);
+    setRefused(false);
     setMode(appendOnly ? "append" : "edit");
     if (appendOnly) setDraft("");
   };
-  const save = async () => {
+  // The source moved under the draft: saving needs an explicit choice (R26). Not judged until the
+  // body has been read; the core trims a body on both ends.
+  const moved = mode === "edit" && !saving && !loading && (refused || body.trim() !== base.trim());
+  const readLatest = useLatestMemory();
+  /** `over`: the newer memory the operator chose to replace with their draft; no baseline is sent. */
+  const save = async (over?: Memory) => {
     if (loading || saving || (mode === "append" && !draft.trim())) return;
-    if (mode !== "append" && draft === body) {
+    if (moved && !over) return;
+    if (mode !== "append" && draft === (over?.body ?? body)) {
       setMode("view");
       return;
     }
     setSaving(true);
     try {
       if (mode === "append") await append.mutateAsync({ memory, text: draft, timestamp: true });
-      else await setBody.mutateAsync({ memory, body: draft });
+      else await setBody.mutateAsync({ memory: over ?? memory, body: draft, expected: over ? undefined : await bodySha256(base.trim()) });
+      setRefused(false);
       if (!drafts || (drafts.read("memory-body-draft", draft) === draft && drafts.read("memory-body-mode", mode) === mode)) {
         setMode("view");
         setUnsaved(unsavedKey, false);
+      } else if (mode !== "append") {
+        // Still editing: what was just saved is what the next save starts from.
+        setBase(draft.trim());
       }
     } catch (e) {
       if (mode !== "append" && isUnknownTool(e)) {
         setAppendOnly(true);
         toast.warning("This host can’t replace memory bodies yet", { description: "Your edit was kept in the editor. Append it as a new section instead." });
       }
+      if (mode !== "append" && isBodyConflict(e)) setRefused(true);
       // Mutation hooks report other errors and retain the draft.
     } finally {
       setSaving(false);
@@ -560,10 +574,19 @@ function BodySection({ memory, loading }: { memory: Memory; loading: boolean }) 
         )
       ) : (
         <div className="space-y-2">
-          {mode === "edit" && body !== base && (
-            <Banner tone="warning" icon={AlertTriangleIcon}>
-              This memory changed while you were editing. Your draft is kept here. Saving replaces the current body.
-            </Banner>
+          {moved && (
+            <SourceConflictNotice
+              field="body"
+              onKeep={() => void readLatest(memory.id).then((latest) => latest && save(latest))}
+              onReload={() =>
+                void readLatest(memory.id).then((latest) => {
+                  if (!latest) return;
+                  setDraft(latest.body ?? "");
+                  setBase(latest.body ?? "");
+                  setRefused(false);
+                })
+              }
+            />
           )}
           {mode === "edit" && appendOnly && (
             <Banner tone="warning" icon={AlertTriangleIcon}>
@@ -577,7 +600,7 @@ function BodySection({ memory, loading }: { memory: Memory; loading: boolean }) 
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
-              if ((e.metaKey || e.ctrlKey) && e.key === "Enter") save();
+              if ((e.metaKey || e.ctrlKey) && e.key === "Enter") void save();
               if (e.key === "Escape") {
                 e.stopPropagation();
                 setMode("view");
@@ -599,7 +622,7 @@ function BodySection({ memory, loading }: { memory: Memory; loading: boolean }) 
               <Button variant="ghost" size="sm" onClick={() => setMode("view")}>
                 Cancel
               </Button>
-              <Button size="sm" onClick={save} disabled={loading || saving}>
+              <Button size="sm" onClick={() => void save()} disabled={loading || saving || moved}>
                 {mode === "append" ? "Append" : "Save"}
               </Button>
             </div>

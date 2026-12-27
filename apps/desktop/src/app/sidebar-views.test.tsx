@@ -286,6 +286,15 @@ describe("sidebar Labels and Projects rows", () => {
     expect(localStorage.getItem("shards.sidebar.labels")).toBe("1");
   });
 
+  it("shows the current label on a label page, and can still be closed there", () => {
+    window.location.hash = "#/label/ops";
+    render();
+    expect(labelRow()).not.toBeNull();
+    click(labelsTrigger());
+    expect(labelRow()).toBeNull();
+    expect(localStorage.getItem("shards.sidebar.labels")).toBeNull();
+  });
+
   it("labels the empty projects row \"Add project\" and no longer says \"Create your first project\"", () => {
     render();
     const text = document.querySelector("[data-sidebar]")?.textContent ?? document.body.textContent ?? "";

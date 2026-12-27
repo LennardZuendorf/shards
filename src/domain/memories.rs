@@ -13,8 +13,8 @@ use chrono::{DateTime, Utc};
 use crate::config::Config;
 use crate::domain::select::{matches_filters, reject_blank_extras, select, FromMeta};
 use crate::domain::{
-    apply_tag_spec, effective_owner, is_blank, resolve_wikilinks, validate_owner, AppendOpts,
-    Filter,
+    apply_tag_spec, effective_owner, is_blank, refuse_stale_body, resolve_wikilinks,
+    sealed_body_sha256, validate_owner, AppendOpts, Filter,
 };
 use crate::error::{Result, ShardsError};
 use crate::fm::{read_meta_only, write_doc, Doc, Meta, Row, Value, View};
@@ -880,14 +880,27 @@ pub fn forget_raw(cfg: &Config, target: &str) -> Result<(String, PathBuf, String
 
 /// Replace a memory's Markdown body, keeping its frontmatter. Goes through the same amend
 /// path as `append`, so an identical body is a no-op and `updated` only moves on a change.
-pub fn set_body(cfg: &Config, target: &str, body: &str) -> Result<Memory> {
-    let body = body.to_string();
-    amend(cfg, target, move |_, doc| {
+///
+/// Returns the sha256 of the body the file holds afterwards. With `expected`, the write is
+/// refused when the body on disk no longer hashes to it (`domain::refuse_stale_body`).
+pub fn set_body(
+    cfg: &Config,
+    target: &str,
+    body: &str,
+    expected: Option<&str>,
+) -> Result<(Memory, String)> {
+    let root = cfg.root(Space::Memories)?.to_path_buf();
+    let mut sha256 = String::new();
+    let memory = amend(cfg, target, |cfg, doc| {
         if doc.body != body.trim() {
-            doc.body = body;
+            let id = meta_str(&doc.meta, "id").unwrap_or(target).to_string();
+            refuse_stale_body(cfg, &root, &id, doc, body, expected)?;
+            doc.body = body.to_string();
         }
+        sha256 = sealed_body_sha256(doc);
         Ok(())
-    })
+    })?;
+    Ok((memory, sha256))
 }
 
 /// The ids of every expired memory, in listing order. Scope and supersession do not apply:

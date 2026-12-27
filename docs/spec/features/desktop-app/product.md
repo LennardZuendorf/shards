@@ -3,7 +3,7 @@ type: feature-product
 feature: desktop-app
 sibling: tech.md
 parent: ../../concepts/product/README.md
-updated: 2026-12-26
+updated: 2026-12-27
 ---
 
 # Feature: Desktop App — Product
@@ -400,13 +400,14 @@ not declared as a member MUST show as "unregistered".
 The app SHALL separate the accountable assignee from the delegate currently doing the work. The
 operator MUST be able to assign a task to anyone, delegate it to an agent (the agent then holds
 it as in progress), take it back, and start it themselves. A task held or owned by an agent MUST
-show one session state in its detail; its row names the agent, or says "needs you" or "error":
+show one session state in its detail; its row names the agent, or says "needs you", "blocked" or "error":
 
 | State | Rule |
 |---|---|
 | Queued | Assigned to an agent, open, not yet taken |
 | Working | In progress by an agent, no flags below |
-| Needs input | Carries the label `needs-input`, or is blocked by an open task assigned to a human |
+| Needs input | Carries the label `needs-input` |
+| Blocked | In progress and blocked by an open task, without `needs-input` |
 | Error | Carries the label `agent-error` |
 | Done | Completed while an agent held or owned it |
 
@@ -604,7 +605,8 @@ move the file to the operating system's Trash rather than unlink it, so it stays
 OS Trash after the app quits. When the move to the Trash fails, the delete MUST be refused with the
 reason and nothing is removed.
 
-> **Delivered (2026-10-16):** one undo slot, reachable from the toast (7 s) or ⌘Z within 30 s.
+> **Delivered (2026-12-27):** a stack of up to 50, newest first: each toast undoes its own change,
+> and ⌘Z walks back through those of the last 30 s, one write at a time.
 > Deletes restore the exact bytes and refuse when the path was re-created. Field edits undo by
 > sending the old values back, without checking for a newer write, and name nobody. The exact,
 > refusing undo above is designed, not built (tech.md § Designed, not built). App deletes move the
@@ -647,6 +649,9 @@ other writer's change without that explicit choice.
 - **Given** the operator is editing claude's scratchpad
 - **When** claude rewrites it and the operator's autosave fires
 - **Then** the save is refused, the banner appears, and the operator's text is kept in the editor
+
+> **Delivered (2026-12-27):** task descriptions and memory bodies are checked against the hash the
+> editor started from. The host checks note bodies the same way; the app has no note editor.
 
 ### Requirement: Keyboard-first operation (R27)
 
@@ -791,7 +796,8 @@ the recurrence mark and its next date and offers no Reopen, because the task is 
 
 ### Requirement: Project management (R35)
 
-The operator SHALL be able to create a project from the sidebar "+" and from the command palette
+The operator SHALL be able to create a project from the sidebar (the Add project row under More,
+or the one an empty project list shows) and from the command palette
 ("Add project", per the copy rule in [design.md](design.md) § Copy); rename it; give it one of the eight
 neutral shard icons, or keep the default one; drag projects to reorder the sidebar, with the
 order surviving a restart; archive and unarchive it; and delete it.
@@ -1311,7 +1317,7 @@ use the shared Flint language. Planned but unbuilt desktop features keep their e
 A morning with the app:
 
 ```
-08:55  Opens Shards. Today: 2 overdue, 5 due today. One row shows claude · Needs input.
+08:55  Opens Shards. Today: 2 overdue, 5 due today. One row reads needs you.
 08:56  Presses q: "Book dentist tomorrow 9am @health p3"  ->  appears under Upcoming › Thu.
 08:57  Opens the claude task, reads its question in Activity, answers in the comment box.
        The row flips to Working.

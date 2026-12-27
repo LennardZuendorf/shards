@@ -30,6 +30,8 @@ const RULES: [RegExp, Part[]][] = [
   [/^apps\/desktop\/src-tauri\/tauri\.conf\.json$/, ['shell', 'release']],
   [/^apps\/desktop\/src-tauri\//, ['shell']],
   [/^apps\/desktop\/|^scripts\/demo-vault\.sh$/, ['web']],
+  // The startup size gate of the `e2e` job; `release` type-checks it.
+  [/^scripts\/bundle-size\.ts$/, ['web', 'release']],
   [/^services\/shards-remote\//, ['remote']],
   [/^(scripts\/release|release|packaging)\/|^scripts\/package-agent-plugin(\.test)?\.ts$/, ['release']],
   [/^(src|crates|tests)\/|^config\.example\.toml$/, ['rust']],

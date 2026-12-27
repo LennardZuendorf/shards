@@ -4,7 +4,8 @@
  */
 import { ArrowDownWideNarrowIcon, FilterIcon, SparklesIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { useVirtualRows, VIRTUAL_THRESHOLD } from "@/components/shared/virtual-rows";
 import { DetailDraftProvider } from "@/app/detail-drafts";
 import { HeaderActions } from "@/app/header";
 import { useNow, ListSkeleton } from "@/components/agent/primitives";
@@ -30,6 +31,9 @@ import { cn } from "@/lib/utils";
 
 const SORTS = { updated: "Recently updated", importance: "Importance", title: "Title" } as const;
 type SortKey = keyof typeof SORTS;
+
+/** A memory row's usual height; measured once mounted. */
+const ESTIMATED_ROW = 76;
 
 function useMedia(q: string) {
   const [m, setM] = useState(() => (typeof window !== "undefined" ? window.matchMedia(q).matches : true));
@@ -94,10 +98,21 @@ export function MemoriesView() {
     goMemory(next.id, query, true);
   };
 
+  const { setAnchor, rows, tail, measure } = useVirtualRows({
+    count: result.items.length,
+    enabled: result.items.length > VIRTUAL_THRESHOLD,
+    estimate: ESTIMATED_ROW,
+    getKey: (i) => result.items[i]?.id ?? String(i),
+    scroller: () => listRef.current,
+    // The open memory stays mounted, so it can be scrolled to and keeps the focus.
+    keep: () => (index >= 0 ? [index] : []),
+  });
+  // A deep link's row is drawn only once the windowed list has measured its scroller.
+  const openDrawn = rows.some((r) => r.index === index);
   useEffect(() => {
     if (!id) return;
     listRef.current?.querySelector(`[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest" });
-  }, [id]);
+  }, [id, openDrawn]);
 
   useHotkey("j", () => move(1), { description: "Next memory", group: "Memories", enabled: tab === "list" });
   useHotkey("k", () => move(-1), { description: "Previous memory", group: "Memories", enabled: tab === "list" });
@@ -239,18 +254,28 @@ export function MemoriesView() {
               )
             ) : (
               <div className="mx-auto max-w-3xl p-3">
-                {result.items.map((m: Memory) => (
-                  <div key={m.id} data-id={m.id}>
-                    <MemoryRow
-                      memory={m}
-                      selected={m.id === id}
-                      now={now}
-                      successor={m.superseded_by ? byId.get(m.superseded_by) : undefined}
-                      projectTitle={m.project ? (projectTitle.get(m.project) ?? m.project) : undefined}
-                      onSelect={() => select(m.id === id ? null : m.id)}
-                    />
-                  </div>
-                ))}
+                <div ref={setAnchor}>
+                  {rows.map(({ index: i, gap }) => {
+                    const m: Memory | undefined = result.items[i];
+                    if (!m) return null;
+                    return (
+                      <Fragment key={m.id}>
+                        {gap > 0 && <div aria-hidden="true" style={{ height: gap }} />}
+                        <div ref={measure} data-index={i} data-id={m.id}>
+                          <MemoryRow
+                            memory={m}
+                            selected={m.id === id}
+                            now={now}
+                            successor={m.superseded_by ? byId.get(m.superseded_by) : undefined}
+                            projectTitle={m.project ? (projectTitle.get(m.project) ?? m.project) : undefined}
+                            onSelect={() => select(m.id === id ? null : m.id)}
+                          />
+                        </div>
+                      </Fragment>
+                    );
+                  })}
+                  {tail > 0 && <div aria-hidden="true" style={{ height: tail }} />}
+                </div>
                 {hidden > 0 && (
                   <div className="flex items-center justify-center gap-3 py-4 text-xs text-muted-foreground">
                     {result.hiddenExpired > 0 && !filters.includeExpired && (

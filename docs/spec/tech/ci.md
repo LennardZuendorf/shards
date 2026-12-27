@@ -1,6 +1,6 @@
 ---
 type: tech
-updated: 2026-12-24
+updated: 2026-12-27
 applies: ".github/workflows/**"
 ---
 
@@ -16,7 +16,7 @@ applies: ".github/workflows/**"
 | `lint` | `task lint` | format, clippy, types, workflows |
 | `test` | `task test` | Rust with the coverage floor, frontend, remote service, release tools |
 | `test (macos)` | `node scripts/check.ts macos` | Rust and the desktop shell |
-| `e2e` | `task e2e` | release binaries, desktop workflows, accessibility |
+| `e2e` | `task e2e` | release binaries, desktop workflows, accessibility, performance budgets |
 
 
 ## Rules

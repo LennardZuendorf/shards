@@ -1260,3 +1260,9 @@ after credential repair. Never print the secret while diagnosing repository perm
 **Rule:** extract scripts from the Markdown and run them with a broken config, an empty queue, another holder's claim, a reassigned or blocked claim, and from another folder. Store command output before piping it, and set identity with `SHARDS_AGENT` when a list must not filter by owner.
 **Tags:** docs, verification, shell, agents, claims
 **Date:** 2026-12-27
+
+---
+### A virtualizer that joins a scrolled pane scrolls it
+**Pattern:** task lists were windowed with one virtualizer per group over the shared `#main` scroller. `@tanstack/react-virtual` writes its `initialOffset` (0) to the element when it attaches, so expanding a group or passing 80 rows would have thrown a long list back to the top. jsdom tests at offset 0 passed; a review found it.
+**Rule:** pass `initialOffset` with the element's current `scrollTop`, and test windowing on a pane that is already scrolled.
+**Tags:** desktop, virtualisation, scroll, testing

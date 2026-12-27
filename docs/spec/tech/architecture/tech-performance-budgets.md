@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-12-24
+updated: 2026-12-27
 ---
 
 # tech: Performance Budgets
@@ -22,5 +22,18 @@ on notes, memories and assets; the planned host-side `limit: -1` injection is no
 config reload (not built: `Server::call` and every host tool still load the config per call).
 The O(n²) readiness in `ready`/`blocked` lists and the dashboard lens is closed: `deps::readiness_all`
 builds one snapshot per list (task-model-v2/5, 2026-11-30), though no 5k-task bench is measured yet.
+
+## What CI gates (2026-12-27)
+
+The `e2e` job ([ci.md](../ci.md)) fails on:
+
+- Host calls: `crates/shards-host/tests/timing.rs`, release build, 5,000 tasks and 2,000 notes.
+  Its ceilings (list 900 ms, get and write 500 ms) catch regressions only. The targets above are
+  **not met**: p95 measured 294 ms list, 170 ms get, 177 ms write on 4 vCPUs.
+- Startup size: `scripts/bundle-size.ts`, everything `index.html` loads, ≤ 400 KB gzip.
+- Live refresh: `apps/desktop/e2e/host-workflow.mjs`, 20 CLI writes, ≤ 500 ms p95.
+
+The list row bound (≤ 80 mounted) is held by component tests. The UI's 100 ms first render and
+50 ms filter change have no gate.
 
 Parent: [Section index](README.md).

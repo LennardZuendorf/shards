@@ -180,26 +180,40 @@ pub(crate) fn call(src: &Sources, tool: &str, args: &Json) -> Result<(Json, bool
                 &req_body(args)?,
                 expected.as_deref(),
             )?;
-            let mut update = body_update(&task.id, &task.meta);
-            // The baseline for the next checked write, taken under this write's own lock.
-            if let Json::Object(m) = &mut update {
-                m.insert("body_sha256".into(), Json::String(sha256));
-            }
-            Ok(obj(update))
+            Ok(obj(sealed(body_update(&task.id, &task.meta), sha256)))
         }
         "host_note_set_body" => {
             let cfg = src.cfg()?;
-            let note = notes::set_body(&cfg, &req_str(args, "id")?, &req_body(args)?)?;
-            Ok(obj(body_update(&note.id, &note.meta)))
+            let (note, sha256) = notes::set_body(
+                &cfg,
+                &req_str(args, "id")?,
+                &req_body(args)?,
+                opt_str(args, "expect_sha256")?.as_deref(),
+            )?;
+            Ok(obj(sealed(body_update(&note.id, &note.meta), sha256)))
         }
         // `host_memory_update_body` is the DECISIONS.md spelling; BUILD.md says `_set_body`.
         "host_memory_set_body" | "host_memory_update_body" => {
             let cfg = src.cfg()?;
-            let memory = memories::set_body(&cfg, &req_str(args, "id")?, &req_body(args)?)?;
-            Ok(obj(body_update(&memory.id, &memory.meta)))
+            let (memory, sha256) = memories::set_body(
+                &cfg,
+                &req_str(args, "id")?,
+                &req_body(args)?,
+                opt_str(args, "expect_sha256")?.as_deref(),
+            )?;
+            Ok(obj(sealed(body_update(&memory.id, &memory.meta), sha256)))
         }
         other => Err(errors::unknown_tool(other)),
     }
+}
+
+/// A body-write reply with the baseline for the next checked write, taken under the write's
+/// own lock.
+fn sealed(mut update: Json, sha256: String) -> Json {
+    if let Json::Object(m) = &mut update {
+        m.insert("body_sha256".into(), Json::String(sha256));
+    }
+    update
 }
 
 /// One notes-browser row: `path` as every other host tool spells it, plus the absolute path the

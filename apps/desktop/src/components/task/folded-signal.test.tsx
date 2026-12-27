@@ -17,7 +17,7 @@ import { useViewSignal } from "./signals";
 import { TaskTable } from "./table/TaskTable";
 import { TaskList, type TaskGroupSpec } from "./TaskList";
 import { TaskRow } from "./TaskRow";
-import { StatusLine } from "./TaskDetail";
+import { StatusLine, SyncLine } from "./TaskDetail";
 import { useTaskViewModel } from "./useTaskTable";
 import type { TaskActions } from "./actions";
 
@@ -144,3 +144,39 @@ describe("signals a surface draws", () => {
   });
 });
 
+
+describe("a task drawn under two labels", () => {
+  const twice = { ...asks, tags: ["needs-input", "alpha", "beta"] } as Task;
+  const byLabel = { ...withState, grouping: ["label"] as typeof withState.grouping };
+  function Grouped({ table }: { table: boolean }) {
+    const groups = useMemo<TaskGroupSpec[]>(() => [{ key: "all", title: "All", tasks: [twice] }], []);
+    const model = useTaskViewModel({ delivered: groups, storageKey: `copies.${table}`, state: byLabel });
+    const List = table ? TaskTable : TaskList;
+    return <List groups={groups} storageKey={`copies.${table}`} model={model} />;
+  }
+
+  it.each([false, true])("carries the carnelian on the first copy only (table: %s)", async (table) => {
+    const html = await htmlOf(<Grouped table={table} />);
+    const host = document.createElement("div");
+    host.innerHTML = html;
+    const rows = [...host.querySelectorAll('[data-task-row="t-asks"]')];
+    expect(rows.length).toBeGreaterThan(1);
+    expect(rows.map((r) => r.querySelector(".text-carnelian") !== null)).toEqual(rows.map((_, i) => i === 0));
+  });
+});
+
+describe("a detail with no list signal", () => {
+  const line = async (over: Partial<Task>) => {
+    const task = { ...asks, tags: [], status: "open", claimed_by: null, source: "todoist", sync_state: "conflict", ...over } as Task;
+    const host = document.createElement("div");
+    host.innerHTML = await htmlOf(<SyncLine task={task} />);
+    return host.querySelector("[data-sync-state]")!.className;
+  };
+
+  it("keeps the badge accent only for a conflict nothing else says", async () => {
+    expect(await line({})).toContain("text-destructive");
+    expect(await line({ sync_state: "diverged", due: "2000-01-01" })).toContain("text-muted-foreground");
+    expect(await line({ status: "claimed", claimed_by: "codex", tags: ["agent-error"] })).toContain("text-muted-foreground");
+    expect(await line({ tags: ["needs-input"] })).toContain("text-muted-foreground");
+  });
+});
