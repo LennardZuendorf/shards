@@ -212,7 +212,7 @@ describe("ttv/9 column state round-trips through ViewStateV2", () => {
     m.result.table.setColumnOrder(["due", "title"]);
     m.commit();
     expect(m.state.columns.order.slice(0, 3)).toEqual(["due", "title", "select"]);
-    expect(new Set(m.state.columns.order).size).toBe(13);
+    expect(new Set(m.state.columns.order).size).toBe(15);
     expect(m.result.table.getAllLeafColumns()[0]?.id).toBe("due");
     expect(roundTrip(m.state).columns.order).toEqual(m.state.columns.order);
   });
@@ -256,18 +256,18 @@ describe("ttv/9 view switch and memoisation", () => {
   it("project A to B re-derives every slice without leaking", () => {
     const a = withState({
       sorting: [{ by: "due", dir: "desc" }],
-      columns: { ...DEFAULT_VIEW_STATE.columns, visibility: { ...DEFAULT_VIEW_STATE.columns.visibility, owner: false }, sizing: { ...DEFAULT_VIEW_STATE.columns.sizing, title: 520 }, order: ["due", ...DEFAULT_VIEW_STATE.columns.order.filter((c) => c !== "due")], pinned: ["title"] },
+      columns: { ...DEFAULT_VIEW_STATE.columns, visibility: { ...DEFAULT_VIEW_STATE.columns.visibility, labels: false }, sizing: { ...DEFAULT_VIEW_STATE.columns.sizing, title: 520 }, order: ["due", ...DEFAULT_VIEW_STATE.columns.order.filter((c) => c !== "due")], pinned: ["title"] },
     });
     const m = mount({ state: a });
     expect(m.result.table.getColumn("title")?.getSize()).toBe(520);
-    expect(m.result.table.getColumn("owner")?.getIsVisible()).toBe(false);
+    expect(m.result.table.getColumn("labels")?.getIsVisible()).toBe(false);
     const tableA = m.result.table;
 
     m.render({ state: DEFAULT_VIEW_STATE });
     const t = m.result.table;
     expect(t).toBe(tableA);
     expect(t.getColumn("title")?.getSize()).toBe(360);
-    expect(t.getColumn("owner")?.getIsVisible()).toBe(true);
+    expect(t.getColumn("labels")?.getIsVisible()).toBe(true);
     expect(t.getState().sorting).toEqual([]);
     expect(t.getAllLeafColumns()[0]?.id).toBe("select");
     expect(t.getColumn("title")?.getIsPinned()).toBe(false);

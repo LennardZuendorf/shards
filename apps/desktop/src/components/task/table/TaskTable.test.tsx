@@ -162,8 +162,8 @@ describe("ttv/15 table-state helpers", () => {
   it("moves columns past hidden neighbours and never past the title", () => {
     const vis = { ...DEFAULT_VIEW_STATE.columns.visibility };
     const order = [...DEFAULT_VIEW_STATE.columns.order];
-    expect(moveColumn(order, vis, "priority", 1)?.slice(2, 6)).toEqual(["state", "owner", "priority", "heldBy"]);
-    expect(moveColumn(order, vis, "priority", -1)).toBeNull();
+    expect(moveColumn(order, vis, "priority", 1)?.slice(6, 9)).toEqual(["labels", "priority", "owner"]);
+    expect(moveColumn(order, vis, "id", -1)).toBeNull();
     expect(moveColumn(order, vis, "title", 1)).toBeNull();
   });
 
@@ -191,7 +191,8 @@ describe("ttv/15 TaskTable header semantics", () => {
     expect(table?.getAttribute("aria-label")).toBe("Tasks");
     const heads = qa(host, "thead th");
     expect(heads.every((h) => h.getAttribute("scope") === "col")).toBe(true);
-    expect(heads.map((h) => h.dataset.column).filter(Boolean)).toEqual(["select", "title", "priority", "owner", "due", "labels", "project"]);
+    expect(heads.map((h) => h.dataset.column).filter(Boolean)).toEqual(["select", "id", "title", "state", "who", "due", "priority", "labels"]);
+    expect(heads.map((h) => h.textContent?.trim()).filter(Boolean)).toEqual(["Id", "Title", "State", "Who", "Due", "Priority", "Labels"]);
     expect(th(host, "priority")?.getAttribute("aria-sort")).toBe("none");
     expect(th(host, "labels")?.hasAttribute("aria-sort")).toBe(false);
     expect(q(host, '[aria-label="Select all tasks"]')?.getAttribute("role")).toBe("checkbox");
@@ -248,23 +249,23 @@ describe("ttv/15 TaskTable columns", () => {
   it("shows, moves, pins and resets columns through the column menu, persisting to state", () => {
     const m = mount();
     const menu = openMenu(m.host);
-    click(q(q(menu, '[data-column-option="state"]') ?? menu, '[role="checkbox"]'));
-    expect(m.state.columns.visibility.state).toBe(true);
-    expect(th(m.host, "state")).not.toBeNull();
+    click(q(q(menu, '[data-column-option="project"]') ?? menu, '[role="checkbox"]'));
+    expect(m.state.columns.visibility.project).toBe(true);
+    expect(th(m.host, "project")).not.toBeNull();
 
     click(q(menu, '[aria-label="Move Priority right"]'));
-    expect(m.state.columns.order.indexOf("priority")).toBeGreaterThan(m.state.columns.order.indexOf("owner"));
-    expect(q(menu, '[aria-label="Move Title left"]')).toBeNull();
-    expect((q(menu, '[aria-label="Move Task left"]') as HTMLButtonElement | null)?.disabled).toBe(true);
+    expect(m.state.columns.order.indexOf("priority")).toBeGreaterThan(m.state.columns.order.indexOf("labels"));
+    expect(q(menu, '[aria-label="Move Task left"]')).toBeNull();
+    expect((q(menu, '[aria-label="Move Title left"]') as HTMLButtonElement | null)?.disabled).toBe(true);
 
     click(byText(menu, "button", "Pin task column"));
-    expect(m.state.columns.pinned).toEqual(["select", "title"]);
+    expect(m.state.columns.pinned).toEqual(["select", "id", "title"]);
     expect(th(m.host, "title")?.style.position).toBe("sticky");
-    expect(th(m.host, "title")?.style.left).toBe(`${m.state.columns.sizing.select}px`);
+    expect(th(m.host, "title")?.style.left).toBe(`${m.state.columns.sizing.select + m.state.columns.sizing.id}px`);
 
     click(byText(menu, "button", "Reset columns"));
     expect(m.state.columns).toEqual(DEFAULT_VIEW_STATE.columns);
-    expect(th(m.host, "state")).toBeNull();
+    expect(th(m.host, "project")).toBeNull();
   });
 
   it("hides a column from the menu", () => {
@@ -298,17 +299,17 @@ describe("ttv/15 TaskTable columns", () => {
   });
 
   it("keeps widths and visibility per view state (A to B)", () => {
-    const a: ViewStateV2 = { ...DEFAULT_VIEW_STATE, columns: { ...DEFAULT_VIEW_STATE.columns, sizing: { ...DEFAULT_VIEW_STATE.columns.sizing, priority: 222 }, visibility: { ...DEFAULT_VIEW_STATE.columns.visibility, state: true } } };
+    const a: ViewStateV2 = { ...DEFAULT_VIEW_STATE, columns: { ...DEFAULT_VIEW_STATE.columns, sizing: { ...DEFAULT_VIEW_STATE.columns.sizing, priority: 222 }, visibility: { ...DEFAULT_VIEW_STATE.columns.visibility, project: true } } };
     const m = mount({ state: a });
     const widthOf = (id: string) => {
       const i = qa(m.host, "thead th").findIndex((h) => h.dataset.column === id);
       return qa(m.host, "col")[i]?.style.width;
     };
     expect(widthOf("priority")).toBe("222px");
-    expect(th(m.host, "state")).not.toBeNull();
+    expect(th(m.host, "project")).not.toBeNull();
     m.rerender({ state: DEFAULT_VIEW_STATE, storageKey: "ttv15-b" });
     expect(widthOf("priority")).toBe(`${DEFAULT_VIEW_STATE.columns.sizing.priority}px`);
-    expect(th(m.host, "state")).toBeNull();
+    expect(th(m.host, "project")).toBeNull();
   });
 });
 
@@ -452,13 +453,12 @@ describe("ttv/15 TaskTable groups, subtasks and density", () => {
     expect([...copyRows(rows)]).toEqual(["t1@b"]);
   });
 
-  it("applies the density from state", () => {
-    const comfy = mount();
-    expect(q(comfy.host, "table")?.dataset.density).toBe("comfortable");
-    expect(q(comfy.host, "tr[data-task-row] td")?.className).toContain("h-(--task-row-h)");
-    const compact = mount({ state: { density: "compact" } });
-    expect(q(compact.host, "table")?.dataset.density).toBe("compact");
-    expect(q(compact.host, "tr[data-task-row] td")?.className).toContain("h-(--task-row-h-compact)");
+  it("keeps rows one 36px line at both densities", () => {
+    for (const density of ["comfortable", "compact"] as const) {
+      const m = mount({ state: { density } });
+      expect(q(m.host, "table")?.dataset.density).toBe(density);
+      expect(qa(m.host, "tr[data-task-row] td").every((td) => td.className.includes("h-(--task-row-h-compact)") && td.className.includes("border-b"))).toBe(true);
+    }
   });
 
   it("shows the R28 filtered-to-zero state with Clear filters", () => {
@@ -479,3 +479,32 @@ describe("group roll-up needs you", () => {
   });
 });
 
+
+describe("v5 plain-text rows", () => {
+  const base = { id: "t-7QF2", type: "task", title: "Fix flaky test", status: "claimed", priority: "urgent", owner: "lennard", claimed_by: "codex", blocks: [], blocked_by: [], tags: ["ci", "bug"], due: "2030-12-31" } as unknown as Task;
+  const cellText = (host: HTMLElement, id: string, col: string) => q(host, `tr[data-task-row="${id}"] td[data-cell="${col}"]`)?.textContent ?? null;
+
+  it("writes every column as words, with who holds it and labels on one line", () => {
+    const other = { ...base, id: "t-4XR5", status: "open", priority: "normal", claimed_by: null, tags: [], due: null } as unknown as Task;
+    const { host } = mount({ delivered: [], tasks: [base, other] });
+    expect(["id", "state", "who", "priority", "labels"].map((c) => cellText(host, "t-7QF2", c))).toEqual(["t-7QF2", "claimed", "codex", "urgent", "ci, bug"]);
+    // Nobody holds it: the owner is who. A normal priority and an empty cell stay blank.
+    expect(["state", "who", "priority", "labels", "due"].map((c) => cellText(host, "t-4XR5", c))).toEqual(["open", "lennard", "", "", ""]);
+    expect(q(host, "tbody [data-slot=avatar], tbody img")).toBeNull();
+    expect(qa(host, "tbody td[data-cell] *").filter((e) => /\brounded-full\b.*\bborder\b/.test(e.getAttribute("class") ?? "") && e.getAttribute("role") !== "checkbox")).toEqual([]);
+  });
+
+  it("opens the label view from a label without opening the task", () => {
+    const { host } = mount({ delivered: [], tasks: [base] });
+    click(byText(q(host, 'td[data-cell="labels"]') ?? host, '[role="link"]', "bug"));
+    expect(window.location.hash).toBe("#/label/bug");
+    expect(openTask).not.toHaveBeenCalled();
+    window.location.hash = "";
+  });
+
+  it("sorts by who", () => {
+    const m = mount();
+    click(sortButton(m.host, "who"));
+    expect(m.state.sorting).toEqual([{ by: "who", dir: "asc" }]);
+  });
+});

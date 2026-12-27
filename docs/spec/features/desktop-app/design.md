@@ -333,13 +333,17 @@ malformed saved preferences, external updates and errors as well as the illustra
   project as its id, an ambiguous member as an id) with a hint line for validity and match count,
   while chips and the manager preview show titles and display names. Popovers pad 16px.
 - **Table layout:** native table with a 40px sticky header row inset 24px from the card edge.
-  Columns Task, Priority, Owner, Due, Labels and Project show by default; State, Held by,
-  Deadline, Section, Created and Updated are optional. Clicking a header sorts by it, Shift-click
-  adds a sort key, and a 16px index badge shows each key's order. The Columns menu in the table
-  header sets visibility, order and width. Cells pad 12px (10px compact). Group rows are sticky
-  inset pills (36px pill in a 48px level-1 row, 38px for level 2) with roll-up counts; rows
-  reuse the list row controls (priority checkbox, due chip, label chip, avatar). Rows are not
-  draggable, reorder is keyboard only, and Focus is unavailable.
+  Each task is one plain-text line, 36px high at both densities, with a hairline below. Columns Id,
+  Title, State, Who, Due, Priority and Labels show by default; Owner, Held by, Deadline, Project,
+  Section, Created and Updated are optional. Who is the holder, else the owner. No pills, avatar
+  tiles or priority flags: labels read `ci, bug` (each opens its label), priority is a word (blank
+  when normal) and an empty cell is blank. The selection box, completion circle and row menu show
+  on the row in use, while rows are picked and always without hover; the circle also on a finished
+  row. Clicking a header sorts by it, Shift-click adds a sort key, and a 16px index badge shows
+  each key's order. The Columns menu in the table header sets visibility, order and width. Cells
+  pad 12px (10px compact). Group rows are sticky inset pills (36px pill in a 48px level-1 row,
+  38px for level 2) with roll-up counts. Rows are not draggable, reorder is keyboard only, and
+  Focus is unavailable.
 - **Board layout:** columns are grouping level 0; filters and sort apply to the cards. A label
   level cannot be a column (a task may carry several labels): the Board shows a caption naming
   the column dimension it uses instead, and another caption says that levels beyond 0 apply to

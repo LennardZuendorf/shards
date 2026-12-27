@@ -516,7 +516,6 @@ impl Theme {
             }
             Depth::Ansi256 => Color::Indexed(shades.ansi256),
             Depth::Ansi16 => match shades.sgr16 {
-                32 => Color::Green,
                 33 => Color::Yellow,
                 37 => Color::Gray,
                 _ => Color::DarkGray,
@@ -990,18 +989,13 @@ fn needs_you_style(state: &DashState) -> Style {
     }
 }
 
-/// Draw one pane: a bold title, moss when focused, then its rows from the scroll offset.
+/// Draw one pane: a bold title, underlined when focused, then its rows from the scroll offset.
 fn render_pane(frame: &mut Frame, area: Rect, pane: usize, state: &DashState) {
     let width = usize::from(area.width);
     let title = pane_title(pane);
     let mut style = bold_style();
     if state.focus == pane {
-        // Without colour the focus still has to show.
-        style = if state.theme.colour {
-            style.patch(state.theme.hue(Hue::Moss))
-        } else {
-            style.add_modifier(Modifier::UNDERLINED)
-        };
+        style = style.add_modifier(Modifier::UNDERLINED);
     }
     let heading = vec![Span::styled(title, style)];
     // Several at once: one title says it, and the rows stay quiet. It is the agents' title
@@ -1052,10 +1046,10 @@ fn pane_title(pane: usize) -> &'static str {
     PANE_TITLES.get(pane).copied().unwrap_or("")
 }
 
-/// An identity as a row shows it: `you` in moss for your own.
+/// An identity as a row shows it: `you` in bold for your own.
 fn who(state: &DashState, identity: &str, other: Style) -> Span<'static> {
     if state.me.as_deref() == Some(identity) {
-        Span::styled(YOU, state.theme.hue(Hue::Moss))
+        Span::styled(YOU, bold_style())
     } else {
         Span::styled(identity.to_string(), other)
     }
@@ -2065,7 +2059,7 @@ mod tests {
         let (text, piece) = screen(&state, "▐▙");
         assert!(text.contains("███▌▐▙"), "{text}");
         assert_eq!(piece, Color::Rgb(217, 95, 45));
-        assert_eq!(screen(&state, "Tasks").1, Color::Rgb(135, 147, 117));
+        assert_eq!(screen(&state, "Tasks").1, Color::Reset);
         for border in ["│", "┌", "─"] {
             assert!(!text.contains(border), "no boxes: {text}");
         }
@@ -2103,6 +2097,35 @@ mod tests {
         };
         let rows = pane_lines(&state, 1, 30);
         assert_eq!(rows[0].to_string(), format!("you{}idle", " ".repeat(23)));
+        // Bold and no hue sets it apart at every depth, with colour or without.
+        assert_eq!(rows[0].spans[0].style, bold_style());
+    }
+
+    #[test]
+    fn the_focused_pane_title_is_underlined_with_or_without_colour() {
+        for colour in [true, false] {
+            let state = DashState {
+                theme: Theme {
+                    colour,
+                    depth: Depth::Ansi16,
+                    mark: false,
+                },
+                ..DashState::default()
+            };
+            let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+            terminal
+                .draw(|frame| draw_ui(frame, &state, Duration::from_secs(2)))
+                .unwrap();
+            let underlined: String = terminal
+                .backend()
+                .buffer()
+                .content
+                .iter()
+                .filter(|cell| cell.modifier.contains(Modifier::UNDERLINED))
+                .map(|cell| cell.symbol())
+                .collect();
+            assert_eq!(underlined, "Tasks", "colour: {colour}");
+        }
     }
 
     #[test]

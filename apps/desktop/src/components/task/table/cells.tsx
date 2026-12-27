@@ -1,19 +1,15 @@
 /** The Table layout's cells (ttv/15): one renderer per column, reusing the list row controls. */
-import { CalendarIcon, CheckIcon, ChevronRightIcon, CircleDashedIcon, InboxIcon } from "lucide-react";
+import { ChevronRightIcon } from "lucide-react";
 import { useCarriedSignal } from "../signals";
 import { SyncBadge } from "@/components/todoist/SyncBadge";
 import { useNow } from "@/lib/now";
 import { isOverdue } from "@/lib/dates";
 import { rowSignal } from "@/lib/row-signal";
-import { ShardsGlyph, type IconComponent } from "@/components/shared/ShardsIcon";
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { MemberAvatar } from "@/components/shared/Avatar";
-import { Chip, type ChipTone } from "@/components/shared/Chip";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { DeadlineChip, DueChip } from "@/components/shared/DueChip";
-import { LabelChip } from "@/components/shared/LabelChip";
 import { PriorityCheckbox } from "@/components/shared/PriorityCheckbox";
-import { PriorityFlag } from "@/components/shared/PriorityFlag";
-import { ProjectDot } from "@/components/shared/ProjectDot";
+import { priorityMeta } from "@/lib/priority";
+import { navigate, paths } from "@/lib/router";
 import { relativeTime } from "@/lib/dates";
 import type { TaskRowItem } from "@/lib/task-pipeline";
 import type { Member, Project, Task } from "@/lib/types";
@@ -35,7 +31,6 @@ export interface CellContext {
   onCheck: () => void;
   onToggleParent: () => void;
   onEditDone: () => void;
-  compact: boolean;
   /** Without the State column the title says what asks for attention. */
   stateShown: boolean;
   /** An overdue date in a hidden column is said by the title instead. */
@@ -43,42 +38,65 @@ export interface CellContext {
   deadlineShown: boolean;
 }
 
-const Empty = () => (
-  <span aria-hidden className="text-muted-foreground/50">
-    –
-  </span>
-);
-
-const STATE_STYLE: Record<RowState["kind"], { tone: ChipTone; Icon: IconComponent | null; dot?: boolean }> = {
-  needs: { tone: "needs", Icon: null },
-  error: { tone: "needs", Icon: null },
-  working: { tone: "default", Icon: null, dot: true },
-  queued: { tone: "muted", Icon: CircleDashedIcon },
-  blocked: { tone: "muted", Icon: ShardsGlyph.blocked },
-  ready: { tone: "muted", Icon: ShardsGlyph.ready },
-  scheduled: { tone: "muted", Icon: CalendarIcon },
-  done: { tone: "muted", Icon: CheckIcon },
+/** State in one word. Ready reads `open`, work someone holds reads `claimed`. */
+const STATE_WORD: Record<RowState["kind"], string> = {
+  needs: "needs you",
+  error: "error",
+  working: "claimed",
+  queued: "queued",
+  blocked: "blocked",
+  ready: "open",
+  scheduled: "scheduled",
+  done: "done",
 };
 
 export function StateCell({ state, quiet = false }: { state: RowState; quiet?: boolean }) {
-  const s = STATE_STYLE[state.kind];
+  const hot = !quiet && (state.kind === "needs" || state.kind === "error");
+  const word = state.kind === "done" ? state.label.toLowerCase() : STATE_WORD[state.kind];
   return (
-    <span data-state-kind={state.kind} className="inline-flex max-w-full">
-      <Chip tone={quiet && s.tone === "needs" ? "muted" : s.tone}>
-        {s.Icon ? <s.Icon aria-hidden className="size-3 shrink-0" /> : s.dot ? <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-foreground" /> : null}
-        <span className="truncate">{state.label}</span>
-        {state.blockers > 0 && <span>· {state.blockers}</span>}
-      </Chip>
+    <span data-state-kind={state.kind} className={cn("block truncate", hot && "text-carnelian")}>
+      {word}
+      {state.blockers > 1 && ` · ${state.blockers}`}
     </span>
   );
 }
 
-function Person({ id, members }: { id: string | null | undefined; members: ReadonlyMap<string, Member> }) {
-  if (!id) return <Empty />;
+function Person({ id, members, title }: { id: string | null | undefined; members: ReadonlyMap<string, Member>; title?: string }) {
+  if (!id) return null;
   return (
-    <span className="flex min-w-0 items-center gap-2">
-      <MemberAvatar id={id} size="sm" />
-      <span className="truncate font-mono text-[13px]">{members.get(id)?.name ?? id}</span>
+    <span title={title} className="block truncate">
+      {members.get(id)?.name ?? id}
+    </span>
+  );
+}
+
+/** Who holds it, else who owns it; the tooltip says both. */
+function WhoCell({ task, members }: { task: Task; members: ReadonlyMap<string, Member> }) {
+  const name = (id: string) => members.get(id)?.name ?? id;
+  const title = [task.claimed_by && `Held by ${name(task.claimed_by)}`, task.owner && `Owned by ${name(task.owner)}`].filter(Boolean).join(" · ");
+  return <Person id={task.claimed_by || task.owner} members={members} title={title} />;
+}
+
+/** Labels on one line as `ci, bug`; each opens its label view. */
+function LabelsCell({ tags }: { tags: readonly string[] }) {
+  const labels = [...new Set(tags)];
+  return (
+    <span title={labels.join(", ")} className="block truncate">
+      {labels.map((l, i) => (
+        <Fragment key={l}>
+          {i > 0 && ", "}
+          <span
+            role="link"
+            className="cursor-pointer hover:text-foreground hover:underline"
+            onClick={(e) => {
+              e.stopPropagation();
+              navigate(paths.label(l));
+            }}
+          >
+            {l}
+          </span>
+        </Fragment>
+      ))}
     </span>
   );
 }
@@ -116,7 +134,7 @@ function TitleEditor({ task, actions, onDone }: { task: Task; actions: TaskActio
         }
       }}
       onBlur={() => commit(true)}
-      className="w-full min-w-0 rounded-md bg-background px-1 py-0.5 text-[14px] leading-5 ring-2 ring-ring outline-none"
+      className="w-full min-w-0 rounded-md bg-background px-1 text-[14px] leading-5 ring-2 ring-ring outline-none"
     />
   );
 }
@@ -126,27 +144,15 @@ export function TitleCell(c: CellContext) {
   const done = task.status === "done" || task.status === "cancelled";
   return (
     <div className="flex min-w-0 items-center gap-2" style={row.depth ? { paddingLeft: row.depth * 20 } : undefined}>
-      {row.subtaskCount > 0 ? (
-        <button
-          type="button"
-          aria-label={row.collapsed ? "Expand subtasks" : "Collapse subtasks"}
-          aria-expanded={!row.collapsed}
-          onClick={(e) => {
-            e.stopPropagation();
-            c.onToggleParent();
-          }}
-          className="-ml-1 inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-        >
-          <ChevronRightIcon className={cn("size-3.5 transition-transform duration-150", !row.collapsed && "rotate-90")} />
-        </button>
-      ) : null}
       <PriorityCheckbox
           cancelled={task.status === "cancelled"}
         priority={task.priority}
         checked={c.checked}
         recurring={!!task.recur}
         onCheckedChange={c.onCheck}
-        className="shrink-0"
+        size="sm"
+        // Plain text at rest: the circle shows on the row in use, a finished row, or on touch.
+        className={cn("shrink-0", !c.checked && "opacity-0 group-hover/tr:opacity-100 group-focus-within/tr:opacity-100 group-aria-[current=true]/tr:opacity-100 [@media(hover:none)]:opacity-100")}
         aria-label={done ? `Reopen “${task.title}”` : `Complete “${task.title}”`}
       />
       {c.editing ? (
@@ -154,68 +160,67 @@ export function TitleCell(c: CellContext) {
       ) : (
         <span
           data-task-title=""
-          className={cn("min-w-0 truncate text-[15px] leading-5", c.checked && "text-muted-foreground line-through decoration-muted-foreground/60")}
+          className={cn("min-w-0 truncate text-sm leading-5", c.checked && "text-muted-foreground line-through decoration-muted-foreground/60")}
         >
           {task.title}
         </span>
       )}
+      {/* After the title, so parents and plain rows start their text at the same place. */}
       {row.subtaskCount > 0 && (
-        <span className="inline-flex shrink-0 items-center gap-0.5 text-xs text-muted-foreground" title={`${row.subtaskCount} subtask${row.subtaskCount > 1 ? "s" : ""}`}>
-          <ShardsGlyph.graph aria-hidden className="size-3 rotate-180" />
+        <button
+          type="button"
+          aria-label={row.collapsed ? "Expand subtasks" : "Collapse subtasks"}
+          aria-expanded={!row.collapsed}
+          title={`${row.subtaskCount} subtask${row.subtaskCount > 1 ? "s" : ""}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            c.onToggleParent();
+          }}
+          className="inline-flex h-6 shrink-0 items-center gap-0.5 rounded px-0.5 text-xs text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+        >
+          <ChevronRightIcon className={cn("size-3.5 transition-transform duration-150", !row.collapsed && "rotate-90")} />
           {row.subtaskCount}
-        </span>
+        </button>
       )}
       <SignalMark task={task} stateShown={c.stateShown} dueShown={c.dueShown} deadlineShown={c.deadlineShown} />
     </div>
   );
 }
 
-function ProjectCell({ task, project }: { task: Task; project: Project | null }) {
-  return (
-    <span className="flex min-w-0 items-center gap-1.5 text-[13px]">
-      {task.project ? <ProjectDot id={task.project} size={14} /> : <InboxIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />}
-      <span className="truncate">{task.project ? (project?.title ?? task.project) : "Inbox"}</span>
-    </span>
-  );
-}
-
-const Muted = ({ children }: { children: ReactNode }) => <span className="truncate text-[13px] text-muted-foreground">{children}</span>;
+const Plain = ({ children }: { children: ReactNode }) => <span className="block truncate">{children}</span>;
 
 export function Cell({ id, ctx: c }: { id: Exclude<ColumnId, "select">; ctx: CellContext }): ReactNode {
   const { task } = c;
   switch (id) {
+    case "id":
+      return <span className="block truncate font-mono text-xs" title={task.id}>{task.id}</span>;
     case "title":
       return <TitleCell {...c} />;
     case "state":
       return <SignalState task={task} state={c.state} />;
+    case "who":
+      return <WhoCell task={task} members={c.members} />;
     case "priority":
-      return <PriorityFlag priority={task.priority} hideLow={false} withLabel className="text-[13px]" />;
+      // Normal is the unmarked case, as on a list row.
+      return task.priority && task.priority !== "normal" ? <Plain>{priorityMeta(task.priority).label.toLowerCase()}</Plain> : null;
     case "owner":
       return <Person id={task.owner} members={c.members} />;
     case "heldBy":
       return <Person id={task.claimed_by} members={c.members} />;
     case "due":
-      return task.due || task.recur ? <DateCell task={task} kind="due" /> : <Empty />;
+      return task.due || task.recur ? <DateCell task={task} kind="due" /> : null;
     case "deadline":
-      return task.deadline ? <DateCell task={task} kind="deadline" /> : <Empty />;
+      return task.deadline ? <DateCell task={task} kind="deadline" /> : null;
     case "labels":
-      return task.tags.length ? (
-        <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-          {[...new Set(task.tags)].map((l) => (
-            <LabelChip key={l} name={l} />
-          ))}
-        </span>
-      ) : (
-        <Empty />
-      );
+      return task.tags.length ? <LabelsCell tags={task.tags} /> : null;
     case "project":
-      return <ProjectCell task={task} project={c.project} />;
+      return <Plain>{task.project ? (c.project?.title ?? task.project) : "Inbox"}</Plain>;
     case "section":
-      return task.section ? <Muted>{task.section}</Muted> : <Empty />;
+      return task.section ? <Plain>{task.section}</Plain> : null;
     case "created":
-      return task.created ? <Muted>{relativeTime(task.created)}</Muted> : <Empty />;
+      return task.created ? <Plain>{relativeTime(task.created)}</Plain> : null;
     case "updated":
-      return task.updated ? <Muted>{relativeTime(task.updated)}</Muted> : <Empty />;
+      return task.updated ? <Plain>{relativeTime(task.updated)}</Plain> : null;
   }
 }
 
@@ -259,8 +264,8 @@ function DateCell({ task, kind }: { task: Task; kind: "due" | "deadline" }) {
   const quiet = useCarriedSignal(task) !== "overdue";
   const inactive = task.status === "done" || task.status === "cancelled";
   return kind === "due" ? (
-    <DueChip inactive={inactive} quiet={quiet} due={task.due} recur={task.recur} recurFrom={task.recur_from} />
+    <DueChip variant="plain" inactive={inactive} quiet={quiet} due={task.due} recur={task.recur} recurFrom={task.recur_from} />
   ) : (
-    <DeadlineChip inactive={inactive} quiet={quiet} deadline={task.deadline} />
+    <DeadlineChip plain inactive={inactive} quiet={quiet} deadline={task.deadline} />
   );
 }

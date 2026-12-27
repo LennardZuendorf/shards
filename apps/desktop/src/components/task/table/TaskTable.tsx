@@ -18,7 +18,7 @@ import type { TaskRowItem } from "@/lib/task-pipeline";
 import type { Project } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { filtersActive } from "@/lib/view-options";
-import type { ColumnId } from "@/lib/view-state";
+import { DEFAULT_COLUMN_SIZING, type ColumnId } from "@/lib/view-state";
 import { useTaskActions } from "../actions";
 import { FilteredToZero } from "../FilterChips";
 import { useOpenIds, useProjectMap } from "../hooks";
@@ -57,7 +57,9 @@ import { ariaLevels, copyRows, groupTops, needsTreegrid, pinnedOffsets, rowState
 export type TaskTableProps = TaskListProps;
 
 /** The trailing column: the column menu in the header, row actions in the body. */
-const ACTIONS_WIDTH = 48;
+const ACTIONS_WIDTH = 32;
+/** What the flexible title keeps before the table scrolls sideways. */
+const TITLE_ROOM = 200;
 
 interface ShownColumn {
   id: ColumnId;
@@ -81,7 +83,6 @@ function TaskTableBody({ model, rowProps, static: staticProp, className, onBefor
   const isStatic = !!staticProp || pipeline.copies;
   const rows = pipeline.rows;
   const density = rowProps?.density ?? state.density;
-  const compact = density === "compact";
   const openIds = useOpenIds();
   const projects = useProjectMap();
   const [draft, setDraft] = useState<{ id: ColumnId; width: number } | null>(null);
@@ -122,7 +123,9 @@ function TaskTableBody({ model, rowProps, static: staticProp, className, onBefor
     const offsets = pinnedOffsets(cols);
     return cols.map(({ id, label, width }) => ({ id, label, width, left: offsets.get(id) }));
   }, [leafColumns, draft]);
-  const total = shown.reduce((s, c) => s + c.width, 0) + ACTIONS_WIDTH;
+  // The title takes the room that is left, unless someone set its width.
+  const fluid = (c: ShownColumn) => c.id === "title" && c.width === DEFAULT_COLUMN_SIZING.title;
+  const total = shown.reduce((s, c) => s + (fluid(c) ? TITLE_ROOM : c.width), 0) + ACTIONS_WIDTH;
   const multiSort = state.sorting.length > 1;
 
   const treegrid = needsTreegrid(rows);
@@ -152,9 +155,9 @@ function TaskTableBody({ model, rowProps, static: staticProp, className, onBefor
     >
       <colgroup>
         {shown.map((c) => (
-          <col key={c.id} style={{ width: c.width }} />
+          <col key={c.id} style={fluid(c) ? undefined : { width: c.width }} />
         ))}
-        <col />
+        <col style={shown.some(fluid) ? { width: ACTIONS_WIDTH } : undefined} />
       </colgroup>
       <TableHeader className="[&_tr]:border-0">
         <tr aria-rowindex={treegrid ? 1 : undefined}>
@@ -172,13 +175,14 @@ function TaskTableBody({ model, rowProps, static: staticProp, className, onBefor
                 onDraft={(id, width) => setDraft(width === null ? null : { id, width })}
                 onResize={resize}
                 style={stickyStyle(c)}
-                className={cn(sticky && "z-30", c.id === "select" && "px-0 text-center")}
+                // The title header lines up with the title text, past the completion circle.
+                className={cn(sticky && "z-30", c.id === "select" && "px-0 text-center", c.id === "title" && "pl-[calc(var(--task-cell-px)+1.5rem)]")}
               >
                 {c.id === "select" ? <SelectAll ids={pipeline.visibleTaskIds} /> : undefined}
               </HeaderCell>
             );
           })}
-          <th scope="col" className="sticky top-0 z-20 h-(--task-head-h) border-b border-border bg-card pr-3 text-right align-middle">
+          <th scope="col" className="sticky top-0 z-20 h-(--task-head-h) border-b border-border bg-card pr-1 text-right align-middle">
             <ColumnMenu table={table} columns={state.columns} />
           </th>
         </tr>
@@ -194,7 +198,6 @@ function TaskTableBody({ model, rowProps, static: staticProp, className, onBefor
               key={r.id}
               row={r}
               columns={shown}
-              compact={compact}
               copy={copies.has(r.id)}
               treegrid={treegrid}
               ariaLevel={aria.level}
@@ -243,7 +246,6 @@ function SelectAll({ ids }: { ids: readonly string[] }) {
 interface TableTaskRowProps {
   row: TaskRowItem;
   columns: readonly ShownColumn[];
-  compact: boolean;
   /** A label copy of a task shown above: never the tab stop. */
   copy: boolean;
   treegrid: boolean;
@@ -254,12 +256,13 @@ interface TableTaskRowProps {
   toggleParent: (id: string) => void;
 }
 
-const cellBase = "border-0 align-middle transition-colors duration-(--dur-instant) group-hover/tr:bg-(--task-row-hover) first:rounded-l-xl last:rounded-r-xl";
+/** One line at the compact row height, with a hairline to the next row. */
+const cellBase = "h-(--task-row-h-compact) border-b border-border py-0 align-middle text-[13px] transition-colors duration-(--dur-instant) group-hover/tr:bg-(--task-row-hover)";
 
 /** The square selection box, apart from the round completion circle. */
 const SELECT_BOX = "rounded-[5px] border-[1.5px] dark:bg-transparent";
 
-const TableTaskRow = memo(function TableTaskRow({ row, columns, compact, copy, treegrid, ariaLevel, ariaRowIndex, project, openIds, toggleParent }: TableTaskRowProps) {
+const TableTaskRow = memo(function TableTaskRow({ row, columns, copy, treegrid, ariaLevel, ariaRowIndex, project, openIds, toggleParent }: TableTaskRowProps) {
   const task = row.task;
   const actions = useTaskActions();
   const members = useMemberMap();
@@ -267,6 +270,7 @@ const TableTaskRow = memo(function TableTaskRow({ row, columns, compact, copy, t
   const selected = useIsSelected(task.id);
   const picked = useIsMultiSelected(task.id);
   const anySelected = useHasSelection();
+  const picking = useMultiCount() > 0;
   const editing = useIsEditing(task.id);
   const completing = useIsCompleting(task.id);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -285,7 +289,6 @@ const TableTaskRow = memo(function TableTaskRow({ row, columns, compact, copy, t
     actions,
     checked: done || completing,
     editing,
-    compact,
     stateShown: columns.some((c) => c.id === "state"),
     dueShown: columns.some((c) => c.id === "due"),
     deadlineShown: columns.some((c) => c.id === "deadline"),
@@ -294,13 +297,12 @@ const TableTaskRow = memo(function TableTaskRow({ row, columns, compact, copy, t
     onEditDone: () => startEditing(null),
   };
   const pad = "px-(--task-cell-px)";
-  const tdClass = cn(cellBase, raised && "bg-(--task-row-selected) group-hover/tr:bg-(--task-row-selected)", compact ? "h-(--task-row-h-compact) py-1" : "h-(--task-row-h) py-2");
+  const tdClass = cn(cellBase, raised && "bg-(--task-row-selected) group-hover/tr:bg-(--task-row-selected) first:rounded-l-lg last:rounded-r-lg");
 
   const tr = (
     <tr
       data-task-row={task.id}
       data-row-id={row.id}
-      data-density={compact ? "compact" : undefined}
       data-selected={selected || undefined}
       data-picked={picked || undefined}
       aria-label={task.title}
@@ -354,7 +356,8 @@ const TableTaskRow = memo(function TableTaskRow({ row, columns, compact, copy, t
               <span className="flex items-center justify-center">
                 <Checkbox
                   aria-label={`Select “${task.title}”`}
-                  className={SELECT_BOX}
+                  // Shown on the row in use and while anything is picked.
+                  className={cn(SELECT_BOX, !picking && !selected && "opacity-0 group-hover/tr:opacity-100 group-focus-within/tr:opacity-100 [@media(hover:none)]:opacity-100")}
                   checked={picked}
                   tabIndex={-1}
                   onClick={(e) => {
@@ -376,12 +379,12 @@ const TableTaskRow = memo(function TableTaskRow({ row, columns, compact, copy, t
           </td>
         );
       })}
-      <td className={cn(tdClass, "pr-2 text-right")}>
+      <td className={cn(tdClass, "pr-1 text-right")}>
         <div onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} className={cn("inline-flex opacity-0 transition-opacity group-hover/tr:opacity-100 group-focus-within/tr:opacity-100", (menuOpen || selected) && "opacity-100")}>
           <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
             <DropdownMenuTrigger
               aria-label="More actions"
-              className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
             >
               <EllipsisIcon className="size-4" />
             </DropdownMenuTrigger>

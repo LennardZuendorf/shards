@@ -111,7 +111,7 @@ export const defaultColumns = (): ColumnState => {
 };
 
 /** The columns the Table pins with "Pin task column". */
-export const PINNED_TITLE: readonly ColumnId[] = ["select", "title"];
+export const PINNED_TITLE: readonly ColumnId[] = ["select", "id", "title"];
 
 /** Left offsets of the pinned prefix of `cols` (shown order); unpinned columns get none. */
 export function pinnedOffsets(cols: readonly { id: ColumnId; width: number; pinned: boolean }[]): Map<ColumnId, number> {

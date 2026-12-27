@@ -87,6 +87,7 @@ const SORT_LABEL: Record<SortKey, string> = {
   deadline: "Deadline",
   priority: "Priority",
   title: "Title",
+  who: "Who",
   owner: "Owner",
   heldBy: "Held by",
   section: "Section",

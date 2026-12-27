@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-12-26
+updated: 2026-12-27
 ---
 
 # design: Components
@@ -13,7 +13,7 @@ updated: 2026-12-26
 | Task row | Title, who, when, and nothing else; who is one of agent tile with name, person, "blocked" or "needs you". While the detail is open who leaves the row, except a needs-you or error signal. Completed rows also name their project. The date may be the nearer deadline, with a repeat mark when it recurs; a parent keeps its expander. Labels, priority and the rest stay in the detail, table, context menu and palette, all by keyboard too |
 | Task detail | Id, title, one sentence for who works on it, notes, set fields only, what it blocks, actions at the bottom (Finish, then Release) |
 | Task card | Title up to three lines, who left, date right; the column says the state |
-| Task table | Native table, sticky header and group rows, sort badges, column menu; muted except the title, ids and dates in mono |
+| Task table | Native table, sticky header and group rows, sort badges, column menu. One plain-text line per task with a hairline below: no pills, tiles or flags; muted except the title, ids and dates in mono; labels read `ci, bug`; an empty cell and a normal priority are blank. The selection box, completion circle and row menu show on the row in use, while rows are picked, on a finished row (circle) and always without hover |
 | Task board | 312px columns, 8px between cards on raise; filters and sort apply; label columns are refused with a caption |
 | Layout switch | List, Table, Board as a single-choice group of labelled buttons beside the title, selection fill on the current one |
 | Sidebar | Current item selection fill with a line-strong ring and `aria-current`; counts on Inbox, Today, Waiting on me, the current project, saved views and labels; one dot, on Waiting on me |

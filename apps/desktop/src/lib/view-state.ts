@@ -25,7 +25,7 @@ export interface SortLevel {
   dir: SortDir;
 }
 
-export const COLUMN_IDS = ["select", "title", "state", "priority", "owner", "heldBy", "due", "deadline", "labels", "project", "section", "created", "updated"] as const;
+export const COLUMN_IDS = ["select", "id", "title", "state", "who", "due", "priority", "labels", "owner", "heldBy", "deadline", "project", "section", "created", "updated"] as const;
 export type ColumnId = (typeof COLUMN_IDS)[number];
 
 export interface ColumnState {
@@ -66,15 +66,17 @@ export const COLUMN_MAX_WIDTH = 800;
 
 export const DEFAULT_COLUMN_VISIBILITY: Readonly<Record<ColumnId, boolean>> = {
   select: true,
+  id: true,
   title: true,
-  state: false,
-  priority: true,
-  owner: true,
-  heldBy: false,
+  state: true,
+  who: true,
   due: true,
-  deadline: false,
+  priority: true,
   labels: true,
-  project: true,
+  owner: false,
+  heldBy: false,
+  deadline: false,
+  project: false,
   section: false,
   created: false,
   updated: false,
@@ -84,14 +86,16 @@ export const DEFAULT_COLUMN_ORDER: readonly ColumnId[] = COLUMN_IDS;
 
 export const DEFAULT_COLUMN_SIZING: Readonly<Record<ColumnId, number>> = {
   select: 40,
+  id: 80,
   title: 360,
-  state: 110,
-  priority: 100,
+  state: 92,
+  who: 112,
+  due: 96,
+  priority: 80,
+  labels: 140,
   owner: 130,
   heldBy: 130,
-  due: 120,
   deadline: 120,
-  labels: 170,
   project: 150,
   section: 140,
   created: 120,
@@ -121,7 +125,7 @@ export const DEFAULT_VIEW_STATE: ViewStateV2 = {
 const LAYOUTS: readonly ViewLayout[] = ["list", "table", "board"];
 const GROUP_LEVELS: readonly GroupLevel[] = ["default", "none", "due", "priority", "project", "section", "assignee", "label", "status"];
 /** Pinned equal to `task-columns` `SORT_KEYS` by `view-state.test.ts`. */
-export const SORT_KEYS: readonly SortKey[] = ["title", "priority", "owner", "heldBy", "due", "deadline", "section", "created", "updated"];
+export const SORT_KEYS: readonly SortKey[] = ["title", "who", "due", "priority", "owner", "heldBy", "deadline", "section", "created", "updated"];
 export const LEGACY_SORT_KEYS: readonly LegacySortKey[] = ["due", "priority", "title", "created", "updated"];
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -190,9 +194,42 @@ function parseSorting(raw: unknown): SortLevel[] | null {
   return out;
 }
 
-function parseColumns(raw: unknown): ColumnState {
+/**
+ * The column defaults before the Id and Who columns. Every view state stored all columns, so an
+ * old value equal to these was never a choice and takes the new default.
+ */
+const BEFORE_WHO = {
+  order: ["select", "title", "state", "priority", "owner", "heldBy", "due", "deadline", "labels", "project", "section", "created", "updated"],
+  shown: ["select", "title", "priority", "owner", "due", "labels", "project"],
+  sizing: { select: 40, title: 360, state: 110, priority: 100, owner: 130, heldBy: 130, due: 120, deadline: 120, labels: 170, project: 150, section: 140, created: 120, updated: 120 } as Partial<Record<ColumnId, number>>,
+};
+
+/** Old stored columns with every untouched value dropped, `id` and `who` placed if the order was changed. */
+function fromBeforeWho(raw: Record<string, unknown>): Record<string, unknown> {
+  const order = Array.isArray(raw.order) ? raw.order.filter(isColumnId) : [];
+  // Stored values always listed every column; a shorter list is not one of them.
+  if (order.length < BEFORE_WHO.order.length || order.includes("who")) return raw;
+  const changed = <T>(source: unknown, old: (id: ColumnId) => T | undefined) =>
+    Object.fromEntries(Object.entries(isObj(source) ? source : {}).filter(([id, v]) => isColumnId(id) && v !== old(id)));
+  let next: ColumnId[] | undefined;
+  if (order.join() !== BEFORE_WHO.order.join()) {
+    next = [...order];
+    next.splice(next.indexOf("title"), 0, "id");
+    next.splice(next.indexOf("state") + 1 || next.length, 0, "who");
+  }
+  return {
+    order: next,
+    visibility: changed(raw.visibility, (id) => BEFORE_WHO.shown.includes(id)),
+    sizing: changed(raw.sizing, (id) => BEFORE_WHO.sizing[id]),
+    // The pinned prefix reaches the title, which now sits behind the Id.
+    pinned: Array.isArray(raw.pinned) && raw.pinned.includes("title") ? [...raw.pinned, "id"] : raw.pinned,
+  };
+}
+
+function parseColumns(stored: unknown): ColumnState {
   const out = defaultColumns();
-  if (!isObj(raw)) return out;
+  if (!isObj(stored)) return out;
+  const raw = fromBeforeWho(stored);
   if (isObj(raw.visibility)) {
     for (const id of COLUMN_IDS) {
       const v = raw.visibility[id];
@@ -321,7 +358,7 @@ export const MAX_SORT_KEYS = 3;
 /** Dimensions a grouping level can take, in menu order; `default` and `none` only stand alone. */
 export const GROUP_CHOICES: readonly GroupLevel[] = ["due", "priority", "project", "section", "assignee", "label", "status"];
 /** Sort keys in menu order. */
-export const SORT_CHOICES: readonly SortKey[] = ["due", "deadline", "priority", "title", "owner", "heldBy", "section", "created", "updated"];
+export const SORT_CHOICES: readonly SortKey[] = ["due", "deadline", "priority", "title", "who", "owner", "heldBy", "section", "created", "updated"];
 
 export interface MenuScope {
   /** A project view: `section` is a dimension and a sort key there. */

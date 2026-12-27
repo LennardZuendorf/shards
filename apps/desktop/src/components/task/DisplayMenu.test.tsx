@@ -197,7 +197,7 @@ describe("ttv/11 Display menu: sort keys", () => {
 
   it("offers every column sort key, each once, and the section key in project views only", () => {
     mount(<V2Harness initial={{ ...DEFAULT_VIEW_STATE, sorting: [{ by: "due", dir: "asc" }, { by: "title", dir: "asc" }] }} />);
-    expect(optionValues("Sort by key 1")).toEqual(["due", "deadline", "priority", "owner", "heldBy", "section", "created", "updated"].filter((k) => k !== "title"));
+    expect(optionValues("Sort by key 1")).toEqual(["due", "deadline", "priority", "who", "owner", "heldBy", "section", "created", "updated"].filter((k) => k !== "title"));
     expect(optionValues("Sort by key 1")).not.toContain("title");
     expect(optionValues("Sort by key 2")).toContain("title");
     act(() => root?.unmount());

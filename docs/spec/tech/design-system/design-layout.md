@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-12-26
+updated: 2026-12-27
 ---
 
 # design: Layout
@@ -27,7 +27,7 @@ appearance, Settings and the sync state in words when it is not live.
 |---|---|---|
 | List | default for every view | rows fill the panel up to 1040; row 48, compact 36 |
 | List with detail | an open task next to its list | detail 372, gutter 8 |
-| Table | compare and sort; every field | row 48, compact 36 |
+| Table | compare and sort; every field | row 36 at both densities |
 | Board | move work between states | column 312, gap 16, scrolls sideways |
 | Focus | the same list, everything else hidden | column 620, centred |
 | Waiting on me | questions from agents | column 760 |

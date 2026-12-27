@@ -1,6 +1,6 @@
 ---
 type: concept
-updated: 2026-11-30
+updated: 2026-12-27
 ---
 
 # View state v2
@@ -24,6 +24,8 @@ interface ViewStateV2 {
 - **v1 migration.** A v1 `{group, sort, dir, density, filters}` value upgrades field by field on
   read. An invalid field resets alone, `section` is valid only in project views, and v1 `filters`
   fold into `query`.
+- **Columns from before Id and Who.** A stored column set without them keeps only what differs
+  from the old defaults, so an untouched table takes the new columns.
 - **Legacy dual-write.** `group`, `sort` and `dir` are written beside the v2 fields for one
   release, so a downgrade keeps its views.
 - **Project layout seed.** A legacy `shards.project.<id>.layout` of `board-section` or

@@ -17,8 +17,8 @@ export interface DueChipProps {
   /** Reference time (tests / stable renders). */
   now?: Date;
   className?: string;
-  /** Pill spacing and a neutral fill instead of bare text. */
-  variant?: "text" | "pill";
+  /** `pill` adds spacing and a neutral edge; `plain` is the date in words with no leading icon. */
+  variant?: "text" | "pill" | "plain";
 }
 
 /**
@@ -45,10 +45,11 @@ export function DueChip({ due, inactive = false, quiet = false, recur, recurFrom
         className,
       )}
     >
-      {overdue && <TriangleAlertIcon aria-hidden="true" className="size-3 shrink-0" />}
-      <Icon className="size-3 shrink-0" />
+      {overdue && variant !== "plain" && <TriangleAlertIcon aria-hidden="true" className="size-3 shrink-0" />}
+      {variant !== "plain" && <Icon className="size-3 shrink-0" />}
       {overdue && <span className="sr-only">Overdue </span>}
       <span>{dueLabel(due, at)}</span>
+      {recur && variant === "plain" && <Icon aria-hidden className="size-3 shrink-0" />}
     </span>
   );
 }
@@ -57,7 +58,7 @@ export function DueChip({ due, inactive = false, quiet = false, recur, recurFrom
  * Deadline chip (`{…}` in quick add): an outlined target glyph, so it reads as a second, harder
  * date beside the due chip. Overdue uses the warning foreground; upcoming dates stay neutral.
  */
-export function DeadlineChip({ deadline, now, className, inactive = false, quiet = false }: { deadline: string | null | undefined; now?: Date; className?: string; inactive?: boolean; quiet?: boolean }) {
+export function DeadlineChip({ deadline, now, className, inactive = false, quiet = false, plain = false }: { deadline: string | null | undefined; now?: Date; className?: string; inactive?: boolean; quiet?: boolean; plain?: boolean }) {
   const clock = useNow();
   const p = parseDue(deadline);
   if (!p) return null;
@@ -74,13 +75,14 @@ export function DeadlineChip({ deadline, now, className, inactive = false, quiet
     <span
       title={`${overdue ? "Overdue " : ""}Deadline ${deadline}`}
       className={cn(
-        "inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono text-xs whitespace-nowrap ring-1 ring-inset",
+        "inline-flex items-center gap-1 font-mono text-xs whitespace-nowrap",
+        !plain && "rounded-full px-2 py-0.5 ring-1 ring-inset",
         tone,
         className,
       )}
     >
-      {overdue && <TriangleAlertIcon aria-hidden="true" className="size-3 shrink-0" />}
-      <TargetIcon className="size-3 shrink-0" />
+      {overdue && !plain && <TriangleAlertIcon aria-hidden="true" className="size-3 shrink-0" />}
+      {!plain && <TargetIcon className="size-3 shrink-0" />}
       {overdue && <span className="sr-only">Overdue </span>}
       <span>{relativeDayLabel(p.date, at)}</span>
     </span>
