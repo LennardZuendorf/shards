@@ -22,28 +22,15 @@ pub const ENV_CORE_EXPOSE: &str = "SHARDS_CORE_EXPOSE";
 /// The default `[core.network].port`.
 pub const DEFAULT_NETWORK_PORT: u16 = 7878;
 
-/// Read a `SHARDS_*` variable, falling back to its pre-rename `MESH_*` spelling.
-///
-/// Empty values count as unset on both names. The `MESH_*` fallback is a one-release
-/// migration aid for vaults and harnesses configured before the rename to Shards.
+/// Read a `SHARDS_*` variable. An empty value counts as unset.
 pub fn env_var(name: &str) -> Option<String> {
-    let read = |key: &str| std::env::var(key).ok().filter(|v| !v.is_empty());
-    read(name).or_else(|| {
-        name.strip_prefix("SHARDS_")
-            .and_then(|rest| read(&format!("MESH_{rest}")))
-    })
+    std::env::var(name).ok().filter(|v| !v.is_empty())
 }
 
-/// `~/.shards/<leaf>`, or the pre-rename `~/.mesh/<leaf>` when only that one exists.
+/// `~/.shards/<leaf>`.
 pub fn home_path(leaf: &str) -> PathBuf {
     let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
-    let current = home.join(".shards").join(leaf);
-    let legacy = home.join(".mesh").join(leaf);
-    if !current.exists() && legacy.exists() {
-        legacy
-    } else {
-        current
-    }
+    home.join(".shards").join(leaf)
 }
 
 /// The built-in search corpus when `[search].spaces` is absent.
@@ -123,6 +110,10 @@ impl Default for SearchConfig {
 #[derive(Clone, Debug, Default)]
 pub struct TasksConfig {
     pub collections: Vec<String>,
+    /// The `[[members]]` ids. They widen a non-empty `collections`.
+    pub members: Vec<String>,
+    /// What was left out of `[[members]]`, for the surface that loaded the config to print.
+    pub member_warnings: Vec<String>,
     pub strict: bool,
 }
 
@@ -276,8 +267,52 @@ impl Config {
     }
 }
 
-/// Where the config file lives: `--config`, then `$SHARDS_CONFIG_PATH`, then `~/.shards/config.toml`
-/// (or a pre-rename `~/.mesh/config.toml` when only that one exists).
+/// The ids of `[[members]]`, and what was left out. A roster row never stops a command: a config
+/// that loads is used, and the row or field that is wrong is named for the person to fix.
+fn member_ids(table: &toml::Table) -> (Vec<String>, Vec<String>) {
+    let (mut ids, mut warnings) = (Vec::<String>::new(), Vec::new());
+    let Some(raw) = table.get("members") else {
+        return (ids, warnings);
+    };
+    let Some(rows) = raw.as_array() else {
+        warnings.push("[[members]] must be a list of tables; ignored".to_string());
+        return (ids, warnings);
+    };
+    for (position, row) in (1..).zip(rows) {
+        let mut warn = |what: &str| warnings.push(format!("[[members]] entry {position}: {what}"));
+        let Some(row) = row.as_table() else {
+            warn("must be a table; entry skipped");
+            continue;
+        };
+        let text = |key: &str| {
+            row.get(key)
+                .map(|v| v.as_str().map(str::trim).unwrap_or(""))
+        };
+        let Some(id) = text("id").filter(|id| !id.is_empty()) else {
+            warn("id is required; entry skipped");
+            continue;
+        };
+        if ids.iter().any(|seen| seen == id) {
+            warn("id is used twice; entry skipped");
+            continue;
+        }
+        if text("kind").is_some_and(|kind| kind != "human" && kind != "agent") {
+            warn("kind must be human or agent; kind ignored");
+        }
+        let hex = |colour: &str| {
+            colour.strip_prefix('#').is_some_and(|digits| {
+                digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_hexdigit())
+            })
+        };
+        if text("color").is_some_and(|colour| !hex(colour)) {
+            warn("color must be #RRGGBB; color ignored");
+        }
+        ids.push(id.to_string());
+    }
+    (ids, warnings)
+}
+
+/// Where the config file lives: `--config`, then `$SHARDS_CONFIG_PATH`, then `~/.shards/config.toml`.
 pub fn resolve_config_path(flag: Option<&Path>) -> PathBuf {
     if let Some(p) = flag {
         return expand_user(&p.to_string_lossy());
@@ -617,7 +652,10 @@ pub fn from_table(table: &toml::Table, vault_flag: Option<&Path>) -> Result<Conf
         spaces: table_strings(search_raw, "spaces").unwrap_or(defaults.spaces),
     };
 
+    let (members, member_warnings) = member_ids(table);
     let tasks = TasksConfig {
+        members,
+        member_warnings,
         collections: table_strings(tasks_raw, "collections").unwrap_or_default(),
         strict: tasks_raw
             .get("strict")
@@ -1178,6 +1216,88 @@ mod tests {
             crate::storage::realpath(dir.path())
         );
         assert!(!cfg.spaces.enabled(Space::Scratch));
+    }
+
+    #[test]
+    fn members_widen_collections_and_never_switch_validation_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let with = |collections: &str| {
+            let text = format!(
+                "[core]\nvault_path = \"{}\"\n[tasks]\ncollections = {collections}\n\
+                 [[members]]\nid = \"flights-agent\"\nkind = \"agent\"\n",
+                dir.path().display()
+            );
+            from_table(&text.parse().unwrap(), None).unwrap()
+        };
+        let owner = |cfg: &Config, name| crate::domain::owner::validate_owner(cfg, Some(name));
+        let listed = with("[\"alice\"]");
+        owner(&listed, "flights-agent").unwrap();
+        owner(&listed, "alice").unwrap();
+        assert!(owner(&listed, "ghost").is_err());
+        owner(&with("[]"), "ghost").unwrap();
+    }
+
+    #[test]
+    fn a_member_edit_does_not_ask_for_a_rebind() {
+        let dir = tempfile::tempdir().unwrap();
+        let binding = |member: &str| {
+            let text = format!(
+                "[core]\nvault_path = \"{}\"\n[tasks]\ncollections = [\"a\"]\n\
+                 [[members]]\nid = \"{member}\"\n",
+                dir.path().display()
+            );
+            let cfg = from_table(&text.parse().unwrap(), None).unwrap();
+            cfg.binding_id(Path::new("/config.toml"))
+        };
+        assert_eq!(binding("b"), binding("c"));
+    }
+
+    #[test]
+    fn a_bad_member_entry_or_field_is_skipped_with_its_position() {
+        let dir = tempfile::tempdir().unwrap();
+        let load = |members: &str| {
+            let text = format!(
+                "[core]\nvault_path = \"{}\"\n{members}\n",
+                dir.path().display()
+            );
+            from_table(&text.parse().unwrap(), None).unwrap().tasks
+        };
+        let second =
+            |entry: &str| load(&format!("[[members]]\nid = \"a\"\n[[members]]\n{entry}\n"));
+        for (entry, ids, warning) in [
+            (
+                "id = \"b\"\nkind = \"robot\"",
+                &["a", "b"][..],
+                "kind must be human or agent; kind ignored",
+            ),
+            (
+                "id = \"b\"\ncolor = \"#fff\"",
+                &["a", "b"],
+                "color must be #RRGGBB; color ignored",
+            ),
+            (
+                "id = \"b\"\ncolor = \"red\"",
+                &["a", "b"],
+                "color must be #RRGGBB; color ignored",
+            ),
+            ("id = \" \"", &["a"], "id is required; entry skipped"),
+            ("name = \"B\"", &["a"], "id is required; entry skipped"),
+            ("id = \"a\"", &["a"], "id is used twice; entry skipped"),
+        ] {
+            let tasks = second(entry);
+            assert_eq!(tasks.members, ids, "{entry}");
+            assert_eq!(
+                tasks.member_warnings,
+                [format!("[[members]] entry 2: {warning}")],
+                "{entry}"
+            );
+        }
+        let table = load("[members]\nid = \"a\"");
+        assert!(table.members.is_empty());
+        assert_eq!(
+            table.member_warnings,
+            ["[[members]] must be a list of tables; ignored"]
+        );
     }
 
     #[test]

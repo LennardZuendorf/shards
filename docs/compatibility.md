@@ -15,7 +15,8 @@ Your vault needs no changes. Update what points to it:
 | Environment variables | `MESH_*` | `SHARDS_*` |
 | Config folder | `~/.mesh` | `~/.shards` |
 
-The old variables and config folder still work for now. The old MCP tool names do not.
+Nothing from the old names is read: not the variables, not `~/.mesh`, not the MCP tool names. Move the folder
+once with `mv ~/.mesh ~/.shards`, after checking that `~/.shards` does not exist.
 
 ## Vaults from the Python version
 

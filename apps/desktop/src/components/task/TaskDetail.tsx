@@ -41,7 +41,7 @@ import { PRIORITY_META, asPriority } from "@/lib/priority";
 import { qk } from "@/lib/query";
 import { describeRecur } from "@/lib/recur";
 import { navigate, paths } from "@/lib/router";
-import { NEEDS_INPUT_LABELS, sessionState } from "@/lib/status";
+import { ERROR_LABELS, NEEDS_INPUT_LABELS, sessionState } from "@/lib/status";
 import type { Task } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { OpenInButton } from "@/components/shared/OpenIn";
@@ -169,7 +169,6 @@ function DetailActions({ task, actions }: { task: Task; actions: TaskActions }) 
 }
 
 function Loaded({ task, onClose }: { task: Task; onClose: () => void }) {
-  const view = useViewSignal();
   const actions = useTaskActions();
   const projects = useProjectMap();
   const project = task.project ? projects.get(task.project) : null;
@@ -228,12 +227,7 @@ function Loaded({ task, onClose }: { task: Task; onClose: () => void }) {
           <TitleEditor task={task} actions={actions} />
         </div>
         <StatusLine task={task} actions={actions} />
-        {/* Todoist source and sync state; nothing for a local task. */}
-        {syncBadge(task) && (
-          <div className="mt-2 ml-[30px]">
-            <SyncBadge task={task} variant="detail" className={view || task.tags.some((x) => NEEDS_INPUT_LABELS.includes(x)) ? "text-muted-foreground" : undefined} />
-          </div>
-        )}
+        <SyncLine task={task} />
         <Description task={task} />
       </div>
       <Fields task={task} actions={actions} />
@@ -326,6 +320,23 @@ function TitleEditor({ task, actions }: { task: Task; actions: TaskActions }) {
         )}
       />
       {changedOnDisk && <SourceConflictNotice field="title" onKeep={() => { save(); setFocused(false); }} onReload={() => { setValue(task.title); setBase(task.title); setFocused(false); }} />}
+    </div>
+  );
+}
+
+/** Todoist source and sync state; nothing for a local task. */
+export function SyncLine({ task }: { task: Task }) {
+  const view = useViewSignal();
+  if (!syncBadge(task)) return null;
+  // The badge takes the accent only for a conflict that nothing else on screen says: not a list
+  // beside the detail, a question, or the status line's error words.
+  const said =
+    !!view ||
+    task.tags.some((x) => NEEDS_INPUT_LABELS.includes(x)) ||
+    (task.status === "claimed" && !!task.claimed_by && task.tags.some((x) => ERROR_LABELS.includes(x)));
+  return (
+    <div className="mt-2 ml-[30px]">
+      <SyncBadge task={task} variant="detail" className={task.sync_state === "conflict" && !said ? undefined : "text-muted-foreground"} />
     </div>
   );
 }

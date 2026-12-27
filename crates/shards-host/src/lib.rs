@@ -142,10 +142,10 @@ pub fn ui_inputs(tool: &str) -> Option<(&'static [&'static str], &'static [&'sta
         "host_task_delete" | "host_note_delete" | "host_memory_forget" => (&["id"], &[]),
         "host_scratch_clear" => (&["name"], &["agent"]),
         "host_restore" => (&["path", "content"], &[]),
-        "host_task_set_body" => (&["id", "body"], &["expect_sha256"]),
-        "host_note_set_body" | "host_memory_set_body" | "host_memory_update_body" => {
-            (&["id", "body"], &[])
-        }
+        "host_task_set_body"
+        | "host_note_set_body"
+        | "host_memory_set_body"
+        | "host_memory_update_body" => (&["id", "body"], &["expect_sha256"]),
         _ => (&[], &[]),
     })
 }

@@ -3,9 +3,9 @@
     "capabilities": [
       "host_dashboard",
       "host_members",
-      "host_memory_set_body",
+      "host_memory_set_body", "host_memory_set_body.input.expect_sha256",
       "host_note_read",
-      "host_note_set_body",
+      "host_note_set_body", "host_note_set_body.input.expect_sha256",
       "host_notes_browse",
       "host_project_update", "host_project_update.input.title", "host_project_update.input.color", "host_project_update.input.icon", "host_project_update.input.archived", "host_project_update.input.order", "host_project_update.input.sections", "host_project_update.input.renames",
       "host_projects",

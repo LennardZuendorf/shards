@@ -94,7 +94,7 @@ export async function call<T>(tool: string, args: Record<string, unknown> = {}):
   // Early daemons advertised only operation names. Keep the existing additive UI fields gated.
   const optional = required ? Object.keys(args).filter(key => !required.includes(key))
     : tool === "host_project_update" ? Object.keys(args).filter(key => key !== "id")
-    : tool === "host_task_set_body" && "expect_sha256" in args ? ["expect_sha256"] : [];
+    : /^host_(task|note|memory)_set_body$/.test(tool) && "expect_sha256" in args ? ["expect_sha256"] : [];
   for (const key of optional) {
     if (!available.has(`${tool}.input.${key}`)) {
       throw new CallError("unsupported_input", `Daemon does not support ${tool}.${key}`, tool);

@@ -891,7 +891,7 @@ const ARCHIVE_SLOTS: u32 = 64;
 /// the slot is genuinely free, and an existing kept version is never overwritten. The suffix is
 /// for the two archives that share one namespace — an editor save kept mid-write and a refused
 /// draft — landing within the same microsecond.
-fn free_archive_path(dir: &Path, base: &str) -> PathBuf {
+pub(crate) fn free_archive_path(dir: &Path, base: &str) -> PathBuf {
     for n in 0..ARCHIVE_SLOTS {
         let name = if n == 0 {
             format!("{base}.md")

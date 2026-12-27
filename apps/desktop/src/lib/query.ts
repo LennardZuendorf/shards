@@ -202,10 +202,14 @@ interface UndoEntry {
   fn: UndoFn;
   at: number;
   toastId?: string | number;
-  /** Set once the undo ran (toast button or ⌘Z); later clicks are ignored. */
-  used: boolean;
 }
-let lastUndo: UndoEntry | null = null;
+/** Newest last. An entry leaves when its undo starts, so it cannot run twice. */
+let undoStack: UndoEntry[] = [];
+const UNDO_DEPTH = 50;
+/** Undo is not checked against newer writes, so an entry is only offered for a short while. */
+const UNDO_WINDOW_MS = 30_000;
+/** Undos write one after another, so a slow one is never overtaken by an older one. */
+let undoQueue: Promise<unknown> = Promise.resolve();
 
 export interface UndoToastOptions {
   description?: string;
@@ -215,14 +219,14 @@ export interface UndoToastOptions {
   deletion?: boolean;
 }
 
-/** Show a toast with an Undo action. The latest undo is also reachable via ⌘Z (`runLastUndo`). */
+/** Show a toast with an Undo action. ⌘Z (`runLastUndo`) walks back through these, newest first. */
 export function toastWithUndo(message: string, undo?: UndoFn, opts: UndoToastOptions = {}) {
   if (!undo) {
     toast.success(message, { description: opts.description });
     return;
   }
-  const entry: UndoEntry = { fn: undo, at: Date.now(), used: false };
-  lastUndo = entry;
+  const entry: UndoEntry = { fn: undo, at: Date.now() };
+  undoStack = [...undoStack.slice(1 - UNDO_DEPTH), entry];
   entry.toastId = toast(message, {
     description: opts.description,
     duration: opts.secondary || opts.deletion ? 10_000 : 7000,
@@ -234,27 +238,29 @@ export function toastWithUndo(message: string, undo?: UndoFn, opts: UndoToastOpt
   });
 }
 
-async function runUndo(entry: UndoEntry) {
-  if (entry.used) return;
-  entry.used = true;
-  if (lastUndo === entry) lastUndo = null;
-  // Replace the original toast (and its Undo button) in place, so it cannot run twice.
+function runUndo(entry: UndoEntry) {
+  if (!undoStack.includes(entry)) return;
+  undoStack = undoStack.filter((e) => e !== entry);
+  // Replace the original toast (and its Undo button) in place.
   const id = entry.toastId;
   toast.loading("Undoing…", { id, action: undefined, cancel: undefined, description: undefined });
-  try {
-    await entry.fn();
-    toast.success("Undone", { id, duration: 2000, action: undefined, cancel: undefined, description: undefined });
-  } catch (e) {
-    toast.error(`Undo failed: ${e instanceof Error ? e.message : String(e)}`, { id, action: undefined, cancel: undefined });
-  } finally {
-    invalidateSpaces([]);
-  }
+  undoQueue = undoQueue.then(async () => {
+    try {
+      await entry.fn();
+      toast.success("Undone", { id, duration: 2000, action: undefined, cancel: undefined, description: undefined });
+    } catch (e) {
+      toast.error(`Undo failed: ${e instanceof Error ? e.message : String(e)}`, { id, action: undefined, cancel: undefined });
+    } finally {
+      invalidateSpaces([]);
+    }
+  });
 }
 
-/** Run the most recent undo (within 30 s). Returns false when there is nothing to undo. */
+/** Run the most recent undo still on offer. Returns false when there is nothing to undo. */
 export function runLastUndo(): boolean {
-  if (!lastUndo || lastUndo.used || Date.now() - lastUndo.at > 30_000) return false;
-  void runUndo(lastUndo);
+  const entry = undoStack.at(-1);
+  if (!entry || Date.now() - entry.at > UNDO_WINDOW_MS) return false;
+  runUndo(entry);
   return true;
 }
 

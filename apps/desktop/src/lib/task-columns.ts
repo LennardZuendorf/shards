@@ -10,9 +10,9 @@ import { priorityRank } from "./priority";
 import type { Task } from "./types";
 import type { GroupBy, SortDir } from "./ui-contract";
 
-export type ColumnId = "select" | "title" | "state" | "priority" | "owner" | "heldBy" | "due" | "deadline" | "labels" | "project" | "section" | "created" | "updated";
+export type ColumnId = "select" | "id" | "title" | "state" | "who" | "due" | "priority" | "labels" | "owner" | "heldBy" | "deadline" | "project" | "section" | "created" | "updated";
 
-export type SortKey = "due" | "deadline" | "priority" | "title" | "owner" | "heldBy" | "section" | "created" | "updated";
+export type SortKey = "due" | "deadline" | "priority" | "title" | "who" | "owner" | "heldBy" | "section" | "created" | "updated";
 
 export interface SortingKey {
   by: SortKey;
@@ -48,14 +48,16 @@ const col = (id: ColumnId, label: string, width: number, min: number, o: Partial
 /** Every column, in default order. `select` and `title` are always shown. */
 export const COLUMNS: readonly ColumnSpec[] = [
   col("select", "Select", 36, 36, { hideable: false, align: "center" }),
-  col("title", "Task", 360, 160, { hideable: false, sortable: true, sortKey: "title" }),
-  col("state", "State", 110, 80),
-  col("priority", "Priority", 96, 72, { sortable: true, sortKey: "priority", groupable: "priority" }),
+  col("id", "Id", 80, 64),
+  col("title", "Title", 360, 160, { hideable: false, sortable: true, sortKey: "title" }),
+  col("state", "State", 92, 80),
+  col("who", "Who", 112, 80, { sortable: true, sortKey: "who" }),
+  col("due", "Due", 176, 80, { sortable: true, sortKey: "due", groupable: "due" }),
+  col("priority", "Priority", 80, 72, { sortable: true, sortKey: "priority", groupable: "priority" }),
+  col("labels", "Labels", 140, 80, { groupable: "label" }),
   col("owner", "Owner", 130, 80, { sortable: true, sortKey: "owner", groupable: "assignee" }),
   col("heldBy", "Held by", 130, 80, { sortable: true, sortKey: "heldBy" }),
-  col("due", "Due", 120, 80, { sortable: true, sortKey: "due", groupable: "due" }),
   col("deadline", "Deadline", 120, 80, { sortable: true, sortKey: "deadline" }),
-  col("labels", "Labels", 180, 80, { groupable: "label" }),
   col("project", "Project", 140, 80, { groupable: "project" }),
   col("section", "Section", 130, 80, { sortable: true, sortKey: "section", groupable: "section" }),
   col("created", "Created", 110, 80, { sortable: true, sortKey: "created", align: "right" }),
@@ -83,6 +85,7 @@ const ACCESSORS: Record<SortKey, (t: Task) => SortValue> = {
   deadline: (t) => finiteDue(t.deadline),
   priority: (t) => priorityRank(t.priority),
   title: (t) => t.title,
+  who: (t) => present(t.claimed_by) ?? present(t.owner),
   owner: (t) => present(t.owner),
   heldBy: (t) => present(t.claimed_by),
   section: (t) => present(t.section),
@@ -93,7 +96,7 @@ const ACCESSORS: Record<SortKey, (t: Task) => SortValue> = {
 export const sortValue = (t: Task, by: SortKey): SortValue => ACCESSORS[by](t);
 
 /** Text keys compare with the shared numeric collator, the others as numbers or ISO strings. */
-const TEXT_KEYS: ReadonlySet<SortKey> = new Set<SortKey>(["title", "owner", "heldBy", "section"]);
+const TEXT_KEYS: ReadonlySet<SortKey> = new Set<SortKey>(["title", "who", "owner", "heldBy", "section"]);
 
 export const collator = new Intl.Collator("en", { sensitivity: "base", numeric: true });
 

@@ -111,7 +111,7 @@ const ctx: PipelineContext = {
 const state = (grouping: GroupLevel[], sorting: SortLevel[] = []): ViewStateV2 => ({ ...DEFAULT_VIEW_STATE, grouping, sorting });
 
 function List({ s, tasks = POOL, delivered }: { s: ViewStateV2; tasks?: Task[]; delivered?: TaskGroupSpec[] }) {
-  const groups = delivered ?? [{ key: "all", tasks, reorder: true, tone: "danger" }];
+  const groups = delivered ?? [{ key: "all", tasks, reorder: true }];
   const model = useTaskViewModel({ delivered: groups, storageKey: "nested-test", state: s, ctx });
   return <TaskList groups={groups} model={model} storageKey="nested-test" />;
 }
@@ -254,7 +254,7 @@ describe("ttv/11 nested group headers", () => {
   });
 
   it("lets a delivered group keep its header chrome as level one of a nested list", async () => {
-    const delivered: TaskGroupSpec[] = [{ key: "s:Next", title: "Next", tasks: [T1, T2], reorder: true, tone: "danger" }];
+    const delivered: TaskGroupSpec[] = [{ key: "s:Next", title: "Next", tasks: [T1, T2], reorder: true }];
     await mount(state(["priority", "due"]), { delivered });
     expect(headers()[0]).toMatchObject({ tier: "pill", title: "Normal" });
   });
@@ -367,7 +367,7 @@ describe("ttv/11 status level in the list", () => {
 describe("ttv/11 reorder gate", () => {
   const flags = { reorderable: true };
   const gate = (grouping: GroupLevel[], sorting: SortLevel[] = [], f = flags) =>
-    runPipeline({ tasks: [], delivered: [{ key: "all", tasks: POOL, reorder: true, tone: "danger" }], state: { grouping, sorting, query: "" }, ctx, collapsed: { groups: new Set(), parents: new Set() }, flags: f });
+    runPipeline({ tasks: [], delivered: [{ key: "all", tasks: POOL, reorder: true }], state: { grouping, sorting, query: "" }, ctx, collapsed: { groups: new Set(), parents: new Set() }, flags: f });
 
   it("matrix: reorder needs no sort key, no label level and a reorderable, non-static list", () => {
     const cases: [string, GroupLevel[], SortLevel[], typeof flags & { static?: boolean }, boolean][] = [

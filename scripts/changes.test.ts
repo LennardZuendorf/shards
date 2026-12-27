@@ -14,6 +14,7 @@ test('each kind of change runs its own checks and nothing else', () => {
     [['docs/spec/plan.md', 'docs/superpowers/plans/x.md'], ['spec']],
     [['AGENTS.md'], ['spec']],
     [['apps/desktop/src/app/App.tsx'], ['web']],
+    [['scripts/bundle-size.ts'], ['web', 'release']],
     [['apps/desktop/src-tauri/src/lib.rs'], ['shell']],
     [['src/lib.rs', 'crates/shards-host/tests/open.rs'], ['rust']],
     [['plugins/shards/skills/shards/SKILL.md'], ['rust', 'release']],

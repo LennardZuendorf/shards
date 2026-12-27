@@ -36,6 +36,23 @@ export function useMemory(id: string | null | undefined) {
 }
 
 /**
+ * Read a memory again, into the cache `useMemory` draws from: both choices after a refused save
+ * need the other writer's body, and right after the refusal the cache still holds the old one.
+ * Resolves `null` (and says why) when the read fails.
+ */
+export function useLatestMemory() {
+  const client = useQueryClient();
+  return async (id: string): Promise<Memory | null> => {
+    try {
+      return await client.fetchQuery({ queryKey: qk.memories.detail(id), queryFn: () => memoryGet(id), staleTime: 0 });
+    } catch (e) {
+      toast.error(describeError(e, "Reading the latest body"));
+      return null;
+    }
+  };
+}
+
+/**
  * One `shards_graph` call per selected memory: its outgoing neighbours plus every entity that
  * links to it. `direction: "both"` builds the reverse index once, so this is a single
  * whole-vault metadata scan — never one call per list row.
@@ -168,6 +185,8 @@ export function useCreateMemory() {
   });
 }
 
+export const isBodyConflict = (e: unknown) => (e as { kind?: unknown } | null)?.kind === "conflict";
+
 /**
  * Replace the body (`host_memory_set_body`). On a host without it, rethrows a CallError the
  * editor turns into "append-only on this host".
@@ -176,15 +195,17 @@ export function useSetMemoryBody() {
   const client = useQueryClient();
   return useMutation({
     meta: { silent: true },
-    mutationFn: ({ memory, body }: { memory: Memory; body: string }) => hostMemorySetBody(memory.id, body),
+    mutationFn: ({ memory, body, expected }: { memory: Memory; body: string; expected?: string }) => hostMemorySetBody(memory.id, body, expected),
     onMutate: async ({ memory, body }) => ({ snap: await patchMemoryCaches(client, memory.id, (m) => ({ ...m, body })) }),
     onError: (e, _v, ctx) => {
       restore(client, ctx?.snap);
-      if (!isUnknownTool(e)) toast.error(describeError(e, "Saving the body"));
+      // A refused write over another writer's change is answered in the editor.
+      if (!isUnknownTool(e) && !isBodyConflict(e)) toast.error(describeError(e, "Saving the body"));
     },
-    onSuccess: (_r, { memory, body }) => {
+    onSuccess: (saved, { memory, body }) => {
       const before = memory.body ?? "";
-      toastWithUndo("Memory body saved", () => hostMemorySetBody(memory.id, before), { description: body.length < before.length ? "Text was removed" : undefined });
+      // Undo is refused, too, once someone else has written over this save.
+      toastWithUndo("Memory body saved", () => hostMemorySetBody(memory.id, before, saved.body_sha256), { description: body.length < before.length ? "Text was removed" : undefined });
     },
     onSettled: settle(client),
   });

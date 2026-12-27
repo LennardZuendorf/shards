@@ -1,6 +1,6 @@
 ---
 type: flow
-updated: 2026-12-25
+updated: 2026-12-27
 ---
 
 # plan: Feature Sequence (1/3)
@@ -27,7 +27,7 @@ pre-pivot plan. Their contracts live in [tech-core.md](../../tech/core/README.md
 | 12 | note-adoption + project-envelope | `note adopt/claim/release`, `--mine`, envelope lens, `--project` filters, 40-tool parity | `tests/note_cli.rs`, `tests/mcp_cli.rs` | DONE | — |
 | 13 | dashboard-tui | Read-only live TUI dashboard | `tests/dashboard_cli.rs` | DONE | — |
 | 14 | shards-rebrand | Everything renamed, compat fallbacks, rewritten `docs/spec/`, README, AGENTS.md | `cargo test -p shards`, rename grep gate | CLOSED (owner, 2026-12-25): rename shipped; leftovers in [#274](https://github.com/LennardZuendorf/shards/issues/274) | — |
-| 15 | task-model-v2 | v2 fields, recurrence, date/parent/section filters in CLI + MCP + schema | `cargo test -p shards`, `tests/task_fields_cli.rs` | CLOSED (owner, 2026-12-25): v2 fields, recurrence and filters shipped; core `[[members]]` in [#275](https://github.com/LennardZuendorf/shards/issues/275) | — |
+| 15 | task-model-v2 | v2 fields, recurrence, date/parent/section filters in CLI + MCP + schema | `cargo test -p shards`, `tests/task_fields_cli.rs` | CLOSED (owner, 2026-12-25): v2 fields, recurrence and filters shipped; core `[[members]]` done with [#275](https://github.com/LennardZuendorf/shards/issues/275) | — |
 | 16 | desktop-app | `shards-host` + Tauri shell + UI prototype (Inbox, Today, Upcoming, Waiting on me, Completed, Projects list/board/table with project management, Table and Board layouts with multi-level grouping, multi-sort, filter queries and saved views (task-table-views: DONE, see [R43 and R44](../../features/desktop-app/product.md) and the [engine decision](../../decisions/task-views-engine.md)), Labels, Search, Agents, Memories, Scratchpads, Notes, ⌘K, quick add, detail pane, live refresh) | `cargo test -p shards-host`, `pnpm -C apps/desktop test` | CLOSED (owner, 2026-12-25): app shipped; leftovers and the unrun acceptance in [#276](https://github.com/LennardZuendorf/shards/issues/276) | — |
 | — | shared vault daemon | One packaged `shards-daemon` for UI, CLI and local MCP | [Cross-surface acceptance](plan-resident-core-rollout.md#local-delivery-gates) | STRATEGY APPROVED; resident-service code and partial CLI routing exist; full local milestone open | Build on the existing host, CLI and desktop paths. Hosted daemon forwarding follows local acceptance. |
 | 16p | private-remote-mcp | [Private MCP adapter + local Rust gateway](../../tech/surfaces/tech-surfaces-private-remote-mcp-1.md#private-remote-mcp), actor/space grants | [receipt](../../../research/private-remote-feasibility.md), [deployment acceptance](plan-private-mcp-deployment-acceptance.md#private-mcp-deployment-acceptance) | DONE (local source only) | After feature 13; real Vercel topology PASS before release |

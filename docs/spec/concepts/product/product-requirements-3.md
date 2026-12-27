@@ -1,6 +1,6 @@
 ---
 type: concept
-updated: 2026-12-10
+updated: 2026-12-27
 ---
 
 # product: Requirements (3/3)
@@ -20,8 +20,8 @@ updated: 2026-12-10
     layout. An existing vault is exposed as it is. A foreign file changes only on explicit adopt.
     Shards confines record access to the configured, enabled space roots, including any external roots.
 12. **R12 One name, safe upgrade.** Everything the user sees SHALL say Shards: `shards`,
-    `shards-daemon`, `shards-mcp`, `shards_*`, `SHARDS_*`, `~/.shards`. For one release, `MESH_*` and `~/.mesh` are
-    read when the Shards equivalent is absent. Tool names get no aliases.
+    `shards-daemon`, `shards-mcp`, `shards_*`, `SHARDS_*`, `~/.shards`. The pre-rename `MESH_*` and `~/.mesh`
+    names are not read. Tool names get no aliases.
 
 13. **R13 Private remote MCP.** Enrolled clients SHALL reach a private MCP server with separate
     actors and per-space permissions. The server forwards to one local vault without syncing

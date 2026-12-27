@@ -241,7 +241,6 @@ export function metaOf(g: TaskGroupSpec): Record<string, unknown> {
     co: g.collapsible,
     dc: g.defaultCollapsed,
     dm: g.dim,
-    to: g.tone,
     ad: g.addDefaults ? JSON.stringify(g.addDefaults) : undefined,
     cs: g.compare ? "y" : "n",
   };

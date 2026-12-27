@@ -1,6 +1,6 @@
 ---
 type: flow
-updated: 2026-12-26
+updated: 2026-12-27
 ---
 
 # product-cli: Terminal styling
@@ -19,14 +19,15 @@ MCP output are the same with or without it. One seam decides it; every renderer 
 | default | titles, messages, states | unset | unset | unset |
 | bold | who did it | SGR 1 | SGR 1 | SGR 1 |
 | dim | ids, empty cells, hints, footers | SGR 2 | SGR 2 | SGR 2 |
-| moss | you, and the pane in focus | `#879375` | 101 | 32 |
 | carnelian | conflict, error, needs you | `#D95F2D` | 166 | 33 |
 
-One carnelian word per output, and it spells out the state. Status words are never coloured.
+Carnelian is the only hue a row may carry: one word per output, and it spells out the state. The
+CLI is Graphite, so everything else keeps the terminal's own colour. Status words are never
+coloured.
 
 **Rows.** Same columns and order, padded instead of tab-separated, a dim footer such as
 `3 tasks · 1 claimed` (`·` is the only separator), no glyphs. In a task row your own identity
-reads `you` in bold moss: `[core].me`, else the acting identity. Dates stay ISO.
+reads `you` in bold, with no hue: `[core].me`, else the acting identity. Dates stay ISO.
 
 **Errors.** Two lines at most: the `kind` in carnelian, the message in the default foreground,
 then a dim `next  …` line with `next_action`.

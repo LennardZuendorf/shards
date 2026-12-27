@@ -3,7 +3,8 @@
 //! One seam decides whether anything is styled; every human renderer asks it. Machine output
 //! (`--json`, `--quiet`) and piped output never pass through it. Only SGR 1 (bold), SGR 2 (dim)
 //! and foreground hues are ever emitted; a background is never set. Carnelian means something
-//! needs you, moss means you; the two grey hues exist only inside the mark.
+//! needs you and is the only hue in a row; the two grey hues exist only inside the mark. Your
+//! own identity reads `you` in bold, with no hue.
 
 use std::io::IsTerminal;
 
@@ -23,8 +24,6 @@ pub enum Depth {
 pub enum Hue {
     /// Conflict, error, needs you; the tasks piece of the mark.
     Carnelian,
-    /// You, and the pane in focus.
-    Moss,
     /// The memories piece of the mark.
     Memories,
     /// The scratch piece of the mark.
@@ -44,7 +43,6 @@ impl Hue {
     pub fn shades(self) -> Shades {
         let (rgb, ansi256, sgr16) = match self {
             Hue::Carnelian => ((217, 95, 45), 166, 33),
-            Hue::Moss => ((135, 147, 117), 101, 32),
             Hue::Memories => ((163, 156, 144), 248, 37),
             Hue::Scratch => ((110, 103, 93), 242, 90),
         };
@@ -213,9 +211,9 @@ impl Style {
         self.paint(Hue::Carnelian, text)
     }
 
-    /// Your own identity in a row: bold moss.
+    /// Your own identity in a row: the word `you`, bold.
     pub fn you(&self) -> String {
-        self.wrap(&format!("1;{}", self.code(Hue::Moss)), YOU)
+        self.bold(YOU)
     }
 
     /// Unstyled text, for symmetry at call sites.
@@ -224,7 +222,7 @@ impl Style {
     }
 
     /// Pad a tab-separated row set into aligned columns. Column 0 and `-` cells are dim, the
-    /// columns in `bold_cols` hold actors: bold, and `you` in moss where the cell is `me`. The
+    /// columns in `bold_cols` hold actors: bold, and `you` where the cell is `me`. The
     /// last column is never padded. Disabled: rows are returned untouched, tabs included.
     pub fn table(&self, lines: &[String], bold_cols: &[usize], me: Option<&str>) -> Vec<String> {
         if !self.enabled {
@@ -352,7 +350,7 @@ mod tests {
     }
 
     #[test]
-    fn your_own_identity_reads_as_you_in_bold_moss() {
+    fn your_own_identity_reads_as_you_in_bold_and_no_hue() {
         let lines = vec![
             "t-1\tclaimed\tada\t-\t-\tada".to_string(),
             "t-2\tclaimed\tops-agent\t-\t-\tTwo".to_string(),
@@ -362,7 +360,7 @@ mod tests {
             depth: Depth::Ansi16,
         };
         let rows = style.table(&lines, &[2], Some("ada"));
-        assert!(rows[0].contains("\x1b[1;32myou\x1b[0m        "), "{rows:?}");
+        assert!(rows[0].contains("\x1b[1myou\x1b[0m        "), "{rows:?}");
         assert!(rows[0].ends_with("  ada"), "the title is untouched");
         assert!(rows[1].contains("\x1b[1mops-agent\x1b[0m"), "{rows:?}");
         assert_eq!(Style::PLAIN.table(&lines, &[2], Some("ada")), lines);
@@ -402,16 +400,10 @@ mod tests {
         assert_eq!(style.dim("x"), "\x1b[2mx\x1b[0m");
         assert_eq!(style.bold("x"), "\x1b[1mx\x1b[0m");
         assert_eq!(style.carnelian("x"), "\x1b[38;2;217;95;45mx\x1b[0m");
-        assert_eq!(
-            style.paint(Hue::Moss, "x"),
-            "\x1b[38;2;135;147;117mx\x1b[0m"
-        );
         style.depth = Depth::Ansi256;
         assert_eq!(style.carnelian("x"), "\x1b[38;5;166mx\x1b[0m");
-        assert_eq!(style.paint(Hue::Moss, "x"), "\x1b[38;5;101mx\x1b[0m");
         style.depth = Depth::Ansi16;
         assert_eq!(style.carnelian("x"), "\x1b[33mx\x1b[0m");
-        assert_eq!(style.paint(Hue::Moss, "x"), "\x1b[32mx\x1b[0m");
         assert_eq!(style.plain("x"), "x");
         assert_eq!(Style::PLAIN.bold("x"), "x");
     }

@@ -71,7 +71,6 @@ function asSpec(n: GroupNode<TaskGroupSpec>): TaskGroupSpec {
     collapsible: d?.collapsible,
     defaultCollapsed: d?.defaultCollapsed,
     dim: d?.dim,
-    tone: d?.tone,
     addDefaults: d?.addDefaults,
   };
 }

@@ -1359,7 +1359,7 @@ fn overloaded() -> Response {
         StatusCode::SERVICE_UNAVAILABLE,
         "core_busy",
         1,
-        "daemon is busy with other operations; nothing was started, try again".to_string(),
+        shards::core_client::OVERLOADED.to_string(),
     )
 }
 
