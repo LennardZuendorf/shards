@@ -34,8 +34,10 @@ models are unchanged (→ [tech-core.md](../core/README.md) § Entity fields).
 
 **Identity config.** `[[members]]` = `id` (required, unique), `kind` (`human`\|`agent`), `name`,
 optional `color` (`#RRGGBB`) and a host-only `avatar` (PNG path, sandboxed and size-capped, returned
-by `host_members` as a `data:` URL). The core refuses a bad entry with its position (exit 2); a
-`kind` left out is allowed and the host guesses it for display. `[tasks].collections` stays the
+by `host_members` as a `data:` URL). A bad row never stops a command: an entry with a missing or
+repeated `id` is skipped, and an unknown `kind` or a `color` that is not `#RRGGBB` is left out of its
+entry. The CLI and `shards mcp` say which on stderr (never stdout, never with `--json`). A `kind`
+left out is allowed and the host guesses it for display. `[tasks].collections` stays the
 validation switch: member ids widen a non-empty list, and an empty list accepts any owner, so the
 one `[[members]]` row `shards init` writes never locks agents out. `[core].me` names the human
 operator; the CLI/MCP actor is `--owner` > `$SHARDS_AGENT` > `[core].me` > `[core].agent`

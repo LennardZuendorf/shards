@@ -526,8 +526,8 @@ The config SHALL accept a `[[members]]` list. Each entry has:
 
 When `[tasks].collections` is not empty, owner validation SHALL accept the union of it and the
 member ids. When it is empty, any owner SHALL be accepted, so a lone human member does not refuse
-every agent. An invalid entry SHALL fail config loading with its
-position and the reason.
+every agent. An invalid entry or field SHALL NOT fail config loading: it is skipped with
+a warning that names its position and the reason.
 
 #### Scenario: Member id is a valid owner
 
@@ -539,7 +539,7 @@ position and the reason.
 
 - **Given** the second member entry has `kind = "robot"`
 - **When** any command loads the config
-- **Then** the command exits 2 with `[[members]] entry 2: kind must be human or agent`
+- **Then** the command runs, and stderr says `[[members]] entry 2: kind must be human or agent; kind ignored`
 
 ### Requirement: Quick-add grammar (R18)
 

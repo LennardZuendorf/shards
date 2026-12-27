@@ -114,9 +114,9 @@ color  = "#7c3aed"
 avatar = "avatars/claude.png"   # PNG, up to 512 KiB, beside the config or in the vault
 ```
 
-Only `id` is required, and each id appears once. A `kind` other than `human` or `agent`, or a `color`
-that is not `#RRGGBB`, stops every command and names the entry. An avatar that cannot be used is left
-out without an error.
+Only `id` is required. An entry with no `id` or a repeated one is skipped, and a `kind` other than
+`human` or `agent`, or a `color` that is not `#RRGGBB`, is left out. The command still runs and says
+which on stderr. An avatar that cannot be used is left out without an error.
 
 ### Access from your tailnet
 

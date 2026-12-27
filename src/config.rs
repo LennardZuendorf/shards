@@ -112,6 +112,8 @@ pub struct TasksConfig {
     pub collections: Vec<String>,
     /// The `[[members]]` ids. They widen a non-empty `collections`.
     pub members: Vec<String>,
+    /// What was left out of `[[members]]`, for the surface that loaded the config to print.
+    pub member_warnings: Vec<String>,
     pub strict: bool,
 }
 
@@ -265,32 +267,37 @@ impl Config {
     }
 }
 
-/// The ids of `[[members]]`. A kind left out is allowed; the host guesses it for display.
-fn member_ids(table: &toml::Table) -> Result<Vec<String>> {
+/// The ids of `[[members]]`, and what was left out. A roster row never stops a command: a config
+/// that loads is used, and the row or field that is wrong is named for the person to fix.
+fn member_ids(table: &toml::Table) -> (Vec<String>, Vec<String>) {
+    let (mut ids, mut warnings) = (Vec::<String>::new(), Vec::new());
     let Some(raw) = table.get("members") else {
-        return Ok(Vec::new());
+        return (ids, warnings);
     };
-    let rows = raw
-        .as_array()
-        .ok_or_else(|| ShardsError::validation("[[members]] must be a list of tables"))?;
-    let mut ids: Vec<String> = Vec::new();
+    let Some(rows) = raw.as_array() else {
+        warnings.push("[[members]] must be a list of tables; ignored".to_string());
+        return (ids, warnings);
+    };
     for (position, row) in (1..).zip(rows) {
-        let refuse = |reason: &str| {
-            ShardsError::Validation(format!("[[members]] entry {position}: {reason}"))
+        let mut warn = |what: &str| warnings.push(format!("[[members]] entry {position}: {what}"));
+        let Some(row) = row.as_table() else {
+            warn("must be a table; entry skipped");
+            continue;
         };
-        let row = row.as_table().ok_or_else(|| refuse("must be a table"))?;
         let text = |key: &str| {
             row.get(key)
                 .map(|v| v.as_str().map(str::trim).unwrap_or(""))
         };
-        let id = text("id")
-            .filter(|id| !id.is_empty())
-            .ok_or_else(|| refuse("id is required"))?;
+        let Some(id) = text("id").filter(|id| !id.is_empty()) else {
+            warn("id is required; entry skipped");
+            continue;
+        };
         if ids.iter().any(|seen| seen == id) {
-            return Err(refuse("id is used twice"));
+            warn("id is used twice; entry skipped");
+            continue;
         }
         if text("kind").is_some_and(|kind| kind != "human" && kind != "agent") {
-            return Err(refuse("kind must be human or agent"));
+            warn("kind must be human or agent; kind ignored");
         }
         let hex = |colour: &str| {
             colour.strip_prefix('#').is_some_and(|digits| {
@@ -298,11 +305,11 @@ fn member_ids(table: &toml::Table) -> Result<Vec<String>> {
             })
         };
         if text("color").is_some_and(|colour| !hex(colour)) {
-            return Err(refuse("color must be #RRGGBB"));
+            warn("color must be #RRGGBB; color ignored");
         }
         ids.push(id.to_string());
     }
-    Ok(ids)
+    (ids, warnings)
 }
 
 /// Where the config file lives: `--config`, then `$SHARDS_CONFIG_PATH`, then `~/.shards/config.toml`.
@@ -645,9 +652,10 @@ pub fn from_table(table: &toml::Table, vault_flag: Option<&Path>) -> Result<Conf
         spaces: table_strings(search_raw, "spaces").unwrap_or(defaults.spaces),
     };
 
-    let members = member_ids(table)?;
+    let (members, member_warnings) = member_ids(table);
     let tasks = TasksConfig {
         members,
+        member_warnings,
         collections: table_strings(tasks_raw, "collections").unwrap_or_default(),
         strict: tasks_raw
             .get("strict")
@@ -1245,29 +1253,51 @@ mod tests {
     }
 
     #[test]
-    fn a_bad_member_entry_is_refused_by_position() {
+    fn a_bad_member_entry_or_field_is_skipped_with_its_position() {
         let dir = tempfile::tempdir().unwrap();
-        let refusal = |second: &str| {
+        let load = |members: &str| {
             let text = format!(
-                "[core]\nvault_path = \"{}\"\n[[members]]\nid = \"a\"\n[[members]]\n{second}\n",
+                "[core]\nvault_path = \"{}\"\n{members}\n",
                 dir.path().display()
             );
-            let error = from_table(&text.parse().unwrap(), None).unwrap_err();
-            assert_eq!(error.code(), 2);
-            error.to_string()
+            from_table(&text.parse().unwrap(), None).unwrap().tasks
         };
-        for (entry, reason) in [
+        let second =
+            |entry: &str| load(&format!("[[members]]\nid = \"a\"\n[[members]]\n{entry}\n"));
+        for (entry, ids, warning) in [
             (
                 "id = \"b\"\nkind = \"robot\"",
-                "kind must be human or agent",
+                &["a", "b"][..],
+                "kind must be human or agent; kind ignored",
             ),
-            ("id = \" \"", "id is required"),
-            ("name = \"B\"", "id is required"),
-            ("id = \"a\"", "id is used twice"),
-            ("id = \"b\"\ncolor = \"red\"", "color must be #RRGGBB"),
+            (
+                "id = \"b\"\ncolor = \"#fff\"",
+                &["a", "b"],
+                "color must be #RRGGBB; color ignored",
+            ),
+            (
+                "id = \"b\"\ncolor = \"red\"",
+                &["a", "b"],
+                "color must be #RRGGBB; color ignored",
+            ),
+            ("id = \" \"", &["a"], "id is required; entry skipped"),
+            ("name = \"B\"", &["a"], "id is required; entry skipped"),
+            ("id = \"a\"", &["a"], "id is used twice; entry skipped"),
         ] {
-            assert_eq!(refusal(entry), format!("[[members]] entry 2: {reason}"));
+            let tasks = second(entry);
+            assert_eq!(tasks.members, ids, "{entry}");
+            assert_eq!(
+                tasks.member_warnings,
+                [format!("[[members]] entry 2: {warning}")],
+                "{entry}"
+            );
         }
+        let table = load("[members]\nid = \"a\"");
+        assert!(table.members.is_empty());
+        assert_eq!(
+            table.member_warnings,
+            ["[[members]] must be a list of tables; ignored"]
+        );
     }
 
     #[test]

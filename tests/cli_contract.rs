@@ -576,3 +576,30 @@ fn the_mesh_names_are_gone() {
         stderr_of(&out)
     );
 }
+
+/// A config that loads is never refused over a roster row: the row is skipped and named on
+/// stderr, and machine output stays clean.
+#[test]
+fn a_bad_member_entry_warns_on_stderr_and_stops_nothing() {
+    let fixture = VaultFixture::new();
+    let mut config = std::fs::read_to_string(&fixture.config).expect("config");
+    config.push_str("\n[[members]]\nid = \"a\"\n[[members]]\nid = \"a\"\n");
+    std::fs::write(&fixture.config, config).expect("write config");
+    let warning = "[[members]] entry 2: id is used twice; entry skipped";
+    let run = |args: &[&str]| fixture.cmd().args(args).output().expect("run shards");
+    for args in [&["task", "list"][..], &["daemon", "stop"]] {
+        let out = run(args);
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {}", stderr_of(&out));
+        assert!(
+            stderr_of(&out).contains(warning),
+            "{args:?}: {}",
+            stderr_of(&out)
+        );
+        assert!(!stdout_of(&out).contains("[[members]]"), "{args:?}");
+    }
+    for args in [&["--json", "task", "list"][..], &["task", "list", "--json"]] {
+        let out = run(args);
+        assert_eq!(out.status.code(), Some(0), "{args:?}");
+        assert_eq!(stderr_of(&out), "", "{args:?}");
+    }
+}

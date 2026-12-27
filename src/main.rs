@@ -79,11 +79,18 @@ fn run() -> i32 {
         return cli::help_to_stdout(&[], &ctx.style());
     };
 
-    match cli::forward::run(&mut ctx, command) {
+    let code = match cli::forward::run(&mut ctx, command) {
         Ok(code) => code,
         Err(e) => {
             cli::out::render_error(&ctx, &e);
             e.code()
         }
+    };
+    // Last, so `--json` is settled: machine output keeps stderr for its error object.
+    if let Some(cfg) = ctx.loaded_cfg().filter(|_| !ctx.g.json) {
+        for warning in &cfg.tasks.member_warnings {
+            eprintln!("shards: {warning}");
+        }
     }
+    code
 }
