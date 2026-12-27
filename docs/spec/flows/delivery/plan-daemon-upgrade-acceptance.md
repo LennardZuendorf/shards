@@ -1,11 +1,11 @@
 ---
 type: flow
-updated: 2026-12-10
+updated: 2026-12-27
 ---
 
 # Daemon upgrade acceptance
 
-Run this gate on disposable vaults using installed binaries from versioned packages. Exercise the native UI on desktop targets and CLI and stdio MCP on tools-only targets. Verify artifact digests, executable versions, target, resolved paths and daemon identity. The [rollout](plan-resident-core-rollout.md) owns the local milestone. Release verification records these results before promotion.
+This is a manual check and does not gate publication (owner, 2026-12-27). Run it on disposable vaults using installed binaries from versioned packages. Exercise the native UI on desktop targets and CLI and stdio MCP on tools-only targets. Verify artifact digests, executable versions, target, resolved paths and daemon identity. The [rollout](plan-resident-core-rollout.md) owns the local milestone. Run it when the daemon protocol, capabilities or replacement change.
 
 ## Select the versions
 

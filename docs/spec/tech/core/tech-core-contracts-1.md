@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-12-10
+updated: 2026-12-27
 ---
 
 # tech-core: Contracts (1/2)

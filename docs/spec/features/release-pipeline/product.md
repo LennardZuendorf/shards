@@ -149,7 +149,7 @@ desktop bundle contents, and exercise fresh Homebrew installs and upgrades on th
 Mac architectures. Native GUI launch evidence MUST be distinguished from browser fixture tests.
 Tests MUST use disposable vaults and isolated configuration. For each installation type, test a cold first request from every included surface using only binaries delivered with that artifact. Verify the daemon version and vault identity, then use a second client to read the first client’s mutation. CLI and MCP must work while the UI is closed and the remote service is unreachable.
 
-Before promotion, verify installed previous and candidate clients against a running daemon through package replacement and a deliberate restart. Preserve common operations, enforce major/protocol incompatibility and expose newly available features only to authorized callers. The [mixed-version acceptance](../../flows/delivery/plan-daemon-upgrade-acceptance.md) defines the first-release bootstrap and the evidence required once a daemon has shipped.
+A version tag publishes without a manual step (owner, 2026-12-27). The [mixed-version acceptance](../../flows/delivery/plan-daemon-upgrade-acceptance.md) is run by hand when the daemon protocol, its capabilities or its replacement change; it does not gate publication.
 
 #### Scenario: Shipped shim regression
 

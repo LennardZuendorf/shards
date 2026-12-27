@@ -73,7 +73,7 @@ function lint() {
       '--moduleResolution', 'bundler', '--allowImportingTsExtensions', '--types', 'node', '--typeRoots', './node_modules/@types',
       ...['package-agent-plugin.ts', 'package-agent-plugin.test.ts', 'changes.ts', 'changes.test.ts', 'check.ts',
         'e2e-binaries.ts', 'bundle-size.ts', 'release/daemon-soak.ts', 'release/daemon-upgrade.ts',
-        'release/daemon-upgrade-promotion.test.ts', 'release/daemon-upgrade-desktop.test.ts'].map(file => `../../scripts/${file}`));
+        'release/daemon-upgrade-desktop.test.ts'].map(file => `../../scripts/${file}`));
   }
   if (has('all')) {
     if (found('actionlint') || CI) run('actionlint', []);
