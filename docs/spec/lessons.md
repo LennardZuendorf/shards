@@ -1254,3 +1254,9 @@ after credential repair. Never print the secret while diagnosing repository perm
 **Tags:** cli, daemon, compatibility, serde
 **Date:** 2026-12-26
 **Pinned-by:** the_wire_form_an_older_daemon_reads_is_unchanged (src/style.rs)
+
+### A published unattended script needs its failure cases run, not only its happy path
+**Pattern:** the agent-routine guide was replayed end to end from its own code blocks and passed, yet review then found it missed claims on reassigned tasks (a leading `--owner` also filters by owner), exited 0 when `shards` failed (POSIX `sh` pipelines report only the last command), broke after a `cd`, and stranded a resumed task that had become blocked.
+**Rule:** extract scripts from the Markdown and run them with a broken config, an empty queue, another holder's claim, a reassigned or blocked claim, and from another folder. Store command output before piping it, and set identity with `SHARDS_AGENT` when a list must not filter by owner.
+**Tags:** docs, verification, shell, agents, claims
+**Date:** 2026-12-27
