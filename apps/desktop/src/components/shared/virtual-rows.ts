@@ -33,23 +33,36 @@ export interface VirtualRowsOptions {
 export function useVirtualRows({ count, enabled, estimate, getKey, scroller, keep }: VirtualRowsOptions) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [margin, setMargin] = useState(0);
+  // A list out of sight mounts nothing of its own: the virtualizer would clamp to its first or
+  // last rows, which adds up over many grouped lists.
+  const [near, setNear] = useState(true);
   const scrollElement = enabled && anchor ? scroller(anchor) : null;
   const on = !!scrollElement;
 
-  // Where the list starts inside the scroller: it moves when anything above it changes height.
+  // Where the list starts inside the scroller, and whether it is in sight. Both are read on every
+  // scroll: the virtualizer only renders again when its own clamped range changes.
   useLayoutEffect(() => {
     if (!anchor || !scrollElement) return;
     const locate = () => {
-      const next = Math.round(anchor.getBoundingClientRect().top - scrollElement.getBoundingClientRect().top + scrollElement.scrollTop);
+      const list = anchor.getBoundingClientRect();
+      const view = scrollElement.getBoundingClientRect();
+      const next = Math.round(list.top - view.top + scrollElement.scrollTop);
       setMargin((previous) => (Math.abs(previous - next) > 1 ? next : previous));
+      const reach = OVERSCAN * estimate;
+      setNear(list.top < view.bottom + reach && list.bottom > view.top - reach);
     };
     locate();
-    if (typeof ResizeObserver === "undefined") return;
+    scrollElement.addEventListener("scroll", locate, { passive: true });
+    const unlisten = () => scrollElement.removeEventListener("scroll", locate);
+    if (typeof ResizeObserver === "undefined") return unlisten;
     // Every box around the list: one of them grows with whatever changes above it. The
     // scroller's own child is not enough, as it can be fixed at the pane's height.
     const observer = new ResizeObserver(locate);
     for (let box = anchor.parentElement; box && box !== scrollElement; box = box.parentElement) observer.observe(box);
-    return () => observer.disconnect();
+    return () => {
+      unlisten();
+      observer.disconnect();
+    };
   });
 
   const virtualizer: Virtualizer<HTMLElement, Element> = useVirtualizer({
@@ -63,13 +76,8 @@ export function useVirtualRows({ count, enabled, estimate, getKey, scroller, kee
     scrollMargin: margin,
     overscan: OVERSCAN,
     rangeExtractor: (range: Range) => {
-      // A list scrolled out of sight mounts nothing of its own (the virtualizer would clamp to
-      // its first or last rows, which adds up over many grouped lists).
-      const top = virtualizer.scrollOffset ?? 0;
-      const height = virtualizer.scrollRect?.height ?? 0;
-      const away = height > 0 && (margin > top + height || margin + virtualizer.getTotalSize() < top);
-      const shown = new Set(away ? [] : defaultRangeExtractor(range));
-      for (const index of keep?.(away ? count : range.startIndex) ?? []) if (index >= 0 && index < count) shown.add(index);
+      const shown = new Set(near ? defaultRangeExtractor(range) : []);
+      for (const index of keep?.(near ? range.startIndex : count) ?? []) if (index >= 0 && index < count) shown.add(index);
       return [...shown].sort((a, b) => a - b);
     },
   });

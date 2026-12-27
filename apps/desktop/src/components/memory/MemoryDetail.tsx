@@ -509,7 +509,7 @@ function BodySection({ memory, loading }: { memory: Memory; loading: boolean }) 
     setSaving(true);
     try {
       if (mode === "append") await append.mutateAsync({ memory, text: draft, timestamp: true });
-      else await setBody.mutateAsync({ memory, body: draft, expected: overwrite ? undefined : await bodySha256(base) });
+      else await setBody.mutateAsync({ memory, body: draft, expected: overwrite ? undefined : await bodySha256(base.trim()) });
       setRefused(false);
       if (!drafts || (drafts.read("memory-body-draft", draft) === draft && drafts.read("memory-body-mode", mode) === mode)) {
         setMode("view");

@@ -119,6 +119,20 @@ describe("memory body save", () => {
     expect(disk.writes[1]).toEqual(["mine and more", await bodySha256("mine")]);
   });
 
+  it("sends the hash of the body as the core stores it, not as it was typed", async () => {
+    await click("Edit");
+    await type("mine\n\n");
+    // The read back after the save has not landed: the editor opens on the text as typed.
+    disk.reading = new Promise<void>(() => {});
+    await click("Save");
+    await vi.waitFor(() => expect(area()).toBeNull());
+    await click("Edit");
+    await type("mine again");
+    await click("Save");
+    await vi.waitFor(() => expect(disk.writes).toHaveLength(2));
+    expect(disk.writes[1]).toEqual(["mine again", await bodySha256("mine")]);
+  });
+
   it("says nothing about a retained draft until the body has been read again", async () => {
     await click("Edit");
     await type("mine");

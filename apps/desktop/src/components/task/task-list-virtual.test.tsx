@@ -180,4 +180,16 @@ describe("a windowed list below content that grows", () => {
     await act(async () => observers.filter((o) => o.seen.has(content)).forEach((o) => o.callback()));
     expect(mounted()).toHaveLength(0);
   });
+
+  it("mounts its rows when scrolled into view, before the scroll ends", async () => {
+    await draw(many);
+    const list = main.querySelector("[role=list] > div")!;
+    const scroll = () => act(async () => void main.dispatchEvent(new Event("scroll")));
+    list.getBoundingClientRect = () => ({ top: 50_000, bottom: 90_000 }) as DOMRect;
+    await scroll();
+    expect(mounted()).toHaveLength(0);
+    list.getBoundingClientRect = () => ({ top: 0, bottom: 40_000 }) as DOMRect;
+    await scroll();
+    expect(mounted().length).toBeGreaterThan(0);
+  });
 });
