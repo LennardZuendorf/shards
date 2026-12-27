@@ -495,8 +495,9 @@ function BodySection({ memory, loading }: { memory: Memory; loading: boolean }) 
     setMode(appendOnly ? "append" : "edit");
     if (appendOnly) setDraft("");
   };
-  // The source moved under the draft: saving needs an explicit choice (R26).
-  const moved = mode === "edit" && !saving && (refused || body !== base);
+  // The source moved under the draft: saving needs an explicit choice (R26). Not judged until the
+  // body has been read; the core trims a body on both ends.
+  const moved = mode === "edit" && !saving && !loading && (refused || body.trim() !== base.trim());
   /** `overwrite`: the operator chose their draft over the newer body, so no baseline is sent. */
   const save = async (overwrite = false) => {
     if (loading || saving || (mode === "append" && !draft.trim())) return;
@@ -513,6 +514,9 @@ function BodySection({ memory, loading }: { memory: Memory; loading: boolean }) 
       if (!drafts || (drafts.read("memory-body-draft", draft) === draft && drafts.read("memory-body-mode", mode) === mode)) {
         setMode("view");
         setUnsaved(unsavedKey, false);
+      } else if (mode !== "append") {
+        // Still editing: what was just saved is what the next save starts from.
+        setBase(draft.trim());
       }
     } catch (e) {
       if (mode !== "append" && isUnknownTool(e)) {

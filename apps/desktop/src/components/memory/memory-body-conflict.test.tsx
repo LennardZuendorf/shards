@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DetailDraftProvider } from "@/app/detail-drafts";
 import { MemoryDetail } from "@/components/memory/MemoryDetail";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { bodySha256 } from "@/lib/body-hash";
@@ -18,37 +19,48 @@ globalThis.ResizeObserver = class {
 };
 Element.prototype.scrollIntoView = () => {};
 
-const disk = vi.hoisted(() => ({ body: "first", writes: [] as [string, string | undefined][] }));
+const disk = vi.hoisted(() => ({ body: "first", writes: [] as [string, string | undefined][], hold: null as Promise<void> | null, reading: null as Promise<void> | null }));
 vi.mock("@/lib/api", async (orig) => ({
   ...(await orig<object>()),
-  memoryGet: async () => ({ id: "m-x", title: "Kept", kind: "fact", scope: "shared", tags: [], importance: 3, body: disk.body }),
+  memoryGet: async () => (await disk.reading, { id: "m-x", title: "Kept", kind: "fact", scope: "shared", tags: [], importance: 3, body: disk.body }),
   graph: async () => ({ nodes: [], edges: [] }),
   hostMemorySetBody: async (_id: string, body: string, expected?: string | null) => {
     disk.writes.push([body, expected ?? undefined]);
+    await disk.hold;
     if (expected && expected !== (await bodySha256(disk.body))) throw new CallError("conflict", "changed on disk");
-    disk.body = body;
-    return { id: "m-x", body_sha256: await bodySha256(body) };
+    // The core trims the trailing blank space of a body.
+    disk.body = body.trimEnd();
+    return { id: "m-x", body_sha256: await bodySha256(disk.body) };
   },
 }));
 vi.mock("@/lib/hooks", async (orig) => ({ ...(await orig<object>()), useMe: () => "lennard", useMembers: () => ({ data: [] }), useMemberMap: () => new Map(), useProjects: () => ({ data: [] }) }));
 
 let host: HTMLDivElement;
 let root: Root;
+let drafts = 0;
+let target = "";
+/** A memory as the list holds it: everything but the body. */
+const row = { id: "m-x", title: "Kept", kind: "fact", scope: "shared", tags: [], importance: 3 } as never;
+/** The detail over its retained drafts, on a fresh cache each time it is called. */
+const view = () => (
+  <QueryClientProvider key={Math.random()} client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <TooltipProvider>
+      <DetailDraftProvider targetKey={target}>
+        <MemoryDetail id="m-x" all={[row]} onClose={() => {}} onNavigate={() => {}} />
+      </DetailDraftProvider>
+    </TooltipProvider>
+  </QueryClientProvider>
+);
 beforeEach(async () => {
   resetUnsaved();
   disk.body = "first";
   disk.writes = [];
+  disk.hold = null;
+  disk.reading = null;
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
-  await act(async () =>
-    root.render(
-      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <TooltipProvider>
-          <MemoryDetail id="m-x" all={[]} onClose={() => {}} onNavigate={() => {}} />
-        </TooltipProvider>
-      </QueryClientProvider>,
-    ),
-  );
+  target = `test-memory-${++drafts}`;
+  await act(async () => root.render(view()));
   await vi.waitFor(() => expect(host.textContent).toContain("first"));
 });
 afterEach(async () => {
@@ -89,6 +101,34 @@ describe("memory body save", () => {
     await click("Use my body");
     await vi.waitFor(() => expect(area()).toBeNull());
     expect(disk.body).toBe("mine");
+  });
+
+  it("is not a conflict when the operator keeps typing while their own save runs", async () => {
+    await click("Edit");
+    await type("mine\n\n");
+    let land = () => {};
+    disk.hold = new Promise<void>((done) => (land = done));
+    await click("Save");
+    await vi.waitFor(() => expect(disk.writes).toHaveLength(1));
+    await type("mine and more");
+    await act(async () => land());
+    await vi.waitFor(() => expect(button("Save").disabled).toBe(false));
+    expect(host.textContent).not.toContain("changed on disk");
+    await click("Save");
+    await vi.waitFor(() => expect(area()).toBeNull());
+    expect(disk.writes[1]).toEqual(["mine and more", await bodySha256("mine")]);
+  });
+
+  it("says nothing about a retained draft until the body has been read again", async () => {
+    await click("Edit");
+    await type("mine");
+    // The detail opens again from the list row, before its read lands.
+    let read = () => {};
+    disk.reading = new Promise<void>((done) => (read = done));
+    await act(async () => root.render(view()));
+    expect(area()!.value).toBe("mine");
+    expect(host.textContent).not.toContain("changed on disk");
+    await act(async () => read());
   });
 
   it("takes the other writer's body on request and writes nothing", async () => {

@@ -136,3 +136,48 @@ describe("a long table", () => {
     expect(rows().length).toBeLessThanOrEqual(80);
   });
 });
+
+describe("a windowed list below content that grows", () => {
+  const observers: { callback: () => void; seen: Set<Element> }[] = [];
+  const own = globalThis.ResizeObserver;
+  beforeEach(() => {
+    observers.length = 0;
+    globalThis.ResizeObserver = class {
+      private entry: (typeof observers)[number];
+      constructor(callback: () => void) {
+        this.entry = { callback, seen: new Set() };
+        observers.push(this.entry);
+      }
+      observe(el: Element) {
+        this.entry.seen.add(el);
+      }
+      unobserve() {}
+      disconnect() {
+        this.entry.seen.clear();
+      }
+    } as unknown as typeof ResizeObserver;
+  });
+  afterEach(() => void (globalThis.ResizeObserver = own));
+
+  it("moves its window when a box around it changes height, without rendering again", async () => {
+    // As in the app: the scroller's child is a fixed-height box, and the content grows inside it.
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={new QueryClient()}>
+          <TooltipProvider>
+            <div className="h-full">
+              <TaskList storageKey="virtual" groups={[{ key: "a", title: "All", tasks: many }]} />
+            </div>
+          </TooltipProvider>
+        </QueryClientProvider>,
+      ),
+    );
+    expect(mounted().length).toBeGreaterThan(0);
+    const content = main.firstElementChild!.firstElementChild!;
+    const list = main.querySelector("[role=list] > div")!;
+    // Something above pushes the list far below the viewport.
+    list.getBoundingClientRect = () => ({ top: 50_000 }) as DOMRect;
+    await act(async () => observers.filter((o) => o.seen.has(content)).forEach((o) => o.callback()));
+    expect(mounted()).toHaveLength(0);
+  });
+});

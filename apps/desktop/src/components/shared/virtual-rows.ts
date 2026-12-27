@@ -44,9 +44,11 @@ export function useVirtualRows({ count, enabled, estimate, getKey, scroller, kee
       setMargin((previous) => (Math.abs(previous - next) > 1 ? next : previous));
     };
     locate();
-    if (typeof ResizeObserver === "undefined" || !scrollElement.firstElementChild) return;
+    if (typeof ResizeObserver === "undefined") return;
+    // Every box around the list: one of them grows with whatever changes above it. The
+    // scroller's own child is not enough, as it can be fixed at the pane's height.
     const observer = new ResizeObserver(locate);
-    observer.observe(scrollElement.firstElementChild);
+    for (let box = anchor.parentElement; box && box !== scrollElement; box = box.parentElement) observer.observe(box);
     return () => observer.disconnect();
   });
 

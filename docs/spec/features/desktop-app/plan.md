@@ -1976,21 +1976,21 @@ introduced above, `docs/screenshots/*`, `README.md` where screenshots/copy chang
 | desktop-app/1 | 3, 4, 24 | — |
 | desktop-app/2 | every harness verification | — |
 | desktop-app/3 | 4, 5, 6, 23, 31 | 1 |
-| desktop-app/4 | PARTIAL | watcher works (live refresh seen in browser and Tauri); creates folders, absolute paths; `crates/shards-host/tests/watcher.rs` (2026-12-27) |
+| desktop-app/4 | 5, 6 | 1, 3 |
 | desktop-app/5 | 8 | 3, 4 |
 | desktop-app/6 | 23, 30 | 3, 4 |
 | desktop-app/7 | 9 | — |
-| desktop-app/8 | PARTIAL | `lib/transport.ts`, `lib/query.ts`; undo stack of 50 (`lib/undo-toast.test.ts`, 2026-12-27); exact, refusing undo open |
+| desktop-app/8 | 9, 23 | 5 |
 | desktop-app/9 | 10, 15, 16, 19 | 7, 8 |
 | desktop-app/10 | 11, 12, 20, 25, 27 | 9 |
-| desktop-app/12 | PARTIAL | detail pane, subtasks, blockers, comments; description and memory body conflict guards (`description-autosave.test.ts`, `memory-body-conflict.test.tsx`) |
+| desktop-app/12 | 13, 14, 17 | 10 |
 | desktop-app/17 | 32 | 12 |
 | desktop-app/13 | 26 | 12 |
 | desktop-app/14 | 18, 20, 25, 29 | 12, 24 |
 | desktop-app/15 | 18 | 9 |
-| desktop-app/19 | PARTIAL | Settings view, empty-vault onboarding (`onboarding.test.ts`), "Change folder…" calls `host_pick_vault` (`views/settings/ChangeVaultButton.test.tsx`); `host_config_set` open |
-| desktop-app/20 | PARTIAL | SSE + Tauri events invalidate by space; `e2e/host-workflow.mjs` holds live refresh to 500 ms p95 (340 ms measured, 2026-12-27) |
-| desktop-app/21 | PARTIAL | keyboard map (tech.md § Keyboard); lists over 80 rows virtualised (`task-list-virtual.test.tsx`, `memories-virtual.test.tsx`); CI budgets (root tech.md § Performance Budgets), host call targets not met |
+| desktop-app/19 | 28 | 9 |
+| desktop-app/20 | 21, 30 | 10, 14 |
+| desktop-app/21 | 22 | 11–20, 25–30, 41 |
 | desktop-app/23 | 22, 28 | 3, 6, 8 |
 | desktop-app/24 | 14, 22, 29 | 1 |
 | desktop-app/25 | 21, 22 | 10, 14 |
@@ -2037,13 +2037,13 @@ lives in [tech.md](tech.md) § Contract / API, and each row below is design that
 | `Origin` check accepts any loopback `http` port | desktop-app/5 | **decide** (security): spec asked for own origin + the Vite origin; the token and `x-shards-client` mitigate; a page on another localhost port can use the Vite proxy |
 | With no `[core].me` the host inherits the shell's `$SHARDS_AGENT` | desktop-app/1 | **decide** (identity): spec said the host ignores it (`Config::operator()`, `call_with` not built) |
 | Production CSP sets `dangerousDisableAssetCspModification: ["style-src"]` and `img-src https:` | desktop-app/6 | **decide** (security): remote images are click-to-load in Markdown, but the CSP itself allows them |
-| No undo tokens (`call_undoable`); undo is one client-side slot, not hash-guarded | desktop-app/3, /8 | R25 partly met: deletes restore exactly (create-only); field edits re-send old values |
-| Watcher calls `create_dir_all` on every space root; events carry absolute paths; no `config`/`seq` | desktop-app/1, /4 | Breaks the lazy-folder invariant; no watcher tests |
+| No undo tokens (`call_undoable`); the client-side undo stack is not hash-guarded (a memory body undo is) | desktop-app/3, /8 | R25 partly met: deletes restore exactly (create-only); field edits re-send old values |
+| Events carry absolute paths; no `config`/`seq` | desktop-app/1, /4 | The watcher itself creates no folder (`crates/shards-host/tests/watcher.rs`) |
 | HTTP sends every domain error as 422; no `--static`; health is plain `ok`; no host `catch_unwind` | desktop-app/5 | Root kind → status map is the target |
 | `host_config_set`, `host_memory_list`, `host_memory_recall_as`, scratch body replace not built | desktop-app/3, /15, /19 | Settings cannot write `me` or the vault; first run relies on `scripts/demo-vault.sh` / `shards init` |
 | No global shortcut, no `quickadd` window; the bundle ships `app` and `dmg` | desktop-app/6 | R29 partly met; `src-tauri/tauri.conf.json:40-42` lists both targets |
 | Agent signalling guidance is in the MCP instructions and the `using-shards` skill; it is not in the `shards` skill, and live host acceptance remains open | desktop-app/24 | `src/mcp/instructions.rs:40` tells agents to tag `+needs-input`/`+agent-error` and the app reads the labels; `tests/bundle.rs` carries no pin; candidate package installation, trust and observed lifecycle execution remain pending |
-| Task lists are not virtualised (the notes tree is); budgets unmeasured | desktop-app/21 | 5k-task budget unverified; `views/notes/NotesView.tsx:120` is the only `useVirtualizer` |
+| Host call budgets on 5,000 tasks are not met; the UI first-render and filter budgets are unmeasured | desktop-app/21 | root tech.md § Performance Budgets |
 | Quick-add corpus is 59 cases (target ≥ 60 with a 95 % gate); no token disable or `\` escape | desktop-app/11 | `lib/quickadd/parse.test.ts` cases |
 | No VoiceOver run (R37); locale overrides and the week start landed with R38 | desktop-app/28 | The axe-core check and the simulated 200 % zoom pass are the `a11y (axe-core)` CI job, green at `479b6c0` (`docs/design/flint-verification.md`: zoom findings 0); reduced motion delivered globally in `index.css`; R38 is in `lib/locale.ts` + `lib/dates.ts` with `views/tasks/upcoming-week-start.test.tsx` |
 | No reminders (R40) | desktop-app/30 | Reversal of the 2026-10-15 decision |
@@ -2057,24 +2057,24 @@ lives in [tech.md](tech.md) § Contract / API, and each row below is design that
 | desktop-app/1 | PARTIAL | raw delete, `set_body`, `notes::set_meta`, `write_new` in core; S1 core dispatch delivered by private MCP; S0 host-only; S4 replace, S6 open; S7 partly delivered (/24) |
 | desktop-app/2 | DONE (as `scripts/demo-vault.sh`) | `bash scripts/demo-vault.sh --force <dir>` → 48 tasks, 10 notes, 12 memories, 4 scratch (2026-10-16) |
 | desktop-app/3 | PARTIAL | `cargo test -p shards-host` passed; 16 host tools (`crates/shards-host/src/tools.rs:28`); undo tokens, `call_with`, config/memory tools open |
-| desktop-app/4 | PARTIAL | watcher works (live refresh seen in browser and Tauri); creates folders, absolute paths, no tests |
+| desktop-app/4 | PARTIAL | watcher works (live refresh seen in browser and Tauri); absolute paths; `crates/shards-host/tests/watcher.rs` (2026-12-27) |
 | desktop-app/5 | PARTIAL | binary unit tests (7); smoke on port 7961: health `ok`, 401 without token, 403 for `Origin: https://evil.example`, 200 `{value, list}`, 422 domain envelope; status map, `--static` open |
 | desktop-app/6 | PARTIAL | `pnpm -C apps/desktop tauri build --debug --bundles app` and a traced 8 s launch (reported by the build task, 2026-10-16); `dmg` target present in `tauri.conf.json`; global shortcut open |
 | desktop-app/7 | PARTIAL | tokens light/dark in `src/index.css`, shadcn components; the token gallery route is not built |
-| desktop-app/8 | PARTIAL | `lib/transport.ts`, `lib/query.ts`; single undo slot instead of an undo stack |
+| desktop-app/8 | PARTIAL | `lib/transport.ts`, `lib/query.ts`; undo stack of 50 (`lib/undo-toast.test.ts`, 2026-12-27); exact, refusing undo open |
 | desktop-app/9 | DONE | hash router (`lib/router.ts`, not TanStack Router), sidebar, `g` hotkeys, `?` sheet |
 | desktop-app/10 | DONE | Inbox, Today, Upcoming, Project, Label views; `components/task/model.test.ts`; screenshots `docs/screenshots/{today,upcoming}-light.png` |
 | desktop-app/11 | PARTIAL | `lib/quickadd/parse.test.ts` (59), `suggest.test.ts`; screenshot `quick-add-dark.png` |
-| desktop-app/12 | PARTIAL | detail pane, subtasks, blockers, comments; no edit-conflict guard |
+| desktop-app/12 | PARTIAL | detail pane, subtasks, blockers, comments; description and memory body conflict guards (`description-autosave.test.ts`, `memory-body-conflict.test.tsx`) |
 | desktop-app/13 | DONE | board + section rename/remove via `host_project_update`; `host_tools.rs` project tests; screenshot `project-shards-launch-board-dark.png` |
 | desktop-app/14 | PARTIAL | Agents board (`agent-utils.test.ts`); S7 partly delivered (/24) |
 | desktop-app/15 | PARTIAL | memories list, detail, supersede, forget, recall playground (`memory-utils.test.ts`); `host_memory_list` (all scopes) open |
 | desktop-app/16 | DONE | scratch list (all agents), viewer, edit, append (`scratch-utils.test.ts`) |
 | desktop-app/17 | SUPERSEDED by /32 | editor removed 2026-10-16; reader and wikilinks (`wikilinks.test.ts`) kept |
 | desktop-app/18 | DONE | Search view, ⌘K palette |
-| desktop-app/19 | PARTIAL | Settings view, empty-vault onboarding (`onboarding.test.ts`); `host_config_set` and vault picker UI open |
-| desktop-app/20 | PARTIAL | SSE + Tauri events invalidate by space (seen live); timing budget unmeasured |
-| desktop-app/21 | PARTIAL | keyboard map (tech.md § Keyboard); virtualisation and budgets open |
+| desktop-app/19 | PARTIAL | Settings view, empty-vault onboarding (`onboarding.test.ts`), "Change folder…" calls `host_pick_vault` (`views/settings/ChangeVaultButton.test.tsx`); `host_config_set` open |
+| desktop-app/20 | PARTIAL | SSE + Tauri events invalidate by space; `e2e/host-workflow.mjs` holds live refresh to 500 ms p95 (340 ms measured, 2026-12-27) |
+| desktop-app/21 | PARTIAL | keyboard map (tech.md § Keyboard); lists over 80 rows virtualised (`task-list-virtual.test.tsx`, `memories-virtual.test.tsx`); CI budgets (root tech.md § Performance Budgets), host call targets not met |
 | desktop-app/22 | NOT STARTED | needs task-model-v2 DONE |
 | desktop-app/23 | DONE | Green on GitHub at `479b6c0`: run 43856907737, 8/8 jobs — `check` (ubuntu + macOS), `desktop`, `frontend`, `coverage`, `package`, `a11y (axe-core)`, `release-tools` (2026-11-17) |
 | desktop-app/24 | PARTIAL | `src/mcp/instructions.rs:40` carries `+needs-input`/`+agent-error`; `plugins/shards/skills/using-shards/SKILL.md:146-151` has it (3 matches), `plugins/shards/skills/shards/SKILL.md` has 0; no pin in `tests/bundle.rs`; live host acceptance open |
