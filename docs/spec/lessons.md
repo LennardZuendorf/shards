@@ -1266,3 +1266,9 @@ after credential repair. Never print the secret while diagnosing repository perm
 **Pattern:** task lists were windowed with one virtualizer per group over the shared `#main` scroller. `@tanstack/react-virtual` writes its `initialOffset` (0) to the element when it attaches, so expanding a group or passing 80 rows would have thrown a long list back to the top. jsdom tests at offset 0 passed; a review found it.
 **Rule:** pass `initialOffset` with the element's current `scrollTop`, and test windowing on a pane that is already scrolled.
 **Tags:** desktop, virtualisation, scroll, testing
+
+### A refusal that borrows another state's message misleads the debugging
+**Pattern:** a flaky race failed with `daemon is shutting down`, and the daemon was never closing: a call that found no free slot was refused with the shutdown text. Days went into looking for who closed it. After the text was fixed, the race test retried by itself, so the command a user runs still failed.
+**Rule:** give each refusal its own message from one shared constant. For a flake, read what the code at the failing commit could answer before trying to reproduce it. A refusal made before any work is retried by the client, not by the test.
+**Tags:** daemon, errors, flaky-tests, concurrency
+**Date:** 2026-12-27
