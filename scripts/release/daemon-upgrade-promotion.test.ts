@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { upgradeCoverageGaps, verifyUpgradeCoverage } from './daemon-upgrade-promotion.ts';
+import { upgradeCoverage, upgradeCoverageGaps, verifyUpgradeCoverage } from './daemon-upgrade-promotion.ts';
 
 const target = 'aarch64-apple-darwin';
 const digest = (k: string) => k.repeat(64);
@@ -71,4 +71,38 @@ test('the publication guard names every missing receipt, not only the first one'
   assert.throws(() => verifyUpgradeCoverage(wide, [common, major, protocol], new Map()),
     (error: unknown) => error instanceof Error && error.message.startsWith('upgrade evidence is incomplete:\n - ')
       && error.message.includes(linux + ': missing the installed recovery receipt for major-mismatch'));
+});
+
+test('a daemonless published predecessor needs only migration and desktop receipts', () => {
+  const daemonless = new Map([[target, { archiveSha256: old.archiveSha256, version: old.version, daemon: false }]]);
+  const migration = { schema: 1, kind: 'migration', provenance: 'published', old, next,
+    protocols: [2, 2], daemonPids: [41, 42], desktop: ui };
+  const coverage = upgradeCoverage(manifest, [migration], daemonless);
+  assert.deepEqual(coverage.gaps, []);
+  assert.equal(coverage.notApplicable.length, 5, coverage.notApplicable.join('\n'));
+  for (const scenario of ['major-mismatch', 'protocol-mismatch']) {
+    assert.ok(coverage.notApplicable.some(row =>
+      row.includes(target + ': NOT-APPLICABLE ' + scenario)
+      && row.includes('no daemon package exists before 0.6.0')), coverage.notApplicable.join('\n'));
+  }
+  for (const category of ['operation', 'input', 'result']) {
+    assert.ok(coverage.notApplicable.some(row =>
+      row.includes(target + ': NOT-APPLICABLE ' + category + ' skew')
+      && row.includes('no daemon package exists before 0.6.0')), coverage.notApplicable.join('\n'));
+  }
+  verifyUpgradeCoverage(manifest, [migration], daemonless);
+  assert.throws(() => verifyUpgradeCoverage(manifest, [common, major, protocol], daemonless),
+    (error: unknown) => error instanceof Error && /missing the migration receipt/.test(error.message));
+  assert.throws(() => verifyUpgradeCoverage(manifest, [migration], new Map([[target,
+    { archiveSha256: digest('e'), version: old.version, daemon: false }]])),
+    (error: unknown) => error instanceof Error && /missing the migration receipt/.test(error.message));
+});
+
+test('a daemon-bearing published predecessor re-arms the full acceptance matrix', () => {
+  const daemonBearing = new Map([[target, { archiveSha256: old.archiveSha256, version: old.version, daemon: true }]]);
+  verifyUpgradeCoverage(manifest, [common, major, protocol], daemonBearing);
+  const migration = { schema: 1, kind: 'migration', provenance: 'published', old, next,
+    protocols: [2, 2], daemonPids: [41, 42], desktop: ui };
+  assert.throws(() => verifyUpgradeCoverage(manifest, [migration], daemonBearing),
+    (error: unknown) => error instanceof Error && /missing a compatible installed candidate/.test(error.message));
 });

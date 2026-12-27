@@ -107,7 +107,8 @@ size, signing state and evidence. `server_not_implemented` is explicit, not a su
 The native tools build stages the candidate archive over a running instance and uploads a
 `daemon-rehearsal-TARGET` receipt. The **Daemon upgrade acceptance** workflow takes a published predecessor tag or retained Release run ID, plus the candidate
 Release run ID. It exercises both packages on the selected native target.
-Select `compatible`, `major-mismatch` or `protocol-mismatch` for the supplied pair. The receipt
+Select `compatible`, `migration`, `major-mismatch`, `protocol-mismatch` or `predecessor-mismatch`
+for the supplied pair. The receipt
 records the two archive and executable hashes, running daemon identities and observed outcome.
 
 For a compatible pair the workflow calls the older CLI against the candidate daemon and the
@@ -121,9 +122,22 @@ export SHARDS_UPGRADE_OLD_SHA256 SHARDS_UPGRADE_NEW_SHA256  # set from the two v
 node scripts/release/daemon-upgrade.ts "$old_archive" "$new_archive" compatible
 ```
 
-On the first release of a major/protocol family use independently versioned bootstrap packages
-and label the receipt `bootstrap`. Use retained published bytes for an available compatible
-predecessor. For a fresh feature, pass its actual repository-reviewed fixture as JSON in the
+At a first-daemon family boundary the newest published predecessor's manifest carries no
+`daemon-package` evidence, so it shipped no daemon to exercise. In that case the publisher
+requires only one `migration` receipt per tools target and the native desktop DMG
+read/write/reconnect receipt where a DMG ships. The `migration` scenario drives the published
+predecessor's daemonless CLI through init, a new note, read-after-write and its linked branch
+while the candidate daemon serves the same vault, then restarts the candidate daemon and checks
+reconnect. The publisher prints the major-mismatch, protocol-mismatch and
+operation/input/result skew rows as `NOT-APPLICABLE` with the reason
+`no daemon package exists before 0.6.0`, rather than silently omitting them. The boundary comes
+from the published manifests: once a daemon-bearing predecessor is published, the full matrix
+below re-arms automatically without a flag or date check.
+
+When there is no published predecessor at all, use independently versioned bootstrap packages
+and label the receipt `bootstrap`. A published predecessor whose manifest carries no
+`daemon-package` evidence uses the `migration` scenario above instead. Use retained published
+bytes for an available compatible predecessor. For a fresh feature, pass its actual repository-reviewed fixture as JSON in the
 workflow or as the argument following the mode. A fixture may exercise one or more cases:
 
 - `{"cliTextFrame":true}` exercises the additive bounded CLI text transfer with a 3 MiB Markdown
@@ -149,7 +163,11 @@ branch. Each shipping tools archive needs its exact digest in a compatible pair 
 isolated incompatibility controls. Each DMG needs its exact digest in a native common read,
 write and reconnect against the two daemon PIDs. A matching published predecessor requires
 its real archive digest in a compatible or refusal receipt. Use `predecessor-mismatch` if both
-major and protocol changed at once. The first daemon-bearing release needs bootstrap evidence.
+major and protocol changed at once. At a first-daemon family boundary, where the newest
+published predecessor manifest has no `daemon-package` evidence, the migration receipt takes
+the place of the compatible, incompatibility and skew rows; each shipping DMG still needs its
+native receipt. Publishing a daemon-bearing predecessor re-arms the full matrix on the next
+release.
 
 A tag build can stage its artifacts before receipts exist. Use its run ID as soon as the
 target build job succeeds, even when the publication guard is pending or has failed. Run the

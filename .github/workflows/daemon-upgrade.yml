@@ -17,7 +17,7 @@ on:
       scenario:
         description: Release pair being exercised
         type: choice
-        options: [compatible, major-mismatch, protocol-mismatch, predecessor-mismatch]
+        options: [compatible, migration, major-mismatch, protocol-mismatch, predecessor-mismatch]
       features:
         description: Optional JSON fixture describing an actual additive operation or field
         type: string
@@ -119,7 +119,7 @@ jobs:
           SHARDS_UPGRADE_OLD_SHA256=$(jq -er .sha256 "${old_archives[0]}.json")
           SHARDS_UPGRADE_NEW_SHA256=$(jq -er .sha256 "${new_archives[0]}.json")
           export SHARDS_UPGRADE_OLD_SHA256 SHARDS_UPGRADE_NEW_SHA256
-          if [[ "$SCENARIO" == compatible && "$TARGET" == *apple-darwin ]]; then
+          if [[ ( "$SCENARIO" == compatible || "$SCENARIO" == migration ) && "$TARGET" == *apple-darwin ]]; then
             # Tools-only historical pairs may contribute feature evidence. The promotion
             # verifier separately requires a tested native DMG for this exact candidate.
             shopt -u failglob

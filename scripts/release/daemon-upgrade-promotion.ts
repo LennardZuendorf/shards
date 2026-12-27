@@ -14,8 +14,11 @@ interface Receipt {
   schema: number, kind: string, provenance: string, old: Peer, next: Peer, protocols: number[], daemonPids: number[],
   calls?: number, dropped?: number, desktop?: Ui, added?: string[], proofs?: Record<string, string[]>
 }
+export interface Predecessor { archiveSha256: string, version?: string, daemon: boolean }
+export interface UpgradeCoverage { gaps: string[], notApplicable: string[] }
 const categories = ['operation', 'input', 'result'];
 const digest = /^[a-f0-9]{64}$/;
+const noDaemonReason = 'no daemon package exists before 0.6.0';
 function useful(r: Receipt): boolean {
   return r.schema === 1 && !!r.old && !!r.next && r.old.target === r.next.target
     && digest.test(r.old.archiveSha256) && digest.test(r.next.archiveSha256)
@@ -37,30 +40,71 @@ function refusal(r: Receipt) {
     || (r.kind === 'predecessor-mismatch' && (majorChange(r) || protocolChange(r)));
 }
 
+function predecessorFor(value: string | Predecessor | undefined): Predecessor | undefined {
+  if (value === undefined) return undefined;
+  return typeof value === 'string' ? { archiveSha256: value, daemon: true } : value;
+}
+function desktopProved(r: Receipt, desktop: Payload, manifest: Manifest, target: string) {
+  const d = r.desktop;
+  return d?.sha256 === desktop.sha256 && d.version === manifest.version && d.target === target
+    && d.oldPid === r.daemonPids[0] && d.newPid === r.daemonPids[1] && Number.isInteger(d.appPid) && d.appPid > 0
+    && d.commonRead === true && d.commonWrite === true && d.reconnect === true;
+}
+function predecessorLabel(predecessor: Predecessor) {
+  return (predecessor.version ? 'v' + predecessor.version + ' (' : '')
+    + predecessor.archiveSha256.slice(0, 12) + '…' + (predecessor.version ? ')' : '');
+}
+
 /**
  * Every unmet promotion requirement, in target order, instead of the first one. A release gate
  * that needs several manual acceptance runs must say which receipts are missing: the operator
  * otherwise reads a single terse line and reverse-engineers the rest of the matrix from here.
+ *
+ * A newest published predecessor whose manifest carries no daemon-package evidence is a
+ * first-daemon family boundary: incompatible-peer and additive-skew receipts cannot exist
+ * before any daemon package was published. That boundary derives from manifest evidence, so
+ * publishing a daemon-bearing predecessor re-arms the full matrix without a flag or date.
  */
-export function upgradeCoverageGaps(manifest: Manifest, receipts: Receipt[], predecessors: Map<string, string>): string[] {
+export function upgradeCoverage(manifest: Manifest, receipts: Receipt[],
+  predecessors: Map<string, string | Predecessor>): UpgradeCoverage {
   const valid = receipts.filter(r => useful(r) && (!manifest.source_sha ||
     (/^[a-f0-9]{40}$/.test(r.old.sourceSha ?? '') && /^[a-f0-9]{40}$/.test(r.next.sourceSha ?? ''))));
   const archives = manifest.artifacts.filter(a => a.variant === 'cli');
-  if (!archives.length) return ['manifest has no CLI targets'];
-  const gaps: string[] = [];
+  if (!archives.length) return { gaps: ['manifest has no CLI targets'], notApplicable: [] };
+  const gaps: string[] = [], notApplicable: string[] = [];
   for (const archive of archives) {
     const target = archive.target;
     const history = valid.filter(r => r.next.target === target);
     const candidate = history.filter(r => r.next.version === manifest.version && r.next.archiveSha256 === archive.sha256 && (!manifest.source_sha || r.next.sourceSha === manifest.source_sha));
     const compatible = candidate.filter(common);
-    const predecessor = predecessors.get(target);
+    const predecessor = predecessorFor(predecessors.get(target));
+    const desktop = manifest.artifacts.find(a => a.variant === 'desktop' && a.target === target);
+    if (predecessor && !predecessor.daemon) {
+      const migrations = candidate.filter(r => r.kind === 'migration' && r.old.archiveSha256 === predecessor.archiveSha256);
+      if (!migrations.length) {
+        gaps.push(target + ': missing the migration receipt from the published daemonless predecessor '
+          + predecessor.archiveSha256.slice(0, 12) + '… to the candidate daemon');
+      }
+      for (const scenario of ['major-mismatch', 'protocol-mismatch']) {
+        notApplicable.push(target + ': NOT-APPLICABLE ' + scenario + ' — ' + noDaemonReason
+          + ' (published predecessor ' + predecessorLabel(predecessor) + ' has no daemon package)');
+      }
+      for (const category of categories) {
+        notApplicable.push(target + ': NOT-APPLICABLE ' + category + ' skew — ' + noDaemonReason
+          + ' (published predecessor ' + predecessorLabel(predecessor) + ' has no daemon package)');
+      }
+      if (desktop && !migrations.some(r => desktopProved(r, desktop, manifest, target))) {
+        gaps.push(target + ': missing the native desktop read/write/reconnect receipt for the candidate DMG ' + desktop.sha256.slice(0, 12) + '…');
+      }
+      continue;
+    }
     if (predecessor) {
-      if (!candidate.some(r => r.old.archiveSha256 === predecessor && (common(r) || refusal(r)))) {
-        gaps.push(target + ': missing a compatible or refusal receipt against the published predecessor ' + predecessor.slice(0, 12) + '…');
+      if (!candidate.some(r => r.old.archiveSha256 === predecessor.archiveSha256 && (common(r) || refusal(r)))) {
+        gaps.push(target + ': missing a compatible or refusal receipt against the published predecessor ' + predecessor.archiveSha256.slice(0, 12) + '…');
       }
     }
-    const compatiblePredecessor = predecessor && compatible.some(r => r.old.archiveSha256 === predecessor);
-    const applicable = compatible.filter(r => compatiblePredecessor ? r.old.archiveSha256 === predecessor :
+    const compatiblePredecessor = predecessor && compatible.some(r => r.old.archiveSha256 === predecessor.archiveSha256);
+    const applicable = compatible.filter(r => compatiblePredecessor ? r.old.archiveSha256 === predecessor.archiveSha256 :
       // Crossing a major/protocol boundary may require a separately sourced compatible peer.
       predecessor || r.provenance === 'bootstrap');
     if (!applicable.length) {
@@ -79,25 +123,21 @@ export function upgradeCoverageGaps(manifest: Manifest, receipts: Receipt[], pre
         gaps.push(target + ': missing a real ' + category + ' skew receipt' + (current ? ' against this candidate' : ' on a compatible pair'));
       }
     }
-    const desktop = manifest.artifacts.find(a => a.variant === 'desktop' && a.target === target);
-    if (desktop) {
-      const proved = applicable.some(r => {
-        const d = r.desktop;
-        return d?.sha256 === desktop.sha256 && d.version === manifest.version && d.target === target
-          && d.oldPid === r.daemonPids[0] && d.newPid === r.daemonPids[1] && Number.isInteger(d.appPid) && d.appPid > 0
-          && d.commonRead === true && d.commonWrite === true && d.reconnect === true;
-      });
-      if (!proved) {
-        gaps.push(target + ': missing the native desktop read/write/reconnect receipt for the candidate DMG ' + desktop.sha256.slice(0, 12) + '…');
-      }
+    if (desktop && !applicable.some(r => desktopProved(r, desktop, manifest, target))) {
+      gaps.push(target + ': missing the native desktop read/write/reconnect receipt for the candidate DMG ' + desktop.sha256.slice(0, 12) + '…');
     }
   }
-  return gaps;
+  return { gaps, notApplicable };
 }
 
-export function verifyUpgradeCoverage(manifest: Manifest, receipts: Receipt[], predecessors: Map<string, string>) {
-  const gaps = upgradeCoverageGaps(manifest, receipts, predecessors);
-  if (gaps.length) throw new Error('upgrade evidence is incomplete:\n' + gaps.map(gap => ' - ' + gap).join('\n'));
+export function upgradeCoverageGaps(manifest: Manifest, receipts: Receipt[], predecessors: Map<string, string | Predecessor>): string[] {
+  return upgradeCoverage(manifest, receipts, predecessors).gaps;
+}
+
+export function verifyUpgradeCoverage(manifest: Manifest, receipts: Receipt[], predecessors: Map<string, string | Predecessor>) {
+  const coverage = upgradeCoverage(manifest, receipts, predecessors);
+  for (const row of coverage.notApplicable) console.log(row);
+  if (coverage.gaps.length) throw new Error('upgrade evidence is incomplete:\n' + coverage.gaps.map(gap => ' - ' + gap).join('\n'));
 }
 
 function gh(args: string[]) {
@@ -109,7 +149,7 @@ function pages(path: string): any[] { return JSON.parse(gh(['api', '--paginate',
 function receiptsFromActions(repo: string, branch: string, targets: string[], directory: string) {
   const receipts: Receipt[] = [], trusted = new Map<number, boolean>();
   for (const target of targets) {
-    for (const scenario of ['compatible', 'major-mismatch', 'protocol-mismatch', 'predecessor-mismatch']) {
+    for (const scenario of ['compatible', 'migration', 'major-mismatch', 'protocol-mismatch', 'predecessor-mismatch']) {
       const name = 'daemon-upgrade-' + target + '-' + scenario;
       const artifacts = pages('repos/' + repo + '/actions/artifacts?per_page=100&name=' + encodeURIComponent(name)).flatMap(p => p.artifacts);
       for (const artifact of artifacts) {
@@ -156,9 +196,12 @@ function compareVersions(left: string, right: string) {
   }
   return x.length - y.length;
 }
-function previousArchives(repo: string, manifest: Manifest, directory: string) {
+// The newest published predecessor for each CLI target, regardless of whether its archive
+// contained a daemon. Promotion derives the first-daemon family boundary from the published
+// manifest's evidence: a daemon-bearing predecessor re-arms the full compatibility matrix.
+function previousReleases(repo: string, manifest: Manifest, directory: string) {
   const required = new Set(manifest.artifacts.filter(a => a.variant === 'cli').map(a => a.target));
-  const result = new Map<string, string>();
+  const result = new Map<string, Predecessor>();
   const releases = pages('repos/' + repo + '/releases?per_page=100').filter(r =>
     !r.draft && r.prerelease === manifest.version.includes('-') && /^v\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(r.tag_name)
     && compareVersions(r.tag_name.slice(1), manifest.version) < 0
@@ -169,9 +212,10 @@ function previousArchives(repo: string, manifest: Manifest, directory: string) {
     const old = JSON.parse(readFileSync(join(directory, 'release-manifest.json'), 'utf8'));
     assert.equal(old.tag, release.tag_name);
     for (const asset of old.artifacts as Payload[]) {
-      if (asset.variant !== 'cli' || !required.has(asset.target) || result.has(asset.target) || !asset.evidence?.includes('daemon-package')) continue;
+      if (asset.variant !== 'cli' || !required.has(asset.target) || result.has(asset.target)) continue;
       assert(digest.test(asset.sha256));
-      result.set(asset.target, asset.sha256);
+      result.set(asset.target, { archiveSha256: asset.sha256,
+        version: release.tag_name.slice(1), daemon: asset.evidence?.includes('daemon-package') === true });
     }
     if (result.size === required.size) break;
   }
@@ -188,20 +232,23 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const branch = api('repos/' + repo).default_branch;
     const targets = manifest.artifacts.filter(a => a.variant === 'cli').map(a => a.target);
     const receipts = receiptsFromActions(repo, branch, targets, directory);
-    try {
-      verifyUpgradeCoverage(manifest, receipts, previousArchives(repo, manifest, directory));
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+    const coverage = upgradeCoverage(manifest, receipts, previousReleases(repo, manifest, directory));
+    for (const row of coverage.notApplicable) console.log(row);
+    if (coverage.gaps.length) {
+      const message = 'upgrade evidence is incomplete:\n' + coverage.gaps.map(gap => ' - ' + gap).join('\n');
       const hint = 'Dispatch Daemon upgrade acceptance (daemon-upgrade.yml) on ' + branch + ' once per missing line'
         + (process.env.GITHUB_RUN_ID ? ', with new_run=' + process.env.GITHUB_RUN_ID : '')
         + ', then re-run only the failed upgrade-proof job. See docs/releases.md, "Verify daemon upgrades".';
       console.error('Cannot promote ' + manifest.version + ': ' + message + '\n' + hint);
       if (process.env.GITHUB_STEP_SUMMARY) {
+        const notApplicable = coverage.notApplicable.length
+          ? '\n\nNot applicable at this first-daemon family boundary:\n\n'
+            + coverage.notApplicable.map(row => '- ' + row).join('\n') : '';
         appendFileSync(process.env.GITHUB_STEP_SUMMARY,
           '## Upgrade evidence is incomplete for ' + manifest.version + '\n\n'
           + 'Nothing was published. The guard is missing these receipts:\n\n'
-          + message.split('\n').filter(line => line.startsWith(' - ')).map(line => '- ' + line.slice(3)).join('\n')
-          + '\n\n' + hint + '\n');
+          + coverage.gaps.map(gap => '- ' + gap).join('\n')
+          + notApplicable + '\n\n' + hint + '\n');
       }
       process.exitCode = 1;
     }
