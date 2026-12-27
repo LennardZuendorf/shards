@@ -222,7 +222,7 @@ const D_TAGS_AND: &str = "Keep only rows carrying every one of these tags (AND).
 const D_ANY_TAG: &str = "Match any tag in tags instead of requiring all of them.";
 const D_OWNER_FILTER: &str =
     "Exact match on owner — trusted local input, not a verified caller identity.";
-const D_OWNER_WRITE: &str = "Defaults to the configured agent; an explicit value must be in [tasks].collections when that roster is set (a value check, not identity).";
+const D_OWNER_WRITE: &str = "Defaults to the configured agent; an explicit value must be in [tasks].collections or [[members]] when that roster is set (a value check, not identity).";
 const D_SINCE: &str = "Recency floor on updated: duration shorthand ('7d', '12h', '2w') or an ISO-8601 date/datetime; omit for no floor.";
 const D_HARNESS: &str = "Harness slug, e.g. codex; defaults to the MCP client.";
 const D_SESSION: &str = "Your session id.";
@@ -262,7 +262,7 @@ const D_MIN_IMPORTANCE: &str = "Keep only memories at or above this importance (
 const D_KIND_FILTER: &str = "Exact match on a memory's kind.";
 const D_SECTION_SHORT: &str =
     "Append under this '## {section}' heading, creating it at the end when absent.";
-const D_OWNER_WRITE_SHORT: &str = "Defaults to the configured agent; an explicit value must be in [tasks].collections when that roster is set.";
+const D_OWNER_WRITE_SHORT: &str = "Defaults to the configured agent; an explicit value must be in [tasks].collections or [[members]] when that roster is set.";
 const D_PROJECT_ENVELOPE: &str = "Scope hits to one project's envelope: the project note, the tasks and notes pointed at it, and the memories scoped to it. The id or slug must resolve to a shards note, else an error.";
 const D_PROJECT_RECALL: &str = "Scope recall to one project's memories. The id or slug must resolve to a shards note; an unknown or foreign one is an error.";
 const D_PROJECT_LINK: &str = "Optional soft link to a project note's id — joins the memory to that project's envelope. A plain string, never checked for existence, but a blank one is an error.";
@@ -485,7 +485,7 @@ pub const TOOLS: [ToolDef; 43] = [
         ann: Ann::Idempotent,
         params: &[
             p("paths", Kind::ReqList, "Markdown file paths inside a notes space; each is adopted as its own atomic transaction."),
-            p("owner", Kind::OptStr, "Area the note belongs to; inserted only when the key is absent. An explicit value must be in [tasks].collections when that roster is set."),
+            p("owner", Kind::OptStr, "Area the note belongs to; inserted only when the key is absent. An explicit value must be in [tasks].collections or [[members]] when that roster is set."),
         ],
     },
     ToolDef {
@@ -554,7 +554,7 @@ pub const TOOLS: [ToolDef; 43] = [
             p("tags", Kind::OptStr, TAG_SPEC_SEMANTICS),
             p("title", Kind::OptStr, "New title. Only renames the task; the id never changes."),
             p("project", Kind::OptStr, "New soft link to a project note's id — never checked for existence. Empty string clears it."),
-            p("owner", Kind::OptStr, "Reassigns accountability; must be in [tasks].collections when that roster is non-empty. Never touches claimed_by — use task_claim/task_release for the execution handle."),
+            p("owner", Kind::OptStr, "Reassigns accountability; must be in [tasks].collections or [[members]] when that roster is non-empty. Never touches claimed_by — use task_claim/task_release for the execution handle."),
             p("blocks", Kind::OptList, "Task ids this task blocks; replaces the list, retracting dropped mirrors."),
             p("blocked_by", Kind::OptList, "Task ids blocking this task; replaces the list, cycle-checked."),
             p("status", Kind::OptEnum(REOPEN_VALUES), "'open' reopens a done/cancelled task (back to tasks/open/, clears completed and any stale claim). Other statuses go through claim/finish/cancel."),
@@ -619,7 +619,7 @@ pub const TOOLS: [ToolDef; 43] = [
             p("source", Kind::OptStr, "New provenance; omit to keep it."),
             p("project", Kind::OptStr, D_PROJECT_LINK_UPDATE),
             p("expires", Kind::OptStr, "New expiry ('7d', '2w' or ISO-8601); the literal 'none' clears it."),
-            p("owner", Kind::OptStr, "Reassigns the owner; must be in [tasks].collections when that roster is set."),
+            p("owner", Kind::OptStr, "Reassigns the owner; must be in [tasks].collections or [[members]] when that roster is set."),
         ],
     },
     ToolDef {

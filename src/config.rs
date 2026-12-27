@@ -239,12 +239,6 @@ impl Config {
         for actor in &self.tasks.collections {
             field(actor.as_bytes());
         }
-        // Members only widen a list of collections, so without one they are not authority.
-        if !self.tasks.collections.is_empty() {
-            for member in &self.tasks.members {
-                field(member.as_bytes());
-            }
-        }
         format!("{:x}", hash.finalize())
     }
 
@@ -1233,6 +1227,21 @@ mod tests {
         owner(&listed, "alice").unwrap();
         assert!(owner(&listed, "ghost").is_err());
         owner(&with("[]"), "ghost").unwrap();
+    }
+
+    #[test]
+    fn a_member_edit_does_not_ask_for_a_rebind() {
+        let dir = tempfile::tempdir().unwrap();
+        let binding = |member: &str| {
+            let text = format!(
+                "[core]\nvault_path = \"{}\"\n[tasks]\ncollections = [\"a\"]\n\
+                 [[members]]\nid = \"{member}\"\n",
+                dir.path().display()
+            );
+            let cfg = from_table(&text.parse().unwrap(), None).unwrap();
+            cfg.binding_id(Path::new("/config.toml"))
+        };
+        assert_eq!(binding("b"), binding("c"));
     }
 
     #[test]
