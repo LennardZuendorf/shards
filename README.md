@@ -12,7 +12,8 @@
 
 </div>
 
-You plan in a desktop app. Your agents pick up tasks from the CLI or over MCP. Everyone works on
+You plan in a desktop app. Your agents take tasks from the CLI or over MCP, once you
+[set them up to](docs/agent-tasks.md). Everyone works on
 the same folder of Markdown files, on your machine. There is no account and no database, and every
 task, note and memory opens in the editor you already use. The app runs on macOS, the CLI and MCP
 server on macOS and Linux.
@@ -21,8 +22,8 @@ server on macOS and Linux.
 
 - **One list for people and agents.** Every task has an owner who is accountable and a claimer who
   is working on it now. When two agents reach for the same task, one gets it and the other is told no.
-- **Agents know what to do next.** Tasks can block each other. `shards task next --claim` hands an
-  agent the next task that is ready, and finishing a task reports what it unblocked.
+- **Agents know what to do next.** Tasks can block each other. `shards task next --claim --mine` hands an
+  agent the next ready task assigned to it, and finishing a task reports what it unblocked.
 - **A task manager you would use anyway.** Due dates, deadlines, recurrence, subtasks, projects,
   labels and priorities, with list, table and board layouts, saved views and natural-language quick add.
 - **Memory that outlives the session.** Agents keep memories and scratchpads beside your notes, where
@@ -95,7 +96,7 @@ unblocked: t-1W56
 finished t-1FEG
 ```
 
-Your IDs will differ. The vault is at `~/.shards/vault`, and each task is one file in it.
+Without `--mine`, `task next` takes any ready task, yours included. Your IDs will differ. The vault is at `~/.shards/vault`, and each task is one file in it.
 
 The desktop app opens the same vault. `shards --help` lists every command.
 
@@ -103,8 +104,8 @@ The desktop app opens the same vault. `shards --help` lists every command.
 
 ### Plan your work
 
-The app has an inbox, Today and Upcoming views, projects with sections, and saved views as a list, table or
-board. Press `q` and type a task the way you would say it:
+The [desktop app](docs/desktop-app.md) has an inbox, Today, Upcoming and Waiting on me views, projects with
+sections, and saved views as a list, table or board. Press `q` and type a task the way you would say it:
 
 ```text
 Review PR #shards /backend @urgent-review p1 tomorrow 5pm every weekday {friday} +claude-code
@@ -126,7 +127,8 @@ More: [dates and recurrence](docs/cli-reference.md#dates-and-recurrence).
 
 ### Hand work to agents
 
-Assign a task to an agent, or let agents pull the next one that is ready. A claim belongs to one agent at a
+Assign a task to an agent, or let agents pull the next one that is ready. Shards never starts an agent: you
+ask it in a session, or [schedule it](docs/agent-tasks.md) to check its queue. A claim belongs to one agent at a
 time, so a second one is turned away:
 
 ```console
@@ -141,7 +143,7 @@ shards task append t-H99K "Renamed the crate, docs are left" --timestamp
 shards task release t-H99K --note "Needs a decision on the package name"
 ```
 
-More: [an agent loop](docs/cli-reference.md#an-agent-loop).
+More: [agents that take tasks](docs/agent-tasks.md), with setup for Claude Code and Codex.
 
 ### Remember across sessions
 
@@ -202,7 +204,8 @@ shards sync setup --hub https://shards-hub.YOUR-SUBDOMAIN.workers.dev
 ```
 
 You need a paid Cloudflare Workers plan. The hub has only been tested in a local Workers runtime, so start
-with throwaway tasks. The [hub guide](services/shards-hub/README.md) covers deployment, tokens and limits.
+with throwaway tasks. [Todoist and your own hub](docs/sync.md) compares the two, and the
+[hub guide](services/shards-hub/README.md) covers deployment, tokens and limits.
 
 ## Connect an agent
 
@@ -217,8 +220,10 @@ shards install --agents claude    # one of them
 To give a project the Shards instructions, run `shards install --local [folder]`. It writes a marked block
 into the folder's `AGENTS.md`, and imports that file from `CLAUDE.md`. Text outside the block is never changed.
 
-Add `--dry-run` to see what would change, and `--undo` to remove what install added. See the
-[CLI reference](docs/cli-reference.md#shards-install).
+Add `--dry-run` to see what would change, and `--undo` to remove what install added. See
+[Connect coding agents](docs/agents.md).
+
+This gives an agent the tools. To have it work through tasks on its own, [set up a schedule](docs/agent-tasks.md).
 
 For other MCP clients, any client that can start a local server works. Add this to its MCP configuration:
 
@@ -287,7 +292,11 @@ It keeps no copy of your data. [Concepts](docs/concepts.md) explains the rest.
 
 ## Documentation
 
-- [CLI reference](docs/cli-reference.md): commands, flags, JSON output and exit codes
+- [Connect coding agents](docs/agents.md): install, names and checking the connection
+- [Agents that take tasks](docs/agent-tasks.md): schedules, prompts and answering questions
+- [Desktop app](docs/desktop-app.md): views, quick add and keyboard
+- [Todoist and your own hub](docs/sync.md): connect other tools and machines
+- [CLI reference](docs/cli-reference.md): commands, flags and exit codes, with [JSON output](docs/reference/json-output.md)
 - [MCP reference](docs/mcp-reference.md): tools, permissions and the agent plugin
 - [Configuration](docs/configuration.md): spaces, search, identity and existing vaults
 - [Concepts](docs/concepts.md): how the spaces, claims and dependencies behave

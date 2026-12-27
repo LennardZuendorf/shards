@@ -131,10 +131,13 @@ moved, nothing changes.
   `[tasks].strict` to make that the default.
 - `task finish` and `task cancel` report which tasks they unblocked.
 - `task next` picks the ready task that is due soonest. Priority decides between tasks with the same due date.
+  It takes any owner's task unless you pass `--mine`.
 
 ### An agent loop
 
-1. **Start** with `task next --claim`. Exit code 3 means nothing is ready: stop, do not retry.
+1. **Start** with `task next --claim --mine`, which takes only tasks assigned to you. Exit code 3 means
+   nothing is ready: stop, do not retry. A task you already hold is not offered again; find it with
+   `task list --mine --status claimed`.
 2. **Work**, and use `task append` to record progress.
 3. **End** in one of these ways:
    - Done: `task finish ID --outcome "what changed"`
@@ -142,7 +145,8 @@ moved, nothing changes.
    - Waiting for another task: `task block ID --on OTHER`, then release
    - For someone else: `task update ID --owner NEXT`, then release
 
-Set a limit on how often the loop runs. Shards does not limit it. `task list --status claimed --stale 2d`
+Shards does not run this loop. [Agents that take tasks](agent-tasks.md) sets one up on a schedule, including
+how to skip tasks that wait for an answer. Set a limit on how often it runs. Shards does not limit it. `task list --status claimed --stale 2d`
 finds abandoned claims.
 
 `task release --force` breaks a claim that is still active. Use it only when you know the holder is gone.
@@ -280,7 +284,8 @@ shards reindex       # once
 shards watch         # continuously, until you stop it
 ```
 
-`watch` also runs the Todoist sync, unless the vault is [linked to a hub](#shards-sync). Only one can run per vault.
+`watch` takes `--once`, `--debounce`, `--space`, `--no-index`, `--no-reconcile` and `--no-todoist`. It also
+runs the Todoist sync, unless the vault is [linked to a hub](#shards-sync). Only one can run per vault.
 
 ## `shards todoist`
 

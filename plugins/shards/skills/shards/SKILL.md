@@ -179,7 +179,8 @@ In enrolled projects, also validate this execution's adapter binding through `us
 Ask when concurrent ownership is unresolved. Never take a live claim; one untouched for two days
 is abandoned, and `takeover: true` is how you recover it (see "Ownership is a cooperation
 convention" below).
-`shards_task_next` can select ready, unclaimed work. It does not resolve ambiguous session ownership.
+`shards_task_next` can select ready, unclaimed work. Pass `mine:true`, or it may take another owner's task.
+It does not resolve ambiguous session ownership.
 
 That call is the entry point of a loop, not a one-off: `shards_task_next` with `claim: true` →
 work → `shards_task_finish` with an `outcome` → repeat while it keeps handing you work. The loop
