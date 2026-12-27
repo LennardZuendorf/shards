@@ -135,6 +135,12 @@ export function useIsEditing(id: string): boolean {
   return useSyncExternalStore(subscribe, () => editing === id);
 }
 
+/** The rows of a windowed list that stay mounted: those of the cursor and the inline edit. */
+export function useCursorRows(indexOf: ReadonlyMap<string, number>): number[] {
+  const found = useSyncExternalStore(subscribe, () => [selected, editing].flatMap((id) => (id ? (indexOf.get(id) ?? []) : [])).join(","));
+  return found ? found.split(",").map(Number) : [];
+}
+
 /* ------------------------------------------------------------- completing */
 
 export function setCompleting(id: string, on: boolean) {

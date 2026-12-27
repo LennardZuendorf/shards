@@ -24,6 +24,7 @@ import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-
 import { CSS } from "@dnd-kit/utilities";
 import { Fragment, useCallback, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { useVirtualRows, VIRTUAL_THRESHOLD } from "@/components/shared/virtual-rows";
 import { taskUpdate, type TaskUpdateArgs } from "@/lib/api";
 import { toWire, undoFor } from "@/lib/patch";
 import { toastWithUndo } from "@/lib/query";
@@ -49,6 +50,7 @@ import {
   setKeyboardDrag,
   setVisibleOrder,
   unregisterTasks,
+  useCursorRows,
   type RowPlace,
 } from "./selection";
 import { TaskComposer } from "./TaskComposer";
@@ -194,6 +196,7 @@ function TaskListBody({ model, rowProps, static: staticProp, className, onBefore
   // Only rows on screen carry the view's signal: a folded group or parent hides its own.
   const onScreen = useMemo(() => pipeline.rows.flatMap((r) => (r.kind === "task" ? [r.task] : [])), [pipeline.rows]);
   useSignalSource(onScreen);
+  const windowed = onScreen.length > VIRTUAL_THRESHOLD;
   useEffect(() => {
     registerTasks(source, [...nodeById.values()].map((n) => n.task));
     return () => unregisterTasks(source);
@@ -384,12 +387,13 @@ function TaskListBody({ model, rowProps, static: staticProp, className, onBefore
             {ids.length > 0 && (
               <div role="list" className={common.titled && tier === "flat" ? "pt-1" : undefined}>
                 <SortableContext id={spec.key} items={ids} strategy={verticalListSortingStrategy} disabled={isStatic}>
-                  {ids.map((id) => {
-                    const node = rootsByGroup.get(spec.key)?.get(id) ?? nodeById.get(id);
-                    if (!node) return null;
-                    return (
+                  <WindowedNodes
+                    ids={ids}
+                    enabled={windowed}
+                    active={drag?.active ?? null}
+                    nodeOf={(id) => rootsByGroup.get(spec.key)?.get(id) ?? nodeById.get(id)}
+                    render={(node) => (
                       <SortableNode
-                        key={id}
                         node={node}
                         disabled={!!isStatic}
                         collapsedParents={collapsedParents}
@@ -398,8 +402,8 @@ function TaskListBody({ model, rowProps, static: staticProp, className, onBefore
                         parentTitle={(n) => (n.orphanOf ? (openMap.get(n.orphanOf)?.title ?? n.orphanOf) : null)}
                         rowProps={rowProps}
                       />
-                    );
-                  })}
+                    )}
+                  />
                 </SortableContext>
               </div>
             )}
@@ -507,6 +511,66 @@ function Group({
 }
 
 /* --------------------------------------------------------------- nodes */
+
+/** A group's top-level rows (each with its subtasks), windowed when the list is long. */
+function WindowedNodes({
+  ids,
+  enabled,
+  active,
+  nodeOf,
+  render,
+}: {
+  ids: readonly string[];
+  enabled: boolean;
+  /** The row being dragged stays mounted while the list scrolls under it. */
+  active: string | null;
+  nodeOf: (id: string) => TaskNode | undefined;
+  render: (node: TaskNode) => ReactNode;
+}) {
+  // A subtask keeps its whole top-level row mounted.
+  const indexOf = new Map<string, number>();
+  if (enabled) {
+    const add = (node: TaskNode, index: number) => {
+      indexOf.set(node.task.id, index);
+      node.children.forEach((child) => add(child, index));
+    };
+    ids.forEach((id, index) => {
+      const node = nodeOf(id);
+      if (node) add(node, index);
+    });
+  }
+  const cursor = useCursorRows(indexOf);
+  const dragged = active ? indexOf.get(active) : undefined;
+  const { setAnchor, rows, tail, measure } = useVirtualRows({
+    count: ids.length,
+    enabled,
+    estimate: ESTIMATED_ROW,
+    getKey: (i) => ids[i] ?? String(i),
+    scroller: (anchor) => anchor.closest<HTMLElement>("#main"),
+    keep: () => (dragged === undefined ? cursor : [...cursor, dragged]),
+  });
+  const node = (index: number) => {
+    const found = nodeOf(ids[index] ?? "");
+    return found ? render(found) : null;
+  };
+  // One shape whether windowed or not, so crossing the threshold remounts no row (and keeps focus).
+  return (
+    <div ref={setAnchor}>
+      {rows.map(({ index, gap }) => (
+        <Fragment key={ids[index]}>
+          {gap > 0 && <div aria-hidden="true" style={{ height: gap }} />}
+          <div ref={measure} data-index={index}>
+            {node(index)}
+          </div>
+        </Fragment>
+      ))}
+      {tail > 0 && <div aria-hidden="true" style={{ height: tail }} />}
+    </div>
+  );
+}
+
+/** A comfortable row and its gap; measured once mounted. */
+const ESTIMATED_ROW = 48;
 
 function SortableNode({
   node,
