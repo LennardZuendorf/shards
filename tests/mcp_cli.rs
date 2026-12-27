@@ -401,7 +401,10 @@ fn task_list_all_lifts_the_cap_like_the_cli_flag() {
     assert_eq!(count(serde_json::json!({})), 20);
     assert_eq!(count(serde_json::json!({"all": true})), 23);
     assert_eq!(count(serde_json::json!({"all": true, "limit": 5})), 23);
-    assert_eq!(count(serde_json::json!({"all": true, "status": "open"})), 23);
+    assert_eq!(
+        count(serde_json::json!({"all": true, "status": "open"})),
+        23
+    );
 }
 
 #[test]

@@ -22,7 +22,8 @@ updated: 2026-12-27
   `N need you` (Agents when every one is an agent's, else Tasks) and the rows stay dim.
   Otherwise an agent shows its non-zero counts in words, else
   `idle`; counts that do not fit beside the name are left out from the end.
-- A narrow pane cuts the title first and the right-hand word only past half the line.
+- A narrow pane cuts the title first and the right-hand word only past half the line. `needs you`
+  and `N need you` are never cut: the name or title gives way instead.
 - Calm empty states, never a spinner: "no agents yet", "no tasks — all clear",
   "no recent activity", "healthy".
 - One key line. `q` / Ctrl-C quit, `r` refresh, `m` toggle mine, `Tab` next pane, `↑`/`↓` scroll.

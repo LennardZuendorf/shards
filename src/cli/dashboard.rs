@@ -933,9 +933,13 @@ fn mark_lines(theme: Theme) -> Vec<Line<'static>> {
 
 /// `left`, then `right` flush with the edge. The last span of `left` is cut to make room, but
 /// `left` keeps at least half the line: after that `right` is cut, so a label never vanishes.
+/// The words that ask for you are never cut: there `left` gives up its half.
 fn ends(mut left: Vec<Span<'static>>, right: Span<'static>, width: usize) -> Line<'static> {
     let used: usize = left.iter().map(Span::width).sum();
-    let floor = used.min(width / 2);
+    let mut floor = used.min(width / 2);
+    if right.content.contains(" need") || right.content.starts_with("need") {
+        floor = floor.min(width.saturating_sub(right.width() + 1));
+    }
     let most = width.saturating_sub(floor + 1);
     let right = if right.width() > most {
         Span::styled(cut_to(&right.content, most), right.style)
@@ -2365,6 +2369,26 @@ mod tests {
             String::from_utf8_lossy(&screen.out),
             "\x1b[33m\x1b[32m\x1b[37m\x1b[90m"
         );
+    }
+
+    #[test]
+    fn needs_you_is_never_cut_in_a_narrow_pane() {
+        let state = DashState {
+            frame: DashFrame {
+                agents: vec![AgentRow {
+                    needs_you: true,
+                    ..agent("flights-agent")
+                }],
+                ..DashFrame::default()
+            },
+            ..DashState::default()
+        };
+        // A 40-column screen gives each pane about this much.
+        for width in [18, 19, 12] {
+            let row = pane_lines(&state, 1, width)[0].to_string();
+            assert!(row.ends_with(" needs you"), "{width}: {row}");
+            assert_eq!(Span::raw(row.as_str()).width(), width, "{row}");
+        }
     }
 
     #[test]
