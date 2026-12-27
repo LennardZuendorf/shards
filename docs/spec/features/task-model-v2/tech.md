@@ -3,7 +3,7 @@ type: feature-tech
 feature: task-model-v2
 sibling: product.md
 parent: ../../tech/architecture/README.md
-updated: 2026-12-24
+updated: 2026-12-27
 ---
 
 # Feature: Task Model v2 — Architecture
@@ -310,25 +310,16 @@ stderr. The actor stamps (built with R19, 2026-11-24) add no parameter: `tasks::
 (`src/domain/tasks.rs:873-879`); and the payload carries each stamp only when it is set
 (`src/model/task.rs:102-103`).
 
-### Members (`src/config.rs`, `src/domain/owner.rs`) — NOT BUILT in the core
+### Members (`src/config.rs`, `src/domain/owner.rs`)
 
-Delivered elsewhere: `crates/shards-host/src/members.rs` reads `[core].me` and `[[members]]`
-(`id`, `kind`, `name`, `color`) leniently for display only (malformed rows skipped, first id
-wins) and does not validate owners. The core plan below stands.
-
-```rust
-pub enum MemberKind { Human, Agent }
-pub struct Member { pub id: String, pub kind: MemberKind, pub name: String, pub color: Option<String> }
-pub struct Config { /* … */ pub members: Vec<Member> }
-```
-
-- `from_table` reads `members` as an array of tables. It reports
-  `[[members]] entry {n}: {reason}`, 1-based, where reason is one of: `id is required`,
-  `id must not contain whitespace`, `duplicate id '{id}'`, `kind must be human or agent`,
-  `color must be #RRGGBB`.
+- `from_table` reads the ids into `tasks.members`. It never fails on a row. It records
+  `[[members]] entry {n}: {what}` in `tasks.member_warnings`, 1-based: an entry with a missing or
+  repeated `id` (or that is not a table) is skipped, and an unknown `kind` or a `color` that is not
+  `#RRGGBB` is ignored. The CLI and `shards mcp` print the warnings on stderr, never with `--json`.
+- `validate_owner` accepts a member id when `tasks.collections` is not empty. An empty
+  `collections` accepts any owner, whatever the members.
 - `value_kind` does not change, so `config set` cannot write members.
-- `validate_owner` checks the union of `cfg.tasks.collections` and the member ids. An empty union
-  keeps the open roster.
+- `crates/shards-host/src/members.rs` reads names, kinds, colours and avatars for display.
 
 <!-- merge -->
 ## Task model v2 invariants

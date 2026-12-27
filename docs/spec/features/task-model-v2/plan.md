@@ -3,7 +3,7 @@ type: feature-plan
 feature: task-model-v2
 sibling: tech.md
 parent: ../../flows/delivery/README.md
-updated: 2026-12-24
+updated: 2026-12-27
 ---
 
 # Feature: Task Model v2 — Implementation Plan
@@ -462,9 +462,10 @@ tests/mcp_cli.rs         # schema shape, enums, annotation, round trips, error-t
 
 ### task-model-v2/8 — Members roster
 
-**Status:** NOT STARTED in the core (2026-10-16). `src/config.rs` does not read `[[members]]` or
-`[core].me`. A lenient display-only reader lives in `crates/shards-host/src/members.rs`
-(desktop-app, `host_members`); it does not widen owner validation.
+**Status:** DONE in the core (2026-12-27): `src/config.rs` reads the member ids, a bad or repeated
+entry is skipped with a warning, and `domain/owner.rs` widens a non-empty `[tasks].collections`.
+Display fields stay in `crates/shards-host/src/members.rs`. `config show` printing members is not
+built.
 
 **Goal:** `[[members]]` parses, validates, shows in `config show`, and widens owner validation.
 
@@ -604,8 +605,8 @@ Checked against the working tree on 2026-11-30 (code, `--help`, and binary probe
 | Gap | Tracked in | Notes |
 |---|---|---|
 | ~~Cross-field rules and the create-time due default are missing~~ | task-model-v2/3 | delivered 2026-11-30: `recur_rules` + `Rule::first_on_or_after` |
-| `[[members]]` and `[core].me` are not read by the core | task-model-v2/8 | `shards-host` reads both for display only |
-| The `[[members]]` roster section of `docs/concepts.md` is missing | task-model-v2/9, /8 | waits on /8; README, SKILL.md, `instructions.rs`, the field table and the corpus proof are done |
+| `config show` does not print `[[members]]` | task-model-v2/8 | the core reads the ids; the host reads names, kinds, colours and avatars |
+| The `[[members]]` roster section of `docs/concepts.md` is missing | task-model-v2/9, /8 | README, SKILL.md, `instructions.rs`, the field table and the corpus proof are done |
 
 ---
 
