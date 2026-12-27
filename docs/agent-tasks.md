@@ -20,9 +20,8 @@ name would share its claims.
 shards task new "Draft the welcome note" --owner worker --body "Write a note titled 'Welcome' with two sentences."
 ```
 
-`--owner` after `new` assigns the task and records you as `worker` for that one command. To keep yourself as
-the creator, put your name first: `shards --owner me task new "…" --owner worker`. A task you create without
-`--owner` is yours, and the agent leaves it alone.
+`--owner` after `new` assigns the task to the agent; you stay its creator. A task you create without `--owner`
+is yours, and the agent leaves it alone.
 
 In the desktop app, set **Assignee** on the task. The app offers agents that are listed in the config, so add:
 

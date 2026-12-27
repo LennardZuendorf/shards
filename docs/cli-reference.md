@@ -29,7 +29,7 @@ After the command, `--owner` means something else, and only some commands accept
 
 | Commands | `--owner` after the command |
 |---|---|
-| `task new`, `note new`, `memory new`, `asset add` | Sets the owner, and acts as them |
+| `task new`, `note new`, `memory new`, `asset add` | Sets the owner. A new task's `created_by` stays you |
 | `list`, `memory recall`, `search`, `recent-activity` | Shows only items with this owner |
 | `task update`, `note update`, `memory update`, `note adopt` | Changes the owner; you stay yourself |
 | `session-start` | Starts the session for this agent |
