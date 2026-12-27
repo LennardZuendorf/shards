@@ -90,7 +90,7 @@ export const DEFAULT_COLUMN_SIZING: Readonly<Record<ColumnId, number>> = {
   title: 360,
   state: 92,
   who: 112,
-  due: 136,
+  due: 176,
   priority: 80,
   labels: 140,
   owner: 130,
