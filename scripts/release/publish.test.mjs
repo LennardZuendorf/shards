@@ -176,6 +176,14 @@ test('no release tooling or cut procedure creates a published page', async () =>
   }
 });
 
+test('a new release page carries the written notes of its version', async t => {
+  const { releaseNotes } = await feature('publish');
+  const root = workspace(t);
+  put(root, 'docs/release-notes/v1.2.3.md', 'What changed\n');
+  assert.equal(releaseNotes({ version: '1.2.3' }, root), 'What changed\n');
+  assert.match(releaseNotes({ version: '1.2.4', source_sha: 'abc' }, root), /built from abc/);
+});
+
 test('plan reports adoption or the exact refusal without mutating', async () => {
   const { planRelease } = await feature('publish');
   const lookup = release => () => release;

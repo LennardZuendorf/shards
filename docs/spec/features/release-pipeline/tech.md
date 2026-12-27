@@ -65,7 +65,7 @@ Artifact names are `shards-cli-{version}-{target}.tar.gz`,
 `SHA256SUMS` covers every downloadable artifact and the manifest. The manifest lists
 payload artifacts only, avoiding a circular checksum dependency.
 
-The release evidence includes artifact identities and results of the [mixed-version daemon acceptance](../../flows/delivery/plan-daemon-upgrade-acceptance.md). Exercise the installed native client, CLI and MCP against the running process during an actual package upgrade.
+The tag run rehearses a live daemon replacement with its own build. [Mixed-version acceptance](../../flows/delivery/plan-daemon-upgrade-acceptance.md) is a manual workflow and publication does not wait for it.
 
 ## Candidate and publication
 

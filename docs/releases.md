@@ -155,26 +155,12 @@ workflow or as the argument following the mode. A fixture may exercise one or mo
 
 Record a separate pair when a candidate has no additive change. Complete native desktop
 and published-package checks against the [upgrade acceptance matrix](spec/flows/delivery/plan-daemon-upgrade-acceptance.md)
-before promotion. On macOS, supply a candidate run with the DMG to exercise the packaged native
+when you run it. On macOS, supply a candidate run with the DMG to exercise the packaged native
 app. The runner needs an interactive session with Accessibility and Automation available.
 
-The publisher checks successful **Daemon upgrade acceptance** receipts produced on the default
-branch. Each shipping tools archive needs its exact digest in a compatible pair and both
-isolated incompatibility controls. Each DMG needs its exact digest in a native common read,
-write and reconnect against the two daemon PIDs. A matching published predecessor requires
-its real archive digest in a compatible or refusal receipt. Use `predecessor-mismatch` if both
-major and protocol changed at once. At a first-daemon family boundary, where the newest
-published predecessor manifest has no `daemon-package` evidence, the migration receipt takes
-the place of the compatible, incompatibility and skew rows; each shipping DMG still needs its
-native receipt. Publishing a daemon-bearing predecessor re-arms the full matrix on the next
-release.
-
-A tag build can stage its artifacts before receipts exist. Use its run ID as soon as the
-target build job succeeds, even when the publication guard is pending or has failed. Run the
-acceptance scenarios on the default branch and rerun **only failed jobs** on the original tag
-run to keep its immutable payloads. Historical feature pairs are accepted for categories with
-no added capability on the candidate. A newly advertised category needs a proof from the current
-compatible pair. Expired GitHub Actions receipts can be regenerated against the retained bytes.
+Publication does not wait for these runs. A tag build runs the single-build daemon rehearsal
+itself; dispatch **Daemon upgrade acceptance** by hand when a change touches the daemon protocol,
+its capabilities or how it is replaced.
 
 Run the 24-hour daemon soak from an extracted candidate tools package with Node 24.
 Supply the directory containing the three executables and a fresh receipt path. The
@@ -190,7 +176,9 @@ observed timings, and the first line identifies the exact installed binaries by 
 
 ## Tag a release
 
-After the reviewed version is on `main`, create a matching tag and push only that tag:
+After the reviewed version is on `main`, create a matching tag and push only that tag. That is the
+whole release: the workflow checks and builds, publishes the GitHub release with the notes from
+`docs/release-notes/vVERSION.md`, and tells the Homebrew tap, which raises and merges its own PR.
 
 ```bash
 git switch main

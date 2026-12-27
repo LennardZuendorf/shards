@@ -1,4 +1,4 @@
-import { appendFileSync, lstatSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { appendFileSync, lstatSync, mkdtempSync, writeFileSync, existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { ROOT, invariant, main, repository, run, sha256, version } from './common.mjs';
@@ -6,6 +6,12 @@ import { loadConfig } from './config.mjs';
 import { verifyManifest } from './manifest.mjs';
 import { packageVersion } from './version.mjs';
 
+/** The reviewed notes of this version, or a generic page when none were written. */
+export function releaseNotes(manifest, root = ROOT) {
+  const written = join(root, 'docs/release-notes', `v${manifest.version}.md`);
+  if (existsSync(written)) return readFileSync(written, 'utf8');
+  return `Shards ${manifest.version}\n\nCLI + MCP and desktop packages are built from ${manifest.source_sha}.\n\nMac packages are ad-hoc signed, without Developer ID or notarization. See the installation guide for the expected macOS security prompt.\n\nServer packaging is unavailable until the separate server implementation is enabled.\n`;
+}
 export function requireChecks(results, required) {
   for (const name of required) invariant((results[name]?.result ?? results[name]) === 'success', `required check ${name}: ${results[name]?.result ?? results[name] ?? 'missing'}`);
 }
@@ -121,7 +127,7 @@ export function publishRelease(options) {
   let release = releaseFor(repo, manifest.tag), state = publicationState(release, { plan, payloads });
   if (state === 'create') {
     const notes = join(mkdtempSync(join(tmpdir(), 'shards-notes-')), 'notes.md');
-    writeFileSync(notes, `Shards ${manifest.version}\n\nCLI + MCP and desktop packages are built from ${manifest.source_sha}.\n\nMac packages are ad-hoc signed, without Developer ID or notarization. See the installation guide for the expected macOS security prompt.\n\nServer packaging is unavailable until the separate server implementation is enabled.\n`);
+    writeFileSync(notes, releaseNotes(manifest));
     run('gh', ['release', 'create', manifest.tag, '--repo', repo, '--verify-tag', '--target', expectedSha, '--draft', '--latest=false', '--title', `Shards ${manifest.version}`, '--notes-file', notes, ...(plan.prerelease ? ['--prerelease'] : [])]);
     release = releaseFor(repo, manifest.tag);
     state = publicationState(release, { plan, payloads });

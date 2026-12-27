@@ -1,6 +1,6 @@
 ---
 type: flow
-updated: 2026-12-19
+updated: 2026-12-27
 ---
 
 # Release: failure modes that have already happened
@@ -29,6 +29,5 @@ updated: 2026-12-19
 
 - The tap's `install: abandoned` verify failure blocks **every** package in the shared tap at once.
   A release can be complete and still not reach a user.
-- The upgrade gate wants per-target receipts (compatible-or-bootstrap, two refusals, three skew
-  categories). A predecessor that shipped no daemon makes "compatible" impossible, which is why the
-  build instead proves the candidate against itself in one run.
+- Upgrades from the published predecessor are not proven before publication; run
+  [upgrade acceptance](../delivery/plan-daemon-upgrade-acceptance.md) by hand for daemon changes.
