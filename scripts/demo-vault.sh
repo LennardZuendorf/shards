@@ -70,7 +70,7 @@ CFG="$DIR/config.toml"
 VAULT="$DIR/vault"
 
 # Never let the caller's environment redirect writes or change the acting identity.
-unset SHARDS_AGENT MESH_AGENT SHARDS_VAULT MESH_VAULT SHARDS_CONFIG_PATH MESH_CONFIG_PATH
+unset SHARDS_AGENT SHARDS_VAULT SHARDS_CONFIG_PATH
 
 sh_() { "$BIN" --config "$CFG" --vault "$VAULT" "$@"; }
 # `as <identity> <args…>`: run one command acting as another member.

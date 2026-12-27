@@ -552,3 +552,27 @@ fn the_tag_spec_sentence_is_the_shared_one() {
             ));
     }
 }
+
+/// The pre-rename `MESH_*` variables and `~/.mesh` folder are not read.
+#[test]
+fn the_mesh_names_are_gone() {
+    let fixture = VaultFixture::new();
+    let home = fixture.dir.path().join("mesh-home");
+    std::fs::create_dir_all(home.join(".mesh")).expect("legacy folder");
+    std::fs::copy(&fixture.config, home.join(".mesh/config.toml")).expect("legacy config");
+    let out = fixture
+        .bare_cmd()
+        .env_remove("SHARDS_CONFIG_PATH")
+        .env("HOME", &home)
+        .env("MESH_CONFIG_PATH", &fixture.config)
+        .env("MESH_VAULT", &fixture.vault)
+        .arg("status")
+        .output()
+        .expect("run shards");
+    assert_eq!(out.status.code(), Some(2), "{}", stderr_of(&out));
+    assert!(
+        stderr_of(&out).contains(".shards/config.toml"),
+        "{}",
+        stderr_of(&out)
+    );
+}

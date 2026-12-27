@@ -22,28 +22,15 @@ pub const ENV_CORE_EXPOSE: &str = "SHARDS_CORE_EXPOSE";
 /// The default `[core.network].port`.
 pub const DEFAULT_NETWORK_PORT: u16 = 7878;
 
-/// Read a `SHARDS_*` variable, falling back to its pre-rename `MESH_*` spelling.
-///
-/// Empty values count as unset on both names. The `MESH_*` fallback is a one-release
-/// migration aid for vaults and harnesses configured before the rename to Shards.
+/// Read a `SHARDS_*` variable. An empty value counts as unset.
 pub fn env_var(name: &str) -> Option<String> {
-    let read = |key: &str| std::env::var(key).ok().filter(|v| !v.is_empty());
-    read(name).or_else(|| {
-        name.strip_prefix("SHARDS_")
-            .and_then(|rest| read(&format!("MESH_{rest}")))
-    })
+    std::env::var(name).ok().filter(|v| !v.is_empty())
 }
 
-/// `~/.shards/<leaf>`, or the pre-rename `~/.mesh/<leaf>` when only that one exists.
+/// `~/.shards/<leaf>`.
 pub fn home_path(leaf: &str) -> PathBuf {
     let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
-    let current = home.join(".shards").join(leaf);
-    let legacy = home.join(".mesh").join(leaf);
-    if !current.exists() && legacy.exists() {
-        legacy
-    } else {
-        current
-    }
+    home.join(".shards").join(leaf)
 }
 
 /// The built-in search corpus when `[search].spaces` is absent.
@@ -324,8 +311,7 @@ fn member_ids(table: &toml::Table) -> Result<Vec<String>> {
     Ok(ids)
 }
 
-/// Where the config file lives: `--config`, then `$SHARDS_CONFIG_PATH`, then `~/.shards/config.toml`
-/// (or a pre-rename `~/.mesh/config.toml` when only that one exists).
+/// Where the config file lives: `--config`, then `$SHARDS_CONFIG_PATH`, then `~/.shards/config.toml`.
 pub fn resolve_config_path(flag: Option<&Path>) -> PathBuf {
     if let Some(p) = flag {
         return expand_user(&p.to_string_lossy());
