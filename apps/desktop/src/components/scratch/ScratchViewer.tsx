@@ -180,7 +180,7 @@ export function ScratchViewer({ agent, name, onClose }: { agent: string; name: s
     <div className="flex h-full min-h-0 flex-col">
       <Bar onClose={onClose}>
         {/* The title keeps its full width; the controls take a second line when they do not fit. */}
-        <div className="mr-auto flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 items-center gap-2">
           <MemberAvatar id={agent} size="sm" />
           <div data-testid="scratch-title" title={`${who} / ${name}`} className="min-w-0 truncate text-[13px]">
             <span className="text-muted-foreground">{who} /</span> <span className="font-mono font-medium">{name}</span>

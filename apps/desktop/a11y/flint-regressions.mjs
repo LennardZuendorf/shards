@@ -280,6 +280,10 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
         await expect.poll(() => title.evaluate(el => el.scrollWidth - el.clientWidth), { message: `title is clipped at ${width}` }).toBeLessThanOrEqual(0);
         await expect(page.getByRole("radio", { name: "Rendered" })).toBeVisible();
         await expect(page.getByRole("button", { name: "Close", exact: true })).toBeVisible();
+        // The Live badge belongs to the title, on one line or two.
+        const badge = await page.locator("aside").getByText("Live", { exact: true }).boundingBox();
+        const name = await title.boundingBox();
+        if (badge.y < name.y + name.height) assert.ok(badge.x - (name.x + name.width) <= 24, `the Live badge follows the title at ${width}`);
       }
     } finally { await context.close(); }
   });
