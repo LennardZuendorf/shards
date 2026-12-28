@@ -284,9 +284,9 @@ pub async fn serve(hub: Arc<Hub>, listener: tokio::net::TcpListener, stop: impl 
 
 **Interfaces (produces):** `hub(storage)` returns the native backend when `SHARDS_HUB_BIN` is set: same members, `files()` reads `<data>/vault` without lock files, plus `runs(): Promise<string>` on both backends (Worker: `test/runs`; native: `last_started` of `.shards/todoist/status.json`, or `""`). `SHARDS_BIN_DIR` (default `target/debug`) locates `shards` and `shards-daemon`. Callers compare `runs()` with `!==`.
 
-- [ ] **Step 1:** Add the backend; start with `PORT=0` and read the `listening on` line.
-- [ ] **Step 2:** Run `cargo build -p shards -p shards-host -p shards-server --bins && SHARDS_HUB_BIN=$PWD/target/debug/shards-server node --test --test-skip-pattern='Todoist|linked task' services/shards-hub/test/e2e.test.ts` → all pass.
-- [ ] **Step 3:** `pnpm -C services/shards-hub lint && pnpm -C services/shards-hub test:e2e` → Worker backend still passes. Run the phase gate. Commit `test(hub): run e2e on the native hub`.
+- [x] **Step 1:** Add the backend; start with `PORT=0` and read the `listening on` line.
+- [x] **Step 2:** Run `cargo build -p shards -p shards-host -p shards-server --bins && SHARDS_HUB_BIN=$PWD/target/debug/shards-server node --test --test-skip-pattern='Todoist|linked task' services/shards-hub/test/e2e.test.ts` → all pass.
+- [x] **Step 3:** `pnpm -C services/shards-hub lint && pnpm -C services/shards-hub test:e2e` → Worker backend still passes. Run the phase gate. Commit `test(hub): run e2e on the native hub`.
 
 ---
 
