@@ -55,8 +55,11 @@ updated: 2026-12-28
 The operations in `crates/shards-hub/src/main.rs` become plain function calls. `Config` comes from
 `config::from_table`. New dependencies are `rmcp` 3.17, `rusqlite` (`bundled`) and `tower-http`
 (`compression-gzip`, which brings `async-compression`), only in this crate. `coreDependencyGuard` in
-`scripts/check.ts` also bans `rmcp` and `rusqlite` in the core. The core's one change is `ureq`'s `gzip`
-feature, which adds `flate2`: no async runtime, nothing run at startup, and not in the WASM build.
+`scripts/check.ts` also bans `rmcp` and `rusqlite` in the core. The core changes twice for the hub's writes and
+egress. `sync::hub::apply` returns an error for an I/O or lock failure instead of marking the change
+invalid, except when the fault is in that one file (bad text or name). The Worker shares this code and
+then stores nothing. `ureq` gets the `gzip` feature, which adds `flate2`: no async runtime, nothing run at
+startup, and not in the WASM build. It also applies to the laptop's Todoist requests.
 
 ## HTTP
 
@@ -145,6 +148,7 @@ schema version. A server that finds a newer schema refuses to start.
 |---|---|
 | Core error or panic before step 3 | Restore the changed files in the working copy, from a pending journal first and then the volume. Nothing is stored |
 | Step 3 fails | Same restore. `/sync` returns 500 `nothing_stored`, or 507 when space is out |
+| I/O or lock error inside a `/sync` change | The whole batch fails and no verdict is stored: 500, or 507 when the working copy is full |
 | Crash after step 3 | Startup replays the journal. Replay writes whole files, so repeating it is safe |
 | Step 4 fails | The write is committed, so reply with success. Keep the journal, refuse new writes, report unhealthy, retry in the background until health recovers |
 | Reply lost | The client repeats the request ID and gets the stored verdicts |
@@ -207,8 +211,9 @@ refuses, uncommitted files are restored, and the reason is recorded (nothing if 
 `axum` serves `GET /sync/stream`. A `tokio::sync::watch` channel carries the newest revision, so a slow
 client skips to it. The hub sends `{"rev":N}` on connect and after each commit, and answers `ping` with
 `pong`. The laptop already pings every 30 s, which keeps proxies open. Revocation and expiry close with
-code 1008. Shutdown closes with 1001, and the laptop reconnects. The revision is published by the blocking
-call that commits, so a request whose client left still announces. A failed send, or one blocked for 10 s,
+code 1008. Shutdown closes with 1001, and the laptop reconnects. The revision is published by the one
+commit step inside the vault, so sync, restore, MCP and each Todoist commit all announce, also when the
+client has left. A failed send, or one blocked for 10 s,
 drops the socket: the laptop must not believe in a stream that lost a revision.
 
 ## Laptop fallback pass
@@ -217,8 +222,12 @@ Today the daemon runs a pass every 60 s even with a working stream. It now waits
 while all of these hold; otherwise it stays at 60 s:
 
 - the stream is connected;
-- the last pass had no change refused by the hub (only a later pass sends it again);
-- the file watcher started (without it, local edits are found only by the fallback).
+- the last pass had no change refused or marked invalid by the hub (only a later pass sends it again);
+- the file watcher runs: it started and every later re-watch worked (without it, local edits are found
+  only by the fallback).
+
+The watcher treats a lost-events notice (`need_rescan`) or an error as a change to everything. Stream
+events carry a generation, so a late one from a replaced connection is ignored.
 
 `Report::skipped` does not count: a file that can never sync would keep 60 s for ever. When the stream
 ends, the next pass is due no later than 60 s after the last one, and a reconnect does not push it back.
@@ -291,7 +300,8 @@ docker run -d --name shards-hub -p 127.0.0.1:8080:8080 -v shards-data:/data \
   test code; the image has no `/admin/test/*` route.
 - **MCP tests** compare `tools/list` with the tool table and cover scopes, batches, instructions and gzip.
 - **Egress tests:** a gzipped `/sync` reply goes through the real client. The fallback interval is tested
-  as a function, and in the daemon with `SHARDS_SYNC_UNIT_MS`, so no test waits minutes.
+  as a function, and in the daemon with `SHARDS_SYNC_UNIT_MS`, so no test waits minutes. The watcher's
+  rescan, error and failed re-watch paths are tested on their handlers.
 - **The e2e test** (`services/shards-hub/test/e2e.test.ts`) stays TypeScript with the real CLI and
   daemon. Its harness gains a second backend: the native binary, or an image when `SHARDS_HUB_IMAGE` is
   set. It reads files from the data folder. In phase 5 it moves to `crates/shards-server/e2e/`.

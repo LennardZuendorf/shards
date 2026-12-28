@@ -19,7 +19,7 @@
 - Limits: body 4 MiB; `/sync` 2 MiB and 200 changes; reply page 500 records or 2 MiB (one record always fits); vault 1 GiB (`SHARDS_MAX_VAULT_MB=1024`); 100 members; kept requests and deleted records 30 days; 300 calls per key per minute; 64 waiting calls, the next gets 503 with `retry-after`.
 - Admin paths and the `shards_` key format do not change.
 - Gzip covers `/sync` and `/mcp` replies only; never `/admin/*`, request bodies or WebSocket messages.
-- Laptop fallback pass: 600 loop units (10 minutes) while the stream is up, nothing was refused and the watcher runs; else 60 units.
+- Laptop fallback pass: 600 loop units (10 minutes) while the stream is up, no change was refused or invalid and the watcher runs; else 60 units.
 - Tests cover behaviour, not docs wording or CI shape (the `scripts/changes.ts` rules are the exception).
 - `docs/spec` is frozen during implementation; the design's "Shape changes" are written at wrap-up. The one exception is the broken link in Task 18.
 - Work on a branch. Commits are `type(scope): subject`, at most 50 characters, with the session's attribution lines. No push or PR unless asked.
@@ -129,6 +129,7 @@ Tables: `settings`, `tokens`, `requests` as in `vault.ts`; `records(key, rev, pa
 
 **Files:**
 - Create: `crates/shards-server/src/vault.rs`, `tests/crash.rs`
+- Modify: `src/sync/hub.rs` (`apply` fails on I/O and lock errors), `tests/sync_hub.rs`
 - Modify: `src/storage/trash.rs` (add `pub fn Policy::vault() -> Policy`), `src/config.rs` (add `pub fn Config::with_trash_policy(&self, Policy) -> Config`)
 
 **Interfaces:**
@@ -147,6 +148,7 @@ impl Vault {
                     -> Result<T, WriteError>;
     pub fn commit(&mut self) -> Result<(), WriteError>;          // diff, journal, apply; used by Todoist
     pub fn head(&self) -> u64;
+    pub fn revs(&self) -> tokio::sync::watch::Receiver<u64>;    // sent by the one commit step
 }
 pub type SharedVault = Arc<tokio::sync::Mutex<Vault>>;           // owned guards, needed by Task 14
 ```
@@ -160,9 +162,12 @@ The config table is the one `vault.ts` `config()` builds (`builtin` search, devi
   - `a_recorded_request_commits_without_a_file_change`.
   - `growth_over_the_limit_is_refused_and_delete_still_works` (`Full`; a change to `.shards/todoist/status.json` alone passes).
   - `an_unchanged_call_writes_nothing` (journal and `head` untouched).
-- [ ] **Step 2:** `cargo test -p shards-server --test crash` → FAIL.
-- [ ] **Step 3: Implement** the design's five write steps. Detect change by inode, size, ctime, then bytes. Apply writes before deletes with `shards::storage::atomic_write`, fsync every parent up to the vault root, and also after removals. Before a new write, retry a pending journal; if it still fails and the call changed files, restore (journal over volume) and return `Unavailable`. Run `change` inside `catch_unwind`. `SQLITE_FULL` maps to `Full`.
-- [ ] **Step 4:** `cargo test -p shards-server --test crash && cargo test -p shards trash` → PASS. Commit `feat(hub): commit writes through a redo journal`.
+  - `a_full_working_copy_is_full_and_restored`: `change` writes a file, then returns `ShardsError::Io(std::io::Error::from_raw_os_error(28))`. The result is `Full`, the file is gone, the `record` closure never ran (no stored verdicts) and the volume and `head` are unchanged.
+  - In `tests/sync_hub.rs`, `an_io_error_fails_the_batch`: put a regular file where `apply` needs a folder; `apply` returns `Err`, not `Ok` with `Invalid`. A kept version that is not UTF-8 stays a per-change `Invalid`.
+- [ ] **Step 2:** `cargo test -p shards-server --test crash` and `cargo test -p shards --test sync_hub` → FAIL.
+- [ ] **Step 3: Implement** the design's five write steps. Detect change by inode, size, ctime, then bytes. Apply writes before deletes with `shards::storage::atomic_write`, fsync every parent up to the vault root, and also after removals. Before a new write, retry a pending journal; if it still fails and the call changed files, restore (journal over volume) and return `Unavailable`. Run `change` inside `catch_unwind`. `SQLITE_FULL` and `ShardsError::Io` of kind `StorageFull` or `QuotaExceeded` map to `Full`.
+  In `src/sync/hub.rs`, `apply` returns `Err` for `ShardsError::Lock` and for `ShardsError::Io`, except the kinds `InvalidData` and `InvalidFilename`: those belong to one change and would block every later batch. All other errors stay `Verdict::Invalid`. This is shared core code: the Worker reloads its memory on an error reply and answers 500 `nothing_stored`, and the laptop then asks each change alone.
+- [ ] **Step 4:** `cargo test -p shards-server --test crash && cargo test -p shards trash && cargo test -p shards --test sync_hub --test sync_sim && pnpm -C services/shards-hub test` → PASS. Commit `feat(hub): commit writes through a redo journal`.
 
 ### Task 5: Startup check, lock and new epoch
 
@@ -182,7 +187,7 @@ The config table is the one `vault.ts` `config()` builds (`builtin` search, devi
 **Interfaces (produces):**
 
 ```rust
-pub struct Hub { /* env: Env, vault: SharedVault, waiting: AtomicUsize, rates, revs: watch::Sender<u64> */ }
+pub struct Hub { /* env: Env, vault: SharedVault, waiting: AtomicUsize, rates, revs: watch::Receiver<u64> from Vault::revs */ }
 impl Hub { pub fn open(env: Env, faults: Faults) -> Result<Arc<Hub>, StartError>;
            pub fn reserve(&self) -> Result<Slot, Busy>;                  // one of 64 queue places
            pub async fn call<T: Send + 'static>(&self, slot: Slot, f: impl FnOnce(&mut Vault) -> T + Send + 'static) -> Result<T, Failed>; }  // spawn_blocking
@@ -230,9 +235,9 @@ pub async fn serve(hub: Arc<Hub>, listener: tokio::net::TcpListener, stop: impl 
 
 - [ ] **Step 1: Write the failing tests**, porting every case of `services/shards-hub/test/sync.test.ts` and the sync cases of `limits.test.ts` with the same statuses, `kind` values and messages (`other_hub`, `cursor_ahead`, `nothing_stored`, 413, 507). A write refused for a pending journal is 503 with `kind: "nothing_stored"`. Add: a repeated request ID after a crash at `AfterCommit` returns the stored verdicts and does not append twice; a full database returns 507 and the same request succeeds after space returns.
 - [ ] **Step 2:** `cargo test -p shards-server --test sync` → FAIL.
-- [ ] **Step 3: Implement** `vault.ts` `sync`/`merge`/`restore`/`uploadTodoist` and the checks of `sync-body.ts`. Verdict storage, tombstone lookup (`change.deleted`) and `restate` go in the `record` closure. The limit message names the configured MB. Put `CompressionLayer` on `/sync` as on `/mcp`. In the root `Cargo.toml` add `"gzip"` to `ureq`'s features.
+- [ ] **Step 3: Implement** `vault.ts` `sync`/`merge`/`restore`/`uploadTodoist` and the checks of `sync-body.ts`. Verdict storage, tombstone lookup (`change.deleted`) and `restate` go in the `record` closure. The limit message names the configured MB. Put `CompressionLayer` on `/sync` as on `/mcp`. In the root `Cargo.toml` add `"gzip"` to `ureq`'s features. The feature is crate-wide: the laptop's Todoist transport (`src/todoist/transport/native.rs`) also asks for gzip and decodes it.
   Add to the tests of Step 1 `a_gzipped_reply_round_trips_through_the_real_client` in `tests/sync.rs`: `shards::sync::client::Client` calls `sync` through a forwarding TCP socket in the test that records both heads; assert the request has `accept-encoding: gzip`, the reply has `content-encoding: gzip`, and the decoded `SyncReply` holds the pushed records.
-- [ ] **Step 4:** same command → PASS. Commit `feat(hub): sync laptops`. Also run `cargo test --release -p shards --test cli_contract` (cold start under 10 ms with `flate2` linked).
+- [ ] **Step 4:** same command → PASS. Commit `feat(hub): sync laptops`. Also run `cargo test -p shards todoist` (same `ureq`) and `cargo test --release -p shards --test cli_contract` (cold start under 10 ms with `flate2` linked).
 
 ### Task 10: Kill the real process
 
@@ -244,21 +249,22 @@ pub async fn serve(hub: Arc<Hub>, listener: tokio::net::TcpListener, stop: impl 
 
 ### Task 11: WebSocket stream and slower fallback pass
 
-**Files:** Create `src/stream.rs`, `tests/stream.rs`; modify `crates/shards-host/src/{sync_loop.rs,bin/shards-host.rs}`, `crates/shards-host/tests/sync_daemon.rs`, `services/shards-hub/test/e2e.test.ts` (comment)
+**Files:** Create `src/stream.rs`, `tests/stream.rs`; modify `crates/shards-host/src/{lib.rs,sync_loop.rs,bin/shards-host.rs}`, `crates/shards-host/tests/{sync_daemon.rs,watcher.rs}`, `src/sync/pass.rs`, `services/shards-hub/test/e2e.test.ts` (comment)
 
-**Interfaces (produces):** `Timing::interval(up: bool, settled: bool, watching: bool) -> Duration` (600 units when all are true, else 60); `Event::Disconnected` and `Event::Unwatched`; `SyncSignal::unwatched()`; `one_pass` returns `settled` (`Report::refused` is empty).
+**Interfaces (produces):** `Timing::interval(up: bool, settled: bool, watching: bool) -> Duration` (600 units when all are true, else 60); `Event::Disconnected` and `Event::Unwatched`; `Connected`, `Disconnected` and `Rev` carry the stream generation; `SyncSignal::unwatched()`; `watch(host, debounce, emit, lost: impl Fn() + Send + 'static)`; `Report` gets `#[serde(skip)] pub invalid: usize`, counted where `outcome()` sees `Verdict::Invalid`; `one_pass` returns `settled` (`Report::refused` is empty and `invalid` is 0).
 
-- [ ] **Step 1: Write the failing hub tests:** `{"rev":N}` on connect and after each commit, also when the writing client disconnected before the reply; text `ping` → `pong`, and nothing else in between when nothing changed; non-upgrade → 426; revoke and expiry close with 1008; server stop closes with 1001 and `serve` returns.
+- [ ] **Step 1: Write the failing hub tests:** `{"rev":N}` on connect and after each commit, also when the writing client disconnected before the reply; text `ping` → `pong`, and nothing else in between when nothing changed; non-upgrade → 426; revoke and expiry close with 1008; server stop closes with 1001 and `serve` returns; an open stream gets the new `rev` after `/sync/restore`.
 - [ ] **Step 2:** `cargo test -p shards-server --test stream` → FAIL (test client: `tokio-tungstenite` 0.28 dev-dependency).
-- [ ] **Step 3: Implement** `GET /sync/stream` on the `watch` channel; publish `head` inside the blocking call, after a commit that revised; drop the socket when a send fails or blocks for 10 s; check expiry before each send and on a 30 s tick.
+- [ ] **Step 3: Implement** `GET /sync/stream` on the `watch` channel; the channel is `Vault::revs()`: the one commit step that `write` and `commit` share sends `head` whenever it moved (also by `record`), and no handler sends; drop the socket when a send fails or blocks for 10 s; check expiry before each send and on a 30 s tick.
 - [ ] **Step 4:** same command → PASS. Commit `feat(hub): stream revisions`.
-- [ ] **Step 5: Write the failing client tests.** In `sync_loop.rs`: `interval` for all eight inputs; a disconnect moves `due` to at most 60 units after the last pass and never later. In `sync_daemon.rs` with `SHARDS_SYNC_UNIT_MS=20` (60 units = 1.2 s, 600 = 12 s, silence 1.8 s), link and settle, then:
+- [ ] **Step 5: Write the failing client tests.** In `sync_loop.rs`: `interval` for all eight inputs; a disconnect moves `due` to at most 60 units after the last pass and never later; `an_event_from_a_replaced_stream_is_ignored` (a `Connected` with the old generation leaves `up` false). In `lib.rs`, on the two helpers of Step 7: a result holding a `need_rescan()` event without paths, and an `Err` result, both invalidate all; a failed re-watch calls `lost`. In `sync_daemon.rs` with `SHARDS_SYNC_UNIT_MS=20` (60 units = 1.2 s, 600 = 12 s, silence 1.8 s), link and settle, then:
   - `the_fallback_slows_while_the_stream_is_up`: `syncs_during(4 s) == 0`; set `refuse_stream` and `silent`; after the 1.8 s silence, `syncs_during(4 s) >= 2`.
-  - `a_refused_change_keeps_the_short_fallback`: the fake hub refuses a pushed change; `syncs_during(4 s) >= 2`.
+  - `a_refused_change_keeps_the_short_fallback`: the fake hub refuses any request holding one change. One refused pass makes two requests, so count only requests that carry that change: after the first, at least 2 more in 4 s.
+  - `an_invalid_change_keeps_the_short_fallback`: the same count when the fake answers `status: "invalid"` for the change.
   - `a_changed_conflicts_folder_syncs_within_the_short_fallback`: with the stream up, put a kept version in `<tasks>/.conflicts`; `syncs_during(3 s) >= 1`.
-- [ ] **Step 6:** `cargo test -p shards-host sync_` and `cargo test -p shards-host --test sync_daemon` → FAIL.
-- [ ] **Step 7: Implement** as the design's "Laptop fallback pass". `listen()` sends `Disconnected` when `read()` returns; an aborted or replaced stream task also counts as down. The loop keeps `up`, `settled`, `watching`, `last_pass` and the `.conflicts` modification time read before the pass. After a successful pass `due = last_pass + interval(..)`; `Disconnected` sets `due = min(due, last_pass + 60 units)` unless a retry is pending. It sleeps at most 60 units at a time, so config changes and idle-out are seen as today. In `bin/shards-host.rs` the `watcher disabled` arm calls `sync.unwatched()`. Update the timing comments in `sync_daemon.rs` and `e2e.test.ts`.
-- [ ] **Step 8:** the commands of Step 6 → PASS, the older daemon tests included. Commit `feat(sync): slow the fallback on a live stream`.
+- [ ] **Step 6:** `cargo test -p shards-host --lib` and `cargo test -p shards-host --test sync_daemon` → FAIL.
+- [ ] **Step 7: Implement** as the design's "Laptop fallback pass". `listen()` sends `Disconnected` when `read()` returns; an aborted or replaced stream task also counts as down. Each new `listen` task gets the next generation, and the loop drops stream events of an older one, which may still be queued after a hub change. In `watch`, move the handling of a debouncer result and the re-watch into two helpers: `need_rescan()` or `Err` sets `invalidate_all` (today both are dropped), and a failed `watcher.watch` calls `lost`. `VaultChange` goes over the wire and gets no new field. The loop keeps `up`, `settled`, `watching`, `last_pass` and the `.conflicts` modification time read before the pass. After a successful pass `due = last_pass + interval(..)`; `Disconnected` sets `due = min(due, last_pass + 60 units)` unless a retry is pending. It sleeps at most 60 units at a time, so config changes and idle-out are seen as today. In `bin/shards-host.rs` clone `sync` before the call: one clone moves into `emit`, one into `lost` (which calls `unwatched()`), and the `watcher disabled` arm calls `sync.unwatched()` on the original. Update the caller in `tests/watcher.rs`. Update the timing comments in `sync_daemon.rs` and `e2e.test.ts`.
+- [ ] **Step 8:** the commands of Step 6 and `cargo test -p shards-host --test watcher && cargo clippy -p shards-host --all-targets --locked -- -D warnings` → PASS, the older daemon tests included. Commit `feat(sync): slow the fallback on a live stream`.
 
 ### Task 12: Keep the Worker's speed assertion
 
@@ -289,7 +295,7 @@ pub async fn serve(hub: Arc<Hub>, listener: tokio::net::TcpListener, stop: impl 
 - Consumes: Task 1 `sync_with`, `Exchange`; `SharedVault`; `shards::todoist::status::{record_ok, record_error, record_off, record_next_due}`.
 - Produces: `pub fn run(hub: &Hub, next_due: Option<DateTime<Utc>>)` (blocking). The turn is `Rc<RefCell<Option<tokio::sync::OwnedMutexGuard<Vault>>>>`, shared by the run and its exchange.
 
-- [ ] **Step 1: Write the failing tests**, porting `test/todoist.test.ts` and `todoist-core.test.ts`, plus: while the fake holds a request, an MCP append on that task and another claim both succeed within 1 s; a `429` with `retry-after: 2` delays the run, not an MCP call; three retries then an error; a redirect is not followed; a path outside `/api/` is refused; a reply over 8 MiB stops the run; switch-off during a held request stops after recording that reply and records no error; after switch-off, a failed commit or a timeout, with several linked tasks left, the fake gets no further request, uncommitted files are back to the committed state, the reason is in the status file (nothing for switch-off), and an MCP write made meanwhile survives; a kill at the held request loses no committed step; `sync.lock` is never on the volume.
+- [ ] **Step 1: Write the failing tests**, porting `test/todoist.test.ts` and `todoist-core.test.ts`, plus: while the fake holds a request, an MCP append on that task and another claim both succeed within 1 s; a `429` with `retry-after: 2` delays the run, not an MCP call; three retries then an error; a redirect is not followed; a path outside `/api/` is refused; a reply over 8 MiB stops the run; switch-off during a held request stops after recording that reply and records no error; after switch-off, a failed commit or a timeout, with several linked tasks left, the fake gets no further request, uncommitted files are back to the committed state, the reason is in the status file (nothing for switch-off), and an MCP write made meanwhile survives; a kill at the held request loses no committed step; an open `/sync/stream` gets the new `rev` after a commit in the middle of a run, while the fake holds the next request; `sync.lock` is never on the volume.
 - [ ] **Step 2:** `cargo test -p shards-server --test todoist` → FAIL.
 - [ ] **Step 3: Implement** `exchange`: `commit()`, drop the guard, `ureq` request (token added here; 30 s, `max_redirects(0)`, 8 MiB, retries as `http-file.ts` `todoistSend`), `blocking_lock_owned()`. A sent request's reply is returned; the next call checks before sending. Report `retries() == 0`. A stop (Todoist off, failed or pending commit, timeout or other transport failure, refused path, oversize reply) is sticky: `src/todoist/sync.rs` `run()` and `removals()` record a per-task error and go on, so every later `exchange` returns `Err` without sending. Retake the lock before every `Err`. After a stopped run, restore uncommitted files and record the reason (nothing if switched off). Otherwise, commit and publish `next_due` as `crates/shards-hub/src/main.rs` `todoist()` does. A missing token records `Todoist: set TODOIST_TOKEN on the hub`.
 - [ ] **Step 4:** same command → PASS. Commit `feat(hub): run Todoist sync`.
