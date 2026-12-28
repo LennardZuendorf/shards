@@ -180,10 +180,10 @@ The config table is the one `vault.ts` `config()` builds (`builtin` search, devi
 
 **Interfaces (produces):** `pub enum StartError { Locked, NotWritable { uid: u32 }, NewerSchema, Missing { missing: usize, total: usize }, Io(String) }`; `pub fn new_epoch(data: &Path) -> Result<(), StartError>`.
 
-- [ ] **Step 1: Write the failing tests:** a second `open` waits 30 s for `hub.lock` then returns `Locked` (make the wait a parameter and use 100 ms); a file edited while closed gets a new revision; a removed file becomes a delete with its tombstone text absent; 6 of 20 files removed returns `Missing`, 5 of 20 opens; `new_epoch` accepts the volume and changes the epoch; a deleted `hub.sqlite` with files present gives a new epoch; a symlink to a file outside the vault, a `.DS_Store` and a binary file survive open and one write untouched; a task file that is not UTF-8 lets the hub start, stays on the volume, and no `page` reports it as deleted (the page leaves it out and the path, not the content, is logged).
-- [ ] **Step 2:** `cargo test -p shards-server --test startup` → FAIL.
-- [ ] **Step 3: Implement** the design's startup order: lock (`rustix::fs::flock`), open and migrate, replay, compare `records.hash`, copy to a fresh temp dir (skip symlinks), then ready. `NotWritable`'s message names the current UID.
-- [ ] **Step 4:** same command → PASS. Commit `feat(hub): check the volume at startup`.
+- [x] **Step 1: Write the failing tests:** a second `open` waits 30 s for `hub.lock` then returns `Locked` (make the wait a parameter and use 100 ms); a file edited while closed gets a new revision; a removed file becomes a delete with its tombstone text absent; 6 of 20 files removed returns `Missing`, 5 of 20 opens; `new_epoch` accepts the volume and changes the epoch; a deleted `hub.sqlite` with files present gives a new epoch; a symlink to a file outside the vault, a `.DS_Store` and a binary file survive open and one write untouched; a task file that is not UTF-8 lets the hub start, stays on the volume, and no `page` reports it as deleted (the page leaves it out and the path, not the content, is logged).
+- [x] **Step 2:** `cargo test -p shards-server --test startup` → FAIL.
+- [x] **Step 3: Implement** the design's startup order: lock (`rustix::fs::flock`), open and migrate, replay, compare `records.hash`, copy to a fresh temp dir (skip symlinks), then ready. `NotWritable`'s message names the current UID.
+- [x] **Step 4:** same command → PASS. Commit `feat(hub): check the volume at startup`.
 
 ### Task 6: HTTP outer layer, health and shutdown
 
