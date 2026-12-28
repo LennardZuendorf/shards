@@ -70,12 +70,13 @@ fn todoist_url(value: Option<String>) -> Result<String, String> {
     let Some(url) = value else {
         return Ok(TODOIST_API.into());
     };
+    let url = url.trim().trim_end_matches('/');
     // `hub_url` accepts plain http for loopback hosts only, so it doubles as the loopback check.
     let rest = url
         .strip_prefix("http://")
         .or_else(|| url.strip_prefix("https://"));
     match rest.map(|rest| shards::config::hub_url(&format!("http://{rest}"))) {
-        Some(Ok(_)) => Ok(url.trim_end_matches('/').to_string()),
+        Some(Ok(_)) => Ok(url.to_string()),
         _ => Err("TODOIST_URL accepts a loopback address only".into()),
     }
 }

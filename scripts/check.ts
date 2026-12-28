@@ -52,6 +52,20 @@ function coreDependencyGuard() {
   }
 }
 
+// The first path segment of each item in the `super::{…}` group that opens at `open`. Nested groups
+// are left out: what they name is reached through the item before them.
+function groupItems(text: string, open: number): string[] {
+  let depth = 0;
+  let top = '';
+  for (let i = open; i < text.length; i++) {
+    if (text[i] === '{') depth++;
+    else if (text[i] === '}') {
+      if (--depth === 0) break;
+    } else if (depth === 1) top += text[i];
+  }
+  return top.replace(/\/\/.*$/gm, '').split(',').map(item => item.trim().split(/\W/)[0]);
+}
+
 // shards-server's three layers reach the server through `crate::hub` only: never each other or `db`.
 function serverLayeringGuard() {
   const src = 'crates/shards-server/src';
@@ -59,16 +73,18 @@ function serverLayeringGuard() {
   const roots = new Set(['db', 'mcp', 'sync', 'todoist', ...readdirSync(src).map(name => name.replace(/\.rs$/, ''))]);
   for (const name of ['lib', 'main', 'hub']) roots.delete(name);
   const names = [...roots].join('|');
+  roots.add('super');
   const broken: string[] = [];
   for (const layer of ['mcp', 'sync', 'todoist']) {
     const dir = `${src}/${layer}`;
     if (!existsSync(dir)) continue;
     const banned = new RegExp(
-      String.raw`\bcrate::(?!(?:hub|${layer})\b)|\bsuper::(?:super\b|(?:${names})\b|\{[^}]*?\b(?:${names})\b)`, 'g');
+      String.raw`\bcrate::(?!(?:hub|${layer})\b)|\bsuper::(?:super\b|(?:${names})\b|\{)`, 'g');
     for (const file of readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter(name => name.endsWith('.rs'))) {
       const path = join(dir, file);
       const text = readFileSync(path, 'utf8');
       for (const match of text.matchAll(banned)) {
+        if (match[0].endsWith('{') && !groupItems(text, match.index + match[0].length - 1).some(item => roots.has(item))) continue;
         const line = text.slice(0, match.index).split('\n').length;
         broken.push(`${path}:${line}: ${text.split('\n')[line - 1].trim()}`);
       }

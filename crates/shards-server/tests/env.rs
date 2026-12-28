@@ -117,3 +117,9 @@ fn the_todoist_url_override_accepts_loopback_only() {
     let env = read(&[("TODOIST_URL", "http://127.0.0.1:9")]).unwrap();
     assert_eq!(env.todoist_url, "http://127.0.0.1:9");
 }
+
+#[test]
+fn the_todoist_url_override_is_used_without_spaces_or_a_trailing_slash() {
+    let env = read(&[("TODOIST_URL", " http://127.0.0.1:9/ \n")]).unwrap();
+    assert_eq!(env.todoist_url, "http://127.0.0.1:9");
+}
