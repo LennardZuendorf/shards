@@ -113,13 +113,15 @@ The rules of `services/shards-hub/src/tokens.ts` move unchanged:
 
 SQLite tables: `settings`, `tokens`, `requests`, `records` as in the Worker, plus `journal`. The
 `files` table goes away; `records` gains a content hash. SQLite uses a rollback journal and
-`synchronous=FULL`, so it is one file on disk between transactions. `PRAGMA user_version` holds the
+`synchronous=EXTRA`, so it is one file on disk between transactions. `FULL` does not sync the folder
+after the rollback journal is removed, so a power loss could undo an acknowledged commit. `PRAGMA user_version` holds the
 schema version. A server that finds a newer schema refuses to start.
 
 **One write:**
 
 1. Take the vault mutex. Run the core call on the working copy.
-2. Find changed files by inode, size and ctime, then by bytes. No change means no commit.
+2. Find changed files by inode, size and ctime, then by bytes. A call with no file change
+   commits nothing, except a `/sync` request with an ID: its verdicts and restated revisions always commit.
 3. In one SQLite transaction, store the journal (path and new bytes, or a delete), the new revisions,
    and the verdicts of the request ID. **This transaction is the commit point.**
 4. Apply the journal to `/data/vault` with the core's atomic write and sync the parent folders. Clear
@@ -128,7 +130,7 @@ schema version. A server that finds a newer schema refuses to start.
 
 | Failure | Result |
 |---|---|
-| Core error or panic before step 3 | Restore the changed files in the working copy from the volume. Nothing is stored |
+| Core error or panic before step 3 | Restore the changed files in the working copy, from a pending journal first and then the volume. Nothing is stored |
 | Step 3 fails | Same restore. `/sync` returns 500 `nothing_stored`, or 507 when space is out |
 | Crash after step 3 | Startup replays the journal. Replay writes whole files, so repeating it is safe |
 | Step 4 fails | The write is committed, so reply with success. Keep the journal, refuse new writes with 503, report unhealthy, retry |
@@ -160,12 +162,13 @@ A lost MCP reply still has an unknown outcome, as today: the agent reads the tas
 ## Todoist
 
 The core chooses its transport at compile time today (`native.rs` or `paused.rs`). Replace that choice
-with an exchange that the caller passes in. The CLI passes the current `ureq` transport. The hub passes
-one that:
+with an exchange that the caller passes in. The CLI passes the current `ureq` transport. The WASM build
+keeps `paused.rs` as its default until phase 5, so the Worker keeps working. The hub passes one that:
 
 1. commits the vault and releases the mutex;
-2. does the HTTP request with the Worker's rules: `/api/` paths only, no redirects, 30 s, 8 MiB, three
-   retries on 429;
+2. does the HTTP request with the Worker's rules: `/api/` paths only, no redirects, 30 s, 8 MiB. It waits
+   and retries a 429 itself, up to three times, and tells the core client to do no retries, because that
+   client would sleep while the mutex is held;
 3. takes the mutex again, reloads, and stops the run if Todoist was switched off.
 
 - The hub adds the token at step 2. The core never sees it.
