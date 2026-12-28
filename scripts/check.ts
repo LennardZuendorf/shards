@@ -7,7 +7,8 @@
 // CI passes PARTS (from scripts/changes.ts) to narrow a job; without it a named check runs whole.
 // DESKTOP=false skips the desktop app, for a release that ships only the CLI.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { resolve } from 'node:path';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { detect, jobsFor, PARTS, type Part } from './changes.ts';
 
 process.chdir(resolve(import.meta.dirname, '..'));
@@ -41,12 +42,35 @@ function spec() {
 }
 
 // The CLI's cold-start budget depends on the core linking no async runtime and no UI
-// (docs/spec/tech.md).
+// (docs/spec/tech.md). The MCP SDK and SQLite belong to shards-server only.
 function coreDependencyGuard() {
   const tree = execFileSync('cargo', ['tree', '-p', 'shards', '-e', 'normal', '--prefix', 'none', '--locked'], { encoding: 'utf8' });
-  const banned = tree.split('\n').filter(line => /^(tokio|axum|tauri) /.test(line));
+  const banned = tree.split('\n').filter(line => /^(tokio|axum|tauri|rmcp|rusqlite) /.test(line));
   if (banned.length) {
-    console.error(`check failed: the shards core links an async or UI crate:\n${banned.join('\n')}`);
+    console.error(`check failed: the shards core links an async, UI, MCP SDK or database crate:\n${banned.join('\n')}`);
+    process.exit(1);
+  }
+}
+
+// shards-server's three layers reach the server through `crate::hub` only: never each other or `db`.
+function serverLayeringGuard() {
+  const broken: string[] = [];
+  for (const layer of ['mcp', 'sync', 'todoist']) {
+    const dir = `crates/shards-server/src/${layer}`;
+    if (!existsSync(dir)) continue;
+    const banned = new RegExp(
+      String.raw`\bcrate::(?!(?:hub|${layer})\b)|\bsuper::(?:super\b|(?:db|mcp|sync|todoist)\b|\{[^}]*?\b(?:db|mcp|sync|todoist)\b)`, 'g');
+    for (const file of readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter(name => name.endsWith('.rs'))) {
+      const path = join(dir, file);
+      const text = readFileSync(path, 'utf8');
+      for (const match of text.matchAll(banned)) {
+        const line = text.slice(0, match.index).split('\n').length;
+        broken.push(`${path}:${line}: ${text.split('\n')[line - 1].trim()}`);
+      }
+    }
+  }
+  if (broken.length) {
+    console.error(`check failed: shards-server layering (use crate::hub, the layer's own folder or the core):\n${broken.join('\n')}`);
     process.exit(1);
   }
 }
@@ -56,6 +80,7 @@ function lint() {
   if (has('rust')) {
     run('cargo', ['clippy', '--workspace', '--exclude', 'shards-desktop', '--all-targets', '--locked', '--', '-D', 'warnings']);
     coreDependencyGuard();
+    serverLayeringGuard();
   }
   if (has('web', 'release')) install(APP);
   if (has('web')) {
