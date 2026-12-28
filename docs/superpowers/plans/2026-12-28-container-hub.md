@@ -309,10 +309,10 @@ pub async fn serve(hub: Arc<Hub>, listener: tokio::net::TcpListener, stop: impl 
 
 **Files:** Modify `src/{todoist/mod.rs,hub.rs,lib.rs}`, `tests/todoist.rs`
 
-- [ ] **Step 1: Write the failing tests:** `PUT /sync/todoist` and `POST /sync/todoist/run` behave as `vault.ts` `setTodoist` (409 for a second device while the first has a live key, 409 `Todoist is off`); interval `0` runs once, `1..59` runs every 60 s; the next time is stored before the run, survives a restart, and a missed run starts once; two runs never overlap; switch-off returns only after the run ended.
-- [ ] **Step 2:** `cargo test -p shards-server --test todoist` → FAIL.
-- [ ] **Step 3: Implement** one tokio task, woken by a `Notify` on `Hub`, with `settings.todoist_next` read and written through `Vault`. The `todoist` layer serves both routes.
-- [ ] **Step 4:** tests PASS; then `SHARDS_HUB_BIN=$PWD/target/debug/shards-server node --test services/shards-hub/test/e2e.test.ts` → every scenario passes. Run the phase gate. Commit `feat(hub): schedule Todoist sync`.
+- [x] **Step 1: Write the failing tests:** `PUT /sync/todoist` and `POST /sync/todoist/run` behave as `vault.ts` `setTodoist` (409 for a second device while the first has a live key, 409 `Todoist is off`); interval `0` runs once, `1..59` runs every 60 s; the next time is stored before the run, survives a restart, and a missed run starts once; two runs never overlap; switch-off returns only after the run ended.
+- [x] **Step 2:** `cargo test -p shards-server --test todoist` → FAIL.
+- [x] **Step 3: Implement** one tokio task, woken by a `Notify` on `Hub`, with `settings.todoist_next` read and written through `Vault`. The `todoist` layer serves both routes.
+- [x] **Step 4:** tests PASS; then `SHARDS_HUB_BIN=$PWD/target/debug/shards-server node --test services/shards-hub/test/e2e.test.ts` → every scenario passes. Run the phase gate. Commit `feat(hub): schedule Todoist sync`.
 
 ---
 
