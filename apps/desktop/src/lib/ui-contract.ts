@@ -9,7 +9,7 @@ import type { Priority } from "./types";
 
 /* ---------------------------------------------------------------- navigation (R1) */
 
-export type NavSectionId = "tasks" | "agents" | "more";
+export type NavSectionId = "search" | "tasks" | "agents";
 
 export interface NavSection {
   id: NavSectionId;
@@ -20,13 +20,13 @@ export interface NavSection {
 
 /**
  * The one navigation order for the sidebar, the `g` chords and the command palette. The sidebar
- * shows the task views, then the projects, then the team group; `more` sits behind its More row and
- * Settings in the footer. Projects, saved views and labels are their own lists.
+ * shows Search, the task views, then its own Projects, Views and Labels lists, then the team group;
+ * Settings is in the footer.
  */
 export const NAV_SECTIONS: readonly NavSection[] = [
-  { id: "tasks", label: "Tasks", routes: ["inbox", "today", "upcoming", "waiting"] },
-  { id: "agents", label: "Agent team", routes: ["agents", "notes", "memories"] },
-  { id: "more", label: "More", routes: ["completed", "search", "scratch"] },
+  { id: "search", label: "Search", routes: ["search"] },
+  { id: "tasks", label: "Tasks", routes: ["inbox", "today", "upcoming", "waiting", "completed"] },
+  { id: "agents", label: "Agent team", routes: ["agents", "notes", "memories", "scratch"] },
 ];
 
 /** Every route in `NAV_SECTIONS`, in order. */
@@ -109,8 +109,10 @@ export interface TreeNode {
 export const PREF_KEYS = {
   /** Sidebar open/closed (R1: persists across restarts). */
   sidebarOpen: "shards.sidebar.open",
-  /** The sidebar More group, "1" when open. */
-  navMore: "shards.sidebar.more",
+  /** The sidebar's collapsing groups, "1" when open. */
+  sidebarProjects: "shards.sidebar.projects",
+  sidebarViews: "shards.sidebar.views",
+  sidebarLabels: "shards.sidebar.labels",
   /** Notes trees: `{ expanded: string[], folder: string | null, tag: string | null }`. */
   notesTree: "shards.notes.tree",
 } as const;

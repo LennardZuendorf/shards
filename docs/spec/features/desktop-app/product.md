@@ -3,7 +3,7 @@ type: feature-product
 feature: desktop-app
 sibling: tech.md
 parent: ../../concepts/product/README.md
-updated: 2026-12-27
+updated: 2026-12-28
 ---
 
 # Feature: Desktop App — Product
@@ -78,14 +78,18 @@ Small teams are out of scope until multiplayer ships; the app is single-human, m
 ### Requirement: Navigation shell (R1)
 
 The app SHALL present a collapsible left sidebar (amended 2026-12-26 with design system v5,
-approved by the owner 2026-12-26) with untitled groups, in order:
+approved by the owner 2026-12-26; grouping amended 2026-12-28, issue #299) with these groups, in order:
 
-1. Inbox, Today, Upcoming, Waiting on me (R39).
-2. The project list, then the operator's saved views.
-3. Agents, Notes, Memories, and a More row.
+1. Search.
+2. Inbox, Today, Upcoming, Waiting on me (R39), Completed (R34).
+3. Projects: the project list and the archived toggle, with Add project on the heading.
+4. Views: the operator's saved views, with New view and Manage views in the heading's More menu.
+5. Labels (R7), closed at first.
+6. Agents, Notes, Memories, Scratchpads.
 
-More opens Completed (R34), Search, Scratchpads, the saved-view actions, Add project and the label
-list, and its open state MUST persist across restarts; it is open while one of its views is shown.
+Only Projects, Views and Labels have a heading. Each collapses, and the choice MUST persist across
+restarts. The current item MUST be on screen: its group opens on its view, and closing it there is
+for that visit only. Views and Projects MUST offer their actions while they hold no item.
 Settings stays in the footer beside the operator. Inbox and Today MUST show a count of open tasks,
 Waiting on me MUST show its count, and the current project MUST show its count. One navigation list
 MUST drive the sidebar, the `g` shortcuts and the command palette, so the three never disagree on
@@ -104,11 +108,11 @@ right-hand detail pane without leaving the view.
 - **When** the operator presses the sidebar toggle shortcut
 - **Then** the sidebar collapses, the list widens, and the choice persists across restarts
 
-#### Scenario: The More row
+#### Scenario: A closed group stays closed
 
-- **Given** More is closed
-- **When** the operator opens it and restarts the app
-- **Then** it is still open, and `g a` still opens Agents
+- **Given** the operator closed Projects
+- **When** they restart the app on Today
+- **Then** Projects is still closed, and `g a` still opens Agents
 
 ### Requirement: Inbox (R2)
 
@@ -209,9 +213,9 @@ narrow strip.
 
 ### Requirement: Labels (R7)
 
-The sidebar SHALL list, under More, every label used on an open task with its count. Choosing a label shows
+The sidebar SHALL list, under its Labels heading, every label used on an open task with its count. Choosing a label shows
 its open tasks grouped by project. Labels are created by using them; a label disappears when no
-open task carries it.
+open task carries it. While a label's own page is open, its row stays in the sidebar (R1).
 
 #### Scenario: New label from quick add
 
@@ -796,8 +800,8 @@ the recurrence mark and its next date and offers no Reopen, because the task is 
 
 ### Requirement: Project management (R35)
 
-The operator SHALL be able to create a project from the sidebar (the Add project row under More,
-or the one an empty project list shows) and from the command palette
+The operator SHALL be able to create a project from the sidebar (Add project on the Projects
+heading, or the row an empty project list shows) and from the command palette
 ("Add project", per the copy rule in [design.md](design.md) § Copy); rename it; give it one of the eight
 neutral shard icons, or keep the default one; drag projects to reorder the sidebar, with the
 order surviving a restart; archive and unarchive it; and delete it.
@@ -805,7 +809,7 @@ order surviving a restart; archive and unarchive it; and delete it.
 - **Archive** MUST hide the project from the sidebar and the pickers, and MUST exclude its tasks
   from Today, Upcoming, Waiting on me and label views. An "Archived projects" list in the sidebar
   footer shows archived projects, each with Unarchive. The project's own view still opens from that
-  list.
+  list. While an archived project's own page is open, its row stays in the sidebar (R1).
 - **Delete** of a project with no open task MUST happen at once with an undo toast. Delete of a
   project with open tasks MUST first ask for confirmation in a dialog that names the open-task
   count; on confirmation those tasks move to the Inbox and the project note is deleted (R25: to
@@ -841,7 +845,7 @@ order surviving a restart; archive and unarchive it; and delete it.
 
 - **Given** a project "Old launch" with a task due today
 - **When** the operator archives it
-- **Then** it leaves the sidebar, the task no longer shows in Today, and "Archived projects" lists "Old launch" with Unarchive
+- **Then** it leaves the sidebar (from its own page, once they leave it), the task no longer shows in Today, and "Archived projects" lists "Old launch" with Unarchive
 
 #### Scenario: Delete a project with tasks
 

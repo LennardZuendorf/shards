@@ -139,7 +139,6 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
         await route.continue();
       });
       const requested = page.waitForRequest("**/assets/SearchView-*.js");
-      await page.getByRole("button", { name: "More", exact: true }).click();
       await page.getByRole("link", { name: /^Search/ }).click();
       await requested;
       await expect(page.getByRole("navigation", { name: "Breadcrumb" })).toContainText("Search");
@@ -503,7 +502,7 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
           assert.ok(footer && footer.y + footer.height < viewport.height, "palette footer is inside the window");
           await page.keyboard.press("Escape");
           await expect(palette).toBeHidden();
-          // The Search page sits behind the sidebar's More row; `/` opens it from any pane state.
+          // `/` opens the Search page from any pane state.
           await page.evaluate(() => document.activeElement?.blur());
           await page.keyboard.press("/");
           await expect(page.getByRole("textbox", { name: "Search", exact: true })).toBeVisible();
