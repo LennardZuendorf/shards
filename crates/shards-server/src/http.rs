@@ -28,6 +28,7 @@ use tokio::time::Sleep;
 
 use crate::admin;
 use crate::hub::{Hub, Kind};
+use crate::mcp;
 
 const MAX_BODY: usize = 4 * 1024 * 1024;
 
@@ -112,6 +113,9 @@ pub async fn serve_with(
         let connection = http1::Builder::new()
             .timer(TokioTimer::new())
             .header_read_timeout(limits.header)
+            // A client that hangs up after its request still gets it run: without this the
+            // request is dropped at the end of the stream, and a sent write is lost.
+            .half_close(true)
             .serve_connection(io, TowerToHyperService::new(app.clone()))
             .with_upgrades();
         let mut stopped = stopped.clone();
@@ -211,6 +215,7 @@ fn router(hub: Arc<Hub>, body_timeout: Duration) -> Router {
         .route("/health", get(health))
         .route("/admin/{*path}", any(admin::serve))
         .fallback(|| async { not_found() })
+        .merge(mcp::routes(hub.clone()))
         .layer(middleware::from_fn_with_state(
             Outer {
                 hub: hub.clone(),

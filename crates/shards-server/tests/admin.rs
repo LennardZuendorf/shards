@@ -60,6 +60,9 @@ async fn tokens(hub: &TestHub) -> Vec<Value> {
 }
 
 /// The status a key gets on a route. A route nothing serves yet answers 404 once the key passed.
+/// What `/mcp` answers a good key here: the request names no content type it accepts.
+const PAST_THE_KEY: u16 = 406;
+
 async fn status(hub: &TestHub, path: &str, token: &str) -> u16 {
     hub.request("POST", path, Some(token), b"{}").await.status
 }
@@ -324,7 +327,7 @@ async fn a_key_of_one_kind_opens_nothing_else() {
         agent["token"].as_str().unwrap(),
         device["token"].as_str().unwrap(),
     );
-    assert_eq!(status(&hub, "/mcp", agent).await, 404);
+    assert_eq!(status(&hub, "/mcp", agent).await, PAST_THE_KEY);
     assert_eq!(status(&hub, "/sync", device).await, 404);
     assert_eq!(status(&hub, "/mcp", device).await, 401);
     assert_eq!(status(&hub, "/sync", agent).await, 401);
@@ -345,7 +348,7 @@ async fn a_revoked_key_is_refused_on_its_next_call() {
         made["token"].as_str().unwrap(),
     );
     assert!(id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'));
-    assert_eq!(status(&hub, "/mcp", token).await, 404);
+    assert_eq!(status(&hub, "/mcp", token).await, PAST_THE_KEY);
     let path = format!("tokens/{id}");
     let gone = admin(&hub, "DELETE", &path, Value::Null).await;
     assert_eq!((gone.status, gone.body.as_str()), (204, ""));
@@ -371,7 +374,7 @@ async fn the_301st_call_in_a_minute_is_refused() {
         tokio::time::sleep(Duration::from_millis(60_000 - into)).await;
     }
     for call in 1..=300 {
-        assert_eq!(status(&hub, "/mcp", one).await, 404, "call {call}");
+        assert_eq!(status(&hub, "/mcp", one).await, PAST_THE_KEY, "call {call}");
     }
     // Refused before the body is read: nothing of the declared body is sent.
     let head = support::head("POST", "/mcp", Some(one), "content-length: 10\r\n");

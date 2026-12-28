@@ -9,7 +9,10 @@ use tokio::sync::{watch, OwnedSemaphorePermit, Semaphore};
 
 use crate::env::Env;
 use crate::keys;
-use crate::vault::{now_ms, Faults, SharedVault, StartError, Vault};
+use crate::vault::{now_ms, Faults, SharedVault, StartError};
+
+pub use crate::keys::principal;
+pub use crate::vault::{Vault, WriteError};
 
 /// How many calls may wait for the vault.
 const QUEUE: usize = 64;
