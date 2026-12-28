@@ -41,6 +41,11 @@ const SECTIONS: [string, string, IconComponent][] = [
   ["about", "About", InfoIcon],
 ];
 
+const ABOUT_LINKS = [
+  ["GitHub repository", "https://github.com/LennardZuendorf/shards"],
+  ["Report a bug", "https://github.com/LennardZuendorf/shards/issues/new"],
+] as const;
+
 const SPACE_META: Record<SpaceName, { label: string; icon: IconComponent }> = {
   tasks: { label: "Tasks", icon: ShardsGlyph.task },
   notes: { label: "Notes", icon: ShardsGlyph.note },
@@ -503,6 +508,20 @@ export function SettingsView() {
               <div className="text-[15px] font-semibold tracking-tight">Shards{s?.version ? ` ${s.version}` : ""}</div>
               <div className="text-[13px] text-muted-foreground">The multiplayer task manager for humans and agents — backed by Markdown you own.</div>
               <div className="mt-1 text-xs text-muted-foreground">Local-first · Sustainable Use License · your vault, your files.</div>
+              {/* Plain anchors: the browser opens a new tab, and the desktop opener plugin takes the same click. */}
+              <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
+                {ABOUT_LINKS.map(([text, href]) => (
+                  <a
+                    key={href}
+                    href={href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="rounded-sm text-[13px] underline underline-offset-2 outline-none hover:text-muted-foreground focus-visible:ring-3 focus-visible:ring-ring"
+                  >
+                    {text}
+                  </a>
+                ))}
+              </div>
             </div>
           </div>
         </Section>
@@ -515,7 +534,7 @@ export function SettingsView() {
 /** Mini mock of the app in each palette (fixed colors, independent of the active theme). */
 function ThemePreview({ mode }: { mode: ThemeMode }) {
   const half = (dark: boolean) => (
-    <div className={cn("flex h-full flex-1 gap-1.5 bg-background p-2", dark && "dark")}>
+    <div className={cn("flex h-full flex-1 gap-1.5 bg-background p-2", dark ? "dark" : "light")}>
       <div className="w-1/4 space-y-1 rounded-sm bg-sidebar p-1">
         <div className="h-1.5 w-3/4 rounded-full bg-primary" />
         <div className="h-1 w-full rounded-full bg-foreground/15" />

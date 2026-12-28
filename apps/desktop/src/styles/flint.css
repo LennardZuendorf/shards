@@ -1,6 +1,7 @@
 /* ==========================================================================
    Shards · design tokens (design system v5)
-   Tailwind 4 + shadcn/ui. Light = :root, dark = .dark on <html>. Dark is the
+   Tailwind 4 + shadcn/ui. Light = :root, dark = .dark on <html>. .light and
+   .dark also re-scope one subtree (the theme previews). Dark is the
    default mode. A graphite frame, quiet panels, graphite for where you are,
    carnelian for what needs you.
    Spec: docs/spec/tech/design-system/design-tokens.md.
@@ -14,7 +15,7 @@
    ========================================================================== */
 
 /* ---------- 1. Raw Shards tokens: LIGHT ---------- */
-:root {
+:root, .light {
   /* surfaces, back -> front (lighter = higher) */
   --sh-frame:       #D3D3D2;
   --sh-tray:        #DFDFDD;
@@ -111,7 +112,7 @@
 }
 
 /* ---------- 4. shadcn mapping (no component restructuring needed) ---------- */
-:root, .dark {
+:root, .light, .dark {
   --background:           var(--sh-card);    /* main pane                  */
   --foreground:           var(--sh-fg);
   --card:                 var(--sh-card);
@@ -220,7 +221,7 @@
 }
 
 /* Existing component utilities resolve to the Flint semantic vocabulary. */
-:root, .dark {
+:root, .light, .dark {
   --carnelian: var(--sh-carnelian);
   --carnelian-bg: var(--sh-carnelian-bg);
   --line-strong: var(--sh-line-strong);
@@ -255,7 +256,7 @@
 }
 
 /* Task surfaces (List, Board, Table, query bar, task popovers): rhythm from the approved v2 mock. */
-:root, .dark {
+:root, .light, .dark {
   --task-gutter:          16px;   /* page gutter below the sm breakpoint     */
   --task-row-inset:       24px;   /* table rows and headers from the card edge */
   --task-row-h:           48px;   /* comfortable                             */
@@ -273,7 +274,7 @@
   --task-row-selected: var(--sh-task-selected);
 }
 @media (min-width: 40rem) {
-  :root, .dark { --task-gutter: 32px; }
+  :root, .light, .dark { --task-gutter: 32px; }
 }
 
 /* Shared surfaces; screen composition stays in typed React components. */
