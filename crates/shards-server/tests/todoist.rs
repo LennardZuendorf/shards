@@ -221,6 +221,8 @@ async fn agents_write_while_a_request_is_held_and_the_run_pushes_what_they_wrote
     let mut held = setup.fake.hold("POST ");
     let run = setup.start_run();
     held.arrived().await;
+    // The task written below is the one whose push is held.
+    assert_eq!(setup.fake.posts(), ["POST /api/v1/tasks/100"]);
 
     let id = setup.task("Alpha edited").0;
     let other = setup.task("Charlie edited").0;
@@ -446,6 +448,44 @@ async fn a_failed_commit_stops_the_run_and_restores_the_files() {
         files
     };
     assert_eq!(bases(&after), bases(&before));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_volume_that_cannot_be_written_stops_the_run_before_the_next_request() {
+    let fail = Arc::new(AtomicBool::new(false));
+    let armed = fail.clone();
+    let mut options = options();
+    options.faults = Arc::new(move |point| {
+        if matches!(point, Point::Apply(_)) && armed.load(Ordering::SeqCst) {
+            return Err(std::io::Error::other("volume not writable"));
+        }
+        Ok(())
+    });
+    let setup = setup_with(three(), options).await;
+    setup.linked_and_edited().await;
+    let mut held = setup.fake.hold("POST ");
+    let run = setup.start_run();
+    held.arrived().await;
+    fail.store(true, Ordering::SeqCst);
+    held.release();
+    run.await.unwrap();
+
+    let posts = setup.fake.posts();
+    assert_eq!(posts.len(), 1, "{posts:?}");
+    assert_eq!(setup.fake.lines().last(), posts.last());
+
+    // The committed step reaches the volume with the next write.
+    fail.store(false, Ordering::SeqCst);
+    setup.append("Charlie edited", "after").await;
+    let sent = posts[0].rsplit('/').next().unwrap();
+    assert_eq!(
+        snapshot_title(&setup, sent),
+        setup.fake.task(sent)["content"]
+    );
+    setup.fake.clear();
+    setup.run().await;
+    assert_eq!(setup.fake.posts().len(), 2);
+    assert!(!setup.fake.posts().contains(&posts[0]));
 }
 
 #[tokio::test(flavor = "multi_thread")]

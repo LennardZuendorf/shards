@@ -74,6 +74,7 @@ pub fn run(hub: &Hub, next_due: Option<DateTime<Utc>>) {
         stopped: stopped.clone(),
         base: hub.env().todoist_url.clone(),
         token,
+        agent: agent(),
     };
     let options = SyncOptions::new(Source::Hub, false).deferring_outcome();
     let result = sync_with(&config, Path::new(""), options, Box::new(exchange));
@@ -162,6 +163,7 @@ struct HubExchange {
     stopped: Rc<RefCell<Option<Stop>>>,
     base: String,
     token: String,
+    agent: ureq::Agent,
 }
 
 impl HubExchange {
@@ -171,6 +173,10 @@ impl HubExchange {
         if let Some(vault) = turn.as_mut() {
             let failed = |error: WriteError| Stop::Failed(cause(&error).into());
             vault.keep().map_err(failed)?;
+            // A commit the volume does not hold yet must not be followed by a request.
+            if !vault.healthy() {
+                return Err(failed(WriteError::Unavailable));
+            }
             // Checked only here: a request already sent always gets its reply recorded.
             if !enabled(vault).map_err(failed)? {
                 return Err(Stop::SwitchedOff);
@@ -194,7 +200,7 @@ impl Exchange for HubExchange {
         }
         // `release` leaves the changes to restore, so it takes a new hold to go on.
         self.release().map_err(|stop| self.stop(stop))?;
-        let sent = send(&self.base, &self.token, path, payload);
+        let sent = send(&self.agent, &self.base, &self.token, path, payload);
         let mut vault = self.shared.clone().blocking_lock_owned();
         if let Err(error) = vault.begin() {
             self.stop(Stop::Failed(cause(&error).into()));
@@ -209,8 +215,19 @@ impl Exchange for HubExchange {
     }
 }
 
+/// No redirects, so the token goes to the configured host only.
+fn agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(TIMEOUT))
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .build()
+        .into()
+}
+
 /// One request, sent again while Todoist answers 429.
 fn send(
+    agent: &ureq::Agent,
     base: &str,
     token: &str,
     path: &str,
@@ -219,12 +236,6 @@ fn send(
     if !path.starts_with("/api/") {
         return Err("refused a request outside /api/".into());
     }
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(TIMEOUT))
-        .max_redirects(0)
-        .http_status_as_error(false)
-        .build()
-        .into();
     let url = format!("{base}{path}");
     let bearer = format!("Bearer {token}");
     let mut attempt = 0;
@@ -282,13 +293,13 @@ fn send(
 
 #[cfg(test)]
 mod tests {
-    use super::send;
+    use super::{agent, send};
 
     #[test]
     fn a_path_outside_api_is_refused_before_it_is_sent() {
         for path in ["/sync/v9/sync", "api/v1/tasks", "//elsewhere/api/", ""] {
             // Nothing listens on port 9, so a send would fail with another error.
-            let refused = send("http://127.0.0.1:9", "token", path, None).err();
+            let refused = send(&agent(), "http://127.0.0.1:9", "token", path, None).err();
             assert_eq!(refused.as_deref(), Some("refused a request outside /api/"));
         }
     }
