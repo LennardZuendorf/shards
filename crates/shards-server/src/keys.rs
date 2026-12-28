@@ -183,6 +183,19 @@ pub fn lookup(
     .optional()
 }
 
+/// Whether this device has a key that works.
+pub(crate) fn device_connected(
+    c: &Connection,
+    device: &str,
+    now_ms: i64,
+) -> rusqlite::Result<bool> {
+    let sql = "SELECT EXISTS (SELECT 1 FROM tokens WHERE kind = ?1 AND agent = ?2 \
+               AND revoked IS NULL AND (expires IS NULL OR expires > ?3))";
+    c.query_row(sql, params![Kind::Device.name(), device, now_ms], |row| {
+        row.get(0)
+    })
+}
+
 /// A stored value that is not the JSON it must be.
 fn unreadable(error: serde_json::Error) -> rusqlite::Error {
     rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(error))

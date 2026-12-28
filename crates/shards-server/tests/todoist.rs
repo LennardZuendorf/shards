@@ -538,3 +538,252 @@ async fn a_missing_token_is_recorded_and_nothing_is_sent() {
     let error = setup.status()["last_error"].clone();
     assert_eq!(error, "Todoist: set TODOIST_TOKEN on the hub");
 }
+
+// The schedule and the two routes a linked laptop calls.
+
+fn now_ms() -> i64 {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    since.unwrap().as_millis() as i64
+}
+
+/// Poll until `done`, or fail.
+async fn until(what: &str, mut done: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !done() {
+        assert!(start.elapsed() < Duration::from_secs(10), "{what}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// Long enough for a run that should not start to show itself.
+async fn quiet() {
+    tokio::time::sleep(Duration::from_millis(300)).await;
+}
+
+impl Setup {
+    async fn device(&self, name: &str) -> (String, String) {
+        let grant = json!({"device": name, "days": 1});
+        let reply = admin(&self.hub, "POST", "tokens", grant).await;
+        let field = |name: &str| reply[name].as_str().unwrap().to_string();
+        (field("id"), field("token"))
+    }
+
+    async fn put(&self, key: &str, enabled: bool, interval: u64) -> (u16, Value) {
+        let body = json!({"enabled": enabled, "projects": ["Work"], "interval_secs": interval});
+        self.send("PUT", "/sync/todoist", key, &body.to_string())
+            .await
+    }
+
+    async fn run_now(&self, key: &str) -> (u16, Value) {
+        self.send("POST", "/sync/todoist/run", key, "").await
+    }
+
+    async fn send(&self, method: &str, path: &str, key: &str, body: &str) -> (u16, Value) {
+        let reply = self
+            .hub
+            .request(method, path, Some(key), body.as_bytes())
+            .await;
+        let value = serde_json::from_str(&reply.body).unwrap_or(Value::Null);
+        (reply.status, value)
+    }
+
+    fn next(&self) -> Option<i64> {
+        let db = rusqlite::Connection::open(self.hub.database()).unwrap();
+        let sql = "SELECT value FROM settings WHERE name = 'todoist_next'";
+        let value: Option<String> = db.query_row(sql, [], |row| row.get(0)).ok();
+        value.map(|value| value.parse().unwrap())
+    }
+
+    /// The state in the status file, or empty before the first run.
+    fn state(&self) -> String {
+        let path = self.volume().join(".shards/todoist/status.json");
+        let text = fs::read_to_string(path).unwrap_or_default();
+        let status: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+        status["state"].as_str().unwrap_or_default().to_string()
+    }
+
+    fn runs(&self) -> usize {
+        let lines = self.fake.lines();
+        lines
+            .iter()
+            .filter(|l| l.starts_with("GET /api/v1/projects"))
+            .count()
+    }
+
+    async fn ran(&self, state: &str) {
+        until("the run does not end", || self.state() == state).await;
+    }
+
+    /// Stop the hub, store when the next run is due, and start it again.
+    async fn restarted(self, next: i64) -> Setup {
+        let db = rusqlite::Connection::open(self.hub.database()).unwrap();
+        db.execute(
+            "INSERT OR REPLACE INTO settings (name, value) VALUES ('todoist_next', ?1)",
+            [next.to_string()],
+        )
+        .unwrap();
+        drop(db);
+        let mut options = options();
+        options.real_keys = true;
+        options.todoist.0 = Some(self.fake.url.clone());
+        let hub = self.hub.restart(options).await;
+        Setup { hub, ..self }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bad_todoist_body_is_refused_and_stores_nothing() {
+    let s = setup(Vec::new()).await;
+    let (_, key) = s.device("laptop").await;
+    for body in [
+        "[]",
+        r#"{"enabled": true, "projects": []}"#,
+        r#"{"enabled": "yes", "projects": [], "interval_secs": 0}"#,
+        r#"{"enabled": true, "projects": [1], "interval_secs": 0}"#,
+        r#"{"enabled": true, "projects": [], "interval_secs": -1}"#,
+        r#"{"enabled": true, "projects": [], "interval_secs": 1.5}"#,
+    ] {
+        let (status, reply) = s.send("PUT", "/sync/todoist", &key, body).await;
+        assert_eq!(status, 400, "{body}: {reply}");
+    }
+    assert_eq!(s.next(), None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_device_that_switched_todoist_on_changes_it_while_its_key_lives() {
+    let s = setup(Vec::new()).await;
+    let (id, laptop) = s.device("laptop").await;
+    let (_, desktop) = s.device("desktop").await;
+
+    let (status, reply) = s.put(&laptop, true, 300).await;
+    assert_eq!(status, 200);
+    let expected = json!({"enabled": true, "projects": ["Work"], "interval_secs": 300});
+    assert_eq!(reply, expected);
+    let (status, reply) = s.put(&desktop, false, 300).await;
+    assert_eq!(status, 409);
+    let message = "another device turned Todoist on; only it can change it";
+    assert_eq!(reply["error"], message);
+
+    admin(&s.hub, "DELETE", &format!("tokens/{id}"), Value::Null).await;
+    assert_eq!(s.put(&desktop, false, 300).await.0, 200);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn run_now_is_refused_while_todoist_is_off() {
+    let s = setup(Vec::new()).await;
+    let (_, key) = s.device("laptop").await;
+    assert_eq!(s.put(&key, false, 300).await.0, 200);
+    let (status, reply) = s.run_now(&key).await;
+    assert_eq!((status, &reply["error"]), (409, &json!("Todoist is off")));
+    assert_eq!(s.next(), None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn interval_zero_runs_once_and_again_only_when_asked() {
+    let s = setup(three()).await;
+    let (_, key) = s.device("laptop").await;
+    assert_eq!(s.put(&key, true, 0).await.0, 200);
+    s.ran("idle").await;
+    until("the next time stays", || s.next().is_none()).await;
+    assert_eq!(s.status().get("next_due").and_then(Value::as_str), None);
+    let runs = s.runs();
+    quiet().await;
+    assert_eq!(s.runs(), runs);
+
+    assert_eq!(s.run_now(&key).await.0, 202);
+    until("no second run", || s.runs() > runs).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_interval_under_a_minute_runs_every_minute() {
+    let s = setup(Vec::new()).await;
+    let (_, key) = s.device("laptop").await;
+    let before = now_ms();
+    assert_eq!(s.put(&key, true, 1).await.0, 200);
+    s.ran("idle").await;
+    let next = s.next().unwrap();
+    assert!(
+        (before + 60_000..=now_ms() + 60_000).contains(&next),
+        "{next}"
+    );
+    let shown = s.status()["next_due"].as_str().unwrap().to_string();
+    let shown = chrono::DateTime::parse_from_rfc3339(&shown).unwrap();
+    assert_eq!(shown.timestamp(), next / 1000);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_next_time_is_stored_before_the_run_and_runs_do_not_overlap() {
+    let s = setup(three()).await;
+    let (_, key) = s.device("laptop").await;
+    let mut held = s.fake.hold("GET /api");
+    let before = now_ms();
+    assert_eq!(s.put(&key, true, 300).await.0, 200);
+    held.arrived().await;
+    assert!(s.next().unwrap() >= before + 300_000);
+
+    assert_eq!(s.run_now(&key).await.0, 202);
+    let second = s.start_run();
+    quiet().await;
+    assert!(!second.is_finished());
+    assert_eq!(s.state(), "running");
+    assert_eq!(s.status()["consecutive_failures"], 0);
+
+    held.release();
+    second.await.unwrap();
+    until("the asked run does not start", || s.runs() >= 3).await;
+    s.ran("idle").await;
+    assert_eq!(s.status()["consecutive_failures"], 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn switching_off_returns_only_after_the_run_ended() {
+    let s = setup(three()).await;
+    let (_, key) = s.device("laptop").await;
+    let mut held = s.fake.hold("GET /api");
+    assert_eq!(s.put(&key, true, 300).await.0, 200);
+    held.arrived().await;
+
+    let off = s.put(&key, false, 300);
+    tokio::pin!(off);
+    let early = tokio::time::timeout(Duration::from_millis(300), off.as_mut()).await;
+    assert!(early.is_err(), "it did not wait for the run");
+    held.release();
+    assert_eq!(off.await.0, 200);
+    assert_eq!(s.state(), "off");
+    assert_eq!(s.next(), None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_missed_run_starts_once_after_a_restart_whatever_the_status_says() {
+    for (interval, kept) in [(300, true), (0, false)] {
+        let s = setup(three()).await;
+        let (_, key) = s.device("laptop").await;
+        assert_eq!(s.put(&key, true, interval).await.0, 200);
+        s.ran("idle").await;
+        // What a stop in the middle of a run leaves.
+        let status = json!({"state": "running", "consecutive_failures": 0, "source": "hub"});
+        let path = s.volume().join(".shards/todoist/status.json");
+        fs::write(path, status.to_string()).unwrap();
+        let runs = s.runs();
+
+        let before = now_ms();
+        let s = s.restarted(before - 3_600_000).await;
+        s.ran("idle").await;
+        quiet().await;
+        assert_eq!(s.runs(), runs + 1, "interval {interval}");
+        match s.next() {
+            Some(next) => assert!(kept && next >= before + 300_000, "{next}"),
+            None => assert!(!kept),
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stored_time_starts_a_run_when_it_comes() {
+    let s = setup(three()).await;
+    let due = now_ms() + 1_500;
+    let s = s.restarted(due).await;
+    assert_eq!(s.runs(), 0);
+    s.ran("idle").await;
+    assert!(now_ms() >= due);
+}

@@ -29,6 +29,7 @@ use tokio::time::Sleep;
 use crate::admin;
 use crate::hub::{Hub, Kind};
 use crate::mcp;
+use crate::todoist;
 
 const MAX_BODY: usize = 4 * 1024 * 1024;
 
@@ -83,6 +84,7 @@ pub async fn serve_with(
     let places = Arc::new(Semaphore::new(limits.connections));
     let (stopping, stopped) = watch::channel(());
     let mut connections = JoinSet::new();
+    let mut scheduler = tokio::spawn(todoist::schedule(hub.clone(), stopped.clone()));
     let mut stop = std::pin::pin!(stop);
     loop {
         let accept = async {
@@ -143,6 +145,13 @@ pub async fn serve_with(
         .is_err()
     {
         connections.shutdown().await;
+    }
+    // A run in progress gets the same time to end.
+    if tokio::time::timeout(limits.deadline, &mut scheduler)
+        .await
+        .is_err()
+    {
+        scheduler.abort();
     }
     retry.abort();
     hub.settle().await;
@@ -221,6 +230,7 @@ fn router(hub: Arc<Hub>, body_timeout: Duration) -> Router {
         .fallback(|| async { not_found() })
         .merge(mcp::routes(hub.clone()))
         .merge(crate::sync::routes())
+        .merge(todoist::routes())
         .layer(middleware::from_fn_with_state(
             Outer {
                 hub: hub.clone(),

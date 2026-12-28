@@ -4,6 +4,9 @@
 //! A step is on the volume before its request is sent. A stop is final: every later request is
 //! refused, and what was not committed is restored.
 
+mod routes;
+mod schedule;
+
 use std::cell::RefCell;
 use std::io::Read;
 use std::path::Path;
@@ -15,6 +18,9 @@ use shards::todoist::status::{self, Source};
 use shards::todoist::{sync_with, Exchange, ExchangeReply, SyncOptions, SyncOutcome};
 
 use crate::hub::{Hub, SharedVault, Vault, WriteError};
+
+pub(crate) use routes::routes;
+pub(crate) use schedule::schedule;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_REPLY_BYTES: usize = 8 * 1024 * 1024;
@@ -48,8 +54,9 @@ enum Outcome {
 }
 
 /// Sync once with Todoist, if it is switched on. `next_due` is when the caller runs it again.
-/// It blocks, so call it from a blocking thread.
+/// Runs never overlap: a second one waits. It blocks, so call it from a blocking thread.
 pub fn run(hub: &Hub, next_due: Option<DateTime<Utc>>) {
+    let _only = hub.todoist_turn().blocking_lock();
     let shared = hub.vault();
     let mut vault = shared.clone().blocking_lock_owned();
     match enabled(&vault) {

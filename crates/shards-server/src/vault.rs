@@ -16,7 +16,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use rustix::fs::{flock, FlockOperation};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use shards::config::{from_table, Config};
 use shards::storage::atomic::atomic_replace;
 use shards::storage::trash::Policy;
@@ -248,7 +248,7 @@ impl From<rusqlite::Error> for WriteError {
 }
 
 /// The hub's Todoist settings, as `settings` stores them.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TodoistSettings {
     pub enabled: bool,
     pub projects: Vec<String>,
@@ -257,6 +257,8 @@ pub struct TodoistSettings {
     #[serde(default)]
     pub device: Option<String>,
 }
+
+const SET_SETTING: &str = "INSERT OR REPLACE INTO settings (name, value) VALUES (?1, ?2)";
 
 /// The commit transaction, for what a caller stores together with its files.
 pub struct Records<'tx> {
@@ -666,6 +668,80 @@ impl Vault {
         self.setting("todoist")?
             .map(|json| serde_json::from_str(&json).map_err(|_| WriteError::Storage))
             .transpose()
+    }
+
+    /// Refuse Todoist settings that give no config.
+    pub fn check_todoist(&self, todoist: &TodoistSettings) -> Result<(), WriteError> {
+        let c = self.conn()?;
+        let settings = keys::settings(c)?;
+        let agents = keys::agents(c)?;
+        self.config_for(settings.as_ref(), agents, Some(todoist.clone()))?;
+        Ok(())
+    }
+
+    /// Store the Todoist settings. Switched on they ask for a run now, switched off they
+    /// forget the next one.
+    pub fn store_todoist(
+        &mut self,
+        settings: &TodoistSettings,
+        now_ms: i64,
+    ) -> Result<(), WriteError> {
+        self.readable()?;
+        let json = serde_json::to_string(settings).map_err(|_| WriteError::Storage)?;
+        let next = settings
+            .enabled
+            .then(|| self.asked_at(now_ms))
+            .transpose()?;
+        let store = self.db.conn.unchecked_transaction()?;
+        store.execute(SET_SETTING, ["todoist", &json])?;
+        match next {
+            Some(at) => store.execute(SET_SETTING, ["todoist_next", &at.to_string()])?,
+            None => store.execute("DELETE FROM settings WHERE name = 'todoist_next'", [])?,
+        };
+        store.commit()?;
+        Ok(())
+    }
+
+    /// When the next Todoist run is due, in milliseconds since 1970.
+    pub fn todoist_next(&self) -> Result<Option<i64>, WriteError> {
+        self.readable()?;
+        self.setting("todoist_next")?
+            .map(|text| text.parse().map_err(|_| WriteError::Storage))
+            .transpose()
+    }
+
+    pub fn set_todoist_next(&mut self, at: Option<i64>) -> Result<(), WriteError> {
+        let c = self.conn()?;
+        match at {
+            Some(at) => c.execute(SET_SETTING, ["todoist_next", &at.to_string()])?,
+            None => c.execute("DELETE FROM settings WHERE name = 'todoist_next'", [])?,
+        };
+        Ok(())
+    }
+
+    /// Make a run due now. The stored time is always a new one, so that a run that ends
+    /// does not clear a request made while it ran.
+    pub fn ask_todoist(&mut self, now_ms: i64) -> Result<(), WriteError> {
+        let at = self.asked_at(now_ms)?;
+        self.set_todoist_next(Some(at))
+    }
+
+    fn asked_at(&self, now_ms: i64) -> Result<i64, WriteError> {
+        let taken = self.todoist_next()? == Some(now_ms);
+        Ok(now_ms.saturating_add(i64::from(taken)))
+    }
+
+    /// Forget the time `due`, unless another one replaced it.
+    pub fn clear_todoist_next(&mut self, due: i64) -> Result<(), WriteError> {
+        if self.todoist_next()? == Some(due) {
+            self.set_todoist_next(None)?;
+        }
+        Ok(())
+    }
+
+    /// Whether this device still has a live key.
+    pub fn device_connected(&self, device: &str) -> Result<bool, WriteError> {
+        Ok(keys::device_connected(self.key_table(), device, now_ms())?)
     }
 
     /// The keys, which no content commit touches: a valid key is not refused for one whose

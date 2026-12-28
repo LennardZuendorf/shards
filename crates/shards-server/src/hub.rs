@@ -5,14 +5,14 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use tokio::sync::{watch, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{watch, Notify, OwnedSemaphorePermit, Semaphore};
 
 use crate::env::Env;
 use crate::keys;
 use crate::vault::{now_ms, Faults, StartError};
 
 pub use crate::keys::principal;
-pub use crate::vault::{SharedVault, Vault, WriteError};
+pub use crate::vault::{SharedVault, TodoistSettings, Vault, WriteError};
 
 /// How many calls may wait for the vault.
 const QUEUE: usize = 64;
@@ -62,6 +62,10 @@ pub struct Hub {
     revocations: watch::Sender<()>,
     /// True once the server stops. Every open stream holds a receiver.
     closing: watch::Sender<bool>,
+    /// Sent when the time of the next Todoist run changed.
+    todoist_wake: Notify,
+    /// Held by the one Todoist run.
+    todoist_turn: tokio::sync::Mutex<()>,
     /// Per key: the minute it last called in, and how often.
     calls: Mutex<HashMap<String, (u64, u32)>>,
 }
@@ -86,12 +90,23 @@ impl Hub {
             revocations: watch::Sender::new(()),
             closing: watch::Sender::new(false),
             calls: Mutex::default(),
+            todoist_wake: Notify::new(),
+            todoist_turn: tokio::sync::Mutex::new(()),
         }))
     }
 
     /// The vault itself, for work that takes the lock more than once.
     pub(crate) fn vault(&self) -> SharedVault {
         self.vault.clone()
+    }
+
+    pub(crate) fn todoist_wake(&self) -> &Notify {
+        &self.todoist_wake
+    }
+
+    /// Taken for a whole Todoist run, always before the vault.
+    pub(crate) fn todoist_turn(&self) -> &tokio::sync::Mutex<()> {
+        &self.todoist_turn
     }
 
     pub fn env(&self) -> &Env {
