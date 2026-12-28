@@ -275,8 +275,8 @@ pub async fn serve(hub: Arc<Hub>, listener: tokio::net::TcpListener, stop: impl 
 
 **Files:** Create `tests/timing.rs`; modify `scripts/check.ts`
 
-- [ ] **Step 1: Write the test** `a_vault_of_5000_tasks_answers_within_two_seconds`, a port of the case in `services/shards-hub/test/hub.test.ts`: seed 5,000 tasks, then over `/mcp`, sending `accept-encoding: gzip`, run its seven calls (list, next, get, append, new, search, get) and assert each succeeds in under 2 s, printing each time. Mark it `#[cfg_attr(debug_assertions, ignore)]`, as `crates/shards-host/tests/timing.rs` does, and add the release run beside that one in `check.ts` `e2e()`.
-- [ ] **Step 2:** `cargo test --release -p shards-server --test timing -- --nocapture` → PASS. Add no lock-free read path. Commit `test(hub): hold call time on a large vault`.
+- [x] **Step 1: Write the test** `a_vault_of_5000_tasks_answers_within_two_seconds`, a port of the case in `services/shards-hub/test/hub.test.ts`: seed 5,000 tasks, then over `/mcp`, sending `accept-encoding: gzip`, run its seven calls (list, next, get, append, new, search, get) and assert each succeeds in under 2 s, printing each time. Mark it `#[cfg_attr(debug_assertions, ignore)]`, as `crates/shards-host/tests/timing.rs` does, and add the release run beside that one in `check.ts` `e2e()`.
+- [x] **Step 2:** `cargo test --release -p shards-server --test timing -- --nocapture` → PASS. Add no lock-free read path. Commit `test(hub): hold call time on a large vault`.
 
 ### Task 13: e2e on the native binary
 
