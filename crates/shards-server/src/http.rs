@@ -216,6 +216,7 @@ fn router(hub: Arc<Hub>, body_timeout: Duration) -> Router {
         .route("/admin/{*path}", any(admin::serve))
         .fallback(|| async { not_found() })
         .merge(mcp::routes(hub.clone()))
+        .merge(crate::sync::routes())
         .layer(middleware::from_fn_with_state(
             Outer {
                 hub: hub.clone(),

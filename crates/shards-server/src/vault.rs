@@ -773,6 +773,11 @@ impl Vault {
         self.commit_step(None::<fn(&Records) -> rusqlite::Result<()>>)
     }
 
+    /// Whether the last commit's outcome cannot be read back.
+    pub fn unknown(&self) -> bool {
+        self.unknown
+    }
+
     /// The newest revision.
     pub fn head(&self) -> u64 {
         self.head

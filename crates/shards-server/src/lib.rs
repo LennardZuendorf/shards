@@ -8,4 +8,5 @@ pub mod http;
 pub mod hub;
 pub mod keys;
 mod mcp;
+mod sync;
 pub mod vault;

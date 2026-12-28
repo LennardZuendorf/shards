@@ -328,7 +328,7 @@ async fn a_key_of_one_kind_opens_nothing_else() {
         device["token"].as_str().unwrap(),
     );
     assert_eq!(status(&hub, "/mcp", agent).await, PAST_THE_KEY);
-    assert_eq!(status(&hub, "/sync", device).await, 404);
+    assert_eq!(status(&hub, "/sync", device).await, 400);
     assert_eq!(status(&hub, "/mcp", device).await, 401);
     assert_eq!(status(&hub, "/sync", agent).await, 401);
     assert_eq!(status(&hub, "/sync/restore", agent).await, 401);
@@ -386,7 +386,7 @@ async fn the_301st_call_in_a_minute_is_refused() {
     assert_eq!(reply.header("retry-after"), Some("60"));
     assert_eq!(
         status(&hub, "/sync", two).await,
-        404,
+        400,
         "each key has its own count"
     );
 }

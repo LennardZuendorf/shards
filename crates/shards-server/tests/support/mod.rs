@@ -32,6 +32,7 @@ pub struct Options {
     pub secret: Option<&'static str>,
     /// Look keys up in the database, as `serve` does, instead of the test lookup.
     pub real_keys: bool,
+    pub max_vault_bytes: Option<u64>,
 }
 
 impl Default for Options {
@@ -41,6 +42,7 @@ impl Default for Options {
             limits: Limits::default(),
             secret: Some(SECRET),
             real_keys: false,
+            max_vault_bytes: None,
         }
     }
 }
@@ -61,7 +63,18 @@ impl TestHub {
     }
 
     pub async fn start_with(options: Options) -> TestHub {
-        let data = tempfile::tempdir().unwrap();
+        TestHub::start_in(tempfile::tempdir().unwrap(), options).await
+    }
+
+    /// Stop, then serve the same data directory again.
+    pub async fn restart(mut self, options: Options) -> TestHub {
+        self.stop().await;
+        let TestHub { hub, _data, .. } = self;
+        drop(hub);
+        TestHub::start_in(_data, options).await
+    }
+
+    async fn start_in(data: tempfile::TempDir, options: Options) -> TestHub {
         let path = data.path().to_str().unwrap().to_string();
         let mut env = Env::read(|name| match name {
             "SHARDS_DATA_DIR" => Some(path.clone()),
@@ -70,6 +83,9 @@ impl TestHub {
         })
         .unwrap();
         env.admin_secret = options.secret.map(String::from);
+        if let Some(bytes) = options.max_vault_bytes {
+            env.max_vault_bytes = bytes;
+        }
         let hub = if options.real_keys {
             Hub::open(env, options.faults)
         } else {
