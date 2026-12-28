@@ -49,6 +49,14 @@ pub struct Policy {
 }
 
 impl Policy {
+    /// Always the vault's own `.shards/trash`, whatever the environment says.
+    pub fn vault() -> Policy {
+        Policy {
+            mode: Mode::Vault,
+            system_root: None,
+        }
+    }
+
     pub fn from_environment() -> Result<Self> {
         let mode = mode()?;
         let root = if mode == Mode::Auto {

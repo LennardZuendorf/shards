@@ -252,6 +252,13 @@ impl Config {
         }
     }
 
+    /// The same config with deletes placed as `policy` says.
+    pub fn with_trash_policy(&self, policy: crate::storage::trash::Policy) -> Config {
+        let mut next = self.clone();
+        next.trash_policy = Some(policy);
+        next
+    }
+
     /// A copy of this config acting as another identity (`session-start --owner`).
     pub fn with_agent(&self, agent: Option<&str>) -> Config {
         let mut next = self.clone();
