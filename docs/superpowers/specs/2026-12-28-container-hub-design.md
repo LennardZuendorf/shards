@@ -254,10 +254,10 @@ docker run -d --name shards-hub -p 127.0.0.1:8080:8080 -v shards-data:/data \
 
 Each phase leaves `task check` green and the Worker working until phase 5.
 
-1. **Server and storage.** Crate, working copy, journal, startup check, keys, admin, health, `/mcp`.
-   Done when crash and MCP tests pass.
+1. **Server and storage.** Todoist exchange seam in the core, crate, working copy, journal, startup
+   check, keys, admin, health, `/mcp`. Done when seam, crash and MCP tests pass.
 2. **Sync.** `/sync`, restore, stream, limits. Done when the e2e cases without Todoist pass on the binary.
-3. **Todoist.** Exchange seam in the core, schedule, status. Done when the full e2e passes on the binary
+3. **Todoist.** Hub exchange, schedule, status. Done when the full e2e passes on the binary
    and the Worker suites still pass.
 4. **Image.** Dockerfile, compose example, guide, CI. Done when the full e2e passes on the image.
 5. **Worker removal.** Delete `services/shards-hub`, `crates/shards-hub`, `wrangler.jsonc` and the

@@ -24,7 +24,7 @@
 
 ## Review Focus
 
-1. A secret file that ends in a newline (the normal Docker secret): accepted, newline ignored. Task 2.
+1. A secret file that ends in a newline (the normal Docker secret): accepted, newline ignored. Task 3.
 2. A volume with symlinks, `.DS_Store`, swap files or binary files: never followed out of the vault, never deleted, startup succeeds. Task 6.
 3. A request body between 2 and 4 MiB on a route other than `/sync`: accepted (`axum`'s own 2 MB default must be off). Task 7.
 4. A client that disconnects during a write: the write still commits. Task 9.
