@@ -1,22 +1,128 @@
 import assert from 'node:assert/strict';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { rmSync } from 'node:fs';
+import { open, readdir, readFile } from 'node:fs/promises';
+import { createInterface } from 'node:readline';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { unstable_startWorker as startWorker } from 'wrangler';
 
 export const ADMIN = 'test-admin-secret-test-admin-secret';
 
-/** One local hub with its own storage, and the ways into it. */
-export function hub(storage: string) {
-  const persist = `${import.meta.dirname}/${storage}`;
-  rmSync(persist, { recursive: true, force: true });
+/** What differs between the Worker in the local runtime and the `shards-server` binary. */
+interface Backend {
+  start(vars: Record<string, string>): Promise<URL>;
+  stop(): Promise<void>;
+  files(): Promise<Record<string, string>>;
+  /** A value that changes when a Todoist run ends. */
+  runs(): Promise<string>;
+}
+
+function workerHub(persist: string): Backend {
   let worker: Awaited<ReturnType<typeof startWorker>>;
   let url: URL;
+  const admin = async (path: string): Promise<any> => (await fetch(new URL(path, url), { headers: { authorization: `Bearer ${ADMIN}` } })).json();
 
-  const start = async (vars: Record<string, string> = {}) => {
+  const start = async (vars: Record<string, string>) => {
     const bindings = Object.fromEntries(Object.entries(vars).map(([name, value]) => [name, { type: 'plain_text' as const, value }]));
     worker = await startWorker({ bindings, config: `${import.meta.dirname}/wrangler.jsonc`, dev: { server: { port: 0 }, inspector: false, logLevel: 'error', watch: false, persist } });
     await worker.ready;
     url = await worker.url;
+    return url;
+  };
+  return {
+    start,
+    stop: () => worker.dispose(),
+    files: () => admin('/admin/test/files'),
+    runs: async () => String(await admin('/admin/test/runs')),
+  };
+}
+
+/** Servers still running, killed even if a test is cut off. */
+const servers = new Set<ChildProcess>();
+process.on('exit', () => servers.forEach((child) => child.kill('SIGKILL')));
+
+/** The files of the volume, read from disk. Lock files and what the hub does not keep are left out. */
+async function volume(root: string, folder = '', found: Record<string, string> = {}): Promise<Record<string, string>> {
+  const gone = (error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error;
+    return null;
+  };
+  for (const entry of (await readdir(`${root}/${folder}`, { withFileTypes: true }).catch(gone)) ?? []) {
+    const path = folder ? `${folder}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) {
+      if (entry.name !== '.locks' && path !== '.shards/trash') await volume(root, path, found);
+    } else if (!(path.startsWith('.shards/') && entry.name.endsWith('.lock')) && !entry.name.startsWith('.shards-hub-write-')) {
+      const text = await readFile(`${root}/${path}`, 'utf8').catch(gone);
+      if (text !== null) found[path] = text;
+    }
+  }
+  return found;
+}
+
+function nativeHub(binary: string, data: string): Backend {
+  let child: ChildProcess | null = null;
+
+  return {
+    async start(vars) {
+      // Built from nothing, so that no real secret, proxy or data folder is in reach.
+      const env = { ADMIN_SECRET: ADMIN, PORT: '0', SHARDS_DATA_DIR: data, ...vars };
+      const started = spawn(binary, ['serve'], { env, stdio: ['ignore', 'pipe', 'inherit'] });
+      servers.add(started);
+      started.once('exit', () => servers.delete(started));
+      child = started;
+      const port = await new Promise<string>((resolve, reject) => {
+        createInterface({ input: started.stdout }).on('line', (line) => {
+          const [, at] = line.match(/^shards-server listening on .*:(\d+)$/) ?? [];
+          if (at) resolve(at);
+        });
+        started.once('error', reject);
+        started.once('exit', (code, signal) => reject(new Error(`${binary} stopped before it listened: ${signal ?? code}`)));
+      });
+      return new URL(`http://127.0.0.1:${port}`);
+    },
+    async stop() {
+      const running = child;
+      child = null;
+      if (!running || running.exitCode !== null || running.signalCode !== null) return;
+      const exited = new Promise<number | null>((resolve) => running.once('exit', resolve));
+      const killer = setTimeout(() => running.kill('SIGKILL'), 10_000);
+      running.kill('SIGTERM');
+      const code = await exited;
+      clearTimeout(killer);
+      assert.equal(code, 0, 'shards-server did not stop cleanly on SIGTERM');
+    },
+    files: () => volume(`${data}/vault`),
+    // The status file is replaced whole, so its time tells apart two runs that end within the same
+    // second. A run in progress is waited out.
+    async runs() {
+      for (const deadline = Date.now() + 30_000; ; await new Promise((done) => setTimeout(done, 20))) {
+        const file = await open(`${data}/vault/.shards/todoist/status.json`).catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== 'ENOENT') throw error;
+          return null;
+        });
+        if (!file) return '';
+        try {
+          const { state, last_started } = JSON.parse(await file.readFile('utf8'));
+          if (state !== 'running') return `${last_started} ${(await file.stat({ bigint: true })).mtimeNs}`;
+        } finally {
+          await file.close();
+        }
+        assert.ok(Date.now() < deadline, 'a Todoist run does not end');
+      }
+    },
+  };
+}
+
+/** One local hub with its own storage, and the ways into it: `shards-server` when `SHARDS_HUB_BIN` names it. */
+export function hub(storage: string) {
+  const persist = `${import.meta.dirname}/${storage}`;
+  rmSync(persist, { recursive: true, force: true });
+  const binary = process.env.SHARDS_HUB_BIN;
+  const backend = binary ? nativeHub(binary, persist) : workerHub(persist);
+  let url: URL;
+
+  const start = async (vars: Record<string, string> = {}) => {
+    url = await backend.start(vars);
   };
   const request = (method: string, path: string, secret: string, body?: unknown) =>
     fetch(new URL(path, url), { method, headers: { authorization: `Bearer ${secret}` }, body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body) });
@@ -44,7 +150,7 @@ export function hub(storage: string) {
   return {
     listen,
     start,
-    stop: () => worker.dispose(),
+    stop: () => backend.stop(),
     url: (path: string) => new URL(path, url),
     request,
     admin,
@@ -58,7 +164,8 @@ export function hub(storage: string) {
       await client.connect(new StreamableHTTPClientTransport(new URL('/mcp', url), { requestInit: { headers: { authorization: `Bearer ${token}` } } }));
       return client;
     },
-    files: async (): Promise<Record<string, string>> => (await admin('GET', 'test/files')).json() as any,
+    files: () => backend.files(),
+    runs: () => backend.runs(),
   };
 }
 

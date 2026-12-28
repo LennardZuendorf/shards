@@ -1,13 +1,14 @@
 /**
  * Task sync end to end: two laptops running the real binaries, the real Durable Object in the local
- * Workers runtime, and a fake Todoist. Run with `pnpm test:e2e`.
+ * Workers runtime, and a fake Todoist. Run with `pnpm test:e2e`. With `SHARDS_HUB_BIN` set, the hub
+ * is that `shards-server` binary instead. `SHARDS_BIN_DIR` holds the laptops' binaries.
  */
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, openSync, closeSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { connect as tcpConnect, createServer, type AddressInfo, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { after, before, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Client } from '@modelcontextprotocol/client';
@@ -15,8 +16,9 @@ import { FakeTodoist, task as todoistTask } from './fake-todoist.ts';
 import { ADMIN, call, hub } from './harness.ts';
 
 const REPO = join(import.meta.dirname, '../../..');
-const SHARDS = join(REPO, 'target/debug/shards');
-const DAEMON = join(REPO, 'target/debug/shards-daemon');
+const BIN_DIR = resolve(process.env.SHARDS_BIN_DIR || join(REPO, 'target/debug'));
+const SHARDS = join(BIN_DIR, 'shards');
+const DAEMON = join(BIN_DIR, 'shards-daemon');
 for (const bin of [SHARDS, DAEMON])
   if (!existsSync(bin)) throw new Error(`${bin} is missing. Build it first: cargo build -p shards -p shards-host --bins (from ${REPO})`);
 
@@ -422,12 +424,11 @@ scenario(
     const agent = await w.agent();
     const device = (await w.server.issue({ device: 'observer' })).token as string;
 
-    const get = async (path: string): Promise<any> => (await w.server.admin('GET', `test/${path}`)).json();
     /** One hub run, asked for the way a person does it on the laptop. */
     const run = async () => {
-      const before = (await get('runs')) as number;
+      const before = await w.server.runs();
       await a.ok('todoist', 'sync');
-      await until('the hub to run Todoist', 10_000, async () => (await get('runs')) > before);
+      await until('the hub to run Todoist', 10_000, async () => (await w.server.runs()) !== before);
       const status = JSON.parse((await w.server.files())['.shards/todoist/status.json'] ?? 'null');
       assert.equal(status?.last_error ?? null, null, JSON.stringify(status));
     };
@@ -478,7 +479,7 @@ scenario(
     };
     assert.deepEqual(await localStatus(), { state: 'off', source: 'hub', last_error: null });
 
-    const hubRuns = (await get('runs')) as number;
+    const hubRuns = await w.server.runs();
     assert.equal((await w.server.request('POST', '/sync/todoist/run', device)).status, 409);
     todoist.tasks.set('103', todoistTask('103', 'After unlink', { updated_at: new Date().toISOString() }));
     await a.ok('task', 'update', kept, '--title', 'Retitled after unlink');
@@ -490,7 +491,7 @@ scenario(
     assert.deepEqual(todoist.posts(), ['POST /api/v1/tasks/102'], 'only the retitle is sent');
     const titles = [...a.tasks().values()].map((task) => field(task.text, 'title')).sort();
     assert.deepEqual(titles, ['Added in Todoist', 'After unlink', 'Retitled after unlink'], 'no duplicate and nothing back from the dead on A');
-    assert.equal(await get('runs'), hubRuns, 'the hub still runs Todoist');
+    assert.equal(await w.server.runs(), hubRuns, 'the hub still runs Todoist');
     assert.equal((await w.state()).tasks.size, 2, 'the hub got no more tasks after unlink');
   },
   () => ({ TODOIST_URL: todoist.url, TODOIST_TOKEN }),
@@ -739,12 +740,11 @@ async function linkedPair(w: World) {
   await a.setup(w.url);
   const b = await w.laptop('mac-b', { unit: 0 });
   await b.setup(w.url);
-  const runs = async (): Promise<number> => (await w.server.admin('GET', 'test/runs')).json() as Promise<number>;
   /** One finished hub run, asked for on A. */
   const run = async () => {
-    const before = await runs();
+    const before = await w.server.runs();
     await a.ok('todoist', 'sync');
-    await until('the hub to run Todoist', 10_000, async () => (await runs()) > before);
+    await until('the hub to run Todoist', 10_000, async () => (await w.server.runs()) !== before);
     const status = JSON.parse((await w.server.files())['.shards/todoist/status.json'] ?? 'null');
     assert.equal(status?.last_error ?? null, null, JSON.stringify(status));
   };
