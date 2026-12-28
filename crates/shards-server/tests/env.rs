@@ -123,3 +123,13 @@ fn the_todoist_url_override_is_used_without_spaces_or_a_trailing_slash() {
     let env = read(&[("TODOIST_URL", " http://127.0.0.1:9/ \n")]).unwrap();
     assert_eq!(env.todoist_url, "http://127.0.0.1:9");
 }
+
+#[test]
+fn an_unusable_admin_secret_is_flagged_and_dropped() {
+    let env = read(&[("ADMIN_SECRET", "short")]).unwrap();
+    assert_eq!(env.admin_secret, None);
+    assert!(env.admin_secret_unusable);
+    for usable in [&[("ADMIN_SECRET", SECRET)][..], &[]] {
+        assert!(!read(usable).unwrap().admin_secret_unusable);
+    }
+}

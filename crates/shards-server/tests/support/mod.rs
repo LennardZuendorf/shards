@@ -1,0 +1,176 @@
+#![allow(dead_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use shards_server::env::Env;
+use shards_server::http::{serve_with, Limits};
+use shards_server::hub::{Grant, Hub, Kind, Lookup};
+use shards_server::vault::Faults;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
+
+pub const SECRET: &str = "0123456789abcdef0123456789abcdef";
+/// The only key the test lookup knows, for both kinds.
+pub const KEY: &str = "shards_known";
+
+pub struct TestHub {
+    pub addr: SocketAddr,
+    pub hub: Arc<Hub>,
+    stop: Option<oneshot::Sender<()>>,
+    task: JoinHandle<std::io::Result<()>>,
+    _data: tempfile::TempDir,
+}
+
+pub struct Options {
+    pub faults: Faults,
+    pub limits: Limits,
+    pub secret: Option<&'static str>,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Options {
+            faults: Arc::new(|_| Ok(())),
+            limits: Limits::default(),
+            secret: Some(SECRET),
+        }
+    }
+}
+
+fn lookup() -> Lookup {
+    Arc::new(|_, _: Kind, key| {
+        (key == KEY).then(|| Grant {
+            id: "k1".into(),
+            name: "tester".into(),
+            scopes: vec!["tasks:write".into()],
+        })
+    })
+}
+
+impl TestHub {
+    pub async fn start() -> TestHub {
+        TestHub::start_with(Options::default()).await
+    }
+
+    pub async fn start_with(options: Options) -> TestHub {
+        let data = tempfile::tempdir().unwrap();
+        let path = data.path().to_str().unwrap().to_string();
+        let mut env = Env::read(|name| match name {
+            "SHARDS_DATA_DIR" => Some(path.clone()),
+            "PORT" => Some("0".into()),
+            _ => None,
+        })
+        .unwrap();
+        env.admin_secret = options.secret.map(String::from);
+        let hub = Hub::open_with(env, options.faults, lookup()).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (stop, stopped) = oneshot::channel::<()>();
+        let task = tokio::spawn(serve_with(
+            hub.clone(),
+            listener,
+            async move {
+                let _ = stopped.await;
+            },
+            options.limits,
+        ));
+        TestHub {
+            addr,
+            hub,
+            stop: Some(stop),
+            task,
+            _data: data,
+        }
+    }
+
+    /// Ask the server to stop and wait until `serve` returns.
+    pub async fn stop(&mut self) {
+        let _ = self.stop.take().unwrap().send(());
+        (&mut self.task).await.unwrap().unwrap();
+    }
+
+    pub async fn connect(&self) -> TcpStream {
+        TcpStream::connect(self.addr).await.unwrap()
+    }
+
+    /// Send only what is given, then read one response.
+    pub async fn send(&self, bytes: &[u8]) -> Reply {
+        let mut stream = self.connect().await;
+        stream.write_all(bytes).await.unwrap();
+        read_reply(&mut stream).await
+    }
+
+    pub async fn request(
+        &self,
+        method: &str,
+        path: &str,
+        bearer: Option<&str>,
+        body: &[u8],
+    ) -> Reply {
+        let mut bytes = head(
+            method,
+            path,
+            bearer,
+            &format!("content-length: {}\r\n", body.len()),
+        );
+        bytes.extend_from_slice(body);
+        self.send(&bytes).await
+    }
+}
+
+pub fn head(method: &str, path: &str, bearer: Option<&str>, more: &str) -> Vec<u8> {
+    let auth = bearer.map_or(String::new(), |b| format!("authorization: Bearer {b}\r\n"));
+    format!("{method} {path} HTTP/1.1\r\nhost: hub\r\n{auth}{more}\r\n").into_bytes()
+}
+
+#[derive(Debug)]
+pub struct Reply {
+    pub status: u16,
+    pub headers: String,
+    pub body: String,
+}
+
+impl Reply {
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers.lines().find_map(|line| {
+            let (key, value) = line.split_once(':')?;
+            key.eq_ignore_ascii_case(name).then(|| value.trim())
+        })
+    }
+}
+
+pub async fn read_reply(stream: &mut TcpStream) -> Reply {
+    let read = async {
+        let mut got = Vec::new();
+        let mut chunk = [0; 4096];
+        loop {
+            let text = String::from_utf8_lossy(&got).into_owned();
+            if let Some((headers, body)) = text.split_once("\r\n\r\n") {
+                let status = headers.split(' ').nth(1).unwrap().parse().unwrap();
+                let reply = Reply {
+                    status,
+                    headers: headers.to_string(),
+                    body: body.to_string(),
+                };
+                let length: usize = reply
+                    .header("content-length")
+                    .unwrap_or("0")
+                    .parse()
+                    .unwrap();
+                if reply.body.len() >= length {
+                    return reply;
+                }
+            }
+            let n = stream.read(&mut chunk).await.unwrap();
+            assert!(n > 0, "closed without a response: {text:?}");
+            got.extend_from_slice(&chunk[..n]);
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), read)
+        .await
+        .expect("no response in 5 s")
+}

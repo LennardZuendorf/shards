@@ -1,0 +1,320 @@
+//! The outer HTTP layer, health and the server loop.
+
+use std::future::Future;
+use std::io;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::task::{Context, Poll};
+use std::time::Duration;
+
+use axum::body::Body;
+use axum::extract::{DefaultBodyLimit, Request, State};
+use axum::http::{header, Method, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::{Json, Router};
+use http_body_util::{BodyExt, LengthLimitError, Limited};
+use hyper::server::conn::http1;
+use hyper_util::rt::{TokioIo, TokioTimer};
+use hyper_util::service::TowerToHyperService;
+use sha2::{Digest, Sha256};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{watch, OwnedSemaphorePermit, Semaphore};
+use tokio::task::JoinSet;
+
+use crate::hub::{Hub, Kind};
+
+const MAX_BODY: usize = 4 * 1024 * 1024;
+
+/// The server's timeouts and bounds. Tests shorten them.
+#[derive(Clone, Copy)]
+pub struct Limits {
+    /// To receive the request head.
+    pub header: Duration,
+    /// To receive the request body.
+    pub body: Duration,
+    /// Open connections; the next one waits.
+    pub connections: usize,
+    /// For open connections to finish after a stop.
+    pub deadline: Duration,
+    /// Between retries of an unfinished write.
+    pub retry: Duration,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits {
+            header: Duration::from_secs(10),
+            body: Duration::from_secs(30),
+            connections: 256,
+            deadline: Duration::from_secs(30),
+            retry: Duration::from_secs(5),
+        }
+    }
+}
+
+pub async fn serve(
+    hub: Arc<Hub>,
+    listener: TcpListener,
+    stop: impl Future<Output = ()>,
+) -> io::Result<()> {
+    serve_with(hub, listener, stop, Limits::default()).await
+}
+
+/// Serve until `stop`, then drain the connections and wait for the running call.
+pub async fn serve_with(
+    hub: Arc<Hub>,
+    listener: TcpListener,
+    stop: impl Future<Output = ()>,
+    limits: Limits,
+) -> io::Result<()> {
+    println!("shards-server listening on {}", listener.local_addr()?);
+    let retry = tokio::spawn(retry(hub.clone(), limits.retry));
+    let app = router(hub.clone(), limits.body);
+    let places = Arc::new(Semaphore::new(limits.connections));
+    let (stopping, stopped) = watch::channel(());
+    let mut connections = JoinSet::new();
+    let mut stop = std::pin::pin!(stop);
+    loop {
+        let accept = async {
+            let place = places.clone().acquire_owned().await.ok();
+            (listener.accept().await, place)
+        };
+        let (accepted, place) = tokio::select! {
+            () = &mut stop => break,
+            next = accept => next,
+        };
+        while connections.try_join_next().is_some() {}
+        let (stream, place) = match (accepted, place) {
+            (Ok((stream, _)), Some(place)) => (stream, place),
+            (Err(error), _) => {
+                eprintln!("shards-server: cannot accept a connection: {error}");
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                continue;
+            }
+            // The semaphore is never closed.
+            (Ok(_), None) => break,
+        };
+        let io = TokioIo::new(Counted {
+            stream,
+            _place: place,
+        });
+        let connection = http1::Builder::new()
+            .timer(TokioTimer::new())
+            .header_read_timeout(limits.header)
+            .serve_connection(io, TowerToHyperService::new(app.clone()))
+            .with_upgrades();
+        let mut stopped = stopped.clone();
+        connections.spawn(async move {
+            let mut connection = std::pin::pin!(connection);
+            // A connection error is the client's: nothing to report.
+            tokio::select! {
+                _ = connection.as_mut() => {}
+                _ = stopped.changed() => {
+                    connection.as_mut().graceful_shutdown();
+                    let _ = connection.await;
+                }
+            }
+        });
+    }
+    drop(listener);
+    let _ = stopping.send(());
+    let drained = async { while connections.join_next().await.is_some() {} };
+    if tokio::time::timeout(limits.deadline, drained)
+        .await
+        .is_err()
+    {
+        connections.shutdown().await;
+    }
+    retry.abort();
+    hub.settle().await;
+    Ok(())
+}
+
+async fn retry(hub: Arc<Hub>, every: Duration) {
+    loop {
+        tokio::time::sleep(every).await;
+        hub.retry().await;
+    }
+}
+
+/// A socket that holds its connection place, also after an upgrade.
+struct Counted {
+    stream: TcpStream,
+    _place: OwnedSemaphorePermit,
+}
+
+impl AsyncRead for Counted {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_read(cx, buf)
+    }
+}
+
+impl AsyncWrite for Counted {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.stream).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_shutdown(cx)
+    }
+}
+
+#[derive(Clone)]
+struct Outer {
+    hub: Arc<Hub>,
+    body_timeout: Duration,
+}
+
+fn router(hub: Arc<Hub>, body_timeout: Duration) -> Router {
+    Router::new()
+        .route("/health", get(health))
+        .fallback(|| async { not_found() })
+        .layer(middleware::from_fn_with_state(
+            Outer {
+                hub: hub.clone(),
+                body_timeout,
+            },
+            outer,
+        ))
+        .layer(DefaultBodyLimit::disable())
+        .with_state(hub)
+}
+
+async fn health(State(hub): State<Arc<Hub>>) -> Response {
+    if hub.healthy().await {
+        "ok".into_response()
+    } else {
+        (StatusCode::SERVICE_UNAVAILABLE, "unavailable").into_response()
+    }
+}
+
+enum Route {
+    Health,
+    Key(Kind),
+    Admin,
+}
+
+fn route(path: &str) -> Option<Route> {
+    match path {
+        "/health" => Some(Route::Health),
+        "/mcp" => Some(Route::Key(Kind::Agent)),
+        "/sync" => Some(Route::Key(Kind::Device)),
+        _ if path.starts_with("/sync/") => Some(Route::Key(Kind::Device)),
+        _ if path.starts_with("/admin/") => Some(Route::Admin),
+        _ => None,
+    }
+}
+
+/// Every refusal that needs no body comes first, in this order: declared size, bearer prefix,
+/// route, admin secret, key. Then the bounded body, then a queue place.
+async fn outer(State(outer): State<Outer>, mut request: Request, next: Next) -> Response {
+    let declared = request
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok()?.parse::<u64>().ok());
+    if declared.is_some_and(|length| length > MAX_BODY as u64) {
+        return too_large();
+    }
+    let bearer = bearer(&request).map(String::from);
+    let route = route(request.uri().path());
+    if matches!(route, Some(Route::Key(_)))
+        && !bearer.as_deref().is_some_and(|b| b.starts_with("shards_"))
+    {
+        return unauthorized();
+    }
+    match route {
+        None => return not_found(),
+        Some(Route::Health) if request.method() == Method::GET => return next.run(request).await,
+        Some(Route::Health) => return not_found(),
+        Some(Route::Admin) => {
+            let Some(secret) = outer.hub.env().admin_secret.as_deref() else {
+                return problem(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "ADMIN_SECRET must be set to 32 to 512 letters, digits and symbols, without spaces",
+                );
+            };
+            // Digests, so neither the length nor a matching prefix shows in timing.
+            if bearer.is_none_or(|b| Sha256::digest(b) != Sha256::digest(secret)) {
+                return problem(
+                    StatusCode::UNAUTHORIZED,
+                    "the admin secret is missing or wrong",
+                );
+            }
+        }
+        Some(Route::Key(kind)) => {
+            let grant = match bearer {
+                Some(key) => outer.hub.lookup(kind, &key).await,
+                None => None,
+            };
+            let Some(grant) = grant else {
+                return unauthorized();
+            };
+            request.extensions_mut().insert(grant);
+        }
+    }
+    let (parts, body) = request.into_parts();
+    let read = Limited::new(body, MAX_BODY).collect();
+    let body = match tokio::time::timeout(outer.body_timeout, read).await {
+        Ok(Ok(body)) => body.to_bytes(),
+        Ok(Err(error)) if error.is::<LengthLimitError>() => return too_large(),
+        Ok(Err(_)) => return problem(StatusCode::BAD_REQUEST, "cannot read the request body"),
+        Err(_) => {
+            let timeout = problem(
+                StatusCode::REQUEST_TIMEOUT,
+                "the request body took too long",
+            );
+            return ([(header::CONNECTION, "close")], timeout).into_response();
+        }
+    };
+    let mut request = Request::from_parts(parts, Body::from(body));
+    let Ok(slot) = outer.hub.reserve() else {
+        let busy = problem(StatusCode::SERVICE_UNAVAILABLE, "the hub is busy");
+        return ([(header::RETRY_AFTER, "1")], busy).into_response();
+    };
+    request.extensions_mut().insert(slot);
+    next.run(request).await
+}
+
+/// `Authorization: Bearer <token>`: 1 to 512 bytes without spaces.
+fn bearer(request: &Request) -> Option<&str> {
+    let value = request
+        .headers()
+        .get(header::AUTHORIZATION)?
+        .to_str()
+        .ok()?;
+    let (scheme, token) = value.split_once(' ')?;
+    let fits = (1..=512).contains(&token.len()) && !token.contains(char::is_whitespace);
+    (scheme.eq_ignore_ascii_case("bearer") && fits).then_some(token)
+}
+
+fn problem(status: StatusCode, message: &str) -> Response {
+    (status, Json(serde_json::json!({ "error": message }))).into_response()
+}
+
+fn not_found() -> Response {
+    problem(StatusCode::NOT_FOUND, "not found")
+}
+
+fn too_large() -> Response {
+    problem(StatusCode::PAYLOAD_TOO_LARGE, "request body is over 4 MiB")
+}
+
+fn unauthorized() -> Response {
+    let challenge = [(header::WWW_AUTHENTICATE, r#"Bearer realm="shards""#)];
+    (StatusCode::UNAUTHORIZED, challenge, "Unauthorized").into_response()
+}

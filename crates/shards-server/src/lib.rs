@@ -3,4 +3,6 @@
 
 pub mod db;
 pub mod env;
+pub mod http;
+pub mod hub;
 pub mod vault;

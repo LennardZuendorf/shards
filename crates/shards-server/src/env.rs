@@ -9,6 +9,8 @@ const TODOIST_API: &str = "https://api.todoist.com";
 pub struct Env {
     /// `None` when unset or unusable; the admin routes then answer 503.
     pub admin_secret: Option<String>,
+    /// `ADMIN_SECRET` was set, but `serve` cannot use it and must say so.
+    pub admin_secret_unusable: bool,
     pub todoist_token: Option<String>,
     pub todoist_url: String,
     pub port: u16,
@@ -19,11 +21,14 @@ pub struct Env {
 impl Env {
     pub fn read(var: impl Fn(&str) -> Option<String>) -> Result<Env, String> {
         let var = |name: &str| var(name).filter(|value| !value.is_empty());
-        let admin_secret = secret(&var, "ADMIN_SECRET")?.filter(|secret| {
+        let set = secret(&var, "ADMIN_SECRET")?;
+        let was_set = set.is_some();
+        let admin_secret = set.filter(|secret| {
             (32..=512).contains(&secret.len()) && secret.bytes().all(|b| b.is_ascii_graphic())
         });
         let max_vault_mb: u64 = number(&var, "SHARDS_MAX_VAULT_MB", 1024)?;
         Ok(Env {
+            admin_secret_unusable: was_set && admin_secret.is_none(),
             admin_secret,
             todoist_token: secret(&var, "TODOIST_TOKEN")?,
             todoist_url: todoist_url(var("TODOIST_URL"))?,
