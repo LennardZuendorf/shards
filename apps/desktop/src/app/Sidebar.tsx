@@ -29,7 +29,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { CSS } from "@dnd-kit/utilities";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { AddProjectDialog } from "@/components/task/AddProjectDialog";
 import { ProjectDialogs, ProjectMenuItems } from "@/components/task/ProjectMenu";
 import { LabelDialogs, LabelMenuItems, type LabelDialog } from "@/components/task/LabelMenu";
@@ -50,7 +50,7 @@ import { shellRoutes } from "@/lib/nav";
 import { useConnection } from "@/lib/query";
 import { navigate, paths, useRoute, type RouteName } from "@/lib/router";
 import type { Project, Task } from "@/lib/types";
-import { PREF_KEYS } from "@/lib/ui-contract";
+import { PREF_KEYS, type NavSectionId } from "@/lib/ui-contract";
 import type { SavedView } from "@/lib/view-state";
 import { cn } from "@/lib/utils";
 import { SIDEBAR_FOOTER, SIDEBAR_SECTIONS } from "./nav-lists";
@@ -146,16 +146,58 @@ function NavItem({
   );
 }
 
-function SectionLabel({ children, open }: { children: ReactNode; open: boolean }) {
+/**
+ * A collapsing group's saved choice. A group that must be on screen (it holds the current view, or
+ * an error) is open; closing it then is for this visit only and never rewrites the saved choice.
+ */
+function useSectionOpen(key: string, fallback: boolean, forced: boolean, path: string) {
+  const [saved, setSaved] = usePersistedOpen(key, fallback);
+  const [closedOn, setClosedOn] = useState<string | null>(null);
+  useEffect(() => setClosedOn(null), [path]);
+  return [
+    forced ? closedOn !== path : saved,
+    (open: boolean) => {
+      if (forced) setClosedOn(open ? null : path);
+      else setSaved(open);
+    },
+  ] as const;
+}
+
+/** A sidebar group with a collapsing heading. Its own actions sit on the heading, never inside it. */
+function Section({
+  title,
+  open,
+  onOpenChange,
+  action,
+  className,
+  children,
+}: {
+  title: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  action?: ReactNode;
+  className?: string;
+  children: ReactNode;
+}) {
   return (
-    <CollapsibleTrigger asChild>
-      <SidebarGroupLabel asChild className="group/label cursor-pointer gap-1 text-[13px] font-normal text-muted-foreground hover:text-foreground">
-        <button type="button">
-          {children}
-          <ChevronRightIcon className={cn("ml-0.5 size-3! transition-transform duration-150", open && "rotate-90")} />
-        </button>
-      </SidebarGroupLabel>
-    </CollapsibleTrigger>
+    <Collapsible open={open} onOpenChange={onOpenChange} asChild>
+      <SidebarGroup className={cn("p-0", className)}>
+        <div className="flex items-center gap-1 pr-1">
+          <CollapsibleTrigger asChild>
+            <SidebarGroupLabel asChild className="min-w-0 flex-1 cursor-pointer gap-1 text-[13px] font-normal text-muted-foreground hover:text-foreground">
+              <button type="button">
+                {title}
+                <ChevronRightIcon className={cn("ml-0.5 size-3! transition-transform duration-150", open && "rotate-90")} />
+              </button>
+            </SidebarGroupLabel>
+          </CollapsibleTrigger>
+          {action}
+        </div>
+        <CollapsibleContent>
+          <SidebarGroupContent>{children}</SidebarGroupContent>
+        </CollapsibleContent>
+      </SidebarGroup>
+    </Collapsible>
   );
 }
 
@@ -308,17 +350,19 @@ export function AppSidebar() {
   const membersLoaded = useMembers().isFetched;
   const open = useTasks();
   const conn = useConnection();
-  const [labelOpen, setLabelOpen] = usePersistedOpen("shards.sidebar.labels", false);
   const [showArchived, setShowArchived] = usePersistedOpen("shards.sidebar.archived", false);
   const archivedCount = projects.data?.filter((p) => p.archived).length ?? 0;
+  const currentProject = route.name === "project" ? route.params.id : null;
   // The order the host sorts by (`order` on the project note), applied once so the list, the
   // drop plan and the rows agree; a drag writes that same number back (`useReorderProjects`).
-  const shown = useMemo(() => orderProjects(projects.data?.filter((p) => showArchived || !p.archived) ?? []), [projects.data, showArchived]);
+  const shown = useMemo(
+    () => orderProjects(projects.data?.filter((p) => showArchived || !p.archived || p.id === currentProject) ?? []),
+    [projects.data, showArchived, currentProject],
+  );
   const reorder = useReorderProjects();
   const [allLabels, setAllLabels] = useState(false);
   const [addProject, setAddProject] = useState(false);
   const [projectDialog, setProjectDialog] = useState<ProjectDialog>(null);
-  const [moreSaved, setMoreSaved] = usePersistedOpen(PREF_KEYS.navMore, false);
   const [viewDialog, setViewDialog] = useState<ViewDialog>(null);
   const saved = useSavedViews();
   const viewQuery = useViewQueryContext();
@@ -357,6 +401,13 @@ export function AppSidebar() {
   const favLabels = favorites.map((n) => labels.find((l) => l.name === n) ?? { name: n, count: 0 });
   const otherLabels = labels.filter((l) => !favorites.includes(l.name));
   const shownLabels = [...favLabels, ...(allLabels ? otherLabels : otherLabels.slice(0, 8))];
+  // The current label is listed even when it is past the first few or has no open task.
+  const currentLabel = route.name === "label" ? route.params.name : null;
+  if (currentLabel && !shownLabels.some((l) => l.name === currentLabel)) {
+    shownLabels.push(labels.find((l) => l.name === currentLabel) ?? { name: currentLabel, count: 0 });
+  }
+  const labelsError = open.isError && !open.data;
+  const projectsError = projects.isError && !projects.data;
   const is = (n: RouteName) => route.name === n;
   const highlighted = shellRoutes().includes(route.name) ? route.name : null;
   const navItem = (n: RouteName) => {
@@ -385,30 +436,19 @@ export function AppSidebar() {
     return <NavItem key={n} name={n} to={(paths[n as "inbox"] as () => string)()} active={is(n)} />;
   };
 
-  const teamRoutes = SIDEBAR_SECTIONS.find((x) => x.id === "agents")?.routes ?? [];
-  const moreRoutes = SIDEBAR_SECTIONS.find((x) => x.id === "more")?.routes ?? [];
-  // A view that lives behind More opens it, so the current item is always on screen.
-  const inMore = moreRoutes.includes(route.name) || route.name === "label";
-  // Closing it on such a view is for this visit only, and never rewrites the saved choice.
-  const [closedOn, setClosedOn] = useState<string | null>(null);
-  const [labelsClosedOn, setLabelsClosedOn] = useState<string | null>(null);
-  useEffect(() => {
-    setClosedOn(null);
-    setLabelsClosedOn(null);
-  }, [route.path]);
-  const moreOpen = inMore ? closedOn !== route.path : moreSaved;
-  const toggleMore = () => {
-    if (inMore) setClosedOn(moreOpen ? route.path : null);
-    else setMoreSaved(!moreOpen);
-  };
-  // The same on a label page: the Labels list is open, whatever the saved choice.
-  const onLabel = route.name === "label";
-  const labelsOpen = onLabel ? labelsClosedOn !== route.path : labelOpen;
-  const setLabelsOpen = (open: boolean) => {
-    if (onLabel) setLabelsClosedOn(open ? null : route.path);
-    else setLabelOpen(open);
-  };
+  const routesOf = (id: NavSectionId) => SIDEBAR_SECTIONS.find((x) => x.id === id)?.routes ?? [];
+  const [projectsOpen, setProjectsOpen] = useSectionOpen(PREF_KEYS.sidebarProjects, true, currentProject !== null || projectsError, route.path);
+  const [viewsOpen, setViewsOpen] = useSectionOpen(PREF_KEYS.sidebarViews, true, route.name === "view", route.path);
+  const [labelsOpen, setLabelsOpen] = useSectionOpen(PREF_KEYS.sidebarLabels, false, currentLabel !== null || labelsError, route.path);
   const dockedHidden = !isMobile && state === "collapsed";
+  const tray = isMobile ? "flint-tray p-2" : undefined;
+  const fixedGroup = (id: NavSectionId) => (
+    <SidebarGroup className={cn("p-0", tray)}>
+      <SidebarGroupContent>
+        <SidebarMenu>{routesOf(id).map(navItem)}</SidebarMenu>
+      </SidebarGroupContent>
+    </SidebarGroup>
+  );
   return (
     <Sidebar collapsible="offcanvas" inert={dockedHidden} aria-hidden={dockedHidden || undefined} className="h-auto border-r-0!">
       <SidebarHeader className="gap-1 px-3 pt-4 pb-1">
@@ -422,170 +462,156 @@ export function AppSidebar() {
         <Highlight
           controlledItems
           mode="parent"
-          // No pill under an item that More has folded away.
-          value={highlighted && (moreOpen || !moreRoutes.includes(highlighted)) ? highlighted : null}
+          value={highlighted}
           click={false}
           exitDelay={0}
           className="inset-0 rounded-(--radius-nav) bg-(--sh-selection) ring-1 ring-inset ring-(--sh-line-strong)"
           containerClassName="flex flex-col gap-6 pt-2 pb-2"
         >
-          <SidebarGroup className={cn("p-0", isMobile && "flint-tray p-2")}>
-            <SidebarGroupContent>
-              <SidebarMenu>{SIDEBAR_SECTIONS[0].routes.map(navItem)}</SidebarMenu>
-            </SidebarGroupContent>
-          </SidebarGroup>
+          {fixedGroup("search")}
+          {fixedGroup("tasks")}
 
-          <SidebarGroup className={cn("p-0", isMobile && "flint-tray p-2")}>
-            <SidebarGroupContent>
-                {/* The context wraps the list: its `role="status"` live region may not sit inside the `<ul>`. */}
-                <ProjectDragList projects={shown} onReorder={reorder.mutate}>
-                  <SidebarMenu>
-                    {projects.isLoading &&
-                      Array.from({ length: 3 }, (_, i) => (
-                        <SidebarMenuItem key={i}>
-                          <SidebarMenuSkeleton showIcon />
-                        </SidebarMenuItem>
-                      ))}
-                    {shown.map((p) => (
-                      <ProjectRow
-                        key={p.id}
-                        project={p}
-                        active={route.name === "project" && route.params.id === p.id}
-                        count={projectCounts ? (projectCounts.get(p.id) ?? 0) : p.open_count}
-                        onDialog={setProjectDialog}
-                      />
-                    ))}
-                    {projects.isError && !projects.data && (
-                      <LoadErrorRow what="projects" error={projects.error} onRetry={() => void projects.refetch()} />
-                    )}
-                    {archivedCount > 0 && (
-                      <SidebarMenuItem>
-                        <SidebarMenuButton
-                          size="sm"
-                          className="text-muted-foreground"
-                          aria-pressed={showArchived}
-                          onClick={() => setShowArchived(!showArchived)}
-                        >
-                          <ArchiveIcon />
-                          <span>{showArchived ? "Hide archived" : `Show archived (${archivedCount})`}</span>
-                        </SidebarMenuButton>
-                      </SidebarMenuItem>
-                    )}
-                    {projects.data && projects.data.length === 0 && (
-                      <SidebarMenuItem>
-                        <SidebarMenuButton onClick={() => setAddProject(true)} className="text-muted-foreground">
-                          <ShardsGlyph.add />
-                          <span>Add project</span>
-                        </SidebarMenuButton>
-                      </SidebarMenuItem>
-                    )}
-                  </SidebarMenu>
-                </ProjectDragList>
-              {saved.views.length > 0 && (
-                <SidebarMenu data-saved-views="">
-                  {saved.views.map((v) => (
-                    <ViewRow
-                      key={v.id}
-                      view={v}
-                      active={route.name === "view" && route.params.id === v.id}
-                      count={viewCounts.get(v.id) ?? null}
-                      modified={saved.modified.has(v.id)}
-                      onDialog={setViewDialog}
-                    />
-                  ))}
-                </SidebarMenu>
-              )}
-            </SidebarGroupContent>
-          </SidebarGroup>
-
-          <SidebarGroup className={cn("p-0", isMobile && "flint-tray p-2")}>
-            <SidebarGroupContent>
+          <Section
+            title="Projects"
+            open={projectsOpen}
+            onOpenChange={setProjectsOpen}
+            className={tray}
+            action={
+              <Button variant="ghost" size="icon-xs" className="text-muted-foreground" aria-label="Add project" title="Add project" onClick={() => setAddProject(true)}>
+                <ShardsGlyph.add />
+              </Button>
+            }
+          >
+            {/* The context wraps the list: its `role="status"` live region may not sit inside the `<ul>`. */}
+            <ProjectDragList projects={shown} onReorder={reorder.mutate}>
               <SidebarMenu>
-                {teamRoutes.map(navItem)}
-                <SidebarMenuItem>
-                  <SidebarMenuButton className={ACTIVE} aria-expanded={moreOpen} onClick={toggleMore}>
-                    <EllipsisIcon />
-                    <span>More</span>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
+                {projects.isLoading &&
+                  Array.from({ length: 3 }, (_, i) => (
+                    <SidebarMenuItem key={i}>
+                      <SidebarMenuSkeleton showIcon />
+                    </SidebarMenuItem>
+                  ))}
+                {shown.map((p) => (
+                  <ProjectRow
+                    key={p.id}
+                    project={p}
+                    active={route.name === "project" && route.params.id === p.id}
+                    count={projectCounts ? (projectCounts.get(p.id) ?? 0) : p.open_count}
+                    onDialog={setProjectDialog}
+                  />
+                ))}
+                {projectsError && (
+                  <LoadErrorRow what="projects" error={projects.error} onRetry={() => void projects.refetch()} />
+                )}
+                {archivedCount > 0 && (
+                  <SidebarMenuItem>
+                    <SidebarMenuButton
+                      size="sm"
+                      className="text-muted-foreground"
+                      aria-pressed={showArchived}
+                      onClick={() => setShowArchived(!showArchived)}
+                    >
+                      <ArchiveIcon />
+                      <span>{showArchived ? "Hide archived" : `Show archived (${archivedCount})`}</span>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                )}
+                {projects.data && projects.data.length === 0 && (
+                  <SidebarMenuItem>
+                    <SidebarMenuButton onClick={() => setAddProject(true)} className="text-muted-foreground">
+                      <ShardsGlyph.add />
+                      <span>Add project</span>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                )}
               </SidebarMenu>
-              {moreOpen && (
-                <div data-sidebar-more="" className="pl-4">
-                  <SidebarMenu>
-                    {moreRoutes.map(navItem)}
-                    <SidebarMenuItem>
-                      <SidebarMenuButton onClick={() => openNewView()} className={ACTIVE}>
-                        <ShardsGlyph.add />
-                        <span>New view</span>
+            </ProjectDragList>
+          </Section>
+
+          <Section
+            title="Views"
+            open={viewsOpen}
+            onOpenChange={setViewsOpen}
+            className={tray}
+            action={
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="ghost" size="icon-xs" className="text-muted-foreground" aria-label="Views actions" title="Views actions">
+                    <EllipsisIcon />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent side="right" align="start" className="w-48">
+                  <DropdownMenuItem onSelect={() => openNewView()}>
+                    <ShardsGlyph.add />
+                    New view
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => openManageViews()}>
+                    <SlidersHorizontalIcon />
+                    Manage views
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            }
+          >
+            {saved.views.length > 0 && (
+              <SidebarMenu data-saved-views="">
+                {saved.views.map((v) => (
+                  <ViewRow
+                    key={v.id}
+                    view={v}
+                    active={route.name === "view" && route.params.id === v.id}
+                    count={viewCounts.get(v.id) ?? null}
+                    modified={saved.modified.has(v.id)}
+                    onDialog={setViewDialog}
+                  />
+                ))}
+              </SidebarMenu>
+            )}
+          </Section>
+
+          {(shownLabels.length > 0 || labelsError) && (
+            <Section title="Labels" open={labelsOpen} onOpenChange={setLabelsOpen} className={tray}>
+              <SidebarMenu>
+                {labelsError && <LoadErrorRow what="labels" error={open.error} onRetry={() => void open.refetch()} />}
+                {shownLabels.map((l) => {
+                  const active = route.name === "label" && route.params.name === l.name;
+                  return (
+                    <SidebarMenuItem key={l.name}>
+                      <SidebarMenuButton asChild isActive={active} className={ACTIVE} size="sm">
+                        <a href={`#${paths.label(l.name)}`} onMouseEnter={() => preloadRoute("label")}>
+                          <ShardsGlyph.label className="text-muted-foreground" />
+                          <span>{l.name}</span>
+                        </a>
                       </SidebarMenuButton>
+                      <SidebarMenuBadge className="top-1! text-muted-foreground transition-opacity group-focus-within/menu-item:opacity-0 group-hover/menu-item:opacity-0">
+                        <Count n={l.count} />
+                      </SidebarMenuBadge>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <SidebarMenuAction showOnHover aria-label={`@${l.name} actions`} className="top-1!">
+                            <EllipsisIcon />
+                          </SidebarMenuAction>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent side="right" align="start" className="w-56">
+                          <LabelMenuItems name={l.name} onDialog={setLabelDialog} />
+                        </DropdownMenuContent>
+                      </DropdownMenu>
                     </SidebarMenuItem>
-                    <SidebarMenuItem>
-                      <SidebarMenuButton onClick={openManageViews} className={ACTIVE} aria-label="Manage views">
-                        <SlidersHorizontalIcon />
-                        <span>Manage views</span>
-                      </SidebarMenuButton>
-                    </SidebarMenuItem>
-                    {(projects.data?.length ?? 0) > 0 && (
-                      <SidebarMenuItem>
-                        <SidebarMenuButton onClick={() => setAddProject(true)} className={ACTIVE}>
-                          <ShardsGlyph.add />
-                          <span>Add project</span>
-                        </SidebarMenuButton>
-                      </SidebarMenuItem>
-                    )}
-                    {open.isError && !open.data && <LoadErrorRow what="labels" error={open.error} onRetry={() => void open.refetch()} />}
-                  </SidebarMenu>
-        {labels.length > 0 && (
-          <Collapsible open={labelsOpen} onOpenChange={setLabelsOpen} asChild>
-            <SidebarGroup className="px-0 py-1">
-              <SectionLabel open={labelsOpen}>Labels</SectionLabel>
-              <CollapsibleContent>
-                <SidebarGroupContent>
-                  <SidebarMenu>
-                    {shownLabels.map((l) => {
-                      const active = route.name === "label" && route.params.name === l.name;
-                      return (
-                        <SidebarMenuItem key={l.name}>
-                          <SidebarMenuButton asChild isActive={active} className={ACTIVE} size="sm">
-                            <a href={`#${paths.label(l.name)}`} onMouseEnter={() => preloadRoute("label")}>
-                              <ShardsGlyph.label className="text-muted-foreground" />
-                              <span>{l.name}</span>
-                            </a>
-                          </SidebarMenuButton>
-                          <SidebarMenuBadge className="top-1! text-muted-foreground transition-opacity group-focus-within/menu-item:opacity-0 group-hover/menu-item:opacity-0">
-                            <Count n={l.count} />
-                          </SidebarMenuBadge>
-                          <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                              <SidebarMenuAction showOnHover aria-label={`@${l.name} actions`} className="top-1!">
-                                <EllipsisIcon />
-                              </SidebarMenuAction>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent side="right" align="start" className="w-56">
-                              <LabelMenuItems name={l.name} onDialog={setLabelDialog} />
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                        </SidebarMenuItem>
-                      );
-                    })}
-                    {otherLabels.length > 8 && (
-                      <SidebarMenuItem>
-                        <SidebarMenuButton size="sm" className="text-muted-foreground" onClick={() => setAllLabels((v) => !v)}>
-                          <ChevronRightIcon className={cn("transition-transform", allLabels && "-rotate-90")} />
-                          <span>{allLabels ? "Show less" : `Show all ${otherLabels.length}`}</span>
-                        </SidebarMenuButton>
-                      </SidebarMenuItem>
-                    )}
-                  </SidebarMenu>
-                </SidebarGroupContent>
-              </CollapsibleContent>
-            </SidebarGroup>
-          </Collapsible>
-        )}
-                </div>
-              )}
-            </SidebarGroupContent>
-          </SidebarGroup>
+                  );
+                })}
+                {otherLabels.length > 8 && (
+                  <SidebarMenuItem>
+                    <SidebarMenuButton size="sm" className="text-muted-foreground" onClick={() => setAllLabels((v) => !v)}>
+                      <ChevronRightIcon className={cn("transition-transform", allLabels && "-rotate-90")} />
+                      <span>{allLabels ? "Show less" : `Show all ${otherLabels.length}`}</span>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                )}
+              </SidebarMenu>
+            </Section>
+          )}
+
+          {fixedGroup("agents")}
         </Highlight>
         <LabelDialogs
           dialog={labelDialog}

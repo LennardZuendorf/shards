@@ -3,7 +3,7 @@ type: feature-tech
 feature: desktop-app
 sibling: product.md
 parent: ../../tech/architecture/README.md
-updated: 2026-12-27
+updated: 2026-12-28
 ---
 
 # Feature: Desktop App — Architecture
@@ -375,7 +375,7 @@ written before the parallel tracks start (lesson 2026-10-16, "A contract written
 implementation drifts"). It exports types and constants only, no React:
 
 ```ts
-export type NavSectionId = "tasks" | "agents" | "library";
+export type NavSectionId = "search" | "tasks" | "agents";
 export const NAV_SECTIONS: readonly { id: NavSectionId; label: string; routes: readonly RouteName[] }[];
 export function navRoutes(): RouteName[];          // titles, icons, hotkeys stay in app/routes.tsx
 export type GroupBy = "default" | "none" | "due" | "priority" | "project" | "section" | "status" | "assignee" | "label";
@@ -388,7 +388,8 @@ export type ViewId = "inbox" | "today" | "upcoming" | "waiting" | `project:${str
 export interface ViewStateV2 { v: 2; layout: "list" | "table" | "board"; grouping: GroupBy[]; sorting: { by: SortBy; dir: "asc" | "desc" }[]; query: string; density: Density; columns: { visibility; order; sizing; pinned? } }
 export function viewOptionsKey(view: ViewId): string;   // "shards.view." + view
 export interface TreeNode { key: string; name: string; count: number; children: TreeNode[] }
-export const PREF_KEYS: { sidebarOpen; navMore; notesTree };   // shards.sidebar.open, shards.sidebar.more, shards.notes.tree
+export const PREF_KEYS: { sidebarOpen; sidebarProjects; sidebarViews; sidebarLabels; notesTree };
+// shards.sidebar.{open,projects,views,labels}, shards.notes.tree
 ```
 
 **Track ownership** (no file is owned by two tracks):

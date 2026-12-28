@@ -91,7 +91,7 @@ export function useArchiveProject() {
         async () => {
           await hostProjectUpdate(p.id, { archived: !archived });
         },
-        archived ? { description: "Hidden from the sidebar. Find it under “Show archived”." } : undefined,
+        archived ? { description: "Find it under “Show archived” in the sidebar." } : undefined,
       );
     },
     onError: (e, _v, ctx) => {

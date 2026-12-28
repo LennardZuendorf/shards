@@ -129,27 +129,33 @@ malformed saved preferences, external updates and errors as well as the illustra
 ┌──────────────────────┬──────────────────────────────────────────┬────────────────────────────┐
 │ ● ● ●   Shards    [ │  Today             ≡ List ▦ Table ⊞ Board │  (detail sheet, 420px)     │
 │                     │  Wed 15 Oct · 7 tasks                      │                            │
-│ ▣ Inbox          4  │                                            │                            │
-│ ◷ Today          7  │  ▾ Overdue  3              Reschedule ›    │                            │
-│ ▦ Upcoming          │  ○ Pay invoice                    overdue  │                            │
-│ ⧗ Waiting on me  2  │  ...                                       │                            │
-│                     │  ▾ Today  4                                │                            │
-│ ● Home           6  │  ○ Renew passport       claude     10:00   │                            │
-│ ● Shards launch     │  ...                                       │                            │
+│ ⌕ Search            │                                            │                            │
+│                     │                                            │                            │
+│ ▣ Inbox          4  │   ▾ Overdue  3              Reschedule ›   │                            │
+│ ◷ Today          7  │   ○ Pay invoice                    overdue │                            │
+│ ▦ Upcoming          │   ...                                      │                            │
+│ ⧗ Waiting on me  2  │   ▾ Today  4                               │                            │
+│ ✓ Completed         │   ○ Renew passport       claude     10:00  │                            │
+│                     │   ...                                      │                            │
+│ Projects ⌄       +  │                                            │                            │
+│ ● Home           6  │                                            │                            │
+│ ● Shards launch     │                                            │                            │
+│ Views ⌄        ···  │                                            │                            │
+│ Labels ›            │                                            │                            │
 │                     │                                            │                            │
 │ ◈ Agents            │                                            │                            │
 │ ▤ Notes             │                                            │                            │
 │ ✦ Memories          │                                            │                            │
-│ ⋯ More              │                                            │                            │
+│ ✎ Scratchpads       │                                            │                            │
 │ (L) lennard   ⚙     │  ● live                         ⌘K  q  ?   │                            │
 └──────────────────────┴──────────────────────────────────────────┴────────────────────────────┘
 ```
 
 - The sketch shows content only. The frame, sidebar, rows and layouts follow the
   [layout page](../../tech/design-system/design-layout.md) and R1.
-- The sidebar has untitled groups (task views; projects and saved views; Agents, Notes and
-  Memories), then a "More" row that folds Completed, Search, Scratchpads, view actions, Add project and labels, and
-  remembers its state. A view behind More opens it. `[` collapses the
+- The sidebar groups are Search; the task views; Projects; Views; Labels; Agents, Notes, Memories
+  and Scratchpads (R1). Projects, Views and Labels have a collapsing heading that carries their
+  actions, so no item sits under another group's heading or menu. `[` collapses the
   sidebar, remembered across restarts. The active item's `selected` highlight slides; under
   reduced motion it jumps.
 - One sidebar, not a space switcher: a switcher hides Agents behind a mode change and makes `g a`
@@ -346,7 +352,7 @@ malformed saved preferences, external updates and errors as well as the illustra
 - **Saved views:** the sidebar lists each saved view after the projects with its
   count and a dot when its working state differs from the saved state. A view's menu offers
   Move up and Move down (no drag reorder), and `g v` opens the first view, or the manager when
-  none exist. New view and Manage views are under More. A header strip on a modified saved view offers Save view, Update view, Save as new
+  none exist. New view and Manage views are in the Views heading's More menu. A header strip on a modified saved view offers Save view, Update view, Save as new
   and Reset. "Save as view" in the Filter menu turns the current list into a new saved view; a project list's
   scope is baked as `#<project id>`. A
   manager dialog lists views with their query and the same actions menu (rename, duplicate,
