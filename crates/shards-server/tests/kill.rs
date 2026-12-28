@@ -232,10 +232,7 @@ fn a_killed_server_replays_and_applies_each_request_once() {
             assert_eq!(record["text"], read_task(data, key), "round {round}");
         }
         let rev = reply["rev"].as_u64().unwrap();
-        assert!(
-            rev >= head + u64::from(2 * HALF),
-            "round {round}: {head} then {rev}"
-        );
+        assert_eq!(rev, head + u64::from(2 * HALF), "round {round}");
         head = rev;
         check_volume(data, &expected, round);
     }
