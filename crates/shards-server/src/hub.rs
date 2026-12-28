@@ -1,15 +1,20 @@
 //! The running hub: the vault, the queue in front of it and the key lookup. The layers in
 //! `mcp`, `sync` and `todoist` reach the server through this module only.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use tokio::sync::{watch, OwnedSemaphorePermit, Semaphore};
 
 use crate::env::Env;
-use crate::vault::{Faults, SharedVault, StartError, Vault};
+use crate::keys;
+use crate::vault::{now_ms, Faults, SharedVault, StartError, Vault};
 
 /// How many calls may wait for the vault.
 const QUEUE: usize = 64;
+
+const CALLS_PER_MINUTE: u32 = 300;
 
 /// Which of the two key kinds a route takes. A kind never passes for another.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,12 +54,16 @@ pub struct Hub {
     waiting: Arc<Semaphore>,
     lookup: Lookup,
     revs: watch::Receiver<u64>,
+    /// Per key: the minute it last called in, and how often.
+    calls: Mutex<HashMap<String, (u64, u32)>>,
 }
 
 impl Hub {
-    /// Open the hub. No keys exist yet, so every agent and device key is refused.
+    /// Open the hub with the keys in its database.
     pub fn open(env: Env, faults: Faults) -> Result<Arc<Hub>, StartError> {
-        Hub::open_with(env, faults, Arc::new(|_, _, _| None))
+        let lookup: Lookup =
+            Arc::new(|vault, kind, key| keys::lookup(vault.key_table(), key, kind, now_ms()));
+        Hub::open_with(env, faults, lookup)
     }
 
     pub fn open_with(env: Env, faults: Faults, lookup: Lookup) -> Result<Arc<Hub>, StartError> {
@@ -66,6 +75,7 @@ impl Hub {
             waiting: Arc::new(Semaphore::new(QUEUE)),
             lookup,
             revs,
+            calls: Mutex::default(),
         }))
     }
 
@@ -76,6 +86,19 @@ impl Hub {
     /// The head after each commit.
     pub fn revs(&self) -> watch::Receiver<u64> {
         self.revs.clone()
+    }
+
+    /// Count a call of this key. False once it has made 300 in this minute.
+    pub fn admit(&self, key_id: &str) -> bool {
+        let since = SystemTime::now().duration_since(UNIX_EPOCH);
+        let minute = since.map_or(0, |since| since.as_secs() / 60);
+        let mut calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
+        let seen = calls.entry(key_id.to_string()).or_default();
+        if seen.0 != minute {
+            *seen = (minute, 0);
+        }
+        seen.1 = seen.1.saturating_add(1);
+        seen.1 <= CALLS_PER_MINUTE
     }
 
     pub fn reserve(&self) -> Result<Slot, Busy> {

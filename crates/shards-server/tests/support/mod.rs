@@ -1,6 +1,7 @@
 #![allow(dead_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -29,6 +30,8 @@ pub struct Options {
     pub faults: Faults,
     pub limits: Limits,
     pub secret: Option<&'static str>,
+    /// Look keys up in the database, as `serve` does, instead of the test lookup.
+    pub real_keys: bool,
 }
 
 impl Default for Options {
@@ -37,6 +40,7 @@ impl Default for Options {
             faults: Arc::new(|_| Ok(())),
             limits: Limits::default(),
             secret: Some(SECRET),
+            real_keys: false,
         }
     }
 }
@@ -66,7 +70,12 @@ impl TestHub {
         })
         .unwrap();
         env.admin_secret = options.secret.map(String::from);
-        let hub = Hub::open_with(env, options.faults, lookup()).unwrap();
+        let hub = if options.real_keys {
+            Hub::open(env, options.faults)
+        } else {
+            Hub::open_with(env, options.faults, lookup())
+        }
+        .unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let (stop, stopped) = oneshot::channel::<()>();
@@ -85,6 +94,10 @@ impl TestHub {
             task,
             _data: data,
         }
+    }
+
+    pub fn database(&self) -> PathBuf {
+        self._data.path().join("hub.sqlite")
     }
 
     /// Ask the server to stop and wait until `serve` returns.

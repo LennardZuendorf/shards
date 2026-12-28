@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use rusqlite::{params, OptionalExtension, Transaction};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use rustix::fs::{flock, FlockOperation};
 use serde::Deserialize;
 use shards::config::{from_table, Config};
@@ -25,9 +25,10 @@ use shards::ShardsError;
 use tokio::sync::watch;
 
 use crate::db::{self, Db, DbError, Entry, Page, KEPT_MS};
+use crate::keys::{self, Settings};
 
 /// The device name the hub syncs Todoist as.
-const DEVICE: &str = "shards-hub";
+pub(crate) const DEVICE: &str = "shards-hub";
 const STATUS: &str = ".shards/todoist/status.json";
 const TRASH: &str = ".shards/trash";
 /// The temp files of writes to the volume, so that startup knows the ones a killed hub left.
@@ -424,7 +425,7 @@ fn panicked(payload: &(dyn Any + Send)) -> WriteError {
     WriteError::Core(ShardsError::Io(error))
 }
 
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| {
@@ -667,35 +668,39 @@ impl Vault {
             .transpose()
     }
 
+    /// The keys, which no content commit touches: a valid key is not refused for one whose
+    /// outcome is unknown.
+    pub(crate) fn key_table(&self) -> &Connection {
+        &self.db.conn
+    }
+
+    /// The database, for what is stored beside the files.
+    pub(crate) fn conn(&self) -> Result<&Connection, WriteError> {
+        self.readable()?;
+        Ok(&self.db.conn)
+    }
+
     /// The config of the working copy, built from `settings` and the agent keys.
     pub fn config(&self) -> Result<Config, WriteError> {
-        self.readable()?;
-        let set = |name| -> rusqlite::Result<Option<String>> {
-            Ok(self.setting(name)?.filter(|value| !value.is_empty()))
+        let c = self.conn()?;
+        let settings = keys::settings(c)?;
+        let agents = keys::agents(c)?;
+        Ok(self.config_for(settings.as_ref(), agents, self.todoist_settings()?)?)
+    }
+
+    /// The config these settings would give, so that they can be checked before they are
+    /// saved. Owner, time zone and members count only once the first two are set.
+    pub(crate) fn config_for(
+        &self,
+        settings: Option<&Settings>,
+        agents: Vec<String>,
+        todoist: Option<TodoistSettings>,
+    ) -> shards::Result<Config> {
+        let (owner, timezone, members) = match settings {
+            Some(s) => (s.owner.clone(), s.timezone.clone(), s.members.clone()),
+            None => (String::new(), "UTC".to_string(), Vec::new()),
         };
-        // Owner, time zone and members count only once the first two are set.
-        let (owner, timezone, members) = match (set("owner")?, set("timezone")?) {
-            (Some(owner), Some(timezone)) => {
-                let members: Vec<String> = match self.setting("members")? {
-                    Some(json) => serde_json::from_str(&json).map_err(|_| WriteError::Storage)?,
-                    None => Vec::new(),
-                };
-                (owner, timezone, members)
-            }
-            _ => (String::new(), "UTC".to_string(), Vec::new()),
-        };
-        let mut query = self
-            .db
-            .conn
-            .prepare("SELECT DISTINCT agent FROM tokens WHERE kind = 'agent' ORDER BY agent")?;
-        let agents = query
-            .query_map([], |row| row.get(0))?
-            .collect::<rusqlite::Result<Vec<String>>>()?;
-        let mut seen = BTreeSet::new();
-        let collections = std::iter::once(owner)
-            .chain(agents)
-            .chain(members)
-            .filter(|name| seen.insert(name.clone()));
+        let collections = keys::unique(std::iter::once(owner).chain(agents).chain(members));
 
         let table = |pairs: Vec<(&str, toml::Value)>| -> toml::Value {
             let pairs = pairs.into_iter().map(|(k, v)| (k.to_string(), v));
@@ -718,9 +723,9 @@ impl Vault {
         config.insert("sync".into(), table(vec![("device", DEVICE.into())]));
         config.insert(
             "tasks".into(),
-            table(vec![("collections", strings(collections.collect()))]),
+            table(vec![("collections", strings(collections))]),
         );
-        if let Some(todoist) = self.todoist_settings()? {
+        if let Some(todoist) = todoist {
             config.insert(
                 "todoist".into(),
                 table(vec![("projects", strings(todoist.projects))]),

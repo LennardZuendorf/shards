@@ -12,19 +12,21 @@ use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::{header, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{any, get};
 use axum::{Json, Router};
 use http_body_util::{BodyExt, LengthLimitError, Limited};
 use hyper::server::conn::http1;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::service::TowerToHyperService;
 use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{watch, OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinSet;
 use tokio::time::Sleep;
 
+use crate::admin;
 use crate::hub::{Hub, Kind};
 
 const MAX_BODY: usize = 4 * 1024 * 1024;
@@ -207,6 +209,7 @@ struct Outer {
 fn router(hub: Arc<Hub>, body_timeout: Duration) -> Router {
     Router::new()
         .route("/health", get(health))
+        .route("/admin/{*path}", any(admin::serve))
         .fallback(|| async { not_found() })
         .layer(middleware::from_fn_with_state(
             Outer {
@@ -245,7 +248,7 @@ fn route(path: &str) -> Option<Route> {
 }
 
 /// Every refusal that needs no body comes first, in this order: declared size, bearer prefix,
-/// route, admin secret, key. Then the bounded body, then a queue place.
+/// route, admin secret, key, rate limit. Then the bounded body, then a queue place.
 async fn outer(State(outer): State<Outer>, mut request: Request, next: Next) -> Response {
     let declared = request
         .headers()
@@ -273,7 +276,9 @@ async fn outer(State(outer): State<Outer>, mut request: Request, next: Next) -> 
                 );
             };
             // Digests, so neither the length nor a matching prefix shows in timing.
-            if bearer.is_none_or(|b| Sha256::digest(b) != Sha256::digest(secret)) {
+            let right =
+                bearer.is_some_and(|b| Sha256::digest(b).ct_eq(&Sha256::digest(secret)).into());
+            if !right {
                 return problem(
                     StatusCode::UNAUTHORIZED,
                     "the admin secret is missing or wrong",
@@ -288,6 +293,9 @@ async fn outer(State(outer): State<Outer>, mut request: Request, next: Next) -> 
             let Some(grant) = grant else {
                 return unauthorized();
             };
+            if !outer.hub.admit(&grant.id) {
+                return too_many();
+            }
             request.extensions_mut().insert(grant);
         }
     }
@@ -326,12 +334,17 @@ fn bearer(request: &Request) -> Option<&str> {
     (scheme.eq_ignore_ascii_case("bearer") && fits).then_some(token)
 }
 
-fn problem(status: StatusCode, message: &str) -> Response {
+pub(crate) fn problem(status: StatusCode, message: &str) -> Response {
     (status, Json(serde_json::json!({ "error": message }))).into_response()
 }
 
-fn not_found() -> Response {
+pub(crate) fn not_found() -> Response {
     problem(StatusCode::NOT_FOUND, "not found")
+}
+
+fn too_many() -> Response {
+    let retry = [(header::RETRY_AFTER, "60")];
+    (StatusCode::TOO_MANY_REQUESTS, retry, "Too many requests").into_response()
 }
 
 fn too_large() -> Response {

@@ -4191,6 +4191,7 @@ name = "shards-server"
 version = "0.7.1"
 dependencies = [
  "axum",
+ "getrandom 0.3.4",
  "http-body-util",
  "hyper",
  "hyper-util",
@@ -4200,6 +4201,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "shards",
+ "subtle",
  "tempfile",
  "tokio",
  "toml 0.9.12+spec-1.1.0",
