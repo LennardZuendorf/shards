@@ -607,7 +607,7 @@ export function AppSidebar() {
                     </SidebarMenuButton>
                   </SidebarMenuItem>
                 )}
-                </SidebarMenu>
+              </SidebarMenu>
             </Section>
           )}
 

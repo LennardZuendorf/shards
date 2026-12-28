@@ -215,7 +215,7 @@ narrow strip.
 
 The sidebar SHALL list, under its Labels heading, every label used on an open task with its count. Choosing a label shows
 its open tasks grouped by project. Labels are created by using them; a label disappears when no
-open task carries it.
+open task carries it. While a label's own page is open, its row stays in the sidebar (R1).
 
 #### Scenario: New label from quick add
 
