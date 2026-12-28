@@ -28,7 +28,7 @@ const shardsBin = path.resolve(root, process.env.SHARDS_BIN ?? "target/release/s
 const hostBin = path.resolve(root, process.env.SHARDS_HOST_BIN ?? "target/release/shards-host");
 
 describe("desktop views against the real host", { concurrency: false, timeout: 240_000 }, () => {
-  let workDir: string, vaultPath: string, appUrl: string, cliEnv: NodeJS.ProcessEnv;
+  let workDir: string, vaultPath: string, appUrl: string, cliEnv: NodeJS.ProcessEnv | undefined;
   let browser: Browser | undefined, host: ChildProcess | undefined, app: ChildProcess | undefined;
   const output: string[] = [];
   // Server logs are only worth printing when something went wrong.
@@ -89,8 +89,8 @@ describe("desktop views against the real host", { concurrency: false, timeout: 2
     vaultPath = path.join(vaultDir, "vault");
     const configPath = path.join(vaultDir, "config.toml");
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("SHARDS_")));
-    await execFileP(path.join(root, "scripts/demo-vault.sh"), [vaultDir], { env: { ...env, SHARDS_BIN: shardsBin }, cwd: root });
     cliEnv = { ...env, SHARDS_CONFIG_PATH: configPath, SHARDS_VAULT: vaultPath };
+    await execFileP(path.join(root, "scripts/demo-vault.sh"), [vaultDir], { env: { ...env, SHARDS_BIN: shardsBin }, cwd: root });
     // Seeding starts a vault daemon with no HTTP listener; the host has to be the daemon.
     await execFileP(shardsBin, ["daemon", "stop"], { env: cliEnv });
     const tokenFile = path.join(workDir, "host.token");
@@ -117,6 +117,8 @@ describe("desktop views against the real host", { concurrency: false, timeout: 2
     await browser?.close();
     await stopProcess(app);
     await stopProcess(host);
+    // A seed that failed half way leaves its daemon behind; with none running this is a no-op.
+    if (cliEnv) await execFileP(shardsBin, ["daemon", "stop"], { env: cliEnv }).catch(() => {});
     if (!booted || failed) console.error(output.slice(-40).join("\n"));
     // A leftover temp directory must not fail a suite that passed.
     if (workDir) await rm(workDir, { recursive: true, force: true }).catch((e) => console.error(`cleanup: ${e.message}`));

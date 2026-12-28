@@ -247,6 +247,8 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
         const title = page.getByRole("heading", { level: 1, name: route === "notes" ? "Notes" : "Memories", exact: true });
         await expect(title).toBeVisible();
         if (action) await expect(page.getByRole("button", { name: action })).toBeVisible();
+        // The view is lazy: with no panel on screen the gap below would be Infinity and pass.
+        await expect(page.locator("#main .bg-card").first()).toBeVisible();
         const layout = await title.evaluate(el => {
           const header = el.closest("header");
           const panels = [...document.querySelectorAll("#main .bg-card")];
@@ -282,7 +284,11 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
         // The Live badge belongs to the title, on one line or two.
         const badge = await page.locator("aside").getByText("Live", { exact: true }).boundingBox();
         const name = await title.boundingBox();
-        if (badge.y < name.y + name.height) assert.ok(badge.x - (name.x + name.width) <= 24, `the Live badge follows the title at ${width}`);
+        const aside = await page.locator("aside").filter({ has: title }).boundingBox();
+        if (badge.y < name.y + name.height) {
+          const gap = badge.x - (name.x + name.width);
+          assert.ok(gap >= 0 && gap <= 24, `the Live badge follows the title at ${width}, gap ${gap}`);
+        } else assert.ok(badge.x - aside.x <= 24, `a wrapped Live badge starts the line under the title at ${width}`);
       }
     } finally { await context.close(); }
   });
