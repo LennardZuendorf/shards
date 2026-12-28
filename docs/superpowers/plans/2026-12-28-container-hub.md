@@ -322,10 +322,10 @@ pub async fn serve(hub: Arc<Hub>, listener: tokio::net::TcpListener, stop: impl 
 
 **Files:** Create `crates/shards-server/{Dockerfile,compose.yaml,Caddyfile,README.md}`, `.dockerignore`; modify `services/shards-hub/test/harness.ts`
 
-- [ ] **Step 1:** Add the `SHARDS_HUB_IMAGE` backend: `docker run --rm --network host --user $(id -u):$(id -g) -v <temp>:/data` with `PORT` set to a free port (`TODOIST_URL` must stay loopback, hence host networking; Linux only).
-- [ ] **Step 2:** `SHARDS_HUB_IMAGE=shards-server node --test services/shards-hub/test/e2e.test.ts` → FAIL: no such image.
-- [ ] **Step 3: Implement.** Stage 1 `rust:1.94.1` (`cargo build --release --locked -p shards-server`); stage 2 Debian slim with the binary and `ca-certificates`; both pinned by digest; `USER 10001`; `/data` owned by 10001; `HEALTHCHECK` runs `shards-server health`. `.dockerignore` is an allow list: `*`, then `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `LICENSE`, `src/`, `crates/`, `apps/desktop/src-tauri/{Cargo.toml,build.rs,src/}` (Cargo refuses a member without its targets), and `plugins/shards/skills/` (compiled in by `src/mcp/guide.rs`). The README holds the design's "Image and operation" text.
-- [ ] **Step 4:** `docker build -f crates/shards-server/Dockerfile -t shards-server .` → builds; step 2's command → PASS; with a named volume, `docker run -d … -v smoke:/data shards-server` reports `healthy` and `docker stop` exits 0; `-v <root-owned dir>:/data` exits with a message naming UID 10001. Commit `build(hub): add the container image`.
+- [x] **Step 1:** Add the `SHARDS_HUB_IMAGE` backend: `docker run --rm --network host --user $(id -u):$(id -g) -v <temp>:/data` with `PORT` set to a free port (`TODOIST_URL` must stay loopback, hence host networking; Linux only).
+- [x] **Step 2:** `SHARDS_HUB_IMAGE=shards-server node --test services/shards-hub/test/e2e.test.ts` → FAIL: no such image.
+- [x] **Step 3: Implement.** Stage 1 `rust:1.94.1` (`cargo build --release --locked -p shards-server`); stage 2 Debian slim with the binary and `ca-certificates`; both pinned by digest; `USER 10001`; `/data` owned by 10001; `HEALTHCHECK` runs `shards-server health`. `.dockerignore` is an allow list: `*`, then `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `LICENSE`, `src/`, `crates/`, `apps/desktop/src-tauri/{Cargo.toml,build.rs,src/}` (Cargo refuses a member without its targets), and `plugins/shards/skills/` (compiled in by `src/mcp/guide.rs`). The README holds the design's "Image and operation" text.
+- [x] **Step 4:** `docker build -f crates/shards-server/Dockerfile -t shards-server .` → builds; step 2's command → PASS; with a named volume, `docker run -d … -v smoke:/data shards-server` reports `healthy` and `docker stop` exits 0; `-v <root-owned dir>:/data` exits with a message naming UID 10001. Commit `build(hub): add the container image`.
 
 ### Task 17: CI
 
