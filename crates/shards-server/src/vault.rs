@@ -37,7 +37,7 @@ const WRITTEN: [&str; 4] = [
     "tasks/open",
     "tasks/done",
     "tasks/.conflicts",
-    ".shards/todoist",
+    ".shards/todoist/deleted",
 ];
 /// How long a start waits for another hub to stop, as when a deploy overlaps two.
 const LOCK_WAIT: Duration = Duration::from_secs(30);
@@ -106,24 +106,30 @@ fn start(error: impl fmt::Display) -> StartError {
     StartError::Io(error.to_string())
 }
 
-fn unwritable(error: io::Error) -> StartError {
+/// The same error, saying which path it is about. The kind stays.
+fn named(path: &Path) -> impl FnOnce(io::Error) -> io::Error + '_ {
+    move |error| io::Error::new(error.kind(), format!("{}: {error}", path.display()))
+}
+
+fn unwritable(path: &Path, error: io::Error) -> StartError {
     match error.kind() {
         io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => {
             StartError::NotWritable {
                 uid: rustix::process::getuid().as_raw(),
             }
         }
-        _ => start(error),
+        _ => start(named(path)(error)),
     }
 }
 
 /// Take `<data>/hub.lock`. The returned file holds it until it is dropped or the process ends.
 fn lock(data: &Path, wait: Duration) -> Result<File, StartError> {
+    let path = data.join("hub.lock");
     let file = File::options()
         .create(true)
         .append(true)
-        .open(data.join("hub.lock"))
-        .map_err(unwritable)?;
+        .open(&path)
+        .map_err(|error| unwritable(&path, error))?;
     let deadline = Instant::now() + wait;
     loop {
         match flock(&file, FlockOperation::NonBlockingLockExclusive) {
@@ -132,19 +138,27 @@ fn lock(data: &Path, wait: Duration) -> Result<File, StartError> {
                 thread::sleep(Duration::from_millis(20));
             }
             Err(rustix::io::Errno::WOULDBLOCK) => return Err(StartError::Locked),
-            Err(error) => return Err(start(error)),
+            Err(error) => return Err(start(named(&path)(error.into()))),
         }
     }
 }
 
 /// Fail early if the server cannot write what it must, as after a restore by another user.
 fn check_writable(data: &Path) -> Result<(), StartError> {
-    for folder in [data.to_path_buf(), data.join("vault")] {
-        fs::create_dir_all(&folder).map_err(unwritable)?;
-        tempfile::tempfile_in(&folder).map_err(unwritable)?;
+    let volume = data.join("vault");
+    fs::create_dir_all(&volume).map_err(|error| unwritable(&volume, error))?;
+    let mut folders = BTreeSet::from([data.to_path_buf(), volume.clone()]);
+    for written in WRITTEN {
+        let below = Path::new(written).ancestors();
+        let below = below.filter(|part| !part.as_os_str().is_empty());
+        folders.extend(below.map(|part| volume.join(part)).filter(|at| at.is_dir()));
     }
-    match File::options().write(true).open(data.join("hub.sqlite")) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(unwritable(error)),
+    for folder in folders {
+        tempfile::tempfile_in(&folder).map_err(|error| unwritable(&folder, error))?;
+    }
+    let database = data.join("hub.sqlite");
+    match File::options().write(true).open(&database) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(unwritable(&database, error)),
         _ => Ok(()),
     }
 }
@@ -152,30 +166,34 @@ fn check_writable(data: &Path) -> Result<(), StartError> {
 /// An empty parent for this data folder's working copies, in the temp folder. A killed hub
 /// leaves its copy there. Call it only with the lock held.
 fn work_parent(data: &Path) -> io::Result<PathBuf> {
-    let data = fs::canonicalize(data)?;
+    let data = fs::canonicalize(data).map_err(named(data))?;
     let id = db::content_hash(data.as_os_str().as_encoded_bytes());
     let id: String = id.chars().take(16).collect();
     let parent = std::env::temp_dir().join(format!("shards-hub-work-{id}"));
     match fs::remove_dir_all(&parent) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(named(&parent)(error)),
         _ => {}
     }
     // Not recursive: it fails if someone else made the folder in the meantime.
-    fs::DirBuilder::new().mode(0o700).create(&parent)?;
+    let mut builder = fs::DirBuilder::new();
+    builder
+        .mode(0o700)
+        .create(&parent)
+        .map_err(named(&parent))?;
     Ok(parent)
 }
 
 /// Remove what a killed write left on the volume. Links are neither followed nor removed.
 fn remove_temps(folder: &Path) -> io::Result<()> {
-    for entry in fs::read_dir(folder)? {
-        let entry = entry?;
-        let kind = entry.file_type()?;
+    for entry in fs::read_dir(folder).map_err(named(folder))? {
+        let entry = entry.map_err(named(folder))?;
+        let kind = entry.file_type().map_err(named(&entry.path()))?;
         let name = entry.file_name();
         let name = name.to_string_lossy();
         if kind.is_dir() {
             remove_temps(&entry.path())?;
         } else if kind.is_file() && name.starts_with(TEMP_PREFIX) && name.ends_with(".tmp") {
-            fs::remove_file(entry.path())?;
+            fs::remove_file(entry.path()).map_err(named(&entry.path()))?;
         }
     }
     Ok(())
@@ -302,7 +320,8 @@ fn scan(root: &Path) -> io::Result<Files> {
 
 /// Locks, the core's trash, links and names that are not UTF-8 stay out.
 fn scan_into(root: &Path, folder: &str, files: &mut Files) -> io::Result<()> {
-    for entry in fs::read_dir(root.join(folder))? {
+    let at = root.join(folder);
+    for entry in fs::read_dir(&at).map_err(named(&at))? {
         let entry = entry?;
         let Ok(name) = entry.file_name().into_string() else {
             continue;
@@ -477,21 +496,28 @@ impl Vault {
         wait: Duration,
         accept: bool,
     ) -> Result<Vault, StartError> {
-        fs::create_dir_all(data).map_err(unwritable)?;
+        fs::create_dir_all(data).map_err(|error| unwritable(data, error))?;
         let lock = lock(data, wait)?;
-        check_writable(data)?;
         let volume = data.join("vault");
-        let db = Db::open(&data.join("hub.sqlite")).map_err(|error| match error {
-            DbError::Newer(_) => StartError::NewerSchema,
-            other => start(other),
-        })?;
+        // Before the writability probe, which must not write through a link.
         for folder in WRITTEN {
-            refuse_links(&volume, folder).map_err(start)?;
+            refuse_links(&volume, folder)
+                .map_err(|error| unwritable(&volume.join(folder), error))?;
         }
+        check_writable(data)?;
+        let database = data.join("hub.sqlite");
+        let db = Db::open(&database).map_err(|error| match error {
+            DbError::Newer(_) => StartError::NewerSchema,
+            other => start(format!("{}: {other}", database.display())),
+        })?;
         let parent = work_parent(data).map_err(start)?;
-        let temp = tempfile::tempdir_in(parent).map_err(start)?;
+        let temp = tempfile::tempdir_in(&parent)
+            .map_err(named(&parent))
+            .map_err(start)?;
         let working = temp.path().join("vault");
-        fs::create_dir(&working).map_err(start)?;
+        fs::create_dir(&working)
+            .map_err(named(&working))
+            .map_err(start)?;
         let mut vault = Vault {
             volume,
             working,
@@ -543,7 +569,8 @@ impl Vault {
                 .find(|path| known.is_some_and(|(at, _)| at == *path))
                 .or_else(|| paths.last());
             let Some(path) = path else { continue };
-            let body = fs::read(self.volume.join(path)).map_err(start)?;
+            let file = self.volume.join(path);
+            let body = fs::read(&file).map_err(named(&file)).map_err(start)?;
             if std::str::from_utf8(&body).is_err() {
                 eprintln!("shards-server: {path} is not UTF-8 text, so it does not sync");
             }
@@ -554,21 +581,24 @@ impl Vault {
             }
         }
         let gone = live.iter().filter(|(key, _)| !found.contains_key(*key));
-        let gone: Vec<Entry> = gone
-            .map(|(_, (path, _))| Entry::Delete { path: path.clone() })
-            .collect();
+        let gone: Vec<&String> = gone.map(|(_, (path, _))| path).collect();
         if !accept && too_many_missing(gone.len(), live.len()) {
             return Err(StartError::Missing {
                 missing: gone.len(),
                 total: live.len(),
             });
         }
-        entries.extend(gone);
+        for path in gone {
+            if fs::symlink_metadata(self.volume.join(path)).is_ok_and(|meta| meta.is_symlink()) {
+                eprintln!("shards-server: {path} is a link, so it counts as deleted");
+            }
+            entries.push(Entry::Delete { path: path.clone() });
+        }
 
         let tx = self.db.conn.unchecked_transaction().map_err(start)?;
-        let exists = |path: &str| found.values().flatten().any(|at| at == path);
-        // The text a file had is gone with it: a delete made here keeps no tombstone text.
-        db::revise(&tx, &entries, &exists, &|_| None, now_ms()).map_err(start)?;
+        // Every delete here is a record with no file left anywhere. The text a file had is gone
+        // with it: a delete made here keeps no tombstone text.
+        db::revise(&tx, &entries, &|_| false, &|_| None, now_ms()).map_err(start)?;
         if accept {
             tx.execute(
                 "UPDATE settings SET value = lower(hex(randomblob(16))) WHERE name = 'epoch'",
@@ -582,8 +612,9 @@ impl Vault {
     fn copy_volume(&mut self) -> io::Result<()> {
         for path in scan(&self.volume)?.keys() {
             let target = self.working.join(path);
-            fs::create_dir_all(parent(&target))?;
-            fs::copy(self.volume.join(path), target)?;
+            fs::create_dir_all(parent(&target)).map_err(named(parent(&target)))?;
+            let from = self.volume.join(path);
+            fs::copy(&from, target).map_err(named(&from))?;
         }
         self.files = scan(&self.working)?;
         Ok(())
@@ -1034,10 +1065,10 @@ impl Vault {
                 refuse_links(&self.volume, path)?;
                 let target = self.volume.join(path);
                 match body {
-                    Some(body) => put(&target, body)?,
-                    None => remove_if_there(&target)?,
+                    Some(body) => put(&target, body).map_err(named(&target))?,
+                    None => remove_if_there(&target).map_err(named(&target))?,
                 }
-                sync_parents(&target, &self.volume)?;
+                sync_parents(&target, &self.volume).map_err(named(&target))?;
             }
             (self.faults)(Point::BeforeClear)?;
             self.db

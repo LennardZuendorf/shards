@@ -559,7 +559,13 @@ fn a_pending_journal_is_not_applied_through_a_link() {
 
 #[test]
 fn a_linked_folder_in_use_stops_the_start() {
-    for link in ["tasks", "tasks/done", ".shards", ".shards/todoist"] {
+    for link in [
+        "tasks",
+        "tasks/done",
+        ".shards",
+        ".shards/todoist",
+        ".shards/todoist/deleted",
+    ] {
         let data = tempfile::tempdir().unwrap();
         let data = data.path();
         let outside = tempfile::tempdir().unwrap();

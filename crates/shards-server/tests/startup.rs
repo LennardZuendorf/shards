@@ -259,6 +259,42 @@ fn a_file_that_is_not_text_is_logged_by_path_only() {
 }
 
 #[test]
+fn a_task_replaced_by_a_link_is_logged_as_deleted() {
+    let (data, ids) = seeded(1);
+    let outside = tempfile::tempdir().unwrap();
+    let elsewhere = outside.path().join("task.md");
+    fs::rename(task(data.path(), &ids[0]), &elsewhere).unwrap();
+    symlink(&elsewhere, task(data.path(), &ids[0])).unwrap();
+
+    let run = std::process::Command::new(env!("CARGO_BIN_EXE_shards-server"))
+        .arg("new-epoch")
+        .env_clear()
+        .env("SHARDS_DATA_DIR", data.path())
+        .output()
+        .unwrap();
+
+    let log = String::from_utf8_lossy(&run.stderr);
+    assert!(run.status.success(), "{log}");
+    assert!(
+        log.contains(&format!("tasks/open/{}.md is a link", ids[0])),
+        "{log}"
+    );
+    let said = String::from_utf8_lossy(&run.stdout);
+    assert_eq!(said.lines().count(), 1, "{said}");
+}
+
+#[test]
+fn a_start_that_cannot_use_a_folder_names_it() {
+    let data = tempfile::tempdir().unwrap();
+    fs::write(data.path().join("vault"), "not a folder").unwrap();
+
+    let refused = Vault::open(data.path(), GIB, no_faults()).err().unwrap();
+
+    let path = data.path().join("vault").display().to_string();
+    assert!(refused.to_string().contains(&path), "{refused}");
+}
+
+#[test]
 fn temp_files_of_a_stopped_write_are_removed() {
     let (data, _) = seeded(1);
     let data = data.path();

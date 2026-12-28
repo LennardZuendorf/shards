@@ -29,7 +29,10 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     match new_epoch(&env.data) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(()) => {
+            println!("shards-server: accepted the volume as it is, in a new epoch");
+            ExitCode::SUCCESS
+        }
         Err(error) => {
             eprintln!("shards-server: {error}");
             ExitCode::FAILURE
