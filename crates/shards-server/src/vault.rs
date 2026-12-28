@@ -540,7 +540,7 @@ impl Vault {
 
     /// Commit whatever the working copy holds, after retrying a pending journal.
     pub fn commit(&mut self) -> Result<(), WriteError> {
-        let dirty = self.stale && !self.unknown;
+        let dirty = self.stale;
         self.prepare()?;
         if dirty {
             // The restore dropped whatever the caller had edited.
@@ -556,7 +556,7 @@ impl Vault {
 
     /// Whether every committed write is on the volume.
     pub fn healthy(&self) -> bool {
-        !self.unknown && !self.pending()
+        !self.stale && !self.unknown && !self.pending()
     }
 
     pub fn page(&self, since: u64) -> Result<Page, WriteError> {

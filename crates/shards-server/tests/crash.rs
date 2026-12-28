@@ -434,6 +434,8 @@ fn an_unreadable_database_after_a_commit_refuses_calls_until_it_reads_again() {
     ));
 
     on.store(false, Ordering::SeqCst);
+    // The first call restores the copy, and says so.
+    assert!(matches!(vault.commit(), Err(WriteError::Storage)));
     vault.commit().unwrap();
     assert!(vault.healthy());
     assert_eq!(vault.head(), 1);
@@ -486,12 +488,14 @@ fn a_failed_restore_is_done_before_the_next_write() {
         None,
     );
     assert!(matches!(refused, Err(WriteError::Core(_))), "{refused:?}");
+    assert!(!vault.healthy());
     assert!(matches!(vault.page(0), Err(WriteError::Storage)));
     let waiting = add(&mut vault, "Waiting", "");
     assert!(matches!(waiting, Err(WriteError::Storage)), "{waiting:?}");
 
     on.store(false, Ordering::SeqCst);
     create(&mut vault, "Next");
+    assert!(vault.healthy());
     assert_eq!(files(data).len(), 2);
     assert_eq!(vault.head(), 2);
     assert_eq!(vault.page(0).unwrap().records.len(), 2);
@@ -611,4 +615,21 @@ fn a_commit_that_had_to_restore_first_reports_the_dropped_edits() {
     assert!(matches!(vault.commit(), Err(WriteError::Storage)));
     vault.commit().unwrap();
     assert!(files(data).is_empty());
+}
+
+#[test]
+fn edits_made_before_an_unknown_commit_is_recovered_are_reported_dropped() {
+    let data = tempfile::tempdir().unwrap();
+    let data = data.path();
+    let (faults, on) = fail_at(|p| matches!(p, Point::Committed | Point::Reread));
+    let mut vault = Vault::open(data, GIB, faults).unwrap();
+    assert!(add(&mut vault, "Landed", "").is_err());
+
+    on.store(false, Ordering::SeqCst);
+    let cfg = vault.config().unwrap();
+    tasks::create(&cfg, "Edited on a stale copy", NewTask::default()).unwrap();
+    assert!(matches!(vault.commit(), Err(WriteError::Storage)));
+    vault.commit().unwrap();
+    assert_eq!(files(data).len(), 1);
+    assert_eq!(vault.page(0).unwrap().records.len(), 1);
 }
