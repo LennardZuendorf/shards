@@ -61,6 +61,16 @@ async function volume(root: string, folder = '', found: Record<string, string> =
 
 function nativeHub(binary: string, data: string): Backend {
   let child: ChildProcess | null = null;
+  let url: URL;
+
+  // One commit puts its files on the volume one at a time, the status file among the first, all
+  // under the vault lock. An admin call takes that lock, so it returns once the commit is there.
+  const settled = async () => {
+    if (!child) return;
+    const response = await fetch(new URL('/admin/tokens', url), { headers: { authorization: `Bearer ${ADMIN}` } });
+    await response.arrayBuffer();
+    assert.equal(response.status, 200, 'cannot wait for the vault');
+  };
 
   return {
     async start(vars) {
@@ -78,7 +88,8 @@ function nativeHub(binary: string, data: string): Backend {
         started.once('error', reject);
         started.once('exit', (code, signal) => reject(new Error(`${binary} stopped before it listened: ${signal ?? code}`)));
       });
-      return new URL(`http://127.0.0.1:${port}`);
+      url = new URL(`http://127.0.0.1:${port}`);
+      return url;
     },
     async stop() {
       const running = child;
@@ -91,7 +102,10 @@ function nativeHub(binary: string, data: string): Backend {
       clearTimeout(killer);
       assert.equal(code, 0, 'shards-server did not stop cleanly on SIGTERM');
     },
-    files: () => volume(`${data}/vault`),
+    async files() {
+      await settled();
+      return volume(`${data}/vault`);
+    },
     // The status file is replaced whole, so its time tells apart two runs that end within the same
     // second. A run in progress is waited out.
     async runs() {
@@ -101,11 +115,16 @@ function nativeHub(binary: string, data: string): Backend {
           return null;
         });
         if (!file) return '';
+        let ended: string | null = null;
         try {
           const { state, last_started } = JSON.parse(await file.readFile('utf8'));
-          if (state !== 'running') return `${last_started} ${(await file.stat({ bigint: true })).mtimeNs}`;
+          if (state !== 'running') ended = `${last_started} ${(await file.stat({ bigint: true })).mtimeNs}`;
         } finally {
           await file.close();
+        }
+        if (ended !== null) {
+          await settled();
+          return ended;
         }
         assert.ok(Date.now() < deadline, 'a Todoist run does not end');
       }
