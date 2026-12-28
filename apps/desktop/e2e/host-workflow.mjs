@@ -797,6 +797,30 @@ const main = async () => {
       if (p95 > LIVE_P95_MS) throw new Error(`live refresh p95 ${p95} ms is over the ${LIVE_P95_MS} ms budget: ${took.join(", ")}`);
     });
 
+    /* ------------------------------------------------------- theme previews */
+
+    await step("each theme preview keeps its own palette on a dark OS", async () => {
+      await page.emulateMedia({ colorScheme: "dark" });
+      await page.goto(`${appUrl}/#/settings`, { waitUntil: "domcontentloaded" });
+      const card = (name) => page.getByRole("button", { name, exact: true });
+      const backgrounds = (name) =>
+        card(name).locator("div.h-20 > div").evaluateAll((halves) => halves.map((h) => getComputedStyle(h).backgroundColor));
+      let light;
+      for (const active of ["System", "Dark", "Light"]) {
+        await card(active).click();
+        const [l] = await backgrounds("Light");
+        const [d] = await backgrounds("Dark");
+        const system = await backgrounds("System");
+        light ??= l;
+        if (l === d) throw new Error(`with ${active} active the Light preview is painted like the Dark one (${l})`);
+        if (l !== light) throw new Error(`with ${active} active the Light preview changed colour: ${light} -> ${l}`);
+        if (system.join() !== [l, d].join()) throw new Error(`with ${active} active the System preview is ${system.join(" | ")}, not ${l} | ${d}`);
+        await screenshot(`theme-preview-${active.toLowerCase()}`);
+      }
+      await card("System").click();
+      await page.emulateMedia({ colorScheme: null });
+    });
+
     /* ------------------------------------------------------------ the tally */
 
     await step("all seven workflows ran, each confirmed by an id equality", async () => {

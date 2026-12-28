@@ -83,3 +83,18 @@ describe("settings load states", () => {
     expect(refetch).toHaveBeenCalled();
   });
 });
+
+describe("settings about links", () => {
+  it.each([
+    ["GitHub repository", "https://github.com/LennardZuendorf/shards"],
+    ["Report a bug", "https://github.com/LennardZuendorf/shards/issues/new"],
+  ])("opens %s outside the app", async (name, href) => {
+    s.status = { data: undefined, isLoading: false };
+    s.members = { data: undefined, isPending: true, isLoading: false, isError: false, refetch };
+    await mount();
+    const link = [...host.querySelectorAll<HTMLAnchorElement>("#settings-about a")].find((a) => a.textContent?.trim() === name);
+    expect(link?.getAttribute("href")).toBe(href);
+    expect(link?.getAttribute("target")).toBe("_blank");
+    expect(link?.getAttribute("rel")).toBe("noopener noreferrer");
+  });
+});

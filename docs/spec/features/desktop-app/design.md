@@ -712,11 +712,13 @@ Read-only. Shards is for tasks; notes are context, written in the operator's own
   APPEARANCE   ◉ System  ○ Light  ○ Dark
   ABOUT        Shards 0.3.0 · host live · spaces: notes tasks memories scratch assets
                search: builtin (indexed not found)
+               GitHub repository   Report a bug
 ```
 
 - Single column, label column 120px `caption muted` uppercase-free sentence case per root copy
   rules (labels shown here in caps only in the wireframe).
 - Browser mode: vault row read-only with "Set by the host process".
+- About links (#300): underlined text links with a visible focus ring. Both open outside the app.
 
 ## First run
 

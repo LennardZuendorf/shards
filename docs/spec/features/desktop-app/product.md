@@ -572,6 +572,10 @@ name) and one human member carrying the name. The first-run screen is desktop on
 vault folder MUST be refused while the configuration links the vault to something outside it
 (sync, Todoist, a search index collection, a space stored elsewhere) or `SHARDS_VAULT` overrides it.
 
+Amended 2026-12-28 (#300): Settings > About MUST link to the GitHub repository and to "Report a
+bug" (a new issue). Each link MUST open outside the app: in the default browser from the desktop
+app, in a new tab in the browser.
+
 #### Scenario: A broken config is left alone
 
 - **Given** a config file that does not parse
