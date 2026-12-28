@@ -539,6 +539,51 @@ async fn a_missing_token_is_recorded_and_nothing_is_sent() {
     assert_eq!(error, "Todoist: set TODOIST_TOKEN on the hub");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_reopened_on_the_hub_is_active_again_in_todoist() {
+    let setup = setup(three()).await;
+    setup.run().await;
+    let id = setup.task("Alpha").0;
+    setup
+        .tool("shards_task_finish", json!({"task_id": id}))
+        .await;
+    setup.run().await;
+    assert_eq!(setup.fake.task("100")["checked"], true);
+
+    let reopen = json!({"task_id": id, "status": "open"});
+    setup.tool("shards_task_update", reopen).await;
+    setup.fake.clear();
+    setup.run().await;
+
+    assert_eq!(setup.fake.posts(), ["POST /api/v1/tasks/100/reopen"]);
+    assert_eq!(setup.fake.task("100")["checked"], false);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_task_and_a_todoist_import_get_long_ids() {
+    let setup = setup(three()).await;
+    setup.run().await;
+    let new = json!({"title": "From an agent"});
+    setup.tool("shards_task_new", new).await;
+
+    for title in ["Alpha", "From an agent"] {
+        let id = setup.task(title).0;
+        // A vault that syncs mints longer ids, so two copies do not collide.
+        assert!(id.len() >= "t-".len() + 8, "{title}: {id}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_on_a_full_vault_says_so_in_its_status() {
+    let mut options = options();
+    options.max_vault_bytes = Some(100);
+    let setup = setup_with(three(), options).await;
+    setup.run().await;
+
+    setup.assert_stopped("the vault is full");
+    assert!(setup.files().iter().all(|(name, _)| !name.ends_with(".md")));
+}
+
 // The schedule and the two routes a linked laptop calls.
 
 fn now_ms() -> i64 {
