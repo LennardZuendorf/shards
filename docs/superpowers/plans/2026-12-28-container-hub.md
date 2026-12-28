@@ -123,10 +123,10 @@ pub fn page(c, since: u64, read: &dyn Fn(&str) -> Option<String>) -> Page;   // 
 
 Tables: `settings`, `tokens`, `requests` as in `vault.ts`; `records(key, rev, path, hash, last, deleted_at)`; `journal(seq INTEGER PRIMARY KEY, path TEXT, body BLOB)` with a NULL body for delete. Pragmas: `journal_mode=DELETE`, `synchronous=EXTRA`. `PRAGMA user_version = 1`; a larger value is an error. `settings.epoch` is 16 random bytes in hex, set once.
 
-- [ ] **Step 1: Write the failing tests:** `record_key` table (task in `open/` and `done/`, conflict, `todoist/`, `todoist/deleted/`, notes and dot files give `None`); a move `open`→`done` in one batch is one revision; a delete keeps `last` and `tombstone` returns it for 30 days and not on day 31; `page` returns 500 records then `more`, stops before 2 MiB, and returns one 3 MiB record alone; a live row whose `read` gives `None` is not in the page, and only a deleted row has null text; `restate` bumps only when `stored != sent` and the key was not revised after `before`; a database with `user_version = 2` fails to open.
-- [ ] **Step 2:** `cargo test -p shards-server --test db` → FAIL.
-- [ ] **Step 3: Implement** as a port of `services/shards-hub/src/records.ts`.
-- [ ] **Step 4:** same command → PASS. Commit `feat(hub): add the SQLite bookkeeping`.
+- [x] **Step 1: Write the failing tests:** `record_key` table (task in `open/` and `done/`, conflict, `todoist/`, `todoist/deleted/`, notes and dot files give `None`); a move `open`→`done` in one batch is one revision; a delete keeps `last` and `tombstone` returns it for 30 days and not on day 31; `page` returns 500 records then `more`, stops before 2 MiB, and returns one 3 MiB record alone; a live row whose `read` gives `None` is not in the page, and only a deleted row has null text; `restate` bumps only when `stored != sent` and the key was not revised after `before`; a database with `user_version = 2` fails to open.
+- [x] **Step 2:** `cargo test -p shards-server --test db` → FAIL.
+- [x] **Step 3: Implement** as a port of `services/shards-hub/src/records.ts`.
+- [x] **Step 4:** same command → PASS. Commit `feat(hub): add the SQLite bookkeeping`.
 
 ### Task 4: Working copy, commit and replay
 
