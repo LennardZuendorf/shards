@@ -331,9 +331,7 @@ async fn a_write_that_cannot_be_stored_is_a_hub_error_result() {
     };
 
     mode.store(FULL, Ordering::SeqCst);
-    let mib = hub.hub.env().max_vault_bytes / (1024 * 1024);
-    let full = format!("the hub's storage limit of {mib} MiB is reached");
-    failed(new("Full").await, &full);
+    failed(new("Full").await, "the hub's disk is full");
     mode.store(BROKEN, Ordering::SeqCst);
     failed(
         new("Broken").await,
@@ -353,6 +351,52 @@ async fn a_write_that_cannot_be_stored_is_a_hub_error_result() {
     for lost in ["Full", "Broken", "Refused"] {
         assert!(!tasks.contains(lost), "{tasks}");
     }
+}
+
+#[tokio::test]
+async fn a_commit_with_an_unknown_outcome_is_not_reported_as_nothing_stored() {
+    let lost = Arc::new(AtomicU8::new(0));
+    let faults: Faults = {
+        let lost = lost.clone();
+        Arc::new(move |point| match (lost.load(Ordering::SeqCst), point) {
+            (1, Point::Committed | Point::Reread) => Err(io::Error::other("lost")),
+            _ => Ok(()),
+        })
+    };
+    let hub = start_with(faults).await;
+    let claude = key(&hub, "claude").await;
+
+    lost.store(1, Ordering::SeqCst);
+    let new = json!({"title": "Landed"});
+    let said = refused(call(&hub, &claude, "shards_task_new", new).await);
+    let message = "The outcome is unknown; read the task before you try again.";
+    assert_eq!(said, json!({"kind": "hub_error", "message": message}));
+
+    lost.store(0, Ordering::SeqCst);
+    let tasks = listed(&hub).await;
+    assert!(tasks.contains("Landed"), "{tasks}");
+}
+
+#[tokio::test]
+async fn a_read_only_key_reads_and_cannot_write() {
+    let hub = start().await;
+    let claude = key(&hub, "claude").await;
+    let new = json!({"title": "Only look"});
+    let task = succeeded(call(&hub, &claude, "shards_task_new", new).await);
+    let body = json!({"agent": "codex", "spaces": ["tasks"], "access": "read", "days": 1});
+    let reply = admin(&hub, "POST", "tokens", body, "").await;
+    assert_eq!(reply.status, 201, "{}", text(&reply));
+    let reader = parsed(&reply)["token"].as_str().unwrap().to_string();
+
+    let list = succeeded(call(&hub, &reader, "shards_task_list", json!({})).await);
+    assert!(list.to_string().contains("Only look"), "{list}");
+    let id = json!({"task_id": task["id"]});
+    refused(call(&hub, &reader, "shards_task_claim", id).await);
+    let more = json!({"title": "Sneaked in"});
+    refused(call(&hub, &reader, "shards_task_new", more).await);
+    let tasks = listed(&hub).await;
+    assert!(!tasks.contains("Sneaked in"), "{tasks}");
+    assert!(!tasks.contains("codex"), "{tasks}");
 }
 
 #[tokio::test]

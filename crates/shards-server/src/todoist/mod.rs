@@ -135,6 +135,7 @@ fn enabled(vault: &Vault) -> Result<bool, WriteError> {
 fn cause(error: &WriteError) -> &'static str {
     match error {
         WriteError::Full => "the vault is full",
+        WriteError::DiskFull => "the disk is full",
         _ => "the vault could not be written",
     }
 }

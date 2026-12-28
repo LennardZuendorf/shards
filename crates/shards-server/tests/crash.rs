@@ -334,7 +334,7 @@ fn an_unchanged_call_writes_nothing() {
 }
 
 #[test]
-fn a_full_working_copy_is_full_and_restored() {
+fn a_full_disk_is_reported_and_the_working_copy_restored() {
     let data = tempfile::tempdir().unwrap();
     let data = data.path();
     let mut vault = open(data);
@@ -353,7 +353,7 @@ fn a_full_working_copy_is_full_and_restored() {
         })),
     );
 
-    assert!(matches!(failed, Err(WriteError::Full)), "{failed:?}");
+    assert!(matches!(failed, Err(WriteError::DiskFull)), "{failed:?}");
     assert!(!file.exists());
     assert_eq!(verdict_rows(data), 0);
     assert_eq!(files(data), before);

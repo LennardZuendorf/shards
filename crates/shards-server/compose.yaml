@@ -10,6 +10,9 @@ services:
       dockerfile: crates/shards-server/Dockerfile
     image: shards-server
     env_file: hub.env
+    # Caddy proxies to hub:8080, so a PORT in hub.env must not move the hub.
+    environment:
+      PORT: "8080"
     volumes:
       - shards-data:/data
     restart: unless-stopped

@@ -33,7 +33,7 @@ fn failed(error: WriteError) -> Response {
         return refused(StatusCode::BAD_REQUEST, &error.to_string());
     }
     let status = match error {
-        WriteError::Full => StatusCode::INSUFFICIENT_STORAGE,
+        WriteError::Full | WriteError::DiskFull => StatusCode::INSUFFICIENT_STORAGE,
         _ => StatusCode::SERVICE_UNAVAILABLE,
     };
     refused(status, cause(&error))

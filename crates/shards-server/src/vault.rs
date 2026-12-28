@@ -204,12 +204,45 @@ fn remove_temps(folder: &Path) -> io::Result<()> {
 pub enum WriteError {
     /// The core refused the call, or it panicked.
     Core(ShardsError),
-    /// The disk is full, or the vault is at its size limit.
+    /// The vault is at its size limit.
     Full,
+    /// The disk or its quota is full.
+    DiskFull,
     /// An earlier write has not reached the volume yet.
     Unavailable,
     /// The database or the file system failed.
     Storage,
+}
+
+impl WriteError {
+    /// A fixed label for the log. It carries no text from a task and no path.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            WriteError::Core(_) => "core",
+            WriteError::Full => "storage limit",
+            WriteError::DiskFull => "disk full",
+            WriteError::Unavailable => "volume unavailable",
+            WriteError::Storage => "storage",
+        }
+    }
+
+    /// What a caller is told about a call that stored nothing. A refusal by the core has its
+    /// own words, which `/mcp` sends instead.
+    pub fn stored_nothing(&self, max_bytes: u64) -> String {
+        match self {
+            WriteError::Full => {
+                let limit = max_bytes / (1024 * 1024);
+                format!("the hub's storage limit of {limit} MiB is reached")
+            }
+            WriteError::DiskFull => "the hub's disk is full".to_string(),
+            WriteError::Unavailable => {
+                "The hub's volume cannot be written. Nothing was stored.".to_string()
+            }
+            WriteError::Core(_) | WriteError::Storage => {
+                "The hub failed while running this call. Nothing was stored.".to_string()
+            }
+        }
+    }
 }
 
 fn disk_full(error: &io::Error) -> bool {
@@ -222,7 +255,7 @@ fn disk_full(error: &io::Error) -> bool {
 impl From<ShardsError> for WriteError {
     fn from(error: ShardsError) -> Self {
         match error.inner() {
-            ShardsError::Io(io) if disk_full(io) => WriteError::Full,
+            ShardsError::Io(io) if disk_full(io) => WriteError::DiskFull,
             _ => WriteError::Core(error),
         }
     }
@@ -231,7 +264,7 @@ impl From<ShardsError> for WriteError {
 impl From<io::Error> for WriteError {
     fn from(error: io::Error) -> Self {
         if disk_full(&error) {
-            WriteError::Full
+            WriteError::DiskFull
         } else {
             WriteError::Storage
         }
@@ -241,7 +274,7 @@ impl From<io::Error> for WriteError {
 impl From<rusqlite::Error> for WriteError {
     fn from(error: rusqlite::Error) -> Self {
         match error.sqlite_error_code() {
-            Some(rusqlite::ErrorCode::DiskFull) => WriteError::Full,
+            Some(rusqlite::ErrorCode::DiskFull) => WriteError::DiskFull,
             _ => WriteError::Storage,
         }
     }
@@ -883,6 +916,12 @@ impl Vault {
     /// The newest revision.
     pub fn head(&self) -> u64 {
         self.head
+    }
+
+    /// The head as the database has it. `head` is the last one the listeners were told, which
+    /// lags behind a commit whose outcome could not be read back.
+    pub fn stored_head(&self) -> Result<u64, WriteError> {
+        Ok(db::head(&self.db.conn)?)
     }
 
     /// Whether every committed write is on the volume.

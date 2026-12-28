@@ -40,39 +40,33 @@ fn of_kind(status: StatusCode, message: &str, kind: &str) -> Response {
     (status, Json(json!({"error": message, "kind": kind}))).into_response()
 }
 
-fn full(max_bytes: u64) -> Response {
-    let limit = max_bytes / (1024 * 1024);
-    refused(
-        StatusCode::INSUFFICIENT_STORAGE,
-        &format!("the hub's storage limit of {limit} MiB is reached"),
-    )
+/// The kind alone: an error's text can quote a task or a path.
+fn log(what: &str, error: &WriteError) {
+    eprintln!("shards-server: {what}: {}", error.kind());
 }
 
-/// A failed read says nothing about what an earlier request stored.
-fn unread(error: WriteError, max_bytes: u64) -> Response {
-    match error {
-        WriteError::Full => full(max_bytes),
-        _ => refused(StatusCode::INTERNAL_SERVER_ERROR, "the hub failed"),
-    }
+/// A failed read says nothing about what an earlier request stored, so this never sends a 507
+/// or `nothing_stored`, which a laptop takes to mean that nothing was.
+fn unread(error: WriteError) -> Response {
+    log("a sync call failed", &error);
+    refused(StatusCode::INTERNAL_SERVER_ERROR, "the hub failed")
 }
 
 /// A failed write. It stored nothing, unless its commit cannot be read back.
 fn not_written(vault: &Vault, error: WriteError, max_bytes: u64) -> Response {
-    const NOTHING: &str = "nothing_stored";
-    match error {
-        _ if vault.unknown() => unread(error, max_bytes),
-        WriteError::Full => full(max_bytes),
-        WriteError::Unavailable => of_kind(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "The hub's volume cannot be written. Nothing was stored.",
-            NOTHING,
-        ),
-        WriteError::Core(_) | WriteError::Storage => of_kind(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "The hub failed while running this call. Nothing was stored.",
-            NOTHING,
-        ),
+    if vault.unknown() {
+        return unread(error);
     }
+    log("a sync write failed", &error);
+    let message = error.stored_nothing(max_bytes);
+    let status = match error {
+        WriteError::Full | WriteError::DiskFull => {
+            return refused(StatusCode::INSUFFICIENT_STORAGE, &message);
+        }
+        WriteError::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
+        WriteError::Core(_) | WriteError::Storage => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    of_kind(status, &message, "nothing_stored")
 }
 
 /// Run `work` in the queue's turn.
@@ -115,13 +109,17 @@ fn exchange(vault: &mut Vault, device: &str, request: body::Request, max: u64) -
     }
     let epoch = match vault.epoch() {
         Ok(epoch) => epoch,
-        Err(error) => return unread(error, max),
+        Err(error) => return unread(error),
     };
     if request.epoch.is_some_and(|theirs| theirs != epoch) {
         let message = "this is not the hub this laptop synced with";
         return of_kind(StatusCode::CONFLICT, message, "other_hub");
     }
-    if request.since > vault.head() {
+    let head = match vault.stored_head() {
+        Ok(head) => head,
+        Err(error) => return unread(error),
+    };
+    if request.since > head {
         let message = "the hub is behind this cursor, so it has lost data";
         return of_kind(StatusCode::CONFLICT, message, "cursor_ahead");
     }
@@ -133,7 +131,7 @@ fn exchange(vault: &mut Vault, device: &str, request: body::Request, max: u64) -
                 Ok(results) => results,
                 Err(error) => return not_written(vault, error, max),
             },
-            Err(error) => return unread(error, max),
+            Err(error) => return unread(error),
         };
     }
     match vault.page(request.since) {
@@ -145,7 +143,7 @@ fn exchange(vault: &mut Vault, device: &str, request: body::Request, max: u64) -
             "more": page.more,
         }))
         .into_response(),
-        Err(error) => unread(error, max),
+        Err(error) => unread(error),
     }
 }
 

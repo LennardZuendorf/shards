@@ -134,20 +134,17 @@ fn typed<T: DeserializeOwned>(value: Value) -> Result<T, McpError> {
     serde_json::from_value(value).map_err(|_| internal("the hub cannot render its answer"))
 }
 
-/// A write the hub could not make, as the tool result the agent reads.
-fn failure(error: WriteError, max_bytes: u64) -> Value {
-    let message = match error {
-        WriteError::Core(error) => return errors::failure(&error),
-        WriteError::Full => format!(
-            "the hub's storage limit of {} MiB is reached",
-            max_bytes / (1024 * 1024)
-        ),
-        WriteError::Unavailable => {
-            "The hub's volume cannot be written. Nothing was stored.".to_string()
-        }
-        WriteError::Storage => {
-            "The hub failed while running this call. Nothing was stored.".to_string()
-        }
+/// A write the hub could not make, as the tool result the agent reads. `unknown` says that its
+/// commit cannot be read back.
+fn failure(error: WriteError, unknown: bool, max_bytes: u64) -> Value {
+    if let WriteError::Core(error) = &error {
+        return errors::failure(error);
+    }
+    eprintln!("shards-server: an agent's call failed: {}", error.kind());
+    let message = if unknown {
+        "The outcome is unknown; read the task before you try again.".to_string()
+    } else {
+        error.stored_nothing(max_bytes)
     };
     errors::failure_envelope(&json!({"kind": "hub_error", "message": message}))
 }
@@ -196,9 +193,10 @@ impl ServerHandler for Mcp {
     ) -> Result<CallToolResponse, McpError> {
         let name = request.name.into_owned();
         let arguments = Value::Object(request.arguments.unwrap_or_default());
+        let max_bytes = self.hub.env().max_vault_bytes;
         let outcome = self.run(&context, move |vault, principal| {
             // A read goes the same way as a write: it changes no file, so nothing commits.
-            vault.write(
+            let written = vault.write(
                 |config| {
                     principal.validate_config(config)?;
                     let ctx = CallCtx {
@@ -209,12 +207,16 @@ impl ServerHandler for Mcp {
                     server.call_in(&ctx, &name, &arguments)
                 },
                 None,
-            )
+            );
+            // Asked here: the next call on the vault clears it.
+            Ok(match written {
+                Ok(outcome) => errors::success(&outcome.value, outcome.list),
+                Err(error) => failure(error, vault.unknown(), max_bytes),
+            })
         });
-        let max_bytes = self.hub.env().max_vault_bytes;
         let result = match outcome.await? {
-            Ok(outcome) => errors::success(&outcome.value, outcome.list),
-            Err(error) => failure(error, max_bytes),
+            Ok(result) => result,
+            Err(error) => failure(error, false, max_bytes),
         };
         Ok(typed::<CallToolResult>(result)?.into())
     }

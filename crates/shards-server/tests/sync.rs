@@ -668,7 +668,7 @@ async fn a_full_database_returns_507_and_the_same_request_succeeds_after_space_r
     let request = body(0, &[new("t-a", &open("t-a"))]);
     switch.store(1, Ordering::SeqCst);
     let message = failed(&post(&hub, &device, &request).await, 507, None);
-    assert!(message.contains("storage limit of 1024 MiB"), "{message}");
+    assert_eq!(message, "the hub's disk is full");
     assert!(records(&sync(&hub, &device, 0, &[]).await).is_empty());
 
     switch.store(0, Ordering::SeqCst);
@@ -760,6 +760,54 @@ async fn a_commit_with_an_unknown_outcome_is_not_reported_as_nothing_stored() {
     let reply = parsed(&reply);
     assert_eq!(statuses(&reply).len(), 1);
     assert_eq!(records(&reply).len(), 1);
+}
+
+#[tokio::test]
+async fn an_unknown_outcome_on_a_full_disk_is_not_a_507() {
+    let (faults, switch) = switched(|on, point| match (on, point) {
+        (1, Point::Committed) => Err(io::Error::other("lost")),
+        (1, Point::Reread) => Err(io::ErrorKind::StorageFull.into()),
+        _ => Ok(()),
+    });
+    let (hub, device) = start_with(options(faults)).await;
+    let request = body(0, &[new("t-a", &open("t-a"))]);
+    switch.store(1, Ordering::SeqCst);
+    // A 507 would tell the laptop that nothing was stored.
+    failed(&post(&hub, &device, &request).await, 500, None);
+    failed(&post(&hub, &device, &request).await, 500, None);
+}
+
+#[tokio::test]
+async fn a_cursor_is_compared_with_the_database_not_a_cached_head() {
+    let (faults, switch) = switched(|on, point| match (on, point) {
+        (1, Point::Committed | Point::Reread) => Err(io::Error::other("lost")),
+        (2, Point::Restore) => Err(io::Error::other("stuck")),
+        _ => Ok(()),
+    });
+    let (hub, device) = start_with(options(faults)).await;
+    let before = rev(&sync(&hub, &device, 0, &[]).await);
+    switch.store(1, Ordering::SeqCst);
+    let request = body(before, &[new("t-a", &open("t-a"))]);
+    failed(&post(&hub, &device, &request).await, 500, None);
+
+    // The commit landed, and the hub has not read the new head yet.
+    switch.store(2, Ordering::SeqCst);
+    let reply = post(&hub, &device, &body(before + 1, &[])).await;
+    failed(&reply, 500, None);
+}
+
+#[tokio::test]
+async fn a_delete_marker_uploads_and_is_kept() {
+    let (hub, device) = start().await;
+    let files = json!({"files": {"deleted/123": "{}"}});
+    let reply = upload(&hub, &device, &files).await;
+    assert_eq!(reply.status, 200, "{reply:?}");
+    let kept = hub
+        .database()
+        .parent()
+        .unwrap()
+        .join("vault/.shards/todoist/deleted/123.json");
+    assert_eq!(fs::read_to_string(kept).unwrap(), "{}");
 }
 
 #[tokio::test]

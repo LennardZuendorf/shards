@@ -10,7 +10,6 @@ use shards_server::env::Env;
 use shards_server::http;
 use shards_server::hub::Hub;
 use shards_server::vault::new_epoch;
-use tokio::net::TcpListener;
 use tokio::signal::unix::{signal, SignalKind};
 
 const USAGE: &str = "usage: shards-server [serve | health | new-epoch]";
@@ -42,6 +41,7 @@ fn fail(error: impl std::fmt::Display) -> ExitCode {
 }
 
 fn serve(env: Env) -> ExitCode {
+    shards_server::quiet_panics();
     if env.admin_secret_unusable {
         eprintln!(
             "shards-server: ADMIN_SECRET is not 32 to 512 letters, digits and symbols without \
@@ -78,7 +78,7 @@ async fn run(env: Env) -> io::Result<()> {
         () = &mut stop => return Ok(()),
         opened = opening => opened.map_err(io::Error::other)?.map_err(io::Error::other)?,
     };
-    let listener = TcpListener::bind(("0.0.0.0", port)).await?;
+    let listener = http::listen(port).await?;
     http::serve(hub, listener, stop).await
 }
 
