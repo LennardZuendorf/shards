@@ -160,7 +160,7 @@ pub type SharedVault = Arc<tokio::sync::Mutex<Vault>>;           // owned guards
 
 The config table is the one `vault.ts` `config()` builds (`builtin` search, device `shards-hub`, collections, `[todoist]`), as a `toml::Table`, not text. Every config gets `Policy::vault()`. The diff covers every regular file except `.locks/`, any `*.lock` at any depth under `.shards/` (the run lock is `.shards/todoist/sync.lock`) and `.shards/trash/`; delete the trash after each call.
 
-- [ ] **Step 1: Write the failing tests** (`data` is a `tempfile` dir; "reopen" drops the `Vault` and opens again):
+- [x] **Step 1: Write the failing tests** (`data` is a `tempfile` dir; "reopen" drops the `Vault` and opens again):
   - `a_crash_at_each_point_keeps_the_write_or_nothing`: for `BeforeCommit` the reopened volume and `head` are unchanged; for `AfterCommit`, `Apply(1)`, `BeforeClear` the volume holds the whole change (a finish: `done/<id>.md` exists, `open/<id>.md` does not), the journal is empty, and `head` advanced once.
   - `a_failed_apply_is_committed_then_refuses_new_writes`: with `Apply` failing, the first write returns `Ok`, the next changing write returns `Unavailable`, a read still sees the first, and the refused write leaves the first write in the working copy. Clear the fault: the next write succeeds and the volume holds both.
   - `a_core_error_or_panic_restores_the_working_copy`.
@@ -169,10 +169,10 @@ The config table is the one `vault.ts` `config()` builds (`builtin` search, devi
   - `an_unchanged_call_writes_nothing` (journal and `head` untouched).
   - `a_full_working_copy_is_full_and_restored`: `change` writes a file, then returns `ShardsError::Io(std::io::Error::from_raw_os_error(28))`. The result is `Full`, the file is gone, the `record` closure never ran (no stored verdicts) and the volume and `head` are unchanged.
   - In `tests/sync_hub.rs`, `an_io_error_fails_the_batch`: put a regular file where `apply` needs a folder; `apply` returns `Err`, not `Ok` with `Invalid`. A kept version that is not UTF-8 stays a per-change `Invalid`.
-- [ ] **Step 2:** `cargo test -p shards-server --test crash` and `cargo test -p shards --test sync_hub` → FAIL.
-- [ ] **Step 3: Implement** the design's five write steps. Detect change by inode, size, ctime, then bytes. Apply writes before deletes with `shards::storage::atomic_write`, fsync every parent up to the vault root, and also after removals. Before a new write, retry a pending journal; if it still fails and the call changed files, restore (journal over volume) and return `Unavailable`. Run `change` inside `catch_unwind`. `SQLITE_FULL` and `ShardsError::Io` of kind `StorageFull` or `QuotaExceeded` map to `Full`.
+- [x] **Step 2:** `cargo test -p shards-server --test crash` and `cargo test -p shards --test sync_hub` → FAIL.
+- [x] **Step 3: Implement** the design's five write steps. Detect change by inode, size, ctime, then bytes. Apply writes before deletes with `shards::storage::atomic_write`, fsync every parent up to the vault root, and also after removals. Before a new write, retry a pending journal; if it still fails and the call changed files, restore (journal over volume) and return `Unavailable`. Run `change` inside `catch_unwind`. `SQLITE_FULL` and `ShardsError::Io` of kind `StorageFull` or `QuotaExceeded` map to `Full`.
   In `src/sync/hub.rs`, `apply` returns `Err` for `ShardsError::Lock` and for `ShardsError::Io`, except the kinds `InvalidData` and `InvalidFilename`: those belong to one change and would block every later batch. All other errors stay `Verdict::Invalid`. This is shared core code: the Worker reloads its memory on an error reply and answers 500 `nothing_stored`, and the laptop then asks each change alone.
-- [ ] **Step 4:** `cargo test -p shards-server --test crash && cargo test -p shards trash && cargo test -p shards --test sync_hub --test sync_sim && pnpm -C services/shards-hub test` → PASS. Commit `feat(hub): commit writes through a redo journal`.
+- [x] **Step 4:** `cargo test -p shards-server --test crash && cargo test -p shards trash && cargo test -p shards --test sync_hub --test sync_sim && pnpm -C services/shards-hub test` → PASS. Commit `feat(hub): commit writes through a redo journal`.
 
 ### Task 5: Startup check, lock and new epoch
 
