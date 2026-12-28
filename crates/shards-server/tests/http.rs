@@ -2,32 +2,19 @@
 
 mod support;
 
-use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 use shards::domain::tasks::{self, NewTask};
 use shards_server::http::Limits;
-use shards_server::vault::{Faults, Point};
-use support::{head, read_reply, Options, TestHub, KEY, SECRET};
+use shards_server::vault::Point;
+use support::{fail_at, head, read_reply, Options, TestHub, KEY, SECRET};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const MIB: usize = 1024 * 1024;
 const TOO_LARGE: &str = r#"{"error":"request body is over 4 MiB"}"#;
 const NOT_FOUND: &str = r#"{"error":"not found"}"#;
-
-fn fail_at(wanted: fn(Point) -> bool) -> (Faults, Arc<AtomicBool>) {
-    let on = Arc::new(AtomicBool::new(true));
-    let flag = on.clone();
-    let faults: Faults = Arc::new(move |point| {
-        if flag.load(Ordering::SeqCst) && wanted(point) {
-            return Err(io::Error::other("injected"));
-        }
-        Ok(())
-    });
-    (faults, on)
-}
 
 fn short() -> Limits {
     Limits {

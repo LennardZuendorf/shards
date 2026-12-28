@@ -12,7 +12,7 @@ use chrono::Utc;
 use serde_json::{json, Value};
 
 use super::{cause, enabled, record};
-use crate::hub::{Grant, Hub, Slot, TodoistSettings, Vault, WriteError};
+use crate::hub::{refused, Grant, Hub, Slot, TodoistSettings, Vault, WriteError};
 
 /// The largest integer a JSON number holds exactly.
 const MAX_INTERVAL_SECS: f64 = 9_007_199_254_740_991.0;
@@ -22,10 +22,6 @@ pub(crate) fn routes() -> Router<Arc<Hub>> {
     Router::new()
         .route("/sync/todoist", put(set).fallback(missing))
         .route("/sync/todoist/run", post(run_now).fallback(missing))
-}
-
-fn refused(status: StatusCode, message: &str) -> Response {
-    (status, Json(json!({"error": message}))).into_response()
 }
 
 fn failed(error: WriteError) -> Response {

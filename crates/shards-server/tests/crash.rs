@@ -3,35 +3,21 @@
 #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use shards::config::Config;
 use shards::domain::tasks::{self, NewTask, Terminal};
 use shards_server::db::Db;
-use shards_server::vault::{Faults, Point, Vault, WriteError};
+use shards_server::vault::{Point, Vault, WriteError};
+
+mod support;
+
+use support::{fail_at, no_faults};
 
 const GIB: u64 = 1 << 30;
 
 /// Picks the points at which a test fails.
 type At = fn(&Point) -> bool;
-
-fn no_faults() -> Faults {
-    Arc::new(|_| Ok(()))
-}
-
-/// Fails at `at` while the switch is on.
-fn fail_at(at: At) -> (Faults, Arc<AtomicBool>) {
-    let on = Arc::new(AtomicBool::new(true));
-    let switch = on.clone();
-    let faults: Faults = Arc::new(move |point| {
-        if switch.load(Ordering::SeqCst) && at(&point) {
-            return Err(std::io::Error::other("injected"));
-        }
-        Ok(())
-    });
-    (faults, on)
-}
 
 fn open(data: &Path) -> Vault {
     Vault::open(data, GIB, no_faults()).unwrap()

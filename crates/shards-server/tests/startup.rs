@@ -6,18 +6,17 @@
 use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use shards::domain::tasks::{self, NewTask};
 use shards::sync::Record;
-use shards_server::vault::{new_epoch, Faults, StartError, Vault};
+use shards_server::vault::{new_epoch, StartError, Vault};
+
+mod support;
+
+use support::no_faults;
 
 const GIB: u64 = 1 << 30;
-
-fn no_faults() -> Faults {
-    Arc::new(|_| Ok(()))
-}
 
 fn open(data: &Path) -> Vault {
     Vault::open(data, GIB, no_faults()).unwrap()

@@ -291,7 +291,8 @@ pub struct TodoistSettings {
     pub device: Option<String>,
 }
 
-const SET_SETTING: &str = "INSERT OR REPLACE INTO settings (name, value) VALUES (?1, ?2)";
+pub(crate) const SET_SETTING: &str =
+    "INSERT OR REPLACE INTO settings (name, value) VALUES (?1, ?2)";
 
 /// The commit transaction, for what a caller stores together with its files.
 pub struct Records<'tx> {

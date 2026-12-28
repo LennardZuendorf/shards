@@ -4,6 +4,7 @@ pub mod todoist;
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -11,7 +12,7 @@ use serde_json::Value;
 use shards_server::env::Env;
 use shards_server::http::{serve_with, Limits};
 use shards_server::hub::{Grant, Hub, Kind, Lookup};
-use shards_server::vault::Faults;
+use shards_server::vault::{Faults, Point};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
@@ -290,4 +291,21 @@ impl std::ops::Deref for Raw {
     fn deref(&self) -> &Reply {
         &self.reply
     }
+}
+
+pub fn no_faults() -> Faults {
+    Arc::new(|_| Ok(()))
+}
+
+/// Fails where `wanted` says while the switch is on.
+pub fn fail_at(wanted: fn(&Point) -> bool) -> (Faults, Arc<AtomicBool>) {
+    let on = Arc::new(AtomicBool::new(true));
+    let switch = on.clone();
+    let faults: Faults = Arc::new(move |point| {
+        if switch.load(Ordering::SeqCst) && wanted(&point) {
+            return Err(std::io::Error::other("injected"));
+        }
+        Ok(())
+    });
+    (faults, on)
 }

@@ -12,6 +12,7 @@ use crate::env::Env;
 use crate::keys;
 use crate::vault::{now_ms, Faults, StartError};
 
+pub(crate) use crate::http::problem as refused;
 pub use crate::keys::principal;
 pub use crate::vault::{SharedVault, TodoistSettings, Vault, WriteError};
 

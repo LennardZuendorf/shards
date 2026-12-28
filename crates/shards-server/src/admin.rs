@@ -15,7 +15,7 @@ use shards::ShardsError;
 use crate::http::{not_found, problem};
 use crate::hub::{Hub, Kind, Slot};
 use crate::keys::{self, Settings};
-use crate::vault::{now_ms, Vault, WriteError};
+use crate::vault::{now_ms, Vault, WriteError, SET_SETTING};
 
 pub(crate) async fn serve(
     State(hub): State<Arc<Hub>>,
@@ -170,10 +170,7 @@ fn configure(vault: &mut Vault, body: &Value) -> Result<Response, Refusal> {
         ("timezone", &settings.timezone),
         ("members", &members),
     ] {
-        tx.execute(
-            "INSERT OR REPLACE INTO settings (name, value) VALUES (?1, ?2)",
-            [name, value],
-        )?;
+        tx.execute(SET_SETTING, [name, value])?;
     }
     tx.commit()?;
     Ok(Json(settings_json(&settings)).into_response())

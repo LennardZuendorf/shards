@@ -16,7 +16,7 @@ use serde_json::json;
 use shards::sync::{hub::apply, Change, Outcome, Verdict};
 use tower_http::compression::CompressionLayer;
 
-use crate::hub::{Grant, Hub, Slot, Vault, WriteError};
+use crate::hub::{refused, Grant, Hub, Slot, Vault, WriteError};
 
 const MAX_SYNC_BYTES: usize = 2 * 1024 * 1024;
 
@@ -30,10 +30,6 @@ pub(crate) fn routes() -> Router<Arc<Hub>> {
         .route("/sync/stream", get(stream::open).fallback(missing))
         .route("/sync/restore", post(restore).fallback(missing))
         .route("/sync/todoist/files", put(upload).fallback(missing))
-}
-
-fn refused(status: StatusCode, message: &str) -> Response {
-    (status, Json(json!({"error": message}))).into_response()
 }
 
 fn of_kind(status: StatusCode, message: &str, kind: &str) -> Response {
