@@ -19,16 +19,16 @@
 - Limits: body 4 MiB; `/sync` 2 MiB and 200 changes; reply page 500 records or 2 MiB (one record always fits); vault 1 GiB (`SHARDS_MAX_VAULT_MB=1024`); 100 members; kept requests and deleted records 30 days; 300 calls per key per minute; 64 waiting calls, the next gets 503 with `retry-after`.
 - Admin paths and the `shards_` key format do not change.
 - Tests cover behaviour, not docs wording or CI shape (the `scripts/changes.ts` rules are the exception).
-- The spec tree changes only through the `spec` skill.
+- `docs/spec` is frozen during implementation; the design's "Shape changes" are written at wrap-up.
 - Work on a branch. Commits are `type(scope): subject`, at most 50 characters, with the session's attribution lines. No push or PR unless asked.
 
 ## Review Focus
 
-1. A secret file that ends in a newline (the normal Docker secret): accepted, newline ignored. Task 3.
-2. A volume with symlinks, `.DS_Store`, swap files or binary files: never followed out of the vault, never deleted, startup succeeds. Task 6.
-3. A request body between 2 and 4 MiB on a route other than `/sync`: accepted (`axum`'s own 2 MB default must be off). Task 7.
-4. A client that disconnects during a write: the write still commits. Task 9.
-5. SQLite or the disk is full during a `/sync`: 507, nothing stored, and the same request succeeds later. Task 11.
+1. A secret file that ends in a newline (the normal Docker secret): accepted, newline ignored. Task 2.
+2. A volume with symlinks, `.DS_Store`, swap files or binary files: never followed out of the vault, never deleted, startup succeeds. Task 5.
+3. A request body between 2 and 4 MiB on a route other than `/sync`: accepted (`axum`'s own 2 MB default must be off). Task 6.
+4. A client that disconnects during a write: the write still commits. Task 8.
+5. SQLite or the disk is full during a `/sync`: 507, nothing stored, and the same request succeeds later. Task 10.
 
 The design covers restore order, verdict-only commits, `synchronous=EXTRA`, 429 retries and the WASM default transport.
 
@@ -36,11 +36,11 @@ The design covers restore order, verdict-only commits, `synchronous=EXTRA`, 429 
 
 | Phase | Tasks | In parallel |
 |---|---|---|
-| 1 Server and storage | 1–10 | 2 and 3 first, together. Then 4 and 8's key functions. Then 5 → 6 → 7 → 8 → 9 → 10 |
-| 2 Sync | 11–14 | 12 and 13 after 11 |
-| 3 Todoist | 15–16 | none |
-| 4 Image | 17–19 | 17 and 19 |
-| 5 Worker removal | 20–21 | none |
+| 1 Server and storage | 1–9 | 1 and 2 first, together. Then 3 and 7's key functions. Then 4 → 5 → 6 → 7 → 8 → 9 |
+| 2 Sync | 10–13 | 11 and 12 after 10 |
+| 3 Todoist | 14–15 | none |
+| 4 Image | 16–17 | none |
+| 5 Worker removal | 18–19 | none |
 
 **Phase gate** (end of every phase): `task check` prints `check passed`. In Phases 1–3 also run `pnpm -C services/shards-hub test` (needs `rustup target add wasm32-wasip1`; no CI job runs it); all suites pass.
 
@@ -48,14 +48,7 @@ The design covers restore order, verdict-only commits, `synchronous=EXTRA`, 429 
 
 ## Phase 1: Server and storage
 
-### Task 1: Record the storage facts in the spec
-
-**Files:** Modify through the `spec` skill: `docs/spec/decisions/hosted-hub.md`, `docs/spec/tech/architecture/tech-security-model.md`
-
-- [ ] **Step 1:** Invoke `vibe:strategy`. State: SQLite holds the redo journal (task text until applied) and the last text of deleted records for 30 days; the volume holds the live tasks; API keys, admin secret, TLS at the platform or proxy.
-- [ ] **Step 2:** Run `vibe spec validate --strict`. Expected: no errors. Commit `docs(spec): state what the hub stores`.
-
-### Task 2: Todoist exchange seam and the no-lock test (riskiest)
+### Task 1: Todoist exchange seam and the no-lock test (riskiest)
 
 **Files:**
 - Modify: `src/todoist/transport.rs`, `src/todoist/transport/native.rs`, `src/todoist/transport/paused.rs`, `src/todoist/client.rs`, `src/todoist/mod.rs`, `src/todoist/sync.rs`
@@ -84,7 +77,7 @@ pub fn sync_with(cfg: &Config, config_path: &Path, options: SyncOptions, exchang
 - [ ] **Step 4:** `cargo test -p shards --test todoist_exchange && cargo test -p shards todoist` → PASS, and no existing Todoist test file is edited.
 - [ ] **Step 5:** `cargo build --locked --release --target wasm32-wasip1 -p shards-hub` → builds. Commit `refactor(todoist): inject the HTTP exchange`.
 
-### Task 3: Crate, environment and dependency guard
+### Task 2: Crate, environment and dependency guard
 
 **Files:**
 - Create: `crates/shards-server/Cargo.toml`, `src/{lib.rs,main.rs,env.rs}`, `tests/env.rs`
@@ -103,7 +96,7 @@ impl Env { pub fn read(var: impl Fn(&str) -> Option<String>) -> Result<Env, Stri
 - [ ] **Step 3: Implement.** Binary commands: `serve` (default), `health`, `new-epoch`; unknown commands exit 2. Dependencies: `shards`, `serde`, `serde_json`, `toml`, `sha2`, `rustix`, `tokio`, `axum` (feature `ws`), `rusqlite` (`bundled`); add others in the task that first uses them.
 - [ ] **Step 4:** `cargo test -p shards-server && node scripts/check.ts lint && node scripts/release/version.mjs check` → all pass. Commit `feat(hub): add the shards-server crate`.
 
-### Task 4: SQLite schema and records
+### Task 3: SQLite schema and records
 
 **Files:** Create `crates/shards-server/src/db.rs`, `tests/db.rs`
 
@@ -129,14 +122,14 @@ Tables: `settings`, `tokens`, `requests` as in `vault.ts`; `records(key, rev, pa
 - [ ] **Step 3: Implement** as a port of `services/shards-hub/src/records.ts`.
 - [ ] **Step 4:** same command → PASS. Commit `feat(hub): add the SQLite bookkeeping`.
 
-### Task 5: Working copy, commit and replay
+### Task 4: Working copy, commit and replay
 
 **Files:**
 - Create: `crates/shards-server/src/vault.rs`, `tests/crash.rs`
 - Modify: `src/storage/trash.rs` (add `pub fn Policy::vault() -> Policy`), `src/config.rs` (add `pub fn Config::with_trash_policy(&self, Policy) -> Config`)
 
 **Interfaces:**
-- Consumes: Task 4.
+- Consumes: Task 3.
 - Produces:
 
 ```rust
@@ -152,7 +145,7 @@ impl Vault {
     pub fn commit(&mut self) -> Result<(), WriteError>;          // diff, journal, apply; used by Todoist
     pub fn head(&self) -> u64;
 }
-pub type SharedVault = Arc<tokio::sync::Mutex<Vault>>;           // owned guards, needed by Task 15
+pub type SharedVault = Arc<tokio::sync::Mutex<Vault>>;           // owned guards, needed by Task 14
 ```
 
 The config table is the one `vault.ts` `config()` builds (`builtin` search, device `shards-hub`, collections, `[todoist]`), as a `toml::Table`, not text. Every config gets `Policy::vault()`. The diff covers every regular file except `.locks/`, `.shards/*.lock` and `.shards/trash/`; delete the trash after each call.
@@ -168,7 +161,7 @@ The config table is the one `vault.ts` `config()` builds (`builtin` search, devi
 - [ ] **Step 3: Implement** the design's five write steps. Detect change by inode, size, ctime, then bytes. Apply writes before deletes with `shards::storage::atomic_write`, fsync every parent up to the vault root, and also after removals. Before a new write, retry a pending journal; if it still fails and the call changed files, restore (journal over volume) and return `Unavailable`. Run `change` inside `catch_unwind`. `SQLITE_FULL` maps to `Full`.
 - [ ] **Step 4:** `cargo test -p shards-server --test crash && cargo test -p shards trash` → PASS. Commit `feat(hub): commit writes through a redo journal`.
 
-### Task 6: Startup check, lock and new epoch
+### Task 5: Startup check, lock and new epoch
 
 **Files:** Modify `crates/shards-server/src/{vault.rs,main.rs}`; create `tests/startup.rs`
 
@@ -179,7 +172,7 @@ The config table is the one `vault.ts` `config()` builds (`builtin` search, devi
 - [ ] **Step 3: Implement** the design's startup order: lock (`rustix::fs::flock`), open and migrate, replay, compare `records.hash`, copy to a fresh temp dir (skip symlinks), then ready. `NotWritable`'s message names the current UID.
 - [ ] **Step 4:** same command → PASS. Commit `feat(hub): check the volume at startup`.
 
-### Task 7: HTTP outer layer, health and shutdown
+### Task 6: HTTP outer layer, health and shutdown
 
 **Files:** Create `src/http.rs`, `tests/http.rs`, `tests/support/mod.rs`; modify `src/{lib.rs,main.rs}`
 
@@ -199,7 +192,7 @@ pub async fn serve(hub: Arc<Hub>, listener: tokio::net::TcpListener, stop: impl 
 - [ ] **Step 3: Implement** one outer layer in the order: declared size, key, route, admin secret, bounded body, then per-handler key lookup and rate limit. Disable `axum`'s `DefaultBodyLimit`. Print `shards-server listening on <addr>` once. SIGTERM: stop accepting, then take the vault mutex before exit. `health` command: `ureq` GET on `127.0.0.1:$PORT/health`, exit 0 or 1.
 - [ ] **Step 4:** same command → PASS. Commit `feat(hub): serve health and refusals`.
 
-### Task 8: Keys and admin routes
+### Task 7: Keys and admin routes
 
 **Files:** Create `src/{keys.rs,admin.rs}`, `tests/admin.rs`
 
@@ -210,7 +203,7 @@ pub async fn serve(hub: Arc<Hub>, listener: tokio::net::TcpListener, stop: impl 
 - [ ] **Step 3: Implement** `GET/PUT /admin/vault`, `GET/POST /admin/tokens`, `DELETE /admin/tokens/{id}` as `vault.ts` `serveAdmin`. Compare the admin secret as SHA-256 digests with `subtle`. Randomness from `getrandom`.
 - [ ] **Step 4:** same command → PASS. Commit `feat(hub): add keys and admin routes`.
 
-### Task 9: `/mcp` over rmcp
+### Task 8: `/mcp` over rmcp
 
 **Files:** Create `src/mcp.rs`, `tests/mcp.rs`; modify `Cargo.toml` (`rmcp = { version = "=3.17.0", default-features = false, features = ["server", "transport-streamable-http-server"] }`)
 
@@ -218,10 +211,10 @@ pub async fn serve(hub: Arc<Hub>, listener: tokio::net::TcpListener, stop: impl 
 
 - [ ] **Step 1: Write the failing tests** (JSON-RPC posted with `accept: application/json, text/event-stream`): `tools/list` equals `Principal::tools()` for the key's scopes and has no `host_` name; `initialize` instructions start with the `WORKFLOW` text of `crates/shards-hub/src/main.rs` and name the actor; `discover` returns the same text; two concurrent claims give one success and one `claim_conflict`; a body starting `[` → 400; `GET` and `DELETE /mcp` → 405; `host: hub.example.com` is accepted; a 3 MiB call is accepted; a connection closed right after sending `shards_task_new` still leaves the task on the volume.
 - [ ] **Step 2:** `cargo test -p shards-server --test mcp` → FAIL.
-- [ ] **Step 3: Implement** a `ServerHandler`; mount `StreamableHttpService::new(factory, Arc::new(NeverSessionManager::default()), config)` with `.with_legacy_session_mode(false).with_json_response(true).disable_allowed_hosts()`. The layer puts `Grant` in request extensions; read it via `ctx.extensions.get::<http::request::Parts>()`, and error when absent. Override `initialize` (start from `self.negotiate_initialize(&request)`) and `discover` (`DiscoverResult::from_server_info`) to set `instructions`. Move `WORKFLOW` here as a copy; `crates/shards-hub` keeps its own until Task 20.
+- [ ] **Step 3: Implement** a `ServerHandler`; mount `StreamableHttpService::new(factory, Arc::new(NeverSessionManager::default()), config)` with `.with_legacy_session_mode(false).with_json_response(true).disable_allowed_hosts()`. The layer puts `Grant` in request extensions; read it via `ctx.extensions.get::<http::request::Parts>()`, and error when absent. Override `initialize` (start from `self.negotiate_initialize(&request)`) and `discover` (`DiscoverResult::from_server_info`) to set `instructions`. Move `WORKFLOW` here as a copy; `crates/shards-hub` keeps its own until Task 18.
 - [ ] **Step 4:** same command → PASS. Commit `feat(hub): serve MCP`.
 
-### Task 10: Kill the real process
+### Task 9: Kill the real process
 
 **Files:** Create `tests/kill.rs`
 
@@ -233,18 +226,18 @@ pub async fn serve(hub: Arc<Hub>, listener: tokio::net::TcpListener, stop: impl 
 
 ## Phase 2: Sync
 
-### Task 11: `/sync`, restore and Todoist file upload
+### Task 10: `/sync`, restore and Todoist file upload
 
 **Files:** Create `src/sync.rs`, `tests/sync.rs`
 
-**Interfaces:** Consumes `shards::sync::{hub::apply, Change, Outcome, Verdict}`, `Vault::write`, Task 4 functions. Produces `POST /sync`, `POST /sync/restore`, `PUT /sync/todoist/files`.
+**Interfaces:** Consumes `shards::sync::{hub::apply, Change, Outcome, Verdict}`, `Vault::write`, Task 3 functions. Produces `POST /sync`, `POST /sync/restore`, `PUT /sync/todoist/files`.
 
 - [ ] **Step 1: Write the failing tests**, porting every case of `services/shards-hub/test/sync.test.ts` and the sync cases of `limits.test.ts` with the same statuses, `kind` values and messages (`other_hub`, `cursor_ahead`, `nothing_stored`, 413, 507). Add: a repeated request ID after a crash at `AfterCommit` returns the stored verdicts and does not append twice; a full database returns 507 and the same request succeeds after space returns.
 - [ ] **Step 2:** `cargo test -p shards-server --test sync` → FAIL.
 - [ ] **Step 3: Implement** `vault.ts` `sync`/`merge`/`restore`/`uploadTodoist` and the checks of `sync-body.ts`. Verdict storage, tombstone lookup (`change.deleted`) and `restate` go in the `record` closure. The limit message names the configured MB.
 - [ ] **Step 4:** same command → PASS. Commit `feat(hub): sync laptops`.
 
-### Task 12: WebSocket stream
+### Task 11: WebSocket stream
 
 **Files:** Create `src/stream.rs`, `tests/stream.rs`
 
@@ -253,14 +246,14 @@ pub async fn serve(hub: Arc<Hub>, listener: tokio::net::TcpListener, stop: impl 
 - [ ] **Step 3: Implement** `GET /sync/stream` on the `watch` channel; publish `head` after a commit that revised; check expiry before each send and on a 30 s tick.
 - [ ] **Step 4:** same command → PASS. Commit `feat(hub): stream revisions`.
 
-### Task 13: Measure a call on 2,000 tasks
+### Task 12: Measure a call on 2,000 tasks
 
 **Files:** Create `tests/timing.rs`
 
 - [ ] **Step 1:** Write `call_time_on_two_thousand_tasks` (`#[ignore]`): seed 2,000 task files, print the minimum of 5 warm runs for `shards_task_list` and `shards_task_append`, including the commit diff.
 - [ ] **Step 2:** `cargo test --release -p shards-server --test timing -- --ignored --nocapture` → prints both times. Put the numbers in the commit body; add no lock-free read path. Commit `test(hub): measure calls on a large vault`.
 
-### Task 14: e2e on the native binary
+### Task 13: e2e on the native binary
 
 **Files:** Modify `services/shards-hub/test/{harness.ts,e2e.test.ts}`
 
@@ -274,12 +267,12 @@ pub async fn serve(hub: Arc<Hub>, listener: tokio::net::TcpListener, stop: impl 
 
 ## Phase 3: Todoist
 
-### Task 15: Hub exchange
+### Task 14: Hub exchange
 
 **Files:** Create `src/todoist.rs`, `tests/todoist.rs`, `tests/support/todoist.rs` (fake server, after `test/fake-todoist.ts`)
 
 **Interfaces:**
-- Consumes: Task 2 `sync_with`, `Exchange`; `SharedVault`; `shards::todoist::status::{record_ok, record_error, record_off, record_next_due}`.
+- Consumes: Task 1 `sync_with`, `Exchange`; `SharedVault`; `shards::todoist::status::{record_ok, record_error, record_off, record_next_due}`.
 - Produces: `pub fn run(hub: &Hub, next_due: Option<DateTime<Utc>>)` (blocking). The turn is `Rc<RefCell<Option<tokio::sync::OwnedMutexGuard<Vault>>>>`, shared by the run and its exchange.
 
 - [ ] **Step 1: Write the failing tests**, porting `test/todoist.test.ts` and `todoist-core.test.ts`, plus: while the fake holds a request, an MCP append on that task and another claim both succeed within 1 s; a `429` with `retry-after: 2` delays the run, not an MCP call; three retries then an error; a redirect is not followed; a path outside `/api/` is refused; a reply over 8 MiB stops the run; switch-off during a held request stops after recording that reply; a kill at the held request loses no committed step; `sync.lock` is never on the volume.
@@ -287,7 +280,7 @@ pub async fn serve(hub: Arc<Hub>, listener: tokio::net::TcpListener, stop: impl 
 - [ ] **Step 3: Implement** `exchange`: `commit()`, drop the guard, `ureq` request (token added here; 30 s, `max_redirects(0)`, 8 MiB, retries as `http-file.ts` `todoistSend`), `blocking_lock_owned()`, then stop if Todoist is off. Report `retries() == 0`. The check before sending also stops on a pending journal. After the run, commit and publish `next_due` as `crates/shards-hub/src/main.rs` `todoist()` does. A missing token records `Todoist: set TODOIST_TOKEN on the hub`.
 - [ ] **Step 4:** same command → PASS. Commit `feat(hub): run Todoist sync`.
 
-### Task 16: Schedule, routes and full e2e
+### Task 15: Schedule, routes and full e2e
 
 **Files:** Modify `src/{todoist.rs,sync.rs,lib.rs}`, `tests/todoist.rs`
 
@@ -300,7 +293,7 @@ pub async fn serve(hub: Arc<Hub>, listener: tokio::net::TcpListener, stop: impl 
 
 ## Phase 4: Image
 
-### Task 17: Dockerfile, compose and image e2e
+### Task 16: Dockerfile, compose and image e2e
 
 **Files:** Create `crates/shards-server/{Dockerfile,compose.yaml,Caddyfile,README.md}`, `.dockerignore`; modify `services/shards-hub/test/harness.ts`
 
@@ -309,7 +302,7 @@ pub async fn serve(hub: Arc<Hub>, listener: tokio::net::TcpListener, stop: impl 
 - [ ] **Step 3: Implement.** Stage 1 `rust:1.94.1` (`cargo build --release --locked -p shards-server`); stage 2 Debian slim with the binary and `ca-certificates`; both pinned by digest; `USER 10001`; `/data` owned by 10001; `HEALTHCHECK` runs `shards-server health`. `.dockerignore` is an allow list: `*`, then `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `LICENSE`, `src/`, `crates/`, each workspace member's manifest, and `plugins/shards/skills/` (compiled in by `src/mcp/guide.rs`). The README holds the design's "Image and operation" text.
 - [ ] **Step 4:** `docker build -f crates/shards-server/Dockerfile -t shards-server .` → builds; step 2's command → PASS; with a named volume, `docker run -d … -v smoke:/data shards-server` reports `healthy` and `docker stop` exits 0; `-v <root-owned dir>:/data` exits with a message naming UID 10001. Commit `build(hub): add the container image`.
 
-### Task 18: CI
+### Task 17: CI
 
 **Files:** Modify `scripts/changes.ts`, `scripts/changes.test.ts`, `scripts/check.ts`, `.github/workflows/ci.yml`
 
@@ -318,18 +311,11 @@ pub async fn serve(hub: Arc<Hub>, listener: tokio::net::TcpListener, stop: impl 
 - [ ] **Step 3: Implement.** Add part `image` with its rules above the general `crates/` rule. In `e2e()`: for `rust`, install `services/shards-hub` and run its e2e with `SHARDS_HUB_BIN` (release build, `SHARDS_BIN_DIR=target/release`); for `image`, build the image and run the e2e with `SHARDS_HUB_IMAGE`. The desktop and binary checks stay behind `rust || web`. In `ci.yml`: add the hub lockfile to the `e2e` pnpm cache paths and raise its `timeout-minutes` to 45 (cold image build). No new job.
 - [ ] **Step 4:** `node --test scripts/changes.test.ts && node scripts/check.ts e2e && actionlint` → PASS. Commit `ci: check the hub server and image`.
 
-### Task 19: Spec shape for the container
-
-**Files:** Through the `spec` skill: `docs/spec/tech/architecture/{tech-tech-stack,tech-overview,tech-architecture-overview}.md`, `docs/spec/tech/ci.md`
-
-- [ ] **Step 1:** Apply those entries of the design's "Shape changes" (keep the Worker listed until Task 20).
-- [ ] **Step 2:** `vibe spec validate --strict` → no errors. Run the phase gate. Commit `docs(spec): describe the hub container`.
-
 ---
 
 ## Phase 5: Worker removal
 
-### Task 20: Move the e2e and delete the Worker
+### Task 18: Move the e2e and delete the Worker
 
 **Files:**
 - Move: `services/shards-hub/test/{e2e.test.ts,harness.ts,fake-todoist.ts}` → `crates/shards-server/e2e/`, with its own `package.json`, `tsconfig.json`, lockfile
@@ -341,9 +327,9 @@ pub async fn serve(hub: Arc<Hub>, listener: tokio::net::TcpListener, stop: impl 
 - [ ] **Step 3:** `grep -rniE 'wasm|wrangler|shards-hub/' src crates scripts .github Cargo.toml` → no hit except the hub's device name `shards-hub`.
 - [ ] **Step 4:** `node scripts/check.ts --all` → `check passed`. Commit `refactor(hub): remove the Worker`.
 
-### Task 21: Docs and spec
+### Task 19: Docs
 
-**Files:** `AGENTS.md`, `README.md`, `docs/sync.md`, `docs/configuration.md`; through the `spec` skill: `docs/spec/decisions/hosted-hub.md`, `docs/spec/plan.md`, `docs/spec/flows/delivery/{plan-current-focus,plan-feature-sequence-1}.md`, and the Worker lines left in Task 19's notes
+**Files:** `AGENTS.md`, `README.md`, `docs/sync.md`, `docs/configuration.md`
 
 - [ ] **Step 1:** Replace Worker text with the container; end the TypeScript hub exception; say that nothing is deployed and next is deployment and hub acceptance on the owner's host.
 - [ ] **Step 2:** `vibe spec validate --strict && node scripts/check.ts --all` → no errors, `check passed`. Commit `docs: move the hub guide to the container`.
