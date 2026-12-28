@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-12-10
+updated: 2026-12-28
 ---
 
 # Architecture overview
@@ -10,9 +10,9 @@ updated: 2026-12-10
 |---|---|---|
 | Shards UI | Desktop shell, or browser dev client | Human interaction, drafts, rendering and local OS affordances. Its vault calls and change subscription connect to the daemon. |
 | `shards` CLI | Terminal | Arguments, prompts, presentation and exit codes. Delegates vault operations to the daemon. |
-| Shards MCP | Local stdio adapter or hosted MCP endpoint | Tool discovery, profiles and protocol envelopes. Both routes converge on the selected daemon for local vault operations. |
+| Shards MCP | Local stdio adapter or hosted MCP endpoint | Tool discovery, profiles and protocol envelopes. The local route uses the daemon. The hosted route runs the same core in `shards-server`. |
 | `shards-daemon` | Vault machine, one instance per vault | Runs the synchronous Rust core, maintains entity-level atomicity, observes external edits and serves requests independently of client lifetime. |
-| `shards-server` | Future remote deployment | Authenticates hosted MCP callers and reaches the daemon subject to caller grants and vault availability. Separate sync work owns replicas and offline semantics. |
+| `shards-server` | Docker container on any host with a persistent disk; one instance per vault; not built | Authenticates remote callers, runs the Rust core on its synced copy, orders revisions, decides claims and runs Todoist sync for a linked vault. [Decision](../../decisions/hosted-hub.md). |
 
 [Process diagram and implementation status](tech-resident-core-design.md) · [Local and remote trust](tech-security-model.md).
 

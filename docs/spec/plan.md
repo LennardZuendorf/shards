@@ -1,11 +1,13 @@
 ---
 type: hub
-updated: 2026-12-23
+updated: 2026-12-28
 ---
 
 # Shards — Plan
 
-The [daemon rollout](flows/delivery/plan-resident-core-rollout.md) leads with a local milestone across UI, CLI and MCP. It tracks implementation evidence and gates the later hosted connection.
+The [daemon rollout](flows/delivery/plan-resident-core-rollout.md) leads with a local milestone across UI, CLI and MCP. It tracks implementation evidence.
+
+**Current focus:** design and plan the container [hub](decisions/hosted-hub.md). It is not built. [Order of work](flows/delivery/plan-current-focus.md).
 
 - [delivery](flows/delivery/README.md).
 - [now](flows/now/README.md).
@@ -29,7 +31,7 @@ The [daemon rollout](flows/delivery/plan-resident-core-rollout.md) leads with a 
 | private-remote-mcp | [Contract](tech/surfaces/tech-surfaces-private-remote-mcp-1.md#private-remote-mcp) | [Deployment acceptance](flows/delivery/plan-private-mcp-deployment-acceptance.md#private-mcp-deployment-acceptance) |
 | brand-v3 (ACTIVE, shard icons, empty-state art and carnelian budget follow-up) | [Design system](tech/design-system/README.md) | [Row 16b](flows/delivery/plan-feature-sequence-1.md) |
 | release-pipeline | [Product](features/release-pipeline/product.md) | [Plan](features/release-pipeline/plan.md) |
-| shards-hub (ACTIVE, built locally) | [Decision](decisions/hosted-hub.md) | [Plan](../superpowers/plans/2026-12-22-shards-hub.md) |
+| shards-hub (ACTIVE, container not designed) | [Decision](decisions/hosted-hub.md) | To be written ([Worker prototype plan](../superpowers/plans/2026-12-22-shards-hub.md)) |
 | sync | [Product](features/sync/product.md) | [Gates](flows/delivery/plan-feature-sequence-1.md) |
 | remote-mcp | [Product](features/remote-mcp/product.md) | [Gates](flows/delivery/plan-feature-sequence-1.md) |
 | todoist-sync | [Product](features/todoist-sync/product.md) | [Tech](features/todoist-sync/tech.md) |

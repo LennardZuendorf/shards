@@ -1,6 +1,6 @@
 ---
 type: concept
-updated: 2026-12-10
+updated: 2026-12-28
 ---
 
 # product-hosting: Overview
@@ -14,8 +14,8 @@ security response and billing. This document states those duties as gates. **Syn
 [product-roadmap.md](../roadmap/README.md) § Pricing. Feature 18b (billing) and the sync and
 remote-mcp features implement what is stated here.
 
-For live vault access, the future `shards-server` forwards authorized MCP operations to
-the vault’s `shards-daemon`. An offline vault machine makes that route unavailable. The sync
+Remote MCP does not depend on a reachable vault machine. These duties apply to the paid service,
+not to a self-hosted [hub](../../decisions/hosted-hub.md). The sync
 service’s replica, backups and availability commitments apply to the separately delivered
 paid sync product. Local use needs neither a subscription nor a running remote service.
 

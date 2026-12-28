@@ -1,11 +1,11 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-12-10
+updated: 2026-12-28
 ---
 
 # tech: Resident core — API
-The local daemon protocol carries the existing domain operations with an admitted caller context. MCP tool discovery and hosted OAuth remain transport concerns. [Lifecycle](tech-resident-core-lifecycle/README.md) · [transport](tech-resident-core-transport.md).
+The local daemon protocol carries the existing domain operations with an admitted caller context. MCP tool discovery and hosted authentication remain transport concerns. [Lifecycle](tech-resident-core-lifecycle/README.md) · [transport](tech-resident-core-transport.md).
 ## Routes
 | Route | Auth | Purpose |
 |---|---|---|

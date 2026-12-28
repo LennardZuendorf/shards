@@ -1,6 +1,6 @@
 ---
 type: concept
-updated: 2026-12-10
+updated: 2026-12-28
 ---
 
 # product: Resolved decisions
@@ -17,6 +17,8 @@ The full dated log is in [product-roadmap.md](../roadmap/README.md) § Decision 
   author `owner`, write `agent`) must equal the token actor. The assignee `owner` on task create
   and update may name any active workspace member. A refusal is tool error `identity_mismatch`.
 - **Local runtime (2026-12-10).** One `shards-daemon` per vault serves UI, CLI and MCP through the Rust core. This supersedes the September single-binary execution model and preserves its five spaces. The future remote service is `shards-server`. See the [local daemon design](../../tech/architecture/tech-resident-core-design.md).
+
+- **Remote hub (2026-12-28).** A self-hosted Docker container running the native `shards-server`. See [hosted hub](../../decisions/hosted-hub.md).
 
 - **Private remote direction (2026-10-28).** Specify a Vercel-hosted TypeScript MCP process with
   built-in private Tailscale access, local Rust execution, and separate actor/space grants.

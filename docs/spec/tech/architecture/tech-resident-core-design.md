@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-12-10
+updated: 2026-12-28
 ---
 
 # Shared local daemon
@@ -14,8 +14,8 @@ Markdown and assets remain authoritative. External editors continue to work on t
 UI / CLI / local stdio MCP  ── local IPC ────────────────┐
                                                         ▼
                                                 shards-daemon ── Rust core ── vault
-                                                        ▲
-Hosted MCP client ── shards-server ── authorized route ──┘  (future)
+                                                        │ task sync (outbound HTTPS)
+Hosted MCP client ── HTTPS ── shards-server ── Rust core ── server volume  (not built)
 ```
 
 Local demand starts the daemon once per vault. Closing the window or ending an MCP session
@@ -30,12 +30,13 @@ available. An operator can keep it running for background work or remote access.
 
 ## Remote service
 
-The future `shards-server` provides hosted MCP. It authenticates each remote client and connects to
-the appropriate vault daemon with that caller's authority. The local milestone needs no server,
-network listener, account or replica. Remote access to local files requires a reachable machine
-and daemon. Independent availability from a synchronized replica belongs to the separate sync design.
+`shards-server` provides hosted MCP from its own synced copy of the tasks
+([hosted hub](../../decisions/hosted-hub.md)). It authenticates each remote client and runs the
+Rust core with that caller's authority. Remote calls do not need a reachable vault machine. The
+local milestone needs no server, network listener, account or replica.
 The private MCP adapter and gateway are an existing, separately gated integration. Its grants,
-revocation and object-level authorization must survive any migration to daemon dispatch. The
+revocation and object-level authorization must survive any migration to daemon dispatch. Both retire after
+hub acceptance. The
 optional single-operator tailnet credential cannot represent multiple hosted users.
 
 ## Migration and acceptance

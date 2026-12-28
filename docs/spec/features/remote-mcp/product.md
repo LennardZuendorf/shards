@@ -6,7 +6,7 @@ sibling: tech.md
 parent: ../../concepts/product/README.md
 children:
   - research.md
-updated: 2026-12-22
+updated: 2026-12-28
 ---
 
 # Feature: Remote MCP — Product
@@ -18,9 +18,9 @@ An unreachable daemon makes that vault unavailable to remote calls. The acting m
 each connection is limited to the spaces the human approved. The hosted endpoint is part of
 Personal Sync ($5/month) and Team; self-host is free and needs no third-party identity provider.
 
-**Superseded for the single-owner release:** the [hosted hub decision](../../decisions/hosted-hub.md) replaces the reachable-daemon boundary below.
+**Superseded for the single-owner release:** the [hosted hub decision](../../decisions/hosted-hub.md) replaces the reachable-daemon boundary and OAuth-first sign-in below. The hub uses per-agent API keys. OAuth, accounts and billing are later scope.
 
-**Status:** future hosted service. The [daemon rollout](../../flows/delivery/plan-resident-core-rollout.md) gates exposure on the local milestone and a separate review of the remote trust boundary. The fuller accounts, OAuth and subscription design below belongs to roadmap #19.
+**Status:** future hosted service. The fuller accounts, OAuth and subscription design below belongs to roadmap #19.
 **Parent:** [../../product.md](../../concepts/product/README.md)
 **Architecture:** [tech.md](tech.md)
 **Research:** [research.md](research.md)

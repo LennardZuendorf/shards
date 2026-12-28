@@ -1,17 +1,17 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-12-10
+updated: 2026-12-28
 ---
 
 # Private remote MCP
 
 Private v1 implements a TypeScript MCP adapter and local Rust gateway over the authoritative
-Markdown vault. No cloud replica, sync, UI or public OAuth is included. The future
-[public OAuth profile](../../features/remote-mcp/tech.md) remains designed, NOT STARTED.
-In the target architecture, hosted MCP is exposed by `shards-server`. Authorized operations on
-this vault go to its reachable `shards-daemon`. The built private adapter/gateway below is the
-migration baseline. Its credential, visibility and admission rules still apply across that hop.
+Markdown vault. No cloud replica, sync, UI or public OAuth is included. The
+[public OAuth profile](../../features/remote-mcp/tech.md) is later scope, designed, NOT STARTED.
+The [hosted hub](../../decisions/hosted-hub.md) replaces this private path: `shards-server`
+serves hosted MCP from its own synced copy. The adapter and gateway below retire after hub
+acceptance. Until then their credential, visibility and admission rules apply.
 Local source and protocol tests do not establish deployment: image execution and real
 Tailscale/Vercel acceptance are UNPROVEN, the declared daemon has zero instances, and no
 activation is approved. The [runbook](../../../private-remote-mcp.md),

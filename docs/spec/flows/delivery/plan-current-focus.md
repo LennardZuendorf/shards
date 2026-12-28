@@ -1,6 +1,6 @@
 ---
 type: flow
-updated: 2026-12-25
+updated: 2026-12-28
 ---
 
 # plan: Current Focus
@@ -9,21 +9,20 @@ updated: 2026-12-25
 
 Order set with the owner on 2026-12-25. The [hosted hub](../../decisions/hosted-hub.md) stays first.
 
-1. **Deploy the hub** with throwaway tasks
-   ([hub/3](../../../superpowers/plans/2026-12-22-shards-hub.md)). It needs the owner's Cloudflare
-   account. Local memory use (about 170 MB above idle) is over the 128 MB limit per isolate.
+1. **Design and plan the container hub** (`crates/shards-server`). No detailed design exists.
 2. **Release 0.8.0** from `main`.
-3. **Use it daily.** The hub's seven-day check (hub/8) is the start of the 30 dogfood days.
-4. **Polish** (17): friction, onboarding and updater; Mac builds stay unsigned.
-5. **Memory** (16c): evals, instructions, separation, hub sync.
-6. **Workspaces** (16d): replaces flat scratchpads and adds the agent folders.
-7. **Agent UI** (16a), after workspaces.
+3. **Build and deploy the hub** with throwaway tasks on a Docker host with a persistent disk.
+4. **Use it daily.** The hub's seven-day check is the start of the 30 dogfood days.
+5. **Polish** (17): friction, onboarding and updater; Mac builds stay unsigned.
+6. **Memory** (16c): evals, instructions, separation, hub sync.
+7. **Workspaces** (16d): replaces flat scratchpads and adds the agent folders.
+8. **Agent UI** (16a), after workspaces.
 
-Running alongside: plugin MCP registration and `shards setup` (hub/6), then the wakeup steps
+Running alongside: plugin MCP registration and `shards setup`, then the wakeup steps
 (16e); security alerts, flaky tests ([#251](https://github.com/LennardZuendorf/shards/issues/251),
 [#263](https://github.com/LennardZuendorf/shards/issues/263),
 [#265](https://github.com/LennardZuendorf/shards/issues/265)), the id allocation defect
-([#258](https://github.com/LennardZuendorf/shards/issues/258)) and the hub's missing CI steps.
+([#258](https://github.com/LennardZuendorf/shards/issues/258)).
 
 ### Dogfood gate
 
@@ -33,7 +32,6 @@ start. New dates are not set.
 
 ### Owner-blocked
 
-- **Hub deployment.** Cloudflare account access.
 - **DR1–DR6 and DR8.** Defaults applied on silence after 2026-10-22, and no decision-log row records
   them ([register](../now/plan-now-decision-register.md#decision-register)).
 - **Local harness activation.** [#12](https://github.com/LennardZuendorf/shards/issues/12) stays
@@ -41,6 +39,6 @@ start. New dates are not set.
   is open.
 - **Private MCP (16p).** Its
   [deployment acceptance](plan-private-mcp-deployment-acceptance.md#private-mcp-deployment-acceptance)
-  is unrun; the hub design retires it after hub acceptance.
+  is unrun; the [hub decision](../../decisions/hosted-hub.md) retires it after hub acceptance.
 
 Parent: [Section index](README.md).

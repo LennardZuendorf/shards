@@ -1,6 +1,6 @@
 ---
 type: concept
-updated: 2026-12-10
+updated: 2026-12-28
 ---
 
 # product: Requirements (2/3)
@@ -48,10 +48,10 @@ updated: 2026-12-10
    Edits merge field by field, an edit beats a concurrent delete, an unmergeable change is kept as
    a recoverable conflict copy, and the server decides claims. *Test:* KPI K12
    ([product-roadmap.md](../roadmap/README.md) § KPIs) passes with zero lost writes.
-7. **R7 Remote MCP with OAuth** *(Next)*. Cloud agents SHALL use hosted MCP on `shards-server` after OAuth consent.
-   Live access to the local Markdown vault requires its daemon to be reachable. R6 covers replication separately.
-   Headless agents use personal access tokens. The actor comes
-   from the grant, never from arguments. Scopes are read or write per space. *Test:* a call that
+7. **R7 Remote MCP.** Cloud agents SHALL use MCP on the self-hosted
+   [hub](../../decisions/hosted-hub.md) with one API key per agent. The hub answers without a
+   reachable vault machine. OAuth 2.1 consent is later scope. The actor comes
+   from the key, never from arguments. Scopes are read or write per space. *Test:* a call that
    names another identity as claimer, releaser or author is refused with kind `identity_mismatch`.
 
 Parent: [Section index](README.md).
