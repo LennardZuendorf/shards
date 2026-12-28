@@ -344,6 +344,8 @@ export function AppShell() {
   const route = useRoute();
   const mainRef = useScrollMemory(route);
   const windowToolbar = typeof document !== "undefined" && document.documentElement.dataset.macosTitlebar === "overlay";
+  // Under the macOS overlay the title row is the panel's first row, unless the view draws its own.
+  const headerInPanel = windowToolbar && !ROUTES[route.name].ownPanels;
   // The shadcn provider only writes a cookie and never reads it; own the state so it survives restarts.
   const [sidebarOpen, setSidebarOpen] = useState(readSidebarOpen);
   return (
@@ -359,10 +361,10 @@ export function AppShell() {
       <div className={cn("contents", focus && "hidden!")}><AppSidebar /></div>
       {/* One frame: the toolbar row, then the panels with 8px between them. */}
       <SidebarInset className="min-h-0 min-w-0 bg-(--sh-frame)">
-        {!focus && !windowToolbar && <Header windowToolbar={false} />}
+        {!focus && !headerInPanel && <Header windowToolbar={windowToolbar} />}
         <div className="flex min-h-0 min-w-0 flex-1">
           <div data-panel="" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-t-(--radius-sheet) bg-card md:rounded-b-(--radius-sheet)">
-            {!focus && windowToolbar && <Header windowToolbar />}
+            {!focus && headerInPanel && <Header windowToolbar />}
             <OfflineBanner />
             <StaleReadBanner />
             <ScrollPane id="main" label="Main content" viewportRef={mainRef} viewportClassName="relative" contentClassName="h-full">

@@ -288,7 +288,8 @@ function Highlight<T extends React.ElementType = 'div'>({
           className={(props as ParentModeHighlightProps)?.containerClassName}
         >
           <AnimatePresence initial={false} mode="wait">
-            {boundsState && (
+            {/* Bounds outlive the value: without one there is nothing to mark. */}
+            {boundsState && activeValue !== null && (
               <motion.div
                 data-slot="motion-highlight"
                 animate={{

@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-12-27
+updated: 2026-12-28
 ---
 
 # design: Layout
@@ -42,7 +42,8 @@ Focus is a toggle on List that keeps filters, sorting and grouping and shows the
 focus button, the list and one line of keys. The query bar is 44px under the title while a filter
 is active or being written. The bulk bar replaces the header's right side while rows are selected.
 An empty area stays empty. A route's breadcrumb and actions sit in the toolbar row; on macOS they
-are the panel's first row. Notes and memories draw their columns as separate panels.
+are the panel's first row. Notes and memories draw their columns as separate panels, so their row
+stays on the frame on every platform.
 
 **Narrow windows.** At 1100px and wider the detail is its own panel. Below 1100px it is a sheet
 over the list with a scrim and focus trap. Below 768px the sidebar is a drawer, panels go edge to

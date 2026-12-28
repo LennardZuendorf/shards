@@ -16,6 +16,8 @@ export interface RouteDef {
   icon: IconComponent;
   /** Hotkey sequence to jump here (`g i`). */
   hotkey?: string;
+  /** The view draws its own panels, so its title row sits on the frame, never inside one. */
+  ownPanels?: boolean;
   view: LazyExoticComponent<ComponentType<RouteViewProps>> & { preload: () => Promise<unknown> };
 }
 
@@ -86,6 +88,7 @@ export const ROUTES: Record<RouteName, RouteDef> = {
     title: "Memories",
     icon: ShardsGlyph.memory,
     hotkey: "g m",
+    ownPanels: true,
     view: named(() => import("@/views/memories/MemoriesView"), "MemoriesView"),
   },
   scratch: {
@@ -98,6 +101,7 @@ export const ROUTES: Record<RouteName, RouteDef> = {
     title: "Notes",
     icon: ShardsGlyph.note,
     hotkey: "g n",
+    ownPanels: true,
     view: named(() => import("@/views/notes/NotesView"), "NotesView"),
   },
   settings: {

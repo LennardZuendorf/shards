@@ -1272,3 +1272,8 @@ after credential repair. Never print the secret while diagnosing repository perm
 **Rule:** give each refusal its own message from one shared constant. For a flake, read what the code at the failing commit could answer before trying to reproduce it. A refusal made before any work is retried by the client, not by the test.
 **Tags:** daemon, errors, flaky-tests, concurrency
 **Date:** 2026-12-27
+
+### A platform-only layout branch needs its own check on every view shape
+**Pattern:** the macOS overlay moved the title row into the main panel. Notes and Memories draw their own panels, so they broke only under `data-macos-titlebar="overlay"`. The overlay checks visited task, agent and scratch routes and stayed green.
+**Rule:** a layout branch behind a platform flag gets a browser check for each view shape, including views that draw their own panels. Set the flag in Chromium before app scripts run, and state that WebKit and the real window remain unchecked.
+**Tags:** desktop, macos, titlebar, a11y-harness, layout
