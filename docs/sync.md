@@ -51,9 +51,9 @@ throwaway tasks.
 4. Connect the agent with that token, and [schedule it](agent-tasks.md#cloud-agents).
 
 The daemon keeps a live stream open to the hub and syncs when something changes. It also makes a
-fallback pass: every 10 minutes while the stream is connected, and every 60 seconds otherwise. So
-`sync status` can show a last success up to 10 minutes old on a healthy link. The hub's sync and MCP
-replies are gzipped.
+fallback pass: every 10 minutes while the stream is connected, the last pass had nothing refused and
+the folder watcher runs, and every 60 seconds otherwise. So `sync status` can show a last success up
+to 10 minutes old on a healthy link. The hub's sync and MCP replies are gzipped.
 
 Notes, memories, scratch and assets do not sync, and an agent token reaches tasks only. See
 [`shards sync`](cli-reference.md#shards-sync) for conflicts, deletes and unlinking.

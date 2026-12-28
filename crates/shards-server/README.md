@@ -23,7 +23,7 @@ docker run -d --name shards-hub -p 127.0.0.1:8080:8080 -v shards-data:/data \
 | `TODOIST_TOKEN` | Optional, for Todoist sync. |
 | `ADMIN_SECRET_FILE`, `TODOIST_TOKEN_FILE` | Read the value from a file instead, as a Docker secret. Setting both forms is an error. |
 | `SHARDS_MAX_VAULT_MB` | Vault limit, 1024 by default. |
-| `PORT` | 8080 by default. |
+| `PORT` | 8080 by default. `compose.yaml` pins it to 8080, where Caddy sends requests. |
 
 With TLS from Caddy, use `compose.yaml` instead. `hub.env` goes next to it, and `HUB_DOMAIN` names
 the host the certificate is for:
@@ -37,10 +37,16 @@ HUB_DOMAIN=hub.example.com docker compose -f crates/shards-server/compose.yaml u
 Link a vault from a laptop. `setup` asks for the admin secret at a hidden prompt, or reads
 `SHARDS_HUB_ADMIN_SECRET`. It gives the hub your owner name, time zone and members, and uploads the tasks:
 
+Set your name first: `me` under `[core]` in the vault's config. `setup` stops without it, because it
+becomes the hub's owner.
+
 ```bash
-shards sync setup --hub https://hub.example.com
+shards sync setup --hub https://hub.example.com --device work-laptop
 shards sync status
 ```
+
+The hub tells laptops apart by device name, so give each one its own. Without `--device` it is the
+host name.
 
 Make one token per cloud agent. `create` prints the token once, with a `.mcp.json` snippet:
 
@@ -60,6 +66,19 @@ The same admin routes work without the CLI, with the admin secret as the bearer 
 printf 'Authorization: Bearer %s' "$SHARDS_HUB_ADMIN_SECRET" |
   curl -H @- https://hub.example.com/admin/tokens -d '{"agent":"claude-cloud","days":null}'
 ```
+
+## Moving from the Worker hub
+
+Nothing moves from hub to hub: the laptops carry the tasks over.
+
+1. On every laptop, run `shards sync --once`, so nothing is left only on the old hub. Check
+   `shards sync status`.
+2. On every laptop, run `shards sync unlink`. If the old hub cannot be reached, `unlink --force`
+   removes the link; changes a laptop had not sent stay on that laptop only, and changes it had not
+   fetched stay on the old hub.
+3. Start the new hub and run `shards sync setup` from one laptop.
+4. Create new agent keys with `shards sync token create`. Old ones do not work on the new hub.
+5. Link the other laptops with `shards sync setup` again.
 
 ## Connect Claude Code
 

@@ -1916,7 +1916,7 @@ pub enum SyncTokenSub {
         #[arg(
             long,
             value_name = "CSV",
-            help = "Spaces the agent may use (default: tasks)."
+            help = "Spaces the agent may use: only tasks, the default."
         )]
         spaces: Option<String>,
         #[arg(long, help = "Allow reading only.")]
