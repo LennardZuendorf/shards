@@ -3,6 +3,7 @@
 use std::process::ExitCode;
 
 use shards_server::env::Env;
+use shards_server::vault::new_epoch;
 
 const USAGE: &str = "usage: shards-server [serve | health | new-epoch]";
 
@@ -16,10 +17,22 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    if let Err(error) = Env::read(|name| std::env::var(name).ok()) {
-        eprintln!("shards-server: {error}");
+    let env = match Env::read(|name| std::env::var(name).ok()) {
+        Ok(env) => env,
+        Err(error) => {
+            eprintln!("shards-server: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if command != "new-epoch" {
+        eprintln!("shards-server: {command} is not built yet");
         return ExitCode::FAILURE;
     }
-    eprintln!("shards-server: {command} is not built yet");
-    ExitCode::FAILURE
+    match new_epoch(&env.data) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("shards-server: {error}");
+            ExitCode::FAILURE
+        }
+    }
 }

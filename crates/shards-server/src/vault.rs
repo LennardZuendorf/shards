@@ -6,19 +6,21 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs::{self, File};
-use std::io::{self, Write as _};
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::io;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rusqlite::{params, OptionalExtension, Transaction};
+use rustix::fs::{flock, FlockOperation};
 use serde::Deserialize;
 use shards::config::{from_table, Config};
-use shards::storage::atomic_write;
+use shards::storage::atomic::atomic_replace;
 use shards::storage::trash::Policy;
-use shards::sync::Outcome;
+use shards::sync::{too_many_missing, Outcome};
 use shards::ShardsError;
 use tokio::sync::watch;
 
@@ -28,6 +30,17 @@ use crate::db::{self, Db, DbError, Entry, Page, KEPT_MS};
 const DEVICE: &str = "shards-hub";
 const STATUS: &str = ".shards/todoist/status.json";
 const TRASH: &str = ".shards/trash";
+/// The temp files of writes to the volume, so that startup knows the ones a killed hub left.
+const TEMP_PREFIX: &str = ".shards-hub-write-";
+/// The folders of the volume that the hub writes. A link there can lead out of the volume.
+const WRITTEN: [&str; 4] = [
+    "tasks/open",
+    "tasks/done",
+    "tasks/.conflicts",
+    ".shards/todoist",
+];
+/// How long a start waits for another hub to stop, as when a deploy overlaps two.
+const LOCK_WAIT: Duration = Duration::from_secs(30);
 
 /// A step of a write at which a test can stop it.
 #[doc(hidden)]
@@ -52,15 +65,36 @@ pub type Faults = Arc<dyn Fn(Point) -> io::Result<()> + Send + Sync>;
 
 #[derive(Debug)]
 pub enum StartError {
+    /// Another server holds the data folder.
+    Locked,
+    /// The data folder cannot be written by this user.
+    NotWritable {
+        uid: u32,
+    },
     /// The database was written by a newer server.
     NewerSchema,
+    /// So many files are gone that the volume may not be mounted.
+    Missing {
+        missing: usize,
+        total: usize,
+    },
     Io(String),
 }
 
 impl fmt::Display for StartError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            StartError::Locked => f.write_str("another server is using the data folder"),
+            StartError::NotWritable { uid } => write!(
+                f,
+                "the data folder is not writable; give it to UID {uid}, which runs the server"
+            ),
             StartError::NewerSchema => f.write_str("the database was written by a newer server"),
+            StartError::Missing { missing, total } => write!(
+                f,
+                "{missing} of {total} files are missing from the vault; restore them, or run \
+                 `shards-server new-epoch` to accept the volume as it is"
+            ),
             StartError::Io(message) => f.write_str(message),
         }
     }
@@ -70,6 +104,81 @@ impl std::error::Error for StartError {}
 
 fn start(error: impl fmt::Display) -> StartError {
     StartError::Io(error.to_string())
+}
+
+fn unwritable(error: io::Error) -> StartError {
+    match error.kind() {
+        io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => {
+            StartError::NotWritable {
+                uid: rustix::process::getuid().as_raw(),
+            }
+        }
+        _ => start(error),
+    }
+}
+
+/// Take `<data>/hub.lock`. The returned file holds it until it is dropped or the process ends.
+fn lock(data: &Path, wait: Duration) -> Result<File, StartError> {
+    let file = File::options()
+        .create(true)
+        .append(true)
+        .open(data.join("hub.lock"))
+        .map_err(unwritable)?;
+    let deadline = Instant::now() + wait;
+    loop {
+        match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => return Ok(file),
+            Err(rustix::io::Errno::WOULDBLOCK) if Instant::now() < deadline => {
+                thread::sleep(Duration::from_millis(20));
+            }
+            Err(rustix::io::Errno::WOULDBLOCK) => return Err(StartError::Locked),
+            Err(error) => return Err(start(error)),
+        }
+    }
+}
+
+/// Fail early if the server cannot write what it must, as after a restore by another user.
+fn check_writable(data: &Path) -> Result<(), StartError> {
+    for folder in [data.to_path_buf(), data.join("vault")] {
+        fs::create_dir_all(&folder).map_err(unwritable)?;
+        tempfile::tempfile_in(&folder).map_err(unwritable)?;
+    }
+    match File::options().write(true).open(data.join("hub.sqlite")) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(unwritable(error)),
+        _ => Ok(()),
+    }
+}
+
+/// An empty parent for this data folder's working copies, in the temp folder. A killed hub
+/// leaves its copy there. Call it only with the lock held.
+fn work_parent(data: &Path) -> io::Result<PathBuf> {
+    let data = fs::canonicalize(data)?;
+    let id = db::content_hash(data.as_os_str().as_encoded_bytes());
+    let id: String = id.chars().take(16).collect();
+    let parent = std::env::temp_dir().join(format!("shards-hub-work-{id}"));
+    match fs::remove_dir_all(&parent) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    // Not recursive: it fails if someone else made the folder in the meantime.
+    fs::DirBuilder::new().mode(0o700).create(&parent)?;
+    Ok(parent)
+}
+
+/// Remove what a killed write left on the volume. Links are neither followed nor removed.
+fn remove_temps(folder: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if kind.is_dir() {
+            remove_temps(&entry.path())?;
+        } else if kind.is_file() && name.starts_with(TEMP_PREFIX) && name.ends_with(".tmp") {
+            fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
 }
 
 #[derive(Debug)]
@@ -251,24 +360,6 @@ fn refuse_links(root: &Path, path: &str) -> io::Result<()> {
     Ok(())
 }
 
-/// Fail on a link to a folder, or to nothing, anywhere in the volume. The scan skips a link to
-/// a file.
-fn refuse_linked_folders(folder: &Path) -> io::Result<()> {
-    for entry in fs::read_dir(folder)? {
-        let entry = entry?;
-        let (path, kind) = (entry.path(), entry.file_type()?);
-        if kind.is_dir() {
-            refuse_linked_folders(&path)?;
-        } else if kind.is_symlink() && !fs::metadata(&path).is_ok_and(|meta| meta.is_file()) {
-            return Err(io::Error::other(format!(
-                "{} is a link; the hub needs a real folder there",
-                path.display()
-            )));
-        }
-    }
-    Ok(())
-}
-
 fn remove_if_there(path: &Path) -> io::Result<()> {
     match fs::remove_file(path) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
@@ -280,23 +371,12 @@ fn parent(path: &Path) -> &Path {
     path.parent().unwrap_or(path)
 }
 
-/// Put one journal entry on the volume. The core's atomic write takes text only.
+/// Put one journal entry on the volume.
 fn put(target: &Path, body: &[u8]) -> io::Result<()> {
-    if let Ok(text) = std::str::from_utf8(body) {
-        return atomic_write(target, text).map_err(|error| match error {
-            ShardsError::Io(error) => error,
-            other => io::Error::other(other.to_string()),
-        });
-    }
-    fs::create_dir_all(parent(target))?;
-    let mode = fs::metadata(target).map_or(0o644, |meta| meta.permissions().mode());
-    let mut file = tempfile::NamedTempFile::new_in(parent(target))?;
-    file.write_all(body)?;
-    file.as_file()
-        .set_permissions(fs::Permissions::from_mode(mode))?;
-    file.as_file().sync_all()?;
-    file.persist(target).map_err(|error| error.error)?;
-    Ok(())
+    atomic_replace(target, body, TEMP_PREFIX).map_err(|error| match error {
+        ShardsError::Io(error) => error,
+        other => io::Error::other(other.to_string()),
+    })
 }
 
 /// Sync every folder above `target` up to the vault root, so that a new, renamed or removed
@@ -336,6 +416,14 @@ fn now_ms() -> i64 {
 /// What a caller stores in the commit transaction, given the value of its core call.
 pub type Record<'a, T> = Box<dyn FnOnce(&Records, &T) -> rusqlite::Result<()> + 'a>;
 
+/// Accept the volume as it is, after a restore or a deliberate removal, and start a new epoch
+/// so that laptops compare everything again. The server must be stopped.
+pub fn new_epoch(data: &Path) -> Result<(), StartError> {
+    let faults: Faults = Arc::new(|_| Ok(()));
+    // No working copy is filled, so the vault limit does not matter.
+    Vault::settle(data, u64::MAX, faults, LOCK_WAIT, true).map(drop)
+}
+
 /// Owned guards let a Todoist run give the vault up around each request.
 pub type SharedVault = Arc<tokio::sync::Mutex<Vault>>;
 
@@ -356,22 +444,54 @@ pub struct Vault {
     stale: bool,
     /// A COMMIT failed and the database has not said yet whether it landed.
     unknown: bool,
+    /// Last, so that it is released after everything above.
+    _lock: File,
 }
 
 impl Vault {
-    /// Open the data folder, finish a write that was committed but not applied, and build the
-    /// working copy.
+    /// Open the data folder: take its lock, finish a write that was committed but not applied,
+    /// record what changed on the volume since, and build the working copy.
     pub fn open(data: &Path, max_bytes: u64, faults: Faults) -> Result<Vault, StartError> {
+        Vault::open_waiting(data, max_bytes, faults, LOCK_WAIT)
+    }
+
+    /// [`Vault::open`] with its own wait for the lock.
+    #[doc(hidden)]
+    pub fn open_waiting(
+        data: &Path,
+        max_bytes: u64,
+        faults: Faults,
+        wait: Duration,
+    ) -> Result<Vault, StartError> {
+        let mut vault = Vault::settle(data, max_bytes, faults, wait, false)?;
+        vault.copy_volume().map_err(start)?;
+        Ok(vault)
+    }
+
+    /// Everything a start does before the working copy is filled. With `accept`, the volume is
+    /// taken as it is, however much is missing, and the epoch changes.
+    fn settle(
+        data: &Path,
+        max_bytes: u64,
+        faults: Faults,
+        wait: Duration,
+        accept: bool,
+    ) -> Result<Vault, StartError> {
+        fs::create_dir_all(data).map_err(unwritable)?;
+        let lock = lock(data, wait)?;
+        check_writable(data)?;
         let volume = data.join("vault");
-        fs::create_dir_all(&volume).map_err(start)?;
         let db = Db::open(&data.join("hub.sqlite")).map_err(|error| match error {
             DbError::Newer(_) => StartError::NewerSchema,
             other => start(other),
         })?;
-        let temp = tempfile::tempdir().map_err(start)?;
+        for folder in WRITTEN {
+            refuse_links(&volume, folder).map_err(start)?;
+        }
+        let parent = work_parent(data).map_err(start)?;
+        let temp = tempfile::tempdir_in(parent).map_err(start)?;
         let working = temp.path().join("vault");
         fs::create_dir(&working).map_err(start)?;
-        let head = db::head(&db.conn).map_err(start)?;
         let mut vault = Vault {
             volume,
             working,
@@ -380,15 +500,83 @@ impl Vault {
             max_bytes,
             faults,
             files: Files::new(),
-            head,
-            revs: watch::Sender::new(head),
+            head: 0,
+            revs: watch::Sender::new(0),
             stale: false,
             unknown: false,
+            _lock: lock,
         };
-        refuse_linked_folders(&vault.volume).map_err(start)?;
         vault.apply_journal().map_err(start)?;
-        vault.copy_volume().map_err(start)?;
+        remove_temps(&vault.volume).map_err(start)?;
+        vault.reconcile(accept)?;
+        vault.publish().map_err(start)?;
         Ok(vault)
+    }
+
+    /// Give a revision to every record whose file changed or went away while no hub ran.
+    fn reconcile(&self, accept: bool) -> Result<(), StartError> {
+        let mut found: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for path in scan(&self.volume).map_err(start)?.into_keys() {
+            if let Some(key) = db::record_key(&path) {
+                found.entry(key).or_default().push(path);
+            }
+        }
+        let mut query = self
+            .db
+            .conn
+            .prepare("SELECT key, path, hash FROM records WHERE deleted_at IS NULL")
+            .map_err(start)?;
+        let live = query
+            .query_map([], |row| {
+                Ok((row.get(0)?, (row.get(1)?, row.get::<_, Option<String>>(2)?)))
+            })
+            .map_err(start)?
+            .collect::<rusqlite::Result<BTreeMap<String, (String, Option<String>)>>>()
+            .map_err(start)?;
+
+        let mut entries = Vec::new();
+        for (key, paths) in &found {
+            let known = live.get(key);
+            // A task in both folders is still one record: stay with the file it names.
+            let path = paths
+                .iter()
+                .find(|path| known.is_some_and(|(at, _)| at == *path))
+                .or_else(|| paths.last());
+            let Some(path) = path else { continue };
+            let body = fs::read(self.volume.join(path)).map_err(start)?;
+            if std::str::from_utf8(&body).is_err() {
+                eprintln!("shards-server: {path} is not UTF-8 text, so it does not sync");
+            }
+            let hash = db::content_hash(&body);
+            if known.is_none_or(|(at, known)| at != path || known.as_ref() != Some(&hash)) {
+                let path = path.clone();
+                entries.push(Entry::Write { path, body });
+            }
+        }
+        let gone = live.iter().filter(|(key, _)| !found.contains_key(*key));
+        let gone: Vec<Entry> = gone
+            .map(|(_, (path, _))| Entry::Delete { path: path.clone() })
+            .collect();
+        if !accept && too_many_missing(gone.len(), live.len()) {
+            return Err(StartError::Missing {
+                missing: gone.len(),
+                total: live.len(),
+            });
+        }
+        entries.extend(gone);
+
+        let tx = self.db.conn.unchecked_transaction().map_err(start)?;
+        let exists = |path: &str| found.values().flatten().any(|at| at == path);
+        // The text a file had is gone with it: a delete made here keeps no tombstone text.
+        db::revise(&tx, &entries, &exists, &|_| None, now_ms()).map_err(start)?;
+        if accept {
+            tx.execute(
+                "UPDATE settings SET value = lower(hex(randomblob(16))) WHERE name = 'epoch'",
+                [],
+            )
+            .map_err(start)?;
+        }
+        tx.commit().map_err(start)
     }
 
     fn copy_volume(&mut self) -> io::Result<()> {

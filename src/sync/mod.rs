@@ -20,6 +20,13 @@ pub mod state;
 
 use serde::{Deserialize, Serialize};
 
+/// Too many missing files to be deletions a person made: more than 5, and more than a fifth of
+/// `total`. An unmounted or half-synced folder looks like this.
+pub fn too_many_missing(missing: usize, total: usize) -> bool {
+    const HELD_ABOVE: usize = 5;
+    missing > HELD_ABOVE && missing * HELD_ABOVE > total
+}
+
 /// One changed record, as a laptop sends it and the hub merges it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Change {
