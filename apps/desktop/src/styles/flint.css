@@ -274,7 +274,7 @@
   --task-row-selected: var(--sh-task-selected);
 }
 @media (min-width: 40rem) {
-  :root, .dark { --task-gutter: 32px; }
+  :root, .light, .dark { --task-gutter: 32px; }
 }
 
 /* Shared surfaces; screen composition stays in typed React components. */
