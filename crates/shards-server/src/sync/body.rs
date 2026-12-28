@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use chrono::DateTime;
 use serde_json::{Map, Value};
+use shards::sync::record::Key;
 use shards::sync::Change;
 
 const MAX_CHANGES: usize = 200;
@@ -107,14 +108,16 @@ pub(super) fn request(body: &[u8]) -> Result<Request, &'static str> {
 /// The key of `{key}`.
 pub(super) fn key(body: &[u8]) -> Option<String> {
     let body: Value = serde_json::from_slice(body).ok()?;
+    exactly(&body, &["key"])?;
     Some(body.get("key")?.as_str()?.to_string())
 }
 
 /// A file stem under `.shards/todoist/`, which may name the `deleted` folder.
 fn stem(stem: &str) -> bool {
-    let name = stem.strip_prefix("deleted/").unwrap_or(stem);
-    let part = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-');
-    (1..=200).contains(&name.len()) && !name.starts_with('.') && name.bytes().all(part)
+    matches!(
+        Key::parse(&format!("todoist/{stem}")),
+        Some(Key::Todoist(_))
+    )
 }
 
 /// The files of `{files: {stem: text}}`, all checked before any is written.

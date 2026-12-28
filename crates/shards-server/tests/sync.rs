@@ -2,10 +2,12 @@
 
 mod support;
 
-use std::io;
+use std::collections::BTreeSet;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use std::{fs, io};
 
 use serde_json::{json, Value};
 use shards::sync::client::{Client, SyncRequest};
@@ -182,6 +184,55 @@ async fn upload(hub: &TestHub, token: &str, body: &Value) -> Reply {
     exchange(hub, "PUT", "/sync/todoist/files", token, body.as_bytes()).await
 }
 
+/// An agent's key with write access to the tasks.
+async fn agent(hub: &TestHub) -> String {
+    let body = json!({"agent": "bot", "spaces": ["tasks"], "access": "write", "days": 1});
+    let body = admin(hub, "POST", "tokens", body).await;
+    body["token"].as_str().unwrap().to_string()
+}
+
+/// One MCP tool call that succeeds, and what it answers.
+async fn call(hub: &TestHub, agent: &str, name: &str, arguments: Value) -> Value {
+    let params = json!({"name": name, "arguments": arguments});
+    let rpc = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params});
+    let reply = exchange(hub, "POST", "/mcp", agent, rpc.to_string().as_bytes()).await;
+    assert_eq!(reply.status, 200, "{reply:?}");
+    let result = &parsed(&reply)["result"];
+    assert_ne!(result["isError"], json!(true), "{result}");
+    serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap()
+}
+
+fn text<'a>(reply: &'a Value, key: &str) -> &'a str {
+    record(reply, key)["text"].as_str().unwrap()
+}
+
+/// Every record after `since`, page by page, and the last revision.
+async fn pull(hub: &TestHub, token: &str, mut since: u64) -> (Vec<Value>, u64) {
+    let mut all = Vec::new();
+    loop {
+        let page = sync(hub, token, since, &[]).await;
+        all.extend(records(&page).iter().cloned());
+        since = rev(&page);
+        if page["more"] == false {
+            return (all, since);
+        }
+    }
+}
+
+/// The folder of the hub's working copy that holds the open task `id`.
+fn working_folder(id: &str) -> PathBuf {
+    let entries = |folder: PathBuf| fs::read_dir(folder).into_iter().flatten().flatten();
+    entries(std::env::temp_dir())
+        .filter(|entry| {
+            let name = entry.file_name();
+            name.to_string_lossy().starts_with("shards-hub-work-")
+        })
+        .flat_map(|entry| entries(entry.path()))
+        .map(|entry| entry.path().join("vault/tasks/open"))
+        .find(|folder| folder.join(format!("{id}.md")).is_file())
+        .unwrap()
+}
+
 // --- tokens ---
 
 #[tokio::test]
@@ -216,23 +267,35 @@ async fn a_token_of_one_kind_opens_nothing_else() {
 #[tokio::test]
 async fn what_an_agent_does_reaches_the_laptop_as_one_revision_per_change() {
     let (hub, device) = start().await;
-    let agent = json!({"agent": "bot", "spaces": ["tasks"], "access": "write", "days": 1});
-    let agent = admin(&hub, "POST", "tokens", agent).await;
-    let agent = agent["token"].as_str().unwrap();
+    let agent = agent(&hub).await;
     let before = rev(&sync(&hub, &device, 0, &[]).await);
 
-    let params = json!({"name": "shards_task_new", "arguments": {"title": "Ship it"}});
-    let rpc = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params});
-    let reply = exchange(&hub, "POST", "/mcp", agent, rpc.to_string().as_bytes()).await;
-    assert_eq!(reply.status, 200, "{reply:?}");
+    let made = call(&hub, &agent, "shards_task_new", json!({"title": "Ship it"})).await;
+    let id = made["id"].as_str().unwrap();
+    let first = sync(&hub, &device, before, &[]).await;
+    assert_eq!(records(&first).len(), 1, "{first}");
+    assert_eq!((rev(&first), &first["more"]), (before + 1, &json!(false)));
+    assert_eq!(record(&first, id)["rev"], before + 1);
+    assert!(text(&first, id).contains("title: Ship it"));
 
-    let pulled = sync(&hub, &device, before, &[]).await;
-    assert_eq!(records(&pulled).len(), 1, "{pulled}");
-    assert_eq!(rev(&pulled), before + 1);
-    assert!(records(&pulled)[0]["text"]
-        .as_str()
-        .unwrap()
-        .contains("Ship it"));
+    call(&hub, &agent, "shards_task_list", json!({})).await;
+    assert_eq!(rev(&sync(&hub, &device, 0, &[]).await), before + 1);
+
+    // Finishing moves the file to another folder: still one record, one revision.
+    call(&hub, &agent, "shards_task_claim", json!({"task_id": id})).await;
+    assert_eq!(rev(&sync(&hub, &device, 0, &[]).await), before + 2);
+    call(&hub, &agent, "shards_task_finish", json!({"task_id": id})).await;
+    let done = sync(&hub, &device, before, &[]).await;
+    assert_eq!(records(&done).len(), 1, "{done}");
+    assert_eq!(
+        (rev(&done), &record(&done, id)["rev"]),
+        (before + 3, &json!(before + 3))
+    );
+    assert!(text(&done, id).contains("status: done"));
+    let volume = hub.database().parent().unwrap().join("vault");
+    assert!(volume.join(format!("tasks/done/{id}.md")).is_file());
+    assert!(!volume.join(format!("tasks/open/{id}.md")).exists());
+    assert!(records(&sync(&hub, &device, rev(&done), &[]).await).is_empty());
 }
 
 #[tokio::test]
@@ -249,30 +312,32 @@ async fn paging_returns_every_record_once_while_writes_go_on() {
     assert_eq!(first["more"], true);
     assert_eq!(first["rev"], records(&first)[499]["rev"]);
 
-    let mut seen: Vec<String> = Vec::new();
-    let mut since = 0;
-    let mut late = false;
-    loop {
-        let page = sync(&hub, &device, since, &[]).await;
-        seen.extend(
-            records(&page)
-                .iter()
-                .map(|r| r["key"].as_str().unwrap().into()),
-        );
-        since = rev(&page);
-        if !late {
-            sync(&hub, &device, since, &[new("t-late", &open("t-late"))]).await;
-            late = true;
-        }
-        if page["more"] == false {
-            break;
-        }
-    }
-    let total = seen.len();
-    seen.sort();
-    seen.dedup();
-    assert_eq!(seen.len(), total);
-    assert_eq!(seen.len(), 521);
+    let edited = &ids[510];
+    assert!(records(&first).iter().all(|r| r["key"] != edited.as_str()));
+    let agent = agent(&hub).await;
+    let made = call(
+        &hub,
+        &agent,
+        "shards_task_new",
+        json!({"title": "Meanwhile"}),
+    )
+    .await;
+    let append = json!({"task_id": edited, "text": "changed between pages"});
+    call(&hub, &agent, "shards_task_append", append).await;
+
+    let (rest, last) = pull(&hub, &device, rev(&first)).await;
+    let all: Vec<&Value> = records(&first).iter().chain(&rest).collect();
+    let seen: BTreeSet<&str> = all.iter().map(|r| r["key"].as_str().unwrap()).collect();
+    assert_eq!(seen.len(), all.len(), "a record came twice");
+    let mut expected: BTreeSet<&str> = ids.iter().map(String::as_str).collect();
+    expected.insert(made["id"].as_str().unwrap());
+    assert_eq!(seen, expected);
+    let changed = rest.iter().find(|r| r["key"] == edited.as_str()).unwrap();
+    assert!(changed["text"]
+        .as_str()
+        .unwrap()
+        .contains("changed between pages"));
+    assert!(records(&sync(&hub, &device, last, &[]).await).is_empty());
 }
 
 #[tokio::test]
@@ -332,7 +397,8 @@ async fn a_deleted_task_stays_as_a_tombstone_and_can_be_restored_for_30_days() {
         let reply = restore(&hub, &device, body).await;
         assert_eq!(failed(&reply, 404, None), no_record);
     }
-    for body in ["{}", "null", "not json", r#"{"key":1}"#] {
+    let shapes = ["{}", "null", "not json", r#"{"key":1}"#];
+    for body in shapes.into_iter().chain([r#"{"key":"t-gone","extra":1}"#]) {
         let reply = restore(&hub, &device, body).await;
         assert_eq!(failed(&reply, 400, None), "the body must be {key}");
     }
@@ -370,9 +436,23 @@ async fn conflict_copies_and_todoist_files_are_records_and_uploads_stop_once_tod
         .find(|key| key.starts_with("conflict/t-both."))
         .unwrap();
     assert!(copy.ends_with(".md"));
+    // The later edit is the task now, and the copy holds the one that lost.
+    assert!(text(&both, "t-both").contains("second"));
+    assert!(!text(&both, "t-both").contains("first"));
+    let lost = text(&both, copy);
+    assert!(lost.contains("first") && !lost.contains("second"), "{lost}");
 
+    // A device can only delete a kept version, never write one.
     let mine = sync(&hub, &device, 0, &[new("conflict/mine.md", "text")]).await;
     assert_eq!(statuses(&mine), ["invalid"]);
+    assert!(records(&mine)
+        .iter()
+        .all(|r| r["key"] != "conflict/mine.md"));
+    let gone = change(copy, Some(lost), None);
+    let dropped = sync(&hub, &device, rev(&both), &[gone]).await;
+    assert_eq!(statuses(&dropped), ["accepted"]);
+    assert_eq!(records(&dropped).len(), 1, "{dropped}");
+    assert_eq!(record(&dropped, copy)["text"], Value::Null);
 
     let files = json!({"files": {"123": "{\"a\":1}", "status": "{}"}});
     let reply = upload(&hub, &device, &files).await;
@@ -411,6 +491,18 @@ async fn conflict_copies_and_todoist_files_are_records_and_uploads_stop_once_tod
         failed(&reply, 409, None),
         "disable Todoist on the hub before uploading its files"
     );
+    let more = json!({"files": {"456": "{}"}});
+    failed(&upload(&hub, &device, &more).await, 409, None);
+    assert_eq!(rev(&sync(&hub, &device, 0, &[]).await), rev(&all));
+
+    sql(
+        &hub,
+        "UPDATE settings SET value = replace(value, 'true', 'false') WHERE name = 'todoist'",
+    );
+    let reply = upload(&hub, &device, &more).await;
+    assert_eq!(reply.status, 200, "{reply:?}");
+    let after = sync(&hub, &device, rev(&all), &[]).await;
+    assert_eq!(record(&after, "todoist/456")["text"], "{}");
 }
 
 // --- refused requests ---
@@ -670,6 +762,36 @@ async fn a_commit_with_an_unknown_outcome_is_not_reported_as_nothing_stored() {
     assert_eq!(records(&reply).len(), 1);
 }
 
+#[tokio::test]
+async fn a_failure_inside_the_merge_stores_nothing() {
+    let (hub, device) = start().await;
+    let mark = format!("t-mark{}", std::process::id());
+    let before = rev(&sync(&hub, &device, 0, &[new(&mark, &open(&mark))]).await);
+    // A folder in the place of a task file: reading it fails as a broken disk would.
+    let stuck = working_folder(&mark).join("t-stuck.md");
+    fs::create_dir(&stuck).unwrap();
+
+    let changes = [
+        new("t-good", &open("t-good")),
+        new("t-stuck", &open("t-stuck")),
+    ];
+    let reply = post(&hub, &device, &body(0, &changes)).await;
+    let message = failed(&reply, 500, Some("nothing_stored"));
+    assert_eq!(
+        message,
+        "The hub failed while running this call. Nothing was stored."
+    );
+    let pulled = sync(&hub, &device, before, &[]).await;
+    assert!(records(&pulled).is_empty(), "{pulled}");
+    assert_eq!(rev(&pulled), before);
+    let volume = hub.database().parent().unwrap().join("vault");
+    assert!(!volume.join("tasks/open/t-good.md").exists());
+
+    fs::remove_dir(&stuck).unwrap();
+    let again = sync(&hub, &device, before, &changes).await;
+    assert_eq!(records(&again).len(), 2, "{again}");
+}
+
 // --- repeated requests ---
 
 #[tokio::test]
@@ -681,11 +803,20 @@ async fn a_repeated_request_is_answered_with_the_stored_verdicts_and_applies_not
     let request = body(0, &[change("t-a", Some(&base), Some(&appended))]);
     let first = parsed(&post(&hub, &token, &request).await);
 
+    let agent = agent(&hub).await;
+    let update = json!({"task_id": "t-a", "title": "Changed since"});
+    call(&hub, &agent, "shards_task_update", update).await;
+    let since = rev(&sync(&hub, &token, 0, &[]).await);
+    let again = parsed(&post(&hub, &token, &request).await);
+    assert_eq!(again["results"], first["results"]);
+    assert_eq!(rev(&again), since);
+    assert!(text(&again, "t-a").contains("Changed since"));
+
     // The same device with a new token finds the verdicts.
     let renewed = device(&hub, "laptop").await;
     let again = parsed(&post(&hub, &renewed, &request).await);
     assert_eq!(again["results"], first["results"]);
-    assert_eq!(rev(&again), rev(&first));
+    assert_eq!(rev(&again), since);
 
     let other = device(&hub, "desktop").await;
     let reply = post(&hub, &other, &request).await;
@@ -701,18 +832,22 @@ async fn a_repeated_request_after_a_crash_after_the_commit_does_not_apply_twice(
         _ => Ok(()),
     });
     let (hub, device) = start_with(options(faults)).await;
-    let request = body(0, &[new("t-a", &open("t-a"))]);
+    let pushed = sync(&hub, &device, 0, &[new("t-a", &open("t-a"))]).await;
+    let base = text(&pushed, "t-a").to_string();
+    let appended = format!("{base}more\n");
+    let request = body(0, &[change("t-a", Some(&base), Some(&appended))]);
     switch.store(1, Ordering::SeqCst);
     failed(&post(&hub, &device, &request).await, 500, None);
     switch.store(0, Ordering::SeqCst);
     let before = rev(&sync(&hub, &device, 0, &[]).await);
+    assert_eq!(before, rev(&pushed) + 1);
 
     let reply = post(&hub, &device, &request).await;
     assert_eq!(reply.status, 200, "{reply:?}");
     let reply = parsed(&reply);
-    assert_eq!(statuses(&reply).len(), 1);
+    assert_eq!(statuses(&reply), ["accepted"]);
     assert_eq!(rev(&reply), before);
-    assert_eq!(records(&reply).len(), 1);
+    assert_eq!(text(&reply, "t-a").matches("more").count(), 1);
 }
 
 #[tokio::test]
@@ -732,6 +867,36 @@ async fn a_kept_text_that_differs_from_the_one_sent_gets_a_revision_even_if_no_f
     let accepted = sync(&hub, &device, rev(&merged), &[same]).await;
     assert_eq!(statuses(&accepted), ["accepted"]);
     assert_eq!(rev(&accepted), rev(&merged));
+    assert!(records(&accepted).is_empty());
+
+    // A delete of an older text loses against the edit, and writes nothing.
+    let agent = agent(&hub).await;
+    let update = json!({"task_id": "t-a", "title": "Newer"});
+    call(&hub, &agent, "shards_task_update", update).await;
+    let newer = sync(&hub, &device, rev(&accepted), &[]).await;
+    let stale = change("t-a", Some(&held), None);
+    let kept = sync(&hub, &device, rev(&newer), &[stale]).await;
+    assert_eq!(statuses(&kept), ["merged"]);
+    assert_eq!(rev(&kept), rev(&newer) + 1);
+    assert_eq!(text(&kept, "t-a"), text(&newer, "t-a"));
+
+    // The core puts a removed task line back, and the laptop hears it.
+    let held = text(&kept, "t-a").to_string();
+    let without: Vec<&str> = held.split('\n').filter(|l| !l.starts_with("- [")).collect();
+    let without = without.join("\n");
+    assert_ne!(without, held);
+    let cut = change("t-a", Some(&held), Some(&without));
+    let cut = sync(&hub, &device, rev(&kept), &[cut]).await;
+    assert_eq!(statuses(&cut), ["merged"]);
+    assert_eq!(rev(&cut), rev(&kept) + 1);
+    assert_eq!(text(&cut, "t-a"), held);
+
+    // Only the layout differs: `accepted` and no file written, yet the laptop must hear the text.
+    let spaced = change("t-a", Some(&held), Some(&format!("{held}\n\n")));
+    let spaced = sync(&hub, &device, rev(&cut), &[spaced]).await;
+    assert_eq!(statuses(&spaced), ["accepted"]);
+    assert_eq!(rev(&spaced), rev(&cut) + 1);
+    assert_eq!(text(&spaced, "t-a"), held);
 }
 
 #[tokio::test]
@@ -743,6 +908,8 @@ async fn revisions_survive_a_restart() {
     assert_eq!(rev(&again), rev(&pushed));
     assert_eq!(again["epoch"], pushed["epoch"]);
     assert_eq!(again["records"], pushed["records"]);
+    let next = sync(&hub, &device, rev(&again), &[new("t-b", &open("t-b"))]).await;
+    assert_eq!(rev(&next), rev(&pushed) + 1);
 }
 
 // --- gzip ---
