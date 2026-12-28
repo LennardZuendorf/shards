@@ -715,13 +715,15 @@ fn an_invalid_change_keeps_the_short_fallback() {
 #[test]
 fn a_changed_conflicts_folder_syncs_within_the_short_fallback() {
     let laptop = Laptop::quick();
-    laptop.quiet_for(SLOWED);
+    // Made while the laptop is still settling: creating it is a change the watcher does report.
     let dir = laptop.env.vault.join("tasks/.conflicts");
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(
-        dir.join("t-KEPT.0123456789ab.md"),
-        task("t-KEPT", "A losing version"),
-    )
-    .unwrap();
+    laptop.quiet_for(SLOWED);
+    let kept = dir.join("t-KEPT.0123456789ab.md");
+    std::fs::write(&kept, task("t-KEPT", "A losing version")).unwrap();
+    assert!(laptop.syncs_during(Duration::from_secs(3)) >= 1);
+    // `sync conflicts resolve` drops the copy.
+    laptop.quiet_for(SLOWED);
+    std::fs::remove_file(&kept).unwrap();
     assert!(laptop.syncs_during(Duration::from_secs(3)) >= 1);
 }
