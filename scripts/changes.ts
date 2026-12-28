@@ -9,7 +9,7 @@ import { appendFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const PARTS = ['spec', 'rust', 'shell', 'web', 'remote', 'release', 'all'] as const;
+export const PARTS = ['spec', 'rust', 'shell', 'web', 'remote', 'release', 'image', 'all'] as const;
 export type Part = (typeof PARTS)[number];
 
 const RULES: [RegExp, Part[]][] = [
@@ -34,6 +34,9 @@ const RULES: [RegExp, Part[]][] = [
   [/^scripts\/bundle-size\.ts$/, ['web', 'release']],
   [/^services\/shards-remote\//, ['remote']],
   [/^(scripts\/release|release|packaging)\/|^scripts\/package-agent-plugin(\.test)?\.ts$/, ['release']],
+  // The hub server is also shipped as a container image. The context file decides only what enters it.
+  [/^crates\/shards-server\//, ['rust', 'image']],
+  [/^\.dockerignore$/, ['image']],
   [/^(src|crates|tests)\/|^config\.example\.toml$/, ['rust']],
 ];
 
@@ -55,7 +58,7 @@ export function jobsFor(parts: Part[]) {
     lint: any('rust', 'shell', 'web', 'remote', 'release'),
     test: any('rust', 'web', 'remote', 'release'),
     macos: any('rust', 'shell', 'release'),
-    e2e: any('rust', 'web'),
+    e2e: any('rust', 'web', 'image'),
   };
 }
 

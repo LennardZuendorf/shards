@@ -35,6 +35,8 @@ const pnpm = (dir: string, ...argv: string[]) => run('pnpm', ['-C', dir, ...argv
 const install = (dir: string) => pnpm(dir, 'install', '--frozen-lockfile');
 const APP = 'apps/desktop';
 const REMOTE = 'services/shards-remote';
+// Its end-to-end test drives the hub server too, as a binary or as the image.
+const HUB = 'services/shards-hub';
 
 function spec() {
   const vibe = found('vibe') ? ['vibe', 'spec'] : ['vibe-spec'];
@@ -176,22 +178,50 @@ function macos(testedAlready = false) {
   run('cargo', ['test', ...scope, '--locked'], { RUST_TEST_THREADS: '3' });
 }
 
-function e2e() {
-  if (!has('rust', 'web')) return;
-  run('cargo', ['build', '--release', '--locked', '-p', 'shards', '-p', 'shards-host']);
-  if (desktop) {
-    install(APP);
-    pnpm(APP, 'build');
-    run('node', ['scripts/bundle-size.ts']);
-    pnpm(APP, 'e2e');
-    run('node', ['apps/desktop/a11y/run.mjs']);
+// Two laptops on the release CLI and daemon against one hub server, which `hub` names.
+function hubE2e(hub: NodeJS.ProcessEnv) {
+  run('node', ['--test', `${HUB}/test/e2e.test.ts`], { SHARDS_BIN_DIR: resolve('target/release'), ...hub });
+}
+
+// The harness puts the container on the host's network, which reaches loopback on Linux only.
+function imageE2e() {
+  if (process.platform !== 'linux' || spawnSync('docker', ['info'], { stdio: 'ignore' }).status !== 0) {
+    const why = 'the hub image check needs Linux and a running Docker';
+    if (CI) {
+      console.error(`check failed: ${why}`);
+      process.exit(1);
+    }
+    console.log(`skipped: ${why}`);
+    return;
   }
+  run('cargo', ['build', '--release', '--locked', '-p', 'shards', '-p', 'shards-host']);
+  run('docker', ['build', '-f', 'crates/shards-server/Dockerfile', '-t', 'shards-server:e2e', '.']);
+  // An empty binary name, so that the harness can only use the image.
+  hubE2e({ SHARDS_HUB_IMAGE: 'shards-server:e2e', SHARDS_HUB_BIN: '' });
+}
+
+function e2e() {
+  if (has('rust', 'web')) {
+    run('cargo', ['build', '--release', '--locked', '-p', 'shards', '-p', 'shards-host']);
+    if (desktop) {
+      install(APP);
+      pnpm(APP, 'build');
+      run('node', ['scripts/bundle-size.ts']);
+      pnpm(APP, 'e2e');
+      run('node', ['apps/desktop/a11y/run.mjs']);
+    }
+  }
+  if (has('rust', 'image')) install(HUB);
   if (has('rust')) {
     run('node', ['scripts/e2e-binaries.ts']);
     // The host and hub call budgets hold for a release build, so they run here and not in `test`.
     run('cargo', ['test', '--release', '--locked', '-p', 'shards-host', '--test', 'timing', '--', '--nocapture']);
     run('cargo', ['test', '--release', '--locked', '-p', 'shards-server', '--test', 'timing', '--', '--nocapture']);
+    // Built apart from the CLI, so that the server's features never reach the core's release binaries.
+    run('cargo', ['build', '--release', '--locked', '-p', 'shards-server']);
+    hubE2e({ SHARDS_HUB_BIN: resolve('target/release/shards-server'), SHARDS_HUB_IMAGE: '' });
   }
+  if (has('image')) imageE2e();
 }
 
 const checks: Record<string, () => void> = { spec, lint, test, macos: () => macos(), e2e };
