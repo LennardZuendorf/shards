@@ -15,8 +15,10 @@ Remote calls do not depend on a reachable vault machine.
 - **Auth:** one bearer API key per agent. The hub stores only its hash. A key is scoped to spaces
   and to read or write, expires, can be revoked and is rate limited. Laptops sync with device
   keys. An admin secret guards management. OAuth 2.1, accounts, teams and billing are later scope.
-- **Storage:** tasks are Markdown files on a mounted persistent volume. SQLite holds only keys and
-  sync bookkeeping. One instance serves one vault.
+- **Storage:** tasks are Markdown files on a mounted persistent volume. SQLite holds keys, settings,
+  sync bookkeeping and a redo journal. It also holds task text in two cases: the text of a write
+  until the volume has it, and the last text of a deleted task for 30 days, which delete-versus-edit
+  merges need. One instance serves one vault.
 - **Network:** the hub is publicly reachable over HTTPS, because not every cloud agent can join a
   private network. The platform or a reverse proxy provides TLS. Network restriction is not part
   of this release.
@@ -34,13 +36,12 @@ deploy it, without platform lock-in. A native core needs no WASM and has no 128 
 and the server, storage and client-state choices in [sync](../features/sync/tech.md) for the
 single-owner release. Their account, team and billing requirements remain later scope.
 
-**Status:** the container is not built and not designed in detail.
+**Status:** the container is built in `crates/shards-server` and is not deployed. No image is
+published: it is built from source ([server guide](../../../crates/shards-server/README.md)). The
+next step is deployment and hub acceptance on the owner's host.
 
-**Transition:** the Cloudflare Worker (hub service,
-`crates/shards-hub`, `wrangler.jsonc`) is built and tested locally and was never deployed. It
-stays in the tree until the container passes the same end-to-end test. Then it is removed, and
-the TypeScript hub language exception ends. `services/shards-remote` and `crates/shards-gateway`
+`services/shards-remote` and `crates/shards-gateway`
 ([private gateway](../tech/surfaces/tech-surfaces-private-remote-mcp-1.md)) retire after hub
-acceptance. `shards setup` is not built.
+acceptance. `shards setup` is not built; a laptop links to the hub with `shards sync setup`.
 
 Parent: [Tech hub](../tech.md).

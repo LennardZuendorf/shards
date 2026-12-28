@@ -9,9 +9,11 @@ updated: 2026-12-28
 
 Order set with the owner on 2026-12-25. The [hosted hub](../../decisions/hosted-hub.md) stays first.
 
-1. **Design and plan the container hub** (`crates/shards-server`). No detailed design exists.
+1. **Deploy the hub and run hub acceptance** with throwaway tasks on the owner's Docker host with a
+   persistent disk. `crates/shards-server` is built.
 2. **Release 0.8.0** from `main`.
-3. **Build and deploy the hub** with throwaway tasks on a Docker host with a persistent disk.
+3. **Retire the private gateway** (`services/shards-remote`, `crates/shards-gateway`) after hub
+   acceptance.
 4. **Use it daily.** The hub's seven-day check is the start of the 30 dogfood days.
 5. **Polish** (17): friction, onboarding and updater; Mac builds stay unsigned.
 6. **Memory** (16c): evals, instructions, separation, hub sync.

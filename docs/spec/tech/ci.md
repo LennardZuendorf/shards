@@ -1,6 +1,6 @@
 ---
 type: tech
-updated: 2026-12-27
+updated: 2026-12-28
 applies: ".github/workflows/**"
 ---
 
@@ -16,8 +16,15 @@ applies: ".github/workflows/**"
 | `lint` | `task lint` | format, clippy, types, workflows |
 | `test` | `task test` | Rust with the coverage floor, frontend, remote service, release tools |
 | `test (macos)` | `node scripts/check.ts macos` | Rust and the desktop shell |
-| `e2e` | `task e2e` | release binaries, desktop workflows, accessibility, performance budgets |
+| `e2e` | `task e2e` | release binaries, desktop workflows, accessibility, performance budgets, hub end-to-end and image |
 
+## Hub checks
+
+- A Rust change runs the hub timing test, then the end-to-end test: two laptops on the release CLI
+  and daemon against a release `shards-server`.
+- A change under `crates/shards-server/` or to `.dockerignore`, and any run that selects
+  everything, also builds the Docker image and runs the same end-to-end test against it. This needs
+  Linux and a running Docker: CI fails without them, a local run skips the check.
 
 ## Rules
 
