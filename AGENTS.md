@@ -68,7 +68,7 @@ Before you touch anything:
 2. **Read the `docs/spec/` root layer** (`product.md`, `tech.md`, `design.md`, `plan.md`,
    `lessons.md`) before you write code or docs. Then read the feature layer for the arc in
    flight.
-   - **Arc in flight:** `shards-hub` (16h): design and plan the container hub; it is not built. `shards-rebrand` (14), `task-model-v2` (15) and `desktop-app` (16) are closed; their contracts stay under
+   - **Arc in flight:** `shards-hub` (16h): the container hub is built, not deployed; next is deployment and hub acceptance on the owner's host. `shards-rebrand` (14), `task-model-v2` (15) and `desktop-app` (16) are closed; their contracts stay under
      `docs/spec/features/<name>/`. the [feature sequence](docs/spec/flows/delivery/plan-feature-sequence-1.md) owns their order and gates.
    - Existing unfinished feature folders remain until their own wrap-up gates pass. New feature designs and plans use `docs/superpowers/` by default through the current spec router.
    - Root product, tech, design and plan files are navigation hubs (at most 80 lines). Typed notes live in kind folders (at most 60 lines); follow their links.
@@ -174,8 +174,7 @@ scriptable verbs in the CLI and MCP. No database is the source of truth.
 | **`indexed`** | First-party dense-vector semantic-search engine (ingest + embeddings + ranked retrieval, CLI/MCP). It has no lexical leg, no query-time filters and no graph. | Shards's `search` is a thin wrapper with a 30 s wall clock, and it never sends a negative `--limit` (the CLI reads that as an empty result): an unbounded fetch uses the positive `MAX_FETCH_DOCS` sentinel. The two projects design the Shards↔indexed contract together. A missing, failing or slow binary falls back to the built-in BM25-lite engine. It never causes an error. |
 | **Desktop app** (`apps/desktop`) | The human surface. Tauri 2 shell + React UI. | Uses an admitted UI session on the selected vault daemon for calls and change events. |
 | **`shards-daemon`** (`crates/shards-host`) | Transport-agnostic `Host::call(tool, args)` over the MCP dispatcher, plus the UI-only `host_*` tools and a vault change watcher. The installed daemon serves local IPC. The development entry point can also bind guarded loopback HTTP/SSE. | Never exposes `host_*` tools over agent MCP. It binds to loopback only. |
-| **`shards-server`** (`crates/shards-server`) | The single-owner hub (16h): a self-hosted Docker container with `rmcp` Streamable HTTP on `axum`, task sync and Todoist sync. **Not built.** | One API key per agent. The core keeps task rules, merge and authorization. OAuth, accounts and billing are later scope. See `docs/spec/decisions/hosted-hub.md`. |
-| **Worker hub prototype** (`services/shards-hub` + `crates/shards-hub`) | Always-on MCP for cloud agents on Cloudflare Workers. The Rust core runs as WASM in one Durable Object per vault. | Syncs tasks with linked laptops and runs their Todoist sync. Built and tested locally, never deployed. Removed once the container passes the same end-to-end test. TypeScript owns HTTP, tokens and storage only. |
+| **`shards-server`** (`crates/shards-server`) | The single-owner hub (16h): a self-hosted Docker container with `rmcp` Streamable HTTP on `axum`, task sync and Todoist sync. Built, not deployed. | One API key per agent. The core keeps task rules, merge and authorization. OAuth, accounts and billing are later scope. See `docs/spec/decisions/hosted-hub.md`. |
 | **Private remote MCP** (16p, local implementation) | TypeScript `services/shards-remote` with official MCP SDK/Node adapter; local Rust `crates/shards-gateway` executes against the vault. | No UI or cloud replica. Gateway owns actor/space grants. Vercel daemon is inactive; image and real Tailscale/Vercel acceptance remain open. See `docs/private-remote-mcp.md`. |
 | **Agents** (Claude Code, Cowork agents, …) | Consumers | Call Shards through the CLI (`--json`) and the 43 `shards_*` MCP tools. |
 | **`$SHARDS_AGENT`** / `[core].me` | Acting identity: per agent session, or the configured human | Drives `--owner` defaults and `--mine`. It is validated against `[tasks].collections` across every space, and `[[members]]` adds display names and kinds. |
@@ -192,7 +191,7 @@ scriptable verbs in the CLI and MCP. No database is the source of truth.
   MCP, with three binaries: `shards`, `shards-mcp` and the synchronous
   `shards-harness` agent hook runner.
 - Members added by desktop-app: `crates/shards-host` and `apps/desktop/src-tauri`.
-  Private remote MCP adds `crates/shards-gateway`; `crates/shards-server` (the hub) does not exist yet.
+  Private remote MCP adds `crates/shards-gateway`; the container hub adds `crates/shards-server`.
 - The core crate is `#![forbid(unsafe_code)]` and has no async runtime.
 - `shards-host` and the Tauri app may use `tokio`/`axum`. They call the synchronous core through
   `spawn_blocking`.
@@ -213,9 +212,6 @@ scriptable verbs in the CLI and MCP. No database is the source of truth.
   before implementation. State the language, runtime prerequisites and dependencies plainly.
 - Owner-approved exception (2026-10-30): `services/shards-remote` runs the private cloud MCP
   adapter on TypeScript/Node. Rust retains local authorization, vault access and domain logic.
-- Owner-approved exception (2026-12-22): `services/shards-hub` runs the hosted hub on TypeScript
-  and Cloudflare Workers. The Rust core runs inside it as WASM and keeps all domain, merge and
-  authorization rules. It ends when the Worker is removed. See `docs/spec/decisions/hosted-hub.md`.
 
 **Core crates:** `clap` 4 + `clap_complete` (CLI), `yaml-rust2` (frontmatter *read* only; the
 emitter is hand-written), `serde_json` with `preserve_order` + `indexmap` (ordered payloads),
@@ -242,7 +238,7 @@ emitter is hand-written), `serde_json` with `preserve_order` + `indexmap` (order
 - `anyhow`: exit codes are a contract, so every path returns `Result<T, ShardsError>`.
 - Any MCP SDK in the core: it would pull in `tokio` + `tower` + `schemars`, and the stdio tool
   schemas must stay byte-controlled.
-  - `shards-server` will use `rmcp` and `axum`, because Streamable HTTP justifies them there.
+  - `shards-server` uses `rmcp` and `axum`, because Streamable HTTP justifies them there.
 - `mime_guess`: a static extension table is smaller and fully deterministic.
 
 **Dev tools**
@@ -290,11 +286,10 @@ pnpm -C apps/desktop build                           # type-check + production f
 pnpm -C apps/desktop lint                            # oxlint
 pnpm -C apps/desktop test                            # frontend tests (vitest)
 
-# Worker hub prototype (Cloudflare Workers; until the container replaces it)
-rustup target add wasm32-wasip1                      # once
-pnpm -C services/shards-hub install && pnpm -C services/shards-hub lint
-pnpm -C services/shards-hub test                     # builds the WASM core, runs the local Workers runtime
-pnpm -C services/shards-hub test:e2e                 # real CLI and daemon against it; build both bins first
+# container hub (crates/shards-server)
+cargo test -p shards-server                          # hub tests
+docker build -f crates/shards-server/Dockerfile -t shards-server .
+task e2e                                             # includes the hub end-to-end test against real CLI and daemon
 
 # releases: main merges run CI; pushing a matching v* tag runs verified publication
 node --test scripts/release/*.test.mjs                # release tooling contracts
@@ -396,7 +391,7 @@ shards/
 │   ├── shards-host/     # lib.rs (Host::call, watcher, identity), tools.rs (20 host_* names),
 │   │                    #   members.rs ([core].me, [[members]]), bin/shards-host.rs (axum
 │   │                    #   HTTP/SSE + Host/Origin/token guard), tests/{host_tools,host_todoist,host_task_link,identity,open}.rs
-│   └── shards-server/   # NOT BUILT: container hub (16h); later OAuth + wider sync (18–19)
+│   └── shards-server/   # container hub: sync, MCP, Todoist (16h); later OAuth + wider sync (18–19)
 └── apps/                # added by desktop-app
     └── desktop/         # pnpm package: React + Vite UI (src/: app/, views/, components/, lib/),
                          #   Tauri 2 shell (src-tauri/: shards_call + shards_open, capabilities/default.json)

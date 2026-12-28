@@ -196,16 +196,16 @@ shards todoist connect
 Deletes travel both ways, so read [how the sync behaves](docs/cli-reference.md#shards-todoist) before you
 list a project.
 
-**Through your own hub.** The hub is an MCP server you deploy to your own Cloudflare account. It gives
+**Through your own hub.** The hub is a Docker container that you run on your own host. It gives
 cloud agents your tasks while your laptop is off, and keeps several laptops in step:
 
 ```bash
-shards sync setup --hub https://shards-hub.YOUR-SUBDOMAIN.workers.dev
+shards sync setup --hub https://hub.example.com
 ```
 
-You need a paid Cloudflare Workers plan. The hub has only been tested in a local Workers runtime, so start
-with throwaway tasks. [Todoist and your own hub](docs/sync.md) compares the two, and the
-[hub guide](services/shards-hub/README.md) covers deployment, tokens and limits.
+Nothing is deployed yet and no image is published, so you build it from source. Start with throwaway
+tasks. [Todoist and your own hub](docs/sync.md) compares the two, and the
+[hub guide](crates/shards-server/README.md) covers deployment, tokens and limits.
 
 ## Connect an agent
 
@@ -247,7 +247,7 @@ There are other ways in:
 |---|---|
 | An agent that prefers a shell | The CLI with `--json`, and [exit codes](docs/cli-reference.md#errors) it can act on |
 | Memory without the rest of the vault | `shards mcp --tools memory` ([details](docs/mcp-reference.md#memory-only)) |
-| An agent in the cloud | Your own [hub](services/shards-hub/README.md#connect-claude-code), over HTTP with a token per agent |
+| An agent in the cloud | Your own [hub](crates/shards-server/README.md#connect-claude-code), over HTTP with a token per agent |
 
 The [MCP reference](docs/mcp-reference.md) lists all tools and which ones are destructive.
 
@@ -302,7 +302,7 @@ It keeps no copy of your data. [Concepts](docs/concepts.md) explains the rest.
 - [MCP reference](docs/mcp-reference.md): tools, permissions and the agent plugin
 - [Configuration](docs/configuration.md): spaces, search, identity and existing vaults
 - [Concepts](docs/concepts.md): how the spaces, claims and dependencies behave
-- [Hub](services/shards-hub/README.md): deploy your own hub and connect laptops and cloud agents
+- [Hub](crates/shards-server/README.md): deploy your own hub and connect laptops and cloud agents
 - [Workspaces](docs/workspaces.md): one folder for notes, tasks and your agents
 - [Compatibility](docs/compatibility.md): upgrade from mesh or the Python version
 

@@ -2,7 +2,7 @@
 
 The Shards MCP server gives agents typed tools for the whole vault. It runs on your machine over stdio and
 works with any MCP client that can start a local server. For agents in the cloud, a
-[hub](../services/shards-hub/README.md#connect-claude-code) serves MCP over HTTP. Back to the [README](../README.md).
+[hub](../crates/shards-server/README.md#connect-claude-code) serves MCP over HTTP, for tasks only. Back to the [README](../README.md).
 
 ## Connect
 

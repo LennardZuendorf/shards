@@ -2,6 +2,9 @@
 
 The single-owner Shards hub: task sync, Todoist sync and MCP for cloud agents, in one container.
 
+Nothing is deployed and no image is published: you build it from source. The next step is deployment and
+hub acceptance on the owner's host, so start with throwaway tasks.
+
 ## Run
 
 Build from the repository root:
@@ -29,6 +32,69 @@ the host the certificate is for:
 HUB_DOMAIN=hub.example.com docker compose -f crates/shards-server/compose.yaml up -d --build
 ```
 
+## Set up
+
+Link a vault from a laptop. `setup` asks for the admin secret at a hidden prompt, or reads
+`SHARDS_HUB_ADMIN_SECRET`. It gives the hub your owner name, time zone and members, and uploads the tasks:
+
+```bash
+shards sync setup --hub https://hub.example.com
+shards sync status
+```
+
+Make one token per cloud agent. `create` prints the token once, with a `.mcp.json` snippet:
+
+```bash
+shards sync token create claude-cloud     # [--read-only] [--days N]; 90 days by default
+shards sync token list
+shards sync token revoke ID
+```
+
+An agent token reaches tasks only. Notes, memories, scratch and assets are not on the hub.
+
+The same admin routes work without the CLI, with the admin secret as the bearer token: `GET` and `PUT
+/admin/vault`, `GET` and `POST /admin/tokens`, and `DELETE /admin/tokens/{id}`. Set the vault (`owner` and
+`timezone`, optionally `members`) before the first token. Only the API makes a token that never expires:
+
+```bash
+printf 'Authorization: Bearer %s' "$SHARDS_HUB_ADMIN_SECRET" |
+  curl -H @- https://hub.example.com/admin/tokens -d '{"agent":"claude-cloud","days":null}'
+```
+
+## Connect Claude Code
+
+Add this to the repository's `.mcp.json` and give the session `SHARDS_TOKEN`. Never commit the token.
+
+```json
+{
+  "mcpServers": {
+    "shards": {
+      "type": "http",
+      "url": "https://hub.example.com/mcp",
+      "headers": { "Authorization": "Bearer ${SHARDS_TOKEN}" }
+    }
+  }
+}
+```
+
+A cloud environment must also allow the hub's host name.
+
+## Todoist
+
+Set `TODOIST_TOKEN` on the hub. If Todoist is on in the vault you link, `shards sync setup` hands the sync
+to the hub, which then runs it while the laptop is off. It repeats at `[todoist].interval_secs` when
+`[todoist] background` is on, at most once a minute.
+
+## Limits
+
+| What | Limit |
+|---|---|
+| Request body | 4 MiB; a sync request 2 MiB and 200 changes |
+| Vault | 1 GiB, `SHARDS_MAX_VAULT_MB` |
+| Requests | 300 a minute for each key |
+| Members | 100 |
+| Deleted records | kept 30 days |
+
 ## Operate
 
 - **TLS:** the platform or a reverse proxy terminates HTTPS. `compose.yaml` runs the hub behind
@@ -53,3 +119,10 @@ HUB_DOMAIN=hub.example.com docker compose -f crates/shards-server/compose.yaml u
 
   Laptops then compare everything instead of trusting an old cursor. Check the key list: a key
   revoked after the backup works again.
+
+## Develop
+
+```bash
+cargo test -p shards-server
+task e2e        # real CLI and daemon against the hub; also the image when Docker runs
+```
