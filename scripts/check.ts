@@ -188,8 +188,9 @@ function e2e() {
   }
   if (has('rust')) {
     run('node', ['scripts/e2e-binaries.ts']);
-    // The host call budgets hold for a release build, so they run here and not in `test`.
+    // The host and hub call budgets hold for a release build, so they run here and not in `test`.
     run('cargo', ['test', '--release', '--locked', '-p', 'shards-host', '--test', 'timing', '--', '--nocapture']);
+    run('cargo', ['test', '--release', '--locked', '-p', 'shards-server', '--test', 'timing', '--', '--nocapture']);
   }
 }
 

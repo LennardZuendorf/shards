@@ -13,8 +13,8 @@ use shards::ctx::CallCtx;
 use shards::mcp::{tools::Server, ToolProfile};
 use shards_server::hub::principal;
 use shards_server::vault::{Faults, Point};
-use support::{Options, Reply, TestHub, SECRET};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use support::{exchange, message, parsed, text, Options, Raw, TestHub, SECRET};
+use tokio::io::AsyncWriteExt;
 
 const ACCEPT: &str = "application/json, text/event-stream";
 
@@ -41,75 +41,6 @@ async fn start_with(faults: Faults) -> TestHub {
     let reply = admin(&hub, "PUT", "vault", body, "").await;
     assert_eq!(reply.status, 200, "{}", text(&reply));
     hub
-}
-
-/// A response with its body as bytes, because it may be gzipped.
-struct Raw {
-    reply: Reply,
-    bytes: Vec<u8>,
-}
-
-fn text(raw: &Raw) -> String {
-    String::from_utf8_lossy(&raw.bytes).into_owned()
-}
-
-fn parsed(raw: &Raw) -> Value {
-    serde_json::from_slice(&raw.bytes).unwrap_or_else(|_| panic!("not JSON: {}", text(raw)))
-}
-
-fn message(method: &str, path: &str, host: &str, key: &str, more: &str, body: &[u8]) -> Vec<u8> {
-    let mut bytes = format!(
-        "{method} {path} HTTP/1.1\r\nhost: {host}\r\nauthorization: Bearer {key}\r\n\
-         connection: close\r\ncontent-length: {}\r\n{more}\r\n",
-        body.len()
-    )
-    .into_bytes();
-    bytes.extend_from_slice(body);
-    bytes
-}
-
-fn dechunk(mut rest: &[u8]) -> Vec<u8> {
-    let mut body = Vec::new();
-    loop {
-        let end = rest.windows(2).position(|w| w == b"\r\n").unwrap();
-        let size = std::str::from_utf8(&rest[..end]).unwrap();
-        let size = usize::from_str_radix(size.trim(), 16).unwrap();
-        if size == 0 {
-            return body;
-        }
-        body.extend_from_slice(&rest[end + 2..end + 2 + size]);
-        rest = &rest[end + 2 + size + 2..];
-    }
-}
-
-async fn exchange(hub: &TestHub, bytes: &[u8]) -> Raw {
-    let mut stream = hub.connect().await;
-    stream.write_all(bytes).await.unwrap();
-    let mut got = Vec::new();
-    tokio::time::timeout(Duration::from_secs(10), stream.read_to_end(&mut got))
-        .await
-        .expect("no response in 10 s")
-        .unwrap();
-    let split = got.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
-    let headers = String::from_utf8_lossy(&got[..split]).into_owned();
-    let status = headers.split(' ').nth(1).unwrap().parse().unwrap();
-    let reply = Reply {
-        status,
-        headers,
-        body: String::new(),
-    };
-    let mut bytes = got[split + 4..].to_vec();
-    if reply.header("transfer-encoding") == Some("chunked") {
-        bytes = dechunk(&bytes);
-    }
-    Raw { reply, bytes }
-}
-
-impl std::ops::Deref for Raw {
-    type Target = Reply;
-    fn deref(&self) -> &Reply {
-        &self.reply
-    }
 }
 
 async fn admin(hub: &TestHub, method: &str, path: &str, body: Value, more: &str) -> Raw {

@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use serde_json::Value;
 use shards_server::env::Env;
 use shards_server::http::{serve_with, Limits};
 use shards_server::hub::{Grant, Hub, Kind, Lookup};
@@ -202,4 +203,80 @@ pub async fn read_reply(stream: &mut TcpStream) -> Reply {
     tokio::time::timeout(Duration::from_secs(5), read)
         .await
         .expect("no response in 5 s")
+}
+
+/// A response with its body as bytes, because it may be gzipped.
+pub struct Raw {
+    pub reply: Reply,
+    pub bytes: Vec<u8>,
+}
+
+pub fn text(raw: &Raw) -> String {
+    String::from_utf8_lossy(&raw.bytes).into_owned()
+}
+
+pub fn parsed(raw: &Raw) -> Value {
+    serde_json::from_slice(&raw.bytes).unwrap_or_else(|_| panic!("not JSON: {}", text(raw)))
+}
+
+pub fn message(
+    method: &str,
+    path: &str,
+    host: &str,
+    key: &str,
+    more: &str,
+    body: &[u8],
+) -> Vec<u8> {
+    let mut bytes = format!(
+        "{method} {path} HTTP/1.1\r\nhost: {host}\r\nauthorization: Bearer {key}\r\n\
+         connection: close\r\ncontent-length: {}\r\n{more}\r\n",
+        body.len()
+    )
+    .into_bytes();
+    bytes.extend_from_slice(body);
+    bytes
+}
+
+fn dechunk(mut rest: &[u8]) -> Vec<u8> {
+    let mut body = Vec::new();
+    loop {
+        let end = rest.windows(2).position(|w| w == b"\r\n").unwrap();
+        let size = std::str::from_utf8(&rest[..end]).unwrap();
+        let size = usize::from_str_radix(size.trim(), 16).unwrap();
+        if size == 0 {
+            return body;
+        }
+        body.extend_from_slice(&rest[end + 2..end + 2 + size]);
+        rest = &rest[end + 2 + size + 2..];
+    }
+}
+
+pub async fn exchange(hub: &TestHub, bytes: &[u8]) -> Raw {
+    let mut stream = hub.connect().await;
+    stream.write_all(bytes).await.unwrap();
+    let mut got = Vec::new();
+    tokio::time::timeout(Duration::from_secs(10), stream.read_to_end(&mut got))
+        .await
+        .expect("no response in 10 s")
+        .unwrap();
+    let split = got.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+    let headers = String::from_utf8_lossy(&got[..split]).into_owned();
+    let status = headers.split(' ').nth(1).unwrap().parse().unwrap();
+    let reply = Reply {
+        status,
+        headers,
+        body: String::new(),
+    };
+    let mut bytes = got[split + 4..].to_vec();
+    if reply.header("transfer-encoding") == Some("chunked") {
+        bytes = dechunk(&bytes);
+    }
+    Raw { reply, bytes }
+}
+
+impl std::ops::Deref for Raw {
+    type Target = Reply;
+    fn deref(&self) -> &Reply {
+        &self.reply
+    }
 }
