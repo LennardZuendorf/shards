@@ -140,14 +140,13 @@ pub async fn serve_with(
         let served = async { while connections.join_next().await.is_some() {} };
         tokio::join!(hub.close_streams(), served);
     };
-    if tokio::time::timeout(limits.deadline, drained)
-        .await
-        .is_err()
-    {
+    // One deadline for both, so that the stop fits in the container's stop timeout.
+    let until = tokio::time::Instant::now() + limits.deadline;
+    if tokio::time::timeout_at(until, drained).await.is_err() {
         connections.shutdown().await;
     }
-    // A run in progress gets the same time to end.
-    if tokio::time::timeout(limits.deadline, &mut scheduler)
+    // A run in progress ends after the request it has out.
+    if tokio::time::timeout_at(until, &mut scheduler)
         .await
         .is_err()
     {

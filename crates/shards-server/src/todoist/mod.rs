@@ -11,7 +11,9 @@ use std::cell::RefCell;
 use std::io::Read;
 use std::path::Path;
 use std::rc::Rc;
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use shards::todoist::status::{self, Source};
@@ -36,6 +38,7 @@ type Turn = Rc<RefCell<Option<tokio::sync::OwnedMutexGuard<Vault>>>>;
 enum Stop {
     SwitchedOff,
     Failed(String),
+    Closing,
 }
 
 impl Stop {
@@ -43,6 +46,7 @@ impl Stop {
         match self {
             Stop::SwitchedOff => "Todoist was switched off",
             Stop::Failed(reason) => reason,
+            Stop::Closing => "the server is stopping",
         }
     }
 }
@@ -55,22 +59,24 @@ enum Outcome {
 
 /// Sync once with Todoist, if it is switched on. `next_due` is when the caller runs it again.
 /// Runs never overlap: a second one waits. It blocks, so call it from a blocking thread.
-pub fn run(hub: &Hub, next_due: Option<DateTime<Utc>>) {
+/// False when the run is still owed: the vault failed before it began, or the server stopped.
+pub fn run(hub: &Hub, next_due: Option<DateTime<Utc>>) -> bool {
     let _only = hub.todoist_turn().blocking_lock();
     let shared = hub.vault();
     let mut vault = shared.clone().blocking_lock_owned();
     match enabled(&vault) {
         Ok(true) => {}
-        Ok(false) => return,
-        Err(error) => return eprintln!("shards-server: Todoist cannot run: {}", cause(&error)),
+        Ok(false) => return true,
+        Err(error) => return cannot_run(&error),
     }
     let Some(token) = hub.env().todoist_token.clone() else {
         let missing = "Todoist: set TODOIST_TOKEN on the hub".to_string();
-        return record(&mut vault, Some(Outcome::failed(missing)), next_due);
+        record(&mut vault, Some(Outcome::failed(missing)), next_due);
+        return true;
     };
     let config = match vault.begin() {
         Ok(config) => config,
-        Err(error) => return eprintln!("shards-server: Todoist cannot run: {}", cause(&error)),
+        Err(error) => return cannot_run(&error),
     };
 
     let turn: Turn = Rc::new(RefCell::new(Some(vault)));
@@ -82,13 +88,14 @@ pub fn run(hub: &Hub, next_due: Option<DateTime<Utc>>) {
         base: hub.env().todoist_url.clone(),
         token,
         agent: agent(),
+        stopping: hub.stopping(),
     };
     let options = SyncOptions::new(Source::Hub, false).deferring_outcome();
     let result = sync_with(&config, Path::new(""), options, Box::new(exchange));
 
     // Every exchange puts the guard back before it returns.
     let Some(mut vault) = turn.borrow_mut().take() else {
-        return;
+        return true;
     };
     // The core records a task's failure and goes on, so `result` alone does not show a stop.
     let stop = match stopped.borrow_mut().take() {
@@ -101,10 +108,17 @@ pub fn run(hub: &Hub, next_due: Option<DateTime<Utc>>) {
             .err()
             .map(|error| Stop::Failed(cause(&error).into())),
     };
+    let finished = !matches!(stop, Some(Stop::Closing));
     let off = matches!(stop, Some(Stop::SwitchedOff)) || matches!(enabled(&vault), Ok(false));
     // Switched off is no failure, so it records no reason.
     let outcome = (!off).then(|| stop.map_or(Outcome::Synced(result), Outcome::Stopped));
     record(&mut vault, outcome, next_due);
+    finished
+}
+
+fn cannot_run(error: &WriteError) -> bool {
+    eprintln!("shards-server: Todoist cannot run: {}", cause(error));
+    false
 }
 
 impl Outcome {
@@ -171,6 +185,7 @@ struct HubExchange {
     base: String,
     token: String,
     agent: ureq::Agent,
+    stopping: Arc<AtomicBool>,
 }
 
 impl HubExchange {
@@ -187,6 +202,10 @@ impl HubExchange {
             // Checked only here: a request already sent always gets its reply recorded.
             if !enabled(vault).map_err(failed)? {
                 return Err(Stop::SwitchedOff);
+            }
+            // After the commit, so that the reply to the last request is kept.
+            if self.stopping.load(Ordering::SeqCst) {
+                return Err(Stop::Closing);
             }
         }
         *turn = None;
@@ -207,13 +226,27 @@ impl Exchange for HubExchange {
         }
         // `release` leaves the changes to restore, so it takes a new hold to go on.
         self.release().map_err(|stop| self.stop(stop))?;
-        let sent = send(&self.agent, &self.base, &self.token, path, payload);
+        let sent = send(
+            &self.agent,
+            &self.base,
+            &self.token,
+            path,
+            payload,
+            &self.stopping,
+        );
         let mut vault = self.shared.clone().blocking_lock_owned();
         if let Err(error) = vault.begin() {
             self.stop(Stop::Failed(cause(&error).into()));
         }
         *self.turn.borrow_mut() = Some(vault);
-        sent.map_err(|reason| self.stop(Stop::Failed(reason)))
+        sent.map_err(|reason| {
+            let stopping = self.stopping.load(Ordering::SeqCst);
+            self.stop(if stopping {
+                Stop::Closing
+            } else {
+                Stop::Failed(reason)
+            })
+        })
     }
 
     /// `send` retries itself, so that the vault is not held while it waits.
@@ -239,6 +272,7 @@ fn send(
     token: &str,
     path: &str,
     payload: Option<&str>,
+    stopping: &AtomicBool,
 ) -> Result<ExchangeReply, String> {
     if !path.starts_with("/api/") {
         return Err("refused a request outside /api/".into());
@@ -272,7 +306,7 @@ fn send(
                 .map_or(Duration::from_millis(FIRST_BACKOFF_MS << attempt), |secs| {
                     Duration::from_secs(secs.min(MAX_RETRY_AFTER_SECS))
                 });
-            std::thread::sleep(wait);
+            pause(wait, stopping)?;
             attempt += 1;
             continue;
         }
@@ -298,6 +332,21 @@ fn send(
     }
 }
 
+/// Wait before a request is sent again, unless the server stops.
+fn pause(wait: Duration, stopping: &AtomicBool) -> Result<(), String> {
+    let until = Instant::now() + wait;
+    loop {
+        if stopping.load(Ordering::SeqCst) {
+            return Err("the server is stopping".into());
+        }
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Ok(());
+        }
+        std::thread::sleep(left.min(Duration::from_millis(100)));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{agent, send};
@@ -306,7 +355,15 @@ mod tests {
     fn a_path_outside_api_is_refused_before_it_is_sent() {
         for path in ["/sync/v9/sync", "api/v1/tasks", "//elsewhere/api/", ""] {
             // Nothing listens on port 9, so a send would fail with another error.
-            let refused = send(&agent(), "http://127.0.0.1:9", "token", path, None).err();
+            let refused = send(
+                &agent(),
+                "http://127.0.0.1:9",
+                "token",
+                path,
+                None,
+                &Default::default(),
+            )
+            .err();
             assert_eq!(refused.as_deref(), Some("refused a request outside /api/"));
         }
     }

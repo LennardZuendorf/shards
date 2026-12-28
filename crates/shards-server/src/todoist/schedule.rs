@@ -33,17 +33,24 @@ pub(crate) async fn schedule(hub: Arc<Hub>, mut stop: watch::Receiver<()>) {
             Ok(Step::Run { due, next }) => {
                 let running = hub.clone();
                 let done = tokio::task::spawn_blocking(move || run(&running, next)).await;
-                if done.is_err() {
+                // A run that panics is not started again.
+                let finished = done.unwrap_or_else(|_| {
                     eprintln!("shards-server: the Todoist run failed");
+                    true
+                });
+                if next.is_some() {
+                    continue;
                 }
-                if next.is_none() {
+                if finished {
                     started = Some(due);
                     let cleared = hub.vault().lock_owned().await.clear_todoist_next(due);
                     if let Err(error) = cleared {
                         report(&error);
                     }
+                    continue;
                 }
-                continue;
+                // The time stays, so that the run is tried again.
+                LONGEST_WAIT
             }
             Ok(Step::Wait(wait)) => wait,
             Err(error) => {

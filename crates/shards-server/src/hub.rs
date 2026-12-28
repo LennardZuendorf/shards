@@ -2,6 +2,7 @@
 //! `mcp`, `sync` and `todoist` reach the server through this module only.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -62,6 +63,7 @@ pub struct Hub {
     revocations: watch::Sender<()>,
     /// True once the server stops. Every open stream holds a receiver.
     closing: watch::Sender<bool>,
+    stopping: Arc<AtomicBool>,
     /// Sent when the time of the next Todoist run changed.
     todoist_wake: Notify,
     /// Held by the one Todoist run.
@@ -89,6 +91,7 @@ impl Hub {
             revs,
             revocations: watch::Sender::new(()),
             closing: watch::Sender::new(false),
+            stopping: Arc::default(),
             calls: Mutex::default(),
             todoist_wake: Notify::new(),
             todoist_turn: tokio::sync::Mutex::new(()),
@@ -135,8 +138,14 @@ impl Hub {
 
     /// Ask every stream to close, and wait until each one has.
     pub(crate) async fn close_streams(&self) {
+        self.stopping.store(true, Ordering::SeqCst);
         self.closing.send_replace(true);
         self.closing.closed().await;
+    }
+
+    /// True once the server stops. For blocking work, which must not hold up the streams.
+    pub(crate) fn stopping(&self) -> Arc<AtomicBool> {
+        self.stopping.clone()
     }
 
     /// Count a call of this key. False once it has made 300 in this minute.
@@ -204,6 +213,8 @@ impl Hub {
 
     /// Wait for the running call and its commit.
     pub(crate) async fn settle(&self) {
+        // A Todoist run lets the vault go during a request: wait until it has ended.
+        let _run = self.todoist_turn.lock().await;
         drop(self.vault.lock().await);
     }
 }

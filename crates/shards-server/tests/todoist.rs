@@ -82,7 +82,7 @@ fn three() -> Vec<Value> {
 }
 
 impl Setup {
-    fn start_run(&self) -> JoinHandle<()> {
+    fn start_run(&self) -> JoinHandle<bool> {
         let hub = self.hub.hub.clone();
         tokio::task::spawn_blocking(move || todoist::run(&hub, None))
     }
@@ -786,4 +786,103 @@ async fn a_stored_time_starts_a_run_when_it_comes() {
     assert_eq!(s.runs(), 0);
     s.ran("idle").await;
     assert!(now_ms() >= due);
+}
+
+/// Stop the hub in the background, so that the test can answer what the fake still holds.
+fn stop(mut setup: Setup) -> JoinHandle<Setup> {
+    tokio::spawn(async move {
+        setup.hub.stop().await;
+        setup
+    })
+}
+
+async fn stopped(stopping: JoinHandle<Setup>) -> Setup {
+    let limit = Duration::from_secs(10);
+    let ended = tokio::time::timeout(limit, stopping).await;
+    ended.expect("the server did not stop").unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_stop_records_the_held_reply_and_a_restart_continues_the_run() {
+    let s = setup(three()).await;
+    let (_, key) = s.device("laptop").await;
+    assert_eq!(s.put(&key, true, 0).await.0, 200);
+    s.ran("idle").await;
+    for title in ["Alpha", "Bravo", "Charlie"] {
+        let id = s.task(title).0;
+        let arguments = json!({"task_id": id, "title": format!("{title} edited")});
+        s.tool("shards_task_update", arguments).await;
+    }
+    s.fake.clear();
+    let mut held = s.fake.hold("POST ");
+    assert_eq!(s.run_now(&key).await.0, 202);
+    held.arrived().await;
+
+    let stopping = stop(s);
+    quiet().await;
+    assert!(!stopping.is_finished(), "stopped before the reply came");
+    held.release();
+    let s = stopped(stopping).await;
+
+    let posts = s.fake.posts();
+    assert_eq!(posts.len(), 1, "{posts:?}");
+    assert_eq!(s.fake.lines().last(), posts.last());
+    let sent = posts[0].rsplit('/').next().unwrap();
+    assert_eq!(snapshot_title(&s, sent), s.fake.task(sent)["content"]);
+    s.assert_stopped("the server is stopping");
+    let due = s.next().expect("the run that stopped is forgotten");
+
+    let s = s.restarted(due).await;
+    until("the run does not continue", || s.next().is_none()).await;
+    let posts = s.fake.posts();
+    assert_eq!(posts.len(), 3, "{posts:?}");
+    assert!(!posts[1..].contains(&posts[0]), "{posts:?}");
+    assert_eq!(s.state(), "idle");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_stop_ends_the_wait_after_a_429() {
+    let s = setup(three()).await;
+    s.linked_and_edited().await;
+    s.fake.fault(|line| {
+        let limited = Fault::Status(429, vec![("retry-after", "30".into())]);
+        line.starts_with("POST ").then_some(limited)
+    });
+    let (_, key) = s.device("laptop").await;
+    assert_eq!(s.put(&key, true, 0).await.0, 200);
+    until("nothing is sent", || !s.fake.posts().is_empty()).await;
+
+    let s = stopped(stop(s)).await;
+    assert_eq!(s.fake.posts().len(), 1);
+    s.assert_stopped("the server is stopping");
+    assert!(s.next().is_some());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_that_cannot_read_the_vault_keeps_its_time() {
+    let s = setup(three()).await;
+    let (_, key) = s.device("laptop").await;
+    assert_eq!(s.put(&key, true, 0).await.0, 200);
+    s.ran("idle").await;
+    until("the next time stays", || s.next().is_none()).await;
+    let timezone = |zone: &str| {
+        let db = rusqlite::Connection::open(s.hub.database()).unwrap();
+        db.execute(
+            "UPDATE settings SET value = ?1 WHERE name = 'timezone'",
+            [zone],
+        )
+        .unwrap();
+    };
+    timezone("Nowhere/Nothing");
+    let runs = s.runs();
+
+    assert_eq!(s.run_now(&key).await.0, 202);
+    let due = s.next().unwrap();
+    quiet().await;
+    assert_eq!(s.next(), Some(due));
+    assert_eq!(s.runs(), runs);
+
+    timezone("Europe/Berlin");
+    let s = s.restarted(due).await;
+    until("the kept run does not start", || s.runs() > runs).await;
 }

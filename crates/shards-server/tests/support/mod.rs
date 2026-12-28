@@ -127,8 +127,11 @@ impl TestHub {
 
     /// Ask the server to stop and wait until `serve` returns.
     pub async fn stop(&mut self) {
-        let _ = self.stop.take().unwrap().send(());
-        (&mut self.task).await.unwrap().unwrap();
+        // Once: a test may stop the hub and then restart it.
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+            (&mut self.task).await.unwrap().unwrap();
+        }
     }
 
     pub async fn connect(&self) -> TcpStream {
