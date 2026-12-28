@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Replace the Cloudflare Worker hub with one native Rust server, `shards-server`, shipped as a Docker image, with no change to the laptop client.
+**Goal:** Replace the Cloudflare Worker hub with one native Rust server, `shards-server`, shipped as a Docker image, with no protocol change. The laptop client changes only to lower hub egress (gzip, slower fallback pass).
 
 **Architecture:** The core writes to a disposable working copy; one SQLite transaction commits a redo journal; `/data/vault` follows by replay. One async mutex orders core calls with their commits, and the Todoist exchange releases it for each HTTP request. The behaviour source for every route is `services/shards-hub/src/*.ts` until Phase 5 deletes it.
 
@@ -18,6 +18,8 @@
 - Never log keys, secrets, request bodies or task text. No `/admin/test/*` route.
 - Limits: body 4 MiB; `/sync` 2 MiB and 200 changes; reply page 500 records or 2 MiB (one record always fits); vault 1 GiB (`SHARDS_MAX_VAULT_MB=1024`); 100 members; kept requests and deleted records 30 days; 300 calls per key per minute; 64 waiting calls, the next gets 503 with `retry-after`.
 - Admin paths and the `shards_` key format do not change.
+- Gzip covers `/sync` and `/mcp` replies only; never `/admin/*`, request bodies or WebSocket messages.
+- Laptop fallback pass: 600 loop units (10 minutes) while the stream is up, nothing was refused and the watcher runs; else 60 units.
 - Tests cover behaviour, not docs wording or CI shape (the `scripts/changes.ts` rules are the exception).
 - `docs/spec` is frozen during implementation; the design's "Shape changes" are written at wrap-up. The one exception is the broken link in Task 18.
 - Work on a branch. Commits are `type(scope): subject`, at most 50 characters, with the session's attribution lines. No push or PR unless asked.
@@ -211,9 +213,9 @@ pub async fn serve(hub: Arc<Hub>, listener: tokio::net::TcpListener, stop: impl 
 
 **Interfaces:** Consumes `Hub::{reserve, call}` (the outer layer puts the `Slot` in the request extensions, so a full queue is HTTP 503 before `rmcp`; the handler cannot set that status), `Grant`, `principal`, `Principal::{tools, instructions}`, `Server::for_daemon_request(cfg, ToolProfile::All, None).call_in(&CallCtx, name, args)`, `shards::mcp::errors::{success, failure}`.
 
-- [ ] **Step 1: Write the failing tests** (JSON-RPC posted with `accept: application/json, text/event-stream`): `tools/list` equals `Principal::tools()` for the key's scopes and has no `host_` name; `initialize` instructions start with the `WORKFLOW` text of `crates/shards-hub/src/main.rs` and name the actor; `discover` returns the same text; two concurrent claims give one success and one `claim_conflict`; a body starting `[` → 400; `GET` and `DELETE /mcp` → 405; `host: hub.example.com` is accepted; a 3 MiB call is accepted; a connection closed right after sending `shards_task_new` still leaves the task on the volume; a full queue → 503 with `retry-after`; each `WriteError` is HTTP 200 with an `isError` result of kind `hub_error`, as `vault.ts` answers: `Full` names the limit, `Unavailable` says the volume cannot be written and nothing was stored, `Storage` says the hub failed and nothing was stored.
+- [ ] **Step 1: Write the failing tests** (JSON-RPC posted with `accept: application/json, text/event-stream`): `tools/list` equals `Principal::tools()` for the key's scopes and has no `host_` name; `initialize` instructions start with the `WORKFLOW` text of `crates/shards-hub/src/main.rs` and name the actor; `discover` returns the same text; two concurrent claims give one success and one `claim_conflict`; a body starting `[` → 400; `GET` and `DELETE /mcp` → 405; `host: hub.example.com` is accepted; a 3 MiB call is accepted; a connection closed right after sending `shards_task_new` still leaves the task on the volume; a full queue → 503 with `retry-after`; each `WriteError` is HTTP 200 with an `isError` result of kind `hub_error`, as `vault.ts` answers: `Full` names the limit, `Unavailable` says the volume cannot be written and nothing was stored, `Storage` says the hub failed and nothing was stored; a `tools/list` with `accept-encoding: gzip` answers `content-encoding: gzip` and `vary: accept-encoding`, and `flate2` (dev-dependency) decodes it to the same JSON as without the header; an admin route with the same header answers without `content-encoding`.
 - [ ] **Step 2:** `cargo test -p shards-server --test mcp` → FAIL.
-- [ ] **Step 3: Implement** a `ServerHandler`; mount `StreamableHttpService::new(factory, Arc::new(NeverSessionManager::default()), config)` with `.with_legacy_session_mode(false).with_json_response(true).disable_allowed_hosts()`. The layer puts `Grant` in request extensions; read it via `ctx.extensions.get::<http::request::Parts>()`, and error when absent. Override `initialize` (start from `self.negotiate_initialize(&request)`) and `discover` (`DiscoverResult::from_server_info`) to set `instructions`. Move `WORKFLOW` here as a copy; `crates/shards-hub` keeps its own until Task 18.
+- [ ] **Step 3: Implement** a `ServerHandler`; mount `StreamableHttpService::new(factory, Arc::new(NeverSessionManager::default()), config)` with `.with_legacy_session_mode(false).with_json_response(true).disable_allowed_hosts()`. The layer puts `Grant` in request extensions; read it via `ctx.extensions.get::<http::request::Parts>()`, and error when absent. Override `initialize` (start from `self.negotiate_initialize(&request)`) and `discover` (`DiscoverResult::from_server_info`) to set `instructions`. Add `tower-http` (`default-features = false`, `features = ["compression-gzip"]`) and put `CompressionLayer::new()` on the `/mcp` route only, keeping its default predicate. Move `WORKFLOW` here as a copy; `crates/shards-hub` keeps its own until Task 18.
 - [ ] **Step 4:** same command → PASS. Commit `feat(hub): serve MCP`.
 
 ---
@@ -228,8 +230,9 @@ pub async fn serve(hub: Arc<Hub>, listener: tokio::net::TcpListener, stop: impl 
 
 - [ ] **Step 1: Write the failing tests**, porting every case of `services/shards-hub/test/sync.test.ts` and the sync cases of `limits.test.ts` with the same statuses, `kind` values and messages (`other_hub`, `cursor_ahead`, `nothing_stored`, 413, 507). A write refused for a pending journal is 503 with `kind: "nothing_stored"`. Add: a repeated request ID after a crash at `AfterCommit` returns the stored verdicts and does not append twice; a full database returns 507 and the same request succeeds after space returns.
 - [ ] **Step 2:** `cargo test -p shards-server --test sync` → FAIL.
-- [ ] **Step 3: Implement** `vault.ts` `sync`/`merge`/`restore`/`uploadTodoist` and the checks of `sync-body.ts`. Verdict storage, tombstone lookup (`change.deleted`) and `restate` go in the `record` closure. The limit message names the configured MB.
-- [ ] **Step 4:** same command → PASS. Commit `feat(hub): sync laptops`.
+- [ ] **Step 3: Implement** `vault.ts` `sync`/`merge`/`restore`/`uploadTodoist` and the checks of `sync-body.ts`. Verdict storage, tombstone lookup (`change.deleted`) and `restate` go in the `record` closure. The limit message names the configured MB. Put `CompressionLayer` on `/sync` as on `/mcp`. In the root `Cargo.toml` add `"gzip"` to `ureq`'s features.
+  Add to the tests of Step 1 `a_gzipped_reply_round_trips_through_the_real_client` in `tests/sync.rs`: `shards::sync::client::Client` calls `sync` through a forwarding TCP socket in the test that records both heads; assert the request has `accept-encoding: gzip`, the reply has `content-encoding: gzip`, and the decoded `SyncReply` holds the pushed records.
+- [ ] **Step 4:** same command → PASS. Commit `feat(hub): sync laptops`. Also run `cargo test --release -p shards --test cli_contract` (cold start under 10 ms with `flate2` linked).
 
 ### Task 10: Kill the real process
 
@@ -239,20 +242,29 @@ pub async fn serve(hub: Arc<Hub>, listener: tokio::net::TcpListener, stop: impl 
 - [ ] **Step 2:** `cargo test -p shards-server --test kill` → PASS. Prove it can fail: skip the replay call locally, see FAIL, restore.
 - [ ] **Step 3:** Commit `test(hub): kill the server during a sync`.
 
-### Task 11: WebSocket stream
+### Task 11: WebSocket stream and slower fallback pass
 
-**Files:** Create `src/stream.rs`, `tests/stream.rs`
+**Files:** Create `src/stream.rs`, `tests/stream.rs`; modify `crates/shards-host/src/{sync_loop.rs,bin/shards-host.rs}`, `crates/shards-host/tests/sync_daemon.rs`, `services/shards-hub/test/e2e.test.ts` (comment)
 
-- [ ] **Step 1: Write the failing tests:** `{"rev":N}` on connect and after each commit; text `ping` → `pong`, and nothing else in between when nothing changed; non-upgrade → 426; revoke and expiry close with 1008; server stop closes with 1001 and `serve` returns.
+**Interfaces (produces):** `Timing::interval(up: bool, settled: bool, watching: bool) -> Duration` (600 units when all are true, else 60); `Event::Disconnected` and `Event::Unwatched`; `SyncSignal::unwatched()`; `one_pass` returns `settled` (`Report::refused` is empty).
+
+- [ ] **Step 1: Write the failing hub tests:** `{"rev":N}` on connect and after each commit, also when the writing client disconnected before the reply; text `ping` → `pong`, and nothing else in between when nothing changed; non-upgrade → 426; revoke and expiry close with 1008; server stop closes with 1001 and `serve` returns.
 - [ ] **Step 2:** `cargo test -p shards-server --test stream` → FAIL (test client: `tokio-tungstenite` 0.28 dev-dependency).
-- [ ] **Step 3: Implement** `GET /sync/stream` on the `watch` channel; publish `head` after a commit that revised; check expiry before each send and on a 30 s tick.
+- [ ] **Step 3: Implement** `GET /sync/stream` on the `watch` channel; publish `head` inside the blocking call, after a commit that revised; drop the socket when a send fails or blocks for 10 s; check expiry before each send and on a 30 s tick.
 - [ ] **Step 4:** same command → PASS. Commit `feat(hub): stream revisions`.
+- [ ] **Step 5: Write the failing client tests.** In `sync_loop.rs`: `interval` for all eight inputs; a disconnect moves `due` to at most 60 units after the last pass and never later. In `sync_daemon.rs` with `SHARDS_SYNC_UNIT_MS=20` (60 units = 1.2 s, 600 = 12 s, silence 1.8 s), link and settle, then:
+  - `the_fallback_slows_while_the_stream_is_up`: `syncs_during(4 s) == 0`; set `refuse_stream` and `silent`; after the 1.8 s silence, `syncs_during(4 s) >= 2`.
+  - `a_refused_change_keeps_the_short_fallback`: the fake hub refuses a pushed change; `syncs_during(4 s) >= 2`.
+  - `a_changed_conflicts_folder_syncs_within_the_short_fallback`: with the stream up, put a kept version in `<tasks>/.conflicts`; `syncs_during(3 s) >= 1`.
+- [ ] **Step 6:** `cargo test -p shards-host sync_` and `cargo test -p shards-host --test sync_daemon` → FAIL.
+- [ ] **Step 7: Implement** as the design's "Laptop fallback pass". `listen()` sends `Disconnected` when `read()` returns; an aborted or replaced stream task also counts as down. The loop keeps `up`, `settled`, `watching`, `last_pass` and the `.conflicts` modification time read before the pass. After a successful pass `due = last_pass + interval(..)`; `Disconnected` sets `due = min(due, last_pass + 60 units)` unless a retry is pending. It sleeps at most 60 units at a time, so config changes and idle-out are seen as today. In `bin/shards-host.rs` the `watcher disabled` arm calls `sync.unwatched()`. Update the timing comments in `sync_daemon.rs` and `e2e.test.ts`.
+- [ ] **Step 8:** the commands of Step 6 → PASS, the older daemon tests included. Commit `feat(sync): slow the fallback on a live stream`.
 
 ### Task 12: Keep the Worker's speed assertion
 
 **Files:** Create `tests/timing.rs`; modify `scripts/check.ts`
 
-- [ ] **Step 1: Write the test** `a_vault_of_5000_tasks_answers_within_two_seconds`, a port of the case in `services/shards-hub/test/hub.test.ts`: seed 5,000 tasks, then over `/mcp` run its seven calls (list, next, get, append, new, search, get) and assert each succeeds in under 2 s, printing each time. Mark it `#[cfg_attr(debug_assertions, ignore)]`, as `crates/shards-host/tests/timing.rs` does, and add the release run beside that one in `check.ts` `e2e()`.
+- [ ] **Step 1: Write the test** `a_vault_of_5000_tasks_answers_within_two_seconds`, a port of the case in `services/shards-hub/test/hub.test.ts`: seed 5,000 tasks, then over `/mcp`, sending `accept-encoding: gzip`, run its seven calls (list, next, get, append, new, search, get) and assert each succeeds in under 2 s, printing each time. Mark it `#[cfg_attr(debug_assertions, ignore)]`, as `crates/shards-host/tests/timing.rs` does, and add the release run beside that one in `check.ts` `e2e()`.
 - [ ] **Step 2:** `cargo test --release -p shards-server --test timing -- --nocapture` → PASS. Add no lock-free read path. Commit `test(hub): hold call time on a large vault`.
 
 ### Task 13: e2e on the native binary
@@ -334,5 +346,5 @@ pub async fn serve(hub: Arc<Hub>, listener: tokio::net::TcpListener, stop: impl 
 
 **Files:** `AGENTS.md`, `README.md`, `docs/sync.md`, `docs/configuration.md`
 
-- [ ] **Step 1:** Replace Worker text with the container; end the TypeScript hub exception; say that nothing is deployed and next is deployment and hub acceptance on the owner's host.
+- [ ] **Step 1:** Replace Worker text with the container; end the TypeScript hub exception; say in `docs/sync.md` that replies are gzipped and that with a live stream the daemon's fallback pass is every 10 minutes (60 s otherwise), so `sync status` can show a last success that old; say that nothing is deployed and next is deployment and hub acceptance on the owner's host.
 - [ ] **Step 2:** `vibe spec validate --strict && node scripts/check.ts --all` → no errors, `check passed`. Commit `docs: move the hub guide to the container`.

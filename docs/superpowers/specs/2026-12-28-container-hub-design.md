@@ -20,7 +20,9 @@ updated: 2026-12-28
 
 ## Goals and non-goals
 
-- The laptop client works without a change. `docker run` with a volume and a secret gives a working hub.
+- The laptop client works with the hub with no protocol change. It changes only to lower hub egress: it
+  accepts gzip and runs its fallback pass less often. `docker run` with a volume and a secret gives a
+  working hub.
 - A crash at any moment loses no acknowledged write and applies no `/sync` request twice.
 - Not included: OAuth, accounts, several vaults, several instances, notes or memories sync,
   `shards setup`, and the removal of `services/shards-remote` and `crates/shards-gateway`.
@@ -51,8 +53,10 @@ updated: 2026-12-28
 | `todoist` | HTTP exchange, schedule, status |
 
 The operations in `crates/shards-hub/src/main.rs` become plain function calls. `Config` comes from
-`config::from_table`. New dependencies are `rmcp` 3.17 and `rusqlite` (`bundled`), only in this crate.
-`coreDependencyGuard` in `scripts/check.ts` also bans both in the core.
+`config::from_table`. New dependencies are `rmcp` 3.17, `rusqlite` (`bundled`) and `tower-http`
+(`compression-gzip`, which brings `async-compression`), only in this crate. `coreDependencyGuard` in
+`scripts/check.ts` also bans `rmcp` and `rusqlite` in the core. The core's one change is `ureq`'s `gzip`
+feature, which adds `flate2`: no async runtime, nothing run at startup, and not in the WASM build.
 
 ## HTTP
 
@@ -69,6 +73,13 @@ Headers have 10 s and a body 30 s; at most 256 connections are open.
 | None | `GET /health` (new); returns only `ok` or `unavailable` |
 
 The admin paths and the `shards_` key format stay, because the CLI uses them.
+
+`/sync` and `/mcp` replies are gzipped with `tower-http`'s `CompressionLayer` when the request accepts it.
+Its default predicate leaves out bodies under 32 bytes and `text/event-stream`, so an SSE stream is never
+held back. Request bodies are not compressed (ingress), nor are WebSocket messages (tiny). `/admin/*` is
+never compressed: `POST /admin/tokens` returns a new key, and compressed secrets invite BREACH-style
+length attacks. `/sync` and `/mcp` replies carry task text but no key. The laptop's `ureq` 3 `gzip` feature
+sends `accept-encoding` and decodes; its 64 MiB reply limit counts decoded bytes.
 
 ### MCP with rmcp 3.17
 
@@ -196,7 +207,29 @@ refuses, uncommitted files are restored, and the reason is recorded (nothing if 
 `axum` serves `GET /sync/stream`. A `tokio::sync::watch` channel carries the newest revision, so a slow
 client skips to it. The hub sends `{"rev":N}` on connect and after each commit, and answers `ping` with
 `pong`. The laptop already pings every 30 s, which keeps proxies open. Revocation and expiry close with
-code 1008. Shutdown closes with 1001, and the laptop reconnects.
+code 1008. Shutdown closes with 1001, and the laptop reconnects. The revision is published by the blocking
+call that commits, so a request whose client left still announces. A failed send, or one blocked for 10 s,
+drops the socket: the laptop must not believe in a stream that lost a revision.
+
+## Laptop fallback pass
+
+Today the daemon runs a pass every 60 s even with a working stream. It now waits 10 minutes, but only
+while all of these hold; otherwise it stays at 60 s:
+
+- the stream is connected;
+- the last pass had no change refused by the hub (only a later pass sends it again);
+- the file watcher started (without it, local edits are found only by the fallback).
+
+`Report::skipped` does not count: a file that can never sync would keep 60 s for ever. When the stream
+ends, the next pass is due no later than 60 s after the last one, and a reconnect does not push it back.
+A silent half-open socket is found after 90 s, as today. Failed passes keep their retry backoff, and
+`rev` on connect and after commits still starts a pass at once.
+
+The loop still wakes every 60 s to read the config. The watcher ignores dot folders, so on that wake it
+also compares the modification time of `<tasks>/.conflicts` with the value from before the last pass and
+runs a pass if it differs. A dropped conflict copy (`sync conflicts resolve`) still syncs within 60 s.
+
+While healthy, `shards sync status` can show a last success up to 10 minutes old.
 
 ## Limits
 
@@ -256,7 +289,9 @@ docker run -d --name shards-hub -p 127.0.0.1:8080:8080 -v shards-data:/data \
 - **Crash tests** stop at each point of the write path, restart, and check files, revisions and repeated
   requests. A second test kills the real process during `/sync` requests and repeats their IDs. Fault hooks exist only in
   test code; the image has no `/admin/test/*` route.
-- **MCP tests** compare `tools/list` with the tool table and cover scopes, batches and instructions.
+- **MCP tests** compare `tools/list` with the tool table and cover scopes, batches, instructions and gzip.
+- **Egress tests:** a gzipped `/sync` reply goes through the real client. The fallback interval is tested
+  as a function, and in the daemon with `SHARDS_SYNC_UNIT_MS`, so no test waits minutes.
 - **The e2e test** (`services/shards-hub/test/e2e.test.ts`) stays TypeScript with the real CLI and
   daemon. Its harness gains a second backend: the native binary, or an image when `SHARDS_HUB_IMAGE` is
   set. It reads files from the data folder. In phase 5 it moves to `crates/shards-server/e2e/`.
@@ -270,7 +305,8 @@ Each phase leaves `task check` green and the Worker working until phase 5.
 
 1. **Server and storage.** Todoist exchange seam in the core, crate, working copy, journal, startup
    check, keys, admin, health, `/mcp`. Done when seam, crash and MCP tests pass.
-2. **Sync.** `/sync`, restore, stream, limits. Done when the e2e cases without Todoist pass on the binary.
+2. **Sync.** `/sync`, restore, stream, limits, gzip, the slower fallback. Done when the e2e cases without
+   Todoist pass on the binary.
 3. **Todoist.** Hub exchange, schedule, status. Done when the full e2e passes on the binary
    and the Worker suites still pass.
 4. **Image.** Dockerfile, compose example, guide, CI. Done when the full e2e passes on the image.
@@ -287,6 +323,8 @@ Deployment and hub acceptance need the owner's host and come after phase 5.
 - `rmcp` changes quickly. Pin the exact version and keep it inside `mcp`.
 - Some network filesystems do not honour `flock` or `fsync`. The guide asks for a local or block volume.
 - The exchange seam touches the laptop's Todoist code. Its current tests must pass unchanged.
+- A revision lost on a socket that stays open now waits up to 10 minutes. The new hub drops such sockets.
+  The Worker only logs a failed send, so a laptop still linked to it can be that late.
 
 ## Open questions
 
