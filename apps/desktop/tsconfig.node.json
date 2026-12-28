@@ -19,5 +19,5 @@
     "erasableSyntaxOnly": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["vite.config.ts", "e2e/daemon-surfaces.ts"]
+  "include": ["vite.config.ts", "e2e/daemon-surfaces.ts", "e2e/real-host.ts", "e2e/views-workflow.ts"]
 }
