@@ -331,10 +331,10 @@ pub async fn serve(hub: Arc<Hub>, listener: tokio::net::TcpListener, stop: impl 
 
 **Files:** Modify `scripts/changes.ts`, `scripts/changes.test.ts`, `scripts/check.ts`, `.github/workflows/ci.yml`
 
-- [ ] **Step 1: Write the failing cases:** `crates/shards-server/src/lib.rs` → `['rust','image']`; `.dockerignore` → `['image']`; `crates/shards-server/Dockerfile` includes `image`; `Cargo.lock` → all parts; `src/lib.rs` has no `image`; `jobsFor(['image']).e2e === true`.
-- [ ] **Step 2:** `node --test scripts/changes.test.ts` → FAIL.
-- [ ] **Step 3: Implement.** Add part `image` with its rules above the general `crates/` rule. In `e2e()`: for `rust`, install `services/shards-hub` and run its e2e with `SHARDS_HUB_BIN` (release build, `SHARDS_BIN_DIR=target/release`); for `image`, build the image and run the e2e with `SHARDS_HUB_IMAGE`. The desktop and binary checks stay behind `rust || web`. In `ci.yml`: add the hub lockfile to the `e2e` pnpm cache paths and raise its `timeout-minutes` to 45 (cold image build). No new job.
-- [ ] **Step 4:** `node --test scripts/changes.test.ts && node scripts/check.ts e2e && actionlint` → PASS. Commit `ci: check the hub server and image`.
+- [x] **Step 1: Write the failing cases:** `crates/shards-server/src/lib.rs` → `['rust','image']`; `.dockerignore` → `['image']`; `crates/shards-server/Dockerfile` includes `image`; `Cargo.lock` → all parts; `src/lib.rs` has no `image`; `jobsFor(['image']).e2e === true`.
+- [x] **Step 2:** `node --test scripts/changes.test.ts` → FAIL.
+- [x] **Step 3: Implement.** Add part `image` with its rules above the general `crates/` rule. In `e2e()`: for `rust`, install `services/shards-hub` and run its e2e with `SHARDS_HUB_BIN` (release build, `SHARDS_BIN_DIR=target/release`); for `image`, build the image and run the e2e with `SHARDS_HUB_IMAGE`. The desktop and binary checks stay behind `rust || web`. In `ci.yml`: add the hub lockfile to the `e2e` pnpm cache paths and raise its `timeout-minutes` to 45 (cold image build). No new job.
+- [x] **Step 4:** `node --test scripts/changes.test.ts && node scripts/check.ts e2e && actionlint` → PASS. Commit `ci: check the hub server and image`.
 
 ---
 
