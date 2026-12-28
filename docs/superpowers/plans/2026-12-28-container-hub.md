@@ -212,10 +212,10 @@ pub async fn serve(hub: Arc<Hub>, listener: tokio::net::TcpListener, stop: impl 
 
 **Interfaces (produces):** `pub fn parse_new_token(body: &Value, now_ms: i64) -> Result<NewToken, String>`; `pub fn new_secret() -> String` (`shards_` + 43 base64url characters of 32 random bytes); `pub fn lookup(c, bearer: &str, kind: Kind, now_ms) -> Option<Grant>`; `pub struct Grant { pub id: String, pub name: String, pub scopes: Vec<String> }`; `pub fn principal(c, actor: &str, scopes: &[String]) -> shards::Result<Principal>` (`vault.ts` `principal()`); `Hub::admit(&self, key_id: &str) -> bool`.
 
-- [ ] **Step 1: Write the failing tests** from `hub.test.ts` and `limits.test.ts`: each `parseNewToken` refusal message of `tokens.ts`, except that `spaces` accepts only `tasks` (`["notes"]`, `["tasks","memories"]`, `["scratch"]` and `["assets"]` answer 400 `spaces must be a list of tasks`, and no key is stored); default expiry 90 days, `days: null` none; a secret is shown once and only its SHA-256 is stored; device keys fail on `/mcp` and agent keys on `/sync`; revoke → 204 then 401; the 301st call in a minute → 429 with `retry-after: 60`; owner change after tokens exist → 409; 101 members → 400; settings and names are validated by `Principal::new` + `validate_config` before saving.
-- [ ] **Step 2:** `cargo test -p shards-server --test admin` → FAIL.
-- [ ] **Step 3: Implement** `GET/PUT /admin/vault`, `GET/POST /admin/tokens`, `DELETE /admin/tokens/{id}` as `vault.ts` `serveAdmin`. Compare the admin secret as SHA-256 digests with `subtle`. Randomness from `getrandom`.
-- [ ] **Step 4:** same command → PASS. Commit `feat(hub): add keys and admin routes`.
+- [x] **Step 1: Write the failing tests** from `hub.test.ts` and `limits.test.ts`: each `parseNewToken` refusal message of `tokens.ts`, except that `spaces` accepts only `tasks` (`["notes"]`, `["tasks","memories"]`, `["scratch"]` and `["assets"]` answer 400 `spaces must be a list of tasks`, and no key is stored); default expiry 90 days, `days: null` none; a secret is shown once and only its SHA-256 is stored; device keys fail on `/mcp` and agent keys on `/sync`; revoke → 204 then 401; the 301st call in a minute → 429 with `retry-after: 60`; owner change after tokens exist → 409; 101 members → 400; settings and names are validated by `Principal::new` + `validate_config` before saving.
+- [x] **Step 2:** `cargo test -p shards-server --test admin` → FAIL.
+- [x] **Step 3: Implement** `GET/PUT /admin/vault`, `GET/POST /admin/tokens`, `DELETE /admin/tokens/{id}` as `vault.ts` `serveAdmin`. Compare the admin secret as SHA-256 digests with `subtle`. Randomness from `getrandom`.
+- [x] **Step 4:** same command → PASS. Commit `feat(hub): add keys and admin routes`.
 
 ### Task 8: `/mcp` over rmcp
 
