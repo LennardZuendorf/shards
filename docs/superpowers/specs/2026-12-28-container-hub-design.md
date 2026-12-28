@@ -45,12 +45,16 @@ updated: 2026-12-28
 |---|---|
 | `main`, `env` | Commands `serve` (default), `health` and `new-epoch`; environment parsing |
 | `http` | Router, authentication, body limits, rate limit |
-| `mcp` | `rmcp` handler over the existing tool table |
-| `sync`, `stream` | `/sync` protocol checks and pages; WebSocket |
+| `hub` | The `Hub` type, the only door into the server for the three layers below |
+| `mcp/` | `rmcp` handler over the existing tool table |
+| `sync/` | `/sync` protocol checks and pages; `stream`, the WebSocket |
 | `admin`, `keys` | Admin routes; key creation, hashing, lookup, revocation |
 | `vault` | Working copy, diff, commit, replay, startup check |
 | `db` | SQLite schema and queries |
-| `todoist` | HTTP exchange, schedule, status |
+| `todoist/` | HTTP exchange, schedule, status, its two `/sync/todoist` routes |
+
+`mcp/`, `sync/` and `todoist/` use only the `Hub` type (with what `hub` re-exports) and the core. They
+never import each other or `db`. `scripts/check.ts` fails when they do.
 
 The operations in `crates/shards-hub/src/main.rs` become plain function calls. `Config` comes from
 `config::from_table`. New dependencies are `rmcp` 3.17, `rusqlite` (`bundled`) and `tower-http`
@@ -107,10 +111,12 @@ Tool calls use `Server::call_in` with the caller's `Principal`. The core keeps e
 
 ## Keys
 
-The rules of `services/shards-hub/src/tokens.ts` move unchanged:
+The rules of `services/shards-hub/src/tokens.ts` move, with one change: agent keys reach tasks only.
 
 - 32 random bytes; only the SHA-256 is stored; the key is shown once.
-- Kinds `agent` and `device` never pass for each other. Scopes are spaces plus read or write.
+- Kinds `agent` and `device` never pass for each other. An agent key's scope is `tasks:read` or
+  `tasks:write`; key creation refuses any other space. The core's `Principal` enforces it on every
+  call: no note, memory, scratch or asset tool, and cross-space tools such as search return tasks only.
 - Expiry is 90 days by default. Revocation takes effect on the next request and closes open streams.
 - Each key may send 300 requests per minute. The counter lives in memory.
 - The admin secret has 32 to 512 printable characters and is compared in constant time. Without a

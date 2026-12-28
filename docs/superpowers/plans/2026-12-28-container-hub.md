@@ -15,6 +15,8 @@
 - `rmcp` and `rusqlite` are dependencies of `crates/shards-server` only; the core gets no async runtime and no MCP SDK. Pin `rmcp = "=3.17.0"`.
 - `shards-server`: the product version (`0.7.1` today), `#![forbid(unsafe_code)]`, and the clippy denies of `crates/shards-hub/Cargo.toml`.
 - One implementation per task rule: the server calls the core and never re-implements merge, scope or claim logic.
+- Layering: `src/{mcp,sync,todoist}/` of `shards-server` use only `crate::hub` (the `Hub` type and what it re-exports), their own folder and the core; never each other or `db`.
+- Agent keys reach tasks only: their scopes are `tasks:read` or `tasks:write`.
 - Never log keys, secrets, request bodies or task text. No `/admin/test/*` route.
 - Limits: body 4 MiB; `/sync` 2 MiB and 200 changes; reply page 500 records or 2 MiB (one record always fits); vault 1 GiB (`SHARDS_MAX_VAULT_MB=1024`); 100 members; kept requests and deleted records 30 days; 300 calls per key per minute; 64 waiting calls, the next gets 503 with `retry-after`.
 - Admin paths and the `shards_` key format do not change.
@@ -83,7 +85,7 @@ pub fn sync_with(cfg: &Config, config_path: &Path, options: SyncOptions, exchang
 
 **Files:**
 - Create: `crates/shards-server/Cargo.toml`, `src/{lib.rs,main.rs,env.rs}`, `tests/env.rs`
-- Modify: `Cargo.toml` (workspace members), `scripts/check.ts` (`coreDependencyGuard` regex becomes `/^(tokio|axum|tauri|rmcp|rusqlite) /`)
+- Modify: `Cargo.toml` (workspace members), `scripts/check.ts` (`coreDependencyGuard` regex becomes `/^(tokio|axum|tauri|rmcp|rusqlite) /`; new `serverLayeringGuard`)
 
 **Interfaces (produces):**
 
@@ -96,7 +98,8 @@ impl Env { pub fn read(var: impl Fn(&str) -> Option<String>) -> Result<Env, Stri
 - [ ] **Step 1: Write the failing tests:** defaults are port `8080`, data `/data`, `1024 * 1024 * 1024` bytes, URL `https://api.todoist.com`; `ADMIN_SECRET_FILE` and `TODOIST_TOKEN_FILE` are read and trailing `\r\n` is dropped; both forms of one variable is an error that names both; `TODOIST_URL=http://example.com` is an error, `http://127.0.0.1:9` is accepted. An admin secret outside `^[!-~]{32,512}$` is kept as `None` (admin routes answer 503).
 - [ ] **Step 2:** `cargo test -p shards-server --test env` → FAIL (no such item).
 - [ ] **Step 3: Implement.** Binary commands: `serve` (default), `health`, `new-epoch`; unknown commands exit 2. Dependencies: `shards`, `serde`, `serde_json`, `toml`, `sha2`, `rustix`, `tokio`, `axum` (feature `ws`), `rusqlite` (`bundled`); add others in the task that first uses them.
-- [ ] **Step 4:** `cargo test -p shards-server && node scripts/check.ts lint && node scripts/release/version.mjs check` → all pass. Commit `feat(hub): add the shards-server crate`.
+  `serverLayeringGuard` runs in `lint()` for `rust`: in each `.rs` file under `crates/shards-server/src/{mcp,sync,todoist}/` (a folder may not exist yet) it fails, naming file and line, on `crate::` not followed by `hub` or the folder's own name (so `use crate::{…}` too), on `super::super` and on `super::{db,mcp,sync,todoist}`.
+- [ ] **Step 4:** `cargo test -p shards-server && node scripts/check.ts lint && node scripts/release/version.mjs check` → all pass. Prove the guard: add `src/sync/mod.rs` holding `use crate::db::Db;`, see `node scripts/check.ts lint` FAIL, delete it. Commit `feat(hub): add the shards-server crate`.
 
 ### Task 3: SQLite schema and records
 
@@ -144,13 +147,15 @@ impl Vault {
     pub fn open(data: &Path, max_bytes: u64, faults: Faults) -> Result<Vault, StartError>;
     pub fn config(&self) -> Result<Config, WriteError>;          // from `settings`, via config::from_table(.., Some(working))
     pub fn write<T>(&mut self, change: impl FnOnce(&Config) -> shards::Result<T>,
-                    record: Option<Box<dyn FnOnce(&rusqlite::Transaction, &T) -> rusqlite::Result<()> + '_>>)
+                    record: Option<Box<dyn FnOnce(&Records, &T) -> rusqlite::Result<()> + '_>>)
                     -> Result<T, WriteError>;
     pub fn commit(&mut self) -> Result<(), WriteError>;          // diff, journal, apply; used by Todoist
     pub fn head(&self) -> u64;
+    pub fn page(&self, since: u64) -> Result<Page, WriteError>;   // db::page; layers never name `db`
     pub fn revs(&self) -> tokio::sync::watch::Receiver<u64>;    // sent by the one commit step
 }
 pub type SharedVault = Arc<tokio::sync::Mutex<Vault>>;           // owned guards, needed by Task 14
+// `Records<'tx>` wraps the commit transaction: `tombstone`, `restate`, `store_verdicts`.
 ```
 
 The config table is the one `vault.ts` `config()` builds (`builtin` search, device `shards-hub`, collections, `[todoist]`), as a `toml::Table`, not text. Every config gets `Policy::vault()`. The diff covers every regular file except `.locks/`, any `*.lock` at any depth under `.shards/` (the run lock is `.shards/todoist/sync.lock`) and `.shards/trash/`; delete the trash after each call.
@@ -182,7 +187,7 @@ The config table is the one `vault.ts` `config()` builds (`builtin` search, devi
 
 ### Task 6: HTTP outer layer, health and shutdown
 
-**Files:** Create `src/http.rs`, `tests/http.rs`, `tests/support/mod.rs`; modify `src/{lib.rs,main.rs}`
+**Files:** Create `src/{hub.rs,http.rs}`, `tests/http.rs`, `tests/support/mod.rs`; modify `src/{lib.rs,main.rs}`
 
 **Interfaces (produces):**
 
@@ -207,18 +212,18 @@ pub async fn serve(hub: Arc<Hub>, listener: tokio::net::TcpListener, stop: impl 
 
 **Interfaces (produces):** `pub fn parse_new_token(body: &Value, now_ms: i64) -> Result<NewToken, String>`; `pub fn new_secret() -> String` (`shards_` + 43 base64url characters of 32 random bytes); `pub fn lookup(c, bearer: &str, kind: Kind, now_ms) -> Option<Grant>`; `pub struct Grant { pub id: String, pub name: String, pub scopes: Vec<String> }`; `pub fn principal(c, actor: &str, scopes: &[String]) -> shards::Result<Principal>` (`vault.ts` `principal()`); `Hub::admit(&self, key_id: &str) -> bool`.
 
-- [ ] **Step 1: Write the failing tests** from `hub.test.ts` and `limits.test.ts`: each `parseNewToken` refusal message of `tokens.ts`; default expiry 90 days, `days: null` none; a secret is shown once and only its SHA-256 is stored; device keys fail on `/mcp` and agent keys on `/sync`; revoke → 204 then 401; the 301st call in a minute → 429 with `retry-after: 60`; owner change after tokens exist → 409; 101 members → 400; settings and names are validated by `Principal::new` + `validate_config` before saving.
+- [ ] **Step 1: Write the failing tests** from `hub.test.ts` and `limits.test.ts`: each `parseNewToken` refusal message of `tokens.ts`, except that `spaces` accepts only `tasks` (`["notes"]`, `["tasks","memories"]`, `["scratch"]` and `["assets"]` answer 400 `spaces must be a list of tasks`, and no key is stored); default expiry 90 days, `days: null` none; a secret is shown once and only its SHA-256 is stored; device keys fail on `/mcp` and agent keys on `/sync`; revoke → 204 then 401; the 301st call in a minute → 429 with `retry-after: 60`; owner change after tokens exist → 409; 101 members → 400; settings and names are validated by `Principal::new` + `validate_config` before saving.
 - [ ] **Step 2:** `cargo test -p shards-server --test admin` → FAIL.
 - [ ] **Step 3: Implement** `GET/PUT /admin/vault`, `GET/POST /admin/tokens`, `DELETE /admin/tokens/{id}` as `vault.ts` `serveAdmin`. Compare the admin secret as SHA-256 digests with `subtle`. Randomness from `getrandom`.
 - [ ] **Step 4:** same command → PASS. Commit `feat(hub): add keys and admin routes`.
 
 ### Task 8: `/mcp` over rmcp
 
-**Files:** Create `src/mcp.rs`, `tests/mcp.rs`; modify `Cargo.toml` (`rmcp = { version = "=3.17.0", default-features = false, features = ["server", "transport-streamable-http-server"] }`)
+**Files:** Create `src/mcp/mod.rs`, `tests/mcp.rs`; modify `Cargo.toml` (`rmcp = { version = "=3.17.0", default-features = false, features = ["server", "transport-streamable-http-server"] }`)
 
-**Interfaces:** Consumes `Hub::{reserve, call}` (the outer layer puts the `Slot` in the request extensions, so a full queue is HTTP 503 before `rmcp`; the handler cannot set that status), `Grant`, `principal`, `Principal::{tools, instructions}`, `Server::for_daemon_request(cfg, ToolProfile::All, None).call_in(&CallCtx, name, args)`, `shards::mcp::errors::{success, failure}`.
+**Interfaces:** Consumes `Hub::{reserve, call}` (the outer layer puts the `Slot` in the request extensions, so a full queue is HTTP 503 before `rmcp`; the handler cannot set that status), `Grant` and `principal` (re-exported by `crate::hub`), `Principal::{tools, instructions}`, `Server::for_daemon_request(cfg, ToolProfile::All, None).call_in(&CallCtx, name, args)`, `shards::mcp::errors::{success, failure}`.
 
-- [ ] **Step 1: Write the failing tests** (JSON-RPC posted with `accept: application/json, text/event-stream`): `tools/list` equals `Principal::tools()` for the key's scopes and has no `host_` name; `initialize` instructions start with the `WORKFLOW` text of `crates/shards-hub/src/main.rs` and name the actor; `discover` returns the same text; two concurrent claims give one success and one `claim_conflict`; a body starting `[` → 400; `GET` and `DELETE /mcp` → 405; `host: hub.example.com` is accepted; a 3 MiB call is accepted; a connection closed right after sending `shards_task_new` still leaves the task on the volume; a full queue → 503 with `retry-after`; each `WriteError` is HTTP 200 with an `isError` result of kind `hub_error`, as `vault.ts` answers: `Full` names the limit, `Unavailable` says the volume cannot be written and nothing was stored, `Storage` says the hub failed and nothing was stored; a `tools/list` with `accept-encoding: gzip` answers `content-encoding: gzip` and `vary: accept-encoding`, and `flate2` (dev-dependency) decodes it to the same JSON as without the header; an admin route with the same header answers without `content-encoding`.
+- [ ] **Step 1: Write the failing tests** (JSON-RPC posted with `accept: application/json, text/event-stream`): `tools/list` equals `Principal::tools()` for the key's scopes and has no `host_` name; for a `tasks:write` key it has no note, memory, scratch or asset tool, a `shards_note_new` call is refused, and `shards_search` does not return a note file seeded on the volume; `initialize` instructions start with the `WORKFLOW` text of `crates/shards-hub/src/main.rs` and name the actor; `discover` returns the same text; two concurrent claims give one success and one `claim_conflict`; a body starting `[` → 400; `GET` and `DELETE /mcp` → 405; `host: hub.example.com` is accepted; a 3 MiB call is accepted; a connection closed right after sending `shards_task_new` still leaves the task on the volume; a full queue → 503 with `retry-after`; each `WriteError` is HTTP 200 with an `isError` result of kind `hub_error`, as `vault.ts` answers: `Full` names the limit, `Unavailable` says the volume cannot be written and nothing was stored, `Storage` says the hub failed and nothing was stored; a `tools/list` with `accept-encoding: gzip` answers `content-encoding: gzip` and `vary: accept-encoding`, and `flate2` (dev-dependency) decodes it to the same JSON as without the header; an admin route with the same header answers without `content-encoding`.
 - [ ] **Step 2:** `cargo test -p shards-server --test mcp` → FAIL.
 - [ ] **Step 3: Implement** a `ServerHandler`; mount `StreamableHttpService::new(factory, Arc::new(NeverSessionManager::default()), config)` with `.with_legacy_session_mode(false).with_json_response(true).disable_allowed_hosts()`. The layer puts `Grant` in request extensions; read it via `ctx.extensions.get::<http::request::Parts>()`, and error when absent. Override `initialize` (start from `self.negotiate_initialize(&request)`) and `discover` (`DiscoverResult::from_server_info`) to set `instructions`. Add `tower-http` (`default-features = false`, `features = ["compression-gzip"]`) and put `CompressionLayer::new()` on the `/mcp` route only, keeping its default predicate. Move `WORKFLOW` here as a copy; `crates/shards-hub` keeps its own until Task 18.
 - [ ] **Step 4:** same command → PASS. Commit `feat(hub): serve MCP`.
@@ -229,9 +234,9 @@ pub async fn serve(hub: Arc<Hub>, listener: tokio::net::TcpListener, stop: impl 
 
 ### Task 9: `/sync`, restore and Todoist file upload
 
-**Files:** Create `src/sync.rs`, `tests/sync.rs`
+**Files:** Create `src/sync/mod.rs`, `tests/sync.rs`
 
-**Interfaces:** Consumes `shards::sync::{hub::apply, Change, Outcome, Verdict}`, `Vault::write`, Task 3 functions. Produces `POST /sync`, `POST /sync/restore`, `PUT /sync/todoist/files`.
+**Interfaces:** Consumes `shards::sync::{hub::apply, Change, Outcome, Verdict}`, `Vault::{write, page}` and `Records`, through `crate::hub`. Produces `POST /sync`, `POST /sync/restore`, `PUT /sync/todoist/files`.
 
 - [ ] **Step 1: Write the failing tests**, porting every case of `services/shards-hub/test/sync.test.ts` and the sync cases of `limits.test.ts` with the same statuses, `kind` values and messages (`other_hub`, `cursor_ahead`, `nothing_stored`, 413, 507). A write refused for a pending journal is 503 with `kind: "nothing_stored"`. Add: a repeated request ID after a crash at `AfterCommit` returns the stored verdicts and does not append twice; a full database returns 507 and the same request succeeds after space returns.
 - [ ] **Step 2:** `cargo test -p shards-server --test sync` → FAIL.
@@ -249,7 +254,7 @@ pub async fn serve(hub: Arc<Hub>, listener: tokio::net::TcpListener, stop: impl 
 
 ### Task 11: WebSocket stream and slower fallback pass
 
-**Files:** Create `src/stream.rs`, `tests/stream.rs`; modify `crates/shards-host/src/{lib.rs,sync_loop.rs,bin/shards-host.rs}`, `crates/shards-host/tests/{sync_daemon.rs,watcher.rs}`, `src/sync/pass.rs`, `services/shards-hub/test/e2e.test.ts` (comment)
+**Files:** Create `src/sync/stream.rs`, `tests/stream.rs`; modify `crates/shards-host/src/{lib.rs,sync_loop.rs,bin/shards-host.rs}`, `crates/shards-host/tests/{sync_daemon.rs,watcher.rs}`, `src/sync/pass.rs`, `services/shards-hub/test/e2e.test.ts` (comment)
 
 **Interfaces (produces):** `Timing::interval(up: bool, settled: bool, watching: bool) -> Duration` (600 units when all are true, else 60); `Event::Disconnected` and `Event::Unwatched`; `Connected`, `Disconnected` and `Rev` carry the stream generation; `SyncSignal::unwatched()`; `watch(host, debounce, emit, lost: impl Fn() + Send + 'static)`; `Report` gets `#[serde(skip)] pub invalid: usize`, counted where `outcome()` sees `Verdict::Invalid`; `one_pass` returns `settled` (`Report::refused` is empty and `invalid` is 0).
 
@@ -289,7 +294,7 @@ pub async fn serve(hub: Arc<Hub>, listener: tokio::net::TcpListener, stop: impl 
 
 ### Task 14: Hub exchange
 
-**Files:** Create `src/todoist.rs`, `tests/todoist.rs`, `tests/support/todoist.rs` (fake server, after `test/fake-todoist.ts`)
+**Files:** Create `src/todoist/mod.rs`, `tests/todoist.rs`, `tests/support/todoist.rs` (fake server, after `test/fake-todoist.ts`)
 
 **Interfaces:**
 - Consumes: Task 1 `sync_with`, `Exchange`; `SharedVault`; `shards::todoist::status::{record_ok, record_error, record_off, record_next_due}`.
@@ -302,11 +307,11 @@ pub async fn serve(hub: Arc<Hub>, listener: tokio::net::TcpListener, stop: impl 
 
 ### Task 15: Schedule, routes and full e2e
 
-**Files:** Modify `src/{todoist.rs,sync.rs,lib.rs}`, `tests/todoist.rs`
+**Files:** Modify `src/{todoist/mod.rs,hub.rs,lib.rs}`, `tests/todoist.rs`
 
 - [ ] **Step 1: Write the failing tests:** `PUT /sync/todoist` and `POST /sync/todoist/run` behave as `vault.ts` `setTodoist` (409 for a second device while the first has a live key, 409 `Todoist is off`); interval `0` runs once, `1..59` runs every 60 s; the next time is stored before the run, survives a restart, and a missed run starts once; two runs never overlap; switch-off returns only after the run ended.
 - [ ] **Step 2:** `cargo test -p shards-server --test todoist` → FAIL.
-- [ ] **Step 3: Implement** one tokio task, woken by a `Notify`, with `settings.todoist_next`.
+- [ ] **Step 3: Implement** one tokio task, woken by a `Notify` on `Hub`, with `settings.todoist_next` read and written through `Vault`. The `todoist` layer serves both routes.
 - [ ] **Step 4:** tests PASS; then `SHARDS_HUB_BIN=$PWD/target/debug/shards-server node --test services/shards-hub/test/e2e.test.ts` → every scenario passes. Run the phase gate. Commit `feat(hub): schedule Todoist sync`.
 
 ---
