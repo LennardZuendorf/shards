@@ -58,6 +58,10 @@ pub struct Hub {
     waiting: Arc<Semaphore>,
     lookup: Lookup,
     revs: watch::Receiver<u64>,
+    /// Sent after a key was revoked, so open streams look theirs up again.
+    revocations: watch::Sender<()>,
+    /// True once the server stops. Every open stream holds a receiver.
+    closing: watch::Sender<bool>,
     /// Per key: the minute it last called in, and how often.
     calls: Mutex<HashMap<String, (u64, u32)>>,
 }
@@ -79,6 +83,8 @@ impl Hub {
             waiting: Arc::new(Semaphore::new(QUEUE)),
             lookup,
             revs,
+            revocations: watch::Sender::new(()),
+            closing: watch::Sender::new(false),
             calls: Mutex::default(),
         }))
     }
@@ -90,6 +96,27 @@ impl Hub {
     /// The head after each commit.
     pub fn revs(&self) -> watch::Receiver<u64> {
         self.revs.clone()
+    }
+
+    /// Tell the open streams that a key was revoked.
+    pub(crate) fn revoked(&self) {
+        self.revocations.send_replace(());
+    }
+
+    /// Changes after each revocation.
+    pub(crate) fn revocations(&self) -> watch::Receiver<()> {
+        self.revocations.subscribe()
+    }
+
+    /// Turns true when the server stops. Hold it for as long as the stream is open.
+    pub(crate) fn closing(&self) -> watch::Receiver<bool> {
+        self.closing.subscribe()
+    }
+
+    /// Ask every stream to close, and wait until each one has.
+    pub(crate) async fn close_streams(&self) {
+        self.closing.send_replace(true);
+        self.closing.closed().await;
     }
 
     /// Count a call of this key. False once it has made 300 in this minute.

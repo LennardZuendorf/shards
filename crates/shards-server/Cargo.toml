@@ -30,6 +30,8 @@ rmcp = { version = "=3.17.0", default-features = false, features = ["server", "t
 tower-http = { version = "0.6", default-features = false, features = ["compression-gzip"] }
 
 [dev-dependencies]
+futures-util = "0.3"
+tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "handshake"] }
 flate2 = "1"
 tokio = { version = "1.53", features = ["io-util"] }
 

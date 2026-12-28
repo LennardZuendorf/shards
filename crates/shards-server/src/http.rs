@@ -133,7 +133,11 @@ pub async fn serve_with(
     }
     drop(listener);
     let _ = stopping.send(());
-    let drained = async { while connections.join_next().await.is_some() {} };
+    // An upgraded socket has left its connection, so the streams are waited for on their own.
+    let drained = async {
+        let served = async { while connections.join_next().await.is_some() {} };
+        tokio::join!(hub.close_streams(), served);
+    };
     if tokio::time::timeout(limits.deadline, drained)
         .await
         .is_err()

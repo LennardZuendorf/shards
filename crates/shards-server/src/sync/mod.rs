@@ -1,6 +1,7 @@
 //! The routes a linked laptop calls: `/sync`, restore and the Todoist file upload.
 
 mod body;
+mod stream;
 
 use std::fs;
 use std::sync::Arc;
@@ -9,7 +10,7 @@ use axum::body::Bytes;
 use axum::extract::{Extension, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{post, put};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use serde_json::json;
 use shards::sync::{hub::apply, Change, Outcome, Verdict};
@@ -26,6 +27,7 @@ pub(crate) fn routes() -> Router<Arc<Hub>> {
             "/sync",
             post(sync).fallback(missing).layer(CompressionLayer::new()),
         )
+        .route("/sync/stream", get(stream::open).fallback(missing))
         .route("/sync/restore", post(restore).fallback(missing))
         .route("/sync/todoist/files", put(upload).fallback(missing))
 }

@@ -27,9 +27,15 @@ pub(crate) async fn serve(
     let path = uri.path().to_string();
     // A body that is not JSON is refused by the route, as a missing one is.
     let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    let streams = hub.clone();
     let answered = hub
         .call(slot, move |vault| {
-            route(vault, &method, &path, &body).unwrap_or_else(refusal)
+            let response = route(vault, &method, &path, &body).unwrap_or_else(refusal);
+            // The one DELETE revokes a key. Said here, it is said also when the caller left.
+            if method == Method::DELETE && response.status() == StatusCode::NO_CONTENT {
+                streams.revoked();
+            }
+            response
         })
         .await;
     answered.unwrap_or_else(|_| failed())
