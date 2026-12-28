@@ -72,14 +72,14 @@ pub fn sync_with(cfg: &Config, config_path: &Path, options: SyncOptions, exchang
 
 `sync()` keeps its signature and behaviour. `sync_with` never resolves or reads a token. `SyncOptions` stays `Copy`, so the exchange is an argument, not a field.
 
-- [ ] **Step 1: Write the failing tests** (a fake `Exchange` over a `RefCell<Vec<Task>>`; vault from `tempfile`; no token in the environment):
+- [x] **Step 1: Write the failing tests** (a fake `Exchange` over a `RefCell<Vec<Task>>`; vault from `tempfile`; no token in the environment):
   - `no_entity_lock_is_held_during_a_todoist_request`: seed three linked tasks by one `sync_with` pull; then edit one title locally, delete one file, and drop one task from the fake. In each `exchange` call of the next run assert that `<vault>/tasks/.locks` holds no file, and that `Server::call_with(cfg, "shards_task_append", …)` on a linked task returns `Ok` in under 1 s. Assert the run posted an update and a close, and fetched one task by ID.
   - `an_injected_exchange_needs_no_token`: `sync_with` returns `Done`.
   - `a_429_from_an_exchange_with_no_retries_fails_at_once`.
-- [ ] **Step 2:** `cargo test -p shards --test todoist_exchange` → FAIL: `sync_with` not found.
-- [ ] **Step 3: Implement.** `native::Transport` and `paused::Transport` implement `Exchange` (native reports `client::MAX_RETRIES`); `Client` holds `Box<dyn Exchange>`; `fetch` takes the built `Client`. If the lock assertion fails, fix the holder in the core: release before the request and re-resolve after it.
-- [ ] **Step 4:** `cargo test -p shards --test todoist_exchange && cargo test -p shards todoist` → PASS, and no existing Todoist test file is edited.
-- [ ] **Step 5:** `cargo build --locked --release --target wasm32-wasip1 -p shards-hub` → builds. Commit `refactor(todoist): inject the HTTP exchange`.
+- [x] **Step 2:** `cargo test -p shards --test todoist_exchange` → FAIL: `sync_with` not found.
+- [x] **Step 3: Implement.** `native::Transport` and `paused::Transport` implement `Exchange` (native reports `client::MAX_RETRIES`); `Client` holds `Box<dyn Exchange>`; `fetch` takes the built `Client`. If the lock assertion fails, fix the holder in the core: release before the request and re-resolve after it.
+- [x] **Step 4:** `cargo test -p shards --test todoist_exchange && cargo test -p shards todoist` → PASS, and no existing Todoist test file is edited.
+- [x] **Step 5:** `cargo build --locked --release --target wasm32-wasip1 -p shards-hub` → builds. Commit `refactor(todoist): inject the HTTP exchange`.
 
 ### Task 2: Crate, environment and dependency guard
 
