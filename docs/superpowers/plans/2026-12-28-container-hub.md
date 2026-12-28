@@ -95,11 +95,11 @@ pub struct Env { pub admin_secret: Option<String>, pub todoist_token: Option<Str
 impl Env { pub fn read(var: impl Fn(&str) -> Option<String>) -> Result<Env, String>; }
 ```
 
-- [ ] **Step 1: Write the failing tests:** defaults are port `8080`, data `/data`, `1024 * 1024 * 1024` bytes, URL `https://api.todoist.com`; `ADMIN_SECRET_FILE` and `TODOIST_TOKEN_FILE` are read and trailing `\r\n` is dropped; both forms of one variable is an error that names both; `TODOIST_URL=http://example.com` is an error, `http://127.0.0.1:9` is accepted. An admin secret outside `^[!-~]{32,512}$` is kept as `None` (admin routes answer 503).
-- [ ] **Step 2:** `cargo test -p shards-server --test env` → FAIL (no such item).
-- [ ] **Step 3: Implement.** Binary commands: `serve` (default), `health`, `new-epoch`; unknown commands exit 2. Dependencies: `shards`, `serde`, `serde_json`, `toml`, `sha2`, `rustix`, `tokio`, `axum` (feature `ws`), `rusqlite` (`bundled`); add others in the task that first uses them.
+- [x] **Step 1: Write the failing tests:** defaults are port `8080`, data `/data`, `1024 * 1024 * 1024` bytes, URL `https://api.todoist.com`; `ADMIN_SECRET_FILE` and `TODOIST_TOKEN_FILE` are read and trailing `\r\n` is dropped; both forms of one variable is an error that names both; `TODOIST_URL=http://example.com` is an error, `http://127.0.0.1:9` is accepted. An admin secret outside `^[!-~]{32,512}$` is kept as `None` (admin routes answer 503).
+- [x] **Step 2:** `cargo test -p shards-server --test env` → FAIL (no such item).
+- [x] **Step 3: Implement.** Binary commands: `serve` (default), `health`, `new-epoch`; unknown commands exit 2. Dependencies: `shards`, `serde`, `serde_json`, `toml`, `sha2`, `rustix`, `tokio`, `axum` (feature `ws`), `rusqlite` (`bundled`); add others in the task that first uses them.
   `serverLayeringGuard` runs in `lint()` for `rust`: in each `.rs` file under `crates/shards-server/src/{mcp,sync,todoist}/` (a folder may not exist yet) it fails, naming file and line, on `crate::` not followed by `hub` or the folder's own name (so `use crate::{…}` too), on `super::super` and on `super::{db,mcp,sync,todoist}`.
-- [ ] **Step 4:** `cargo test -p shards-server && node scripts/check.ts lint && node scripts/release/version.mjs check` → all pass. Prove the guard: add `src/sync/mod.rs` holding `use crate::db::Db;`, see `node scripts/check.ts lint` FAIL, delete it. Commit `feat(hub): add the shards-server crate`.
+- [x] **Step 4:** `cargo test -p shards-server && node scripts/check.ts lint && node scripts/release/version.mjs check` → all pass. Prove the guard: add `src/sync/mod.rs` holding `use crate::db::Db;`, see `node scripts/check.ts lint` FAIL, delete it. Commit `feat(hub): add the shards-server crate`.
 
 ### Task 3: SQLite schema and records
 
