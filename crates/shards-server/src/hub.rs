@@ -9,10 +9,10 @@ use tokio::sync::{watch, OwnedSemaphorePermit, Semaphore};
 
 use crate::env::Env;
 use crate::keys;
-use crate::vault::{now_ms, Faults, SharedVault, StartError};
+use crate::vault::{now_ms, Faults, StartError};
 
 pub use crate::keys::principal;
-pub use crate::vault::{Vault, WriteError};
+pub use crate::vault::{SharedVault, Vault, WriteError};
 
 /// How many calls may wait for the vault.
 const QUEUE: usize = 64;
@@ -87,6 +87,11 @@ impl Hub {
             closing: watch::Sender::new(false),
             calls: Mutex::default(),
         }))
+    }
+
+    /// The vault itself, for work that takes the lock more than once.
+    pub(crate) fn vault(&self) -> SharedVault {
+        self.vault.clone()
     }
 
     pub fn env(&self) -> &Env {

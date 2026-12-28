@@ -1,5 +1,7 @@
 #![allow(dead_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+pub mod todoist;
+
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -34,6 +36,8 @@ pub struct Options {
     /// Look keys up in the database, as `serve` does, instead of the test lookup.
     pub real_keys: bool,
     pub max_vault_bytes: Option<u64>,
+    /// `TODOIST_URL` and `TODOIST_TOKEN`.
+    pub todoist: (Option<String>, Option<&'static str>),
 }
 
 impl Default for Options {
@@ -44,6 +48,7 @@ impl Default for Options {
             secret: Some(SECRET),
             real_keys: false,
             max_vault_bytes: None,
+            todoist: (None, None),
         }
     }
 }
@@ -87,6 +92,9 @@ impl TestHub {
         if let Some(bytes) = options.max_vault_bytes {
             env.max_vault_bytes = bytes;
         }
+        let (url, token) = options.todoist;
+        env.todoist_url = url.unwrap_or(env.todoist_url);
+        env.todoist_token = token.map(String::from);
         let hub = if options.real_keys {
             Hub::open(env, options.faults)
         } else {

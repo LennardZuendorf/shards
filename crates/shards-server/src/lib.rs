@@ -9,4 +9,5 @@ pub mod hub;
 pub mod keys;
 mod mcp;
 mod sync;
+pub mod todoist;
 pub mod vault;

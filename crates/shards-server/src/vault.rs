@@ -762,6 +762,32 @@ impl Vault {
         Ok(value)
     }
 
+    /// Start changing the working copy in place. Until [`Vault::keep`] commits the change, the
+    /// next call under the lock restores it. Returns the config to change it with.
+    pub fn begin(&mut self) -> Result<Config, WriteError> {
+        let ready = self.prepare();
+        // Also after a failure: what the caller writes then is never committed.
+        self.stale = true;
+        ready?;
+        self.config()
+    }
+
+    /// Commit what changed since [`Vault::begin`]. A change that cannot be committed is
+    /// restored.
+    pub fn keep(&mut self) -> Result<(), WriteError> {
+        let _ = fs::remove_dir_all(self.working.join(TRASH));
+        if self.pending() {
+            let _ = self.apply_journal();
+        }
+        self.commit_step(None::<fn(&Records) -> rusqlite::Result<()>>)
+    }
+
+    /// Restore what changed since [`Vault::begin`].
+    pub fn discard(&mut self) {
+        // A failure leaves the copy marked, so the next call restores it first.
+        let _ = self.restore();
+    }
+
     /// Commit whatever the working copy holds, after retrying a pending journal.
     pub fn commit(&mut self) -> Result<(), WriteError> {
         let dirty = self.stale;
