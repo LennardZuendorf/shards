@@ -54,12 +54,17 @@ function coreDependencyGuard() {
 
 // shards-server's three layers reach the server through `crate::hub` only: never each other or `db`.
 function serverLayeringGuard() {
+  const src = 'crates/shards-server/src';
+  // In `<layer>/mod.rs` one `super::` is the crate root, so every root module but `hub` is banned.
+  const roots = new Set(['db', 'mcp', 'sync', 'todoist', ...readdirSync(src).map(name => name.replace(/\.rs$/, ''))]);
+  for (const name of ['lib', 'main', 'hub']) roots.delete(name);
+  const names = [...roots].join('|');
   const broken: string[] = [];
   for (const layer of ['mcp', 'sync', 'todoist']) {
-    const dir = `crates/shards-server/src/${layer}`;
+    const dir = `${src}/${layer}`;
     if (!existsSync(dir)) continue;
     const banned = new RegExp(
-      String.raw`\bcrate::(?!(?:hub|${layer})\b)|\bsuper::(?:super\b|(?:db|mcp|sync|todoist)\b|\{[^}]*?\b(?:db|mcp|sync|todoist)\b)`, 'g');
+      String.raw`\bcrate::(?!(?:hub|${layer})\b)|\bsuper::(?:super\b|(?:${names})\b|\{[^}]*?\b(?:${names})\b)`, 'g');
     for (const file of readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter(name => name.endsWith('.rs'))) {
       const path = join(dir, file);
       const text = readFileSync(path, 'utf8');
