@@ -398,3 +398,217 @@ fn bytes_that_are_not_utf8_reach_the_volume_unchanged() {
         .unwrap();
     assert_eq!(std::fs::read(volume(data, "blob.bin")).unwrap(), bytes);
 }
+
+#[test]
+fn a_commit_that_reports_an_error_but_landed_is_committed() {
+    let data = tempfile::tempdir().unwrap();
+    let data = data.path();
+    let (faults, _) = fail_at(|p| matches!(p, Point::Committed));
+    let mut vault = Vault::open(data, GIB, faults).unwrap();
+
+    let id = create(&mut vault, "Ship it");
+    assert_eq!(vault.head(), 1);
+    assert!(volume(data, &format!("tasks/open/{id}.md")).exists());
+    assert_eq!(journal_rows(data), 0);
+    verdicts(&mut vault, "r1").unwrap();
+    assert_eq!(vault.verdicts("laptop", "r1").unwrap(), Some(Vec::new()));
+    assert_eq!(vault.page(0).unwrap().records.len(), 1);
+}
+
+#[test]
+fn an_unreadable_database_after_a_commit_refuses_calls_until_it_reads_again() {
+    let data = tempfile::tempdir().unwrap();
+    let data = data.path();
+    let (faults, on) = fail_at(|p| matches!(p, Point::Committed | Point::Reread));
+    let mut vault = Vault::open(data, GIB, faults).unwrap();
+
+    let failed = add(&mut vault, "Ship it", "");
+    assert!(matches!(failed, Err(WriteError::Storage)), "{failed:?}");
+    assert!(!vault.healthy());
+    assert!(matches!(vault.page(0), Err(WriteError::Storage)));
+    assert!(matches!(vault.commit(), Err(WriteError::Storage)));
+    assert!(matches!(vault.epoch(), Err(WriteError::Storage)));
+    assert!(matches!(
+        vault.verdicts("laptop", "r1"),
+        Err(WriteError::Storage)
+    ));
+
+    on.store(false, Ordering::SeqCst);
+    vault.commit().unwrap();
+    assert!(vault.healthy());
+    assert_eq!(vault.head(), 1);
+    let page = vault.page(0).unwrap();
+    assert_eq!(page.records.len(), 1);
+    assert!(volume(data, &format!("tasks/open/{}.md", page.records[0].key)).exists());
+    assert_eq!(journal_rows(data), 0);
+}
+
+#[test]
+fn a_commit_that_does_not_land_is_restored() {
+    let data = tempfile::tempdir().unwrap();
+    let data = data.path();
+    let mut vault = open(data);
+
+    // A reader on another connection makes COMMIT itself fail, after the busy timeout.
+    let reader = Db::open(&data.join("hub.sqlite")).unwrap();
+    reader.conn.execute_batch("BEGIN").unwrap();
+    reader
+        .conn
+        .query_row("SELECT COUNT(*) FROM journal", [], |row| {
+            row.get::<_, i64>(0)
+        })
+        .unwrap();
+    let failed = add(&mut vault, "Refused", "");
+    assert!(matches!(failed, Err(WriteError::Storage)), "{failed:?}");
+    reader.conn.execute_batch("COMMIT").unwrap();
+
+    vault.commit().unwrap();
+    assert_eq!(vault.head(), 0);
+    assert_eq!(vault.page(0).unwrap().records.len(), 0);
+    assert!(files(data).is_empty());
+}
+
+#[test]
+fn a_failed_restore_is_done_before_the_next_write() {
+    let data = tempfile::tempdir().unwrap();
+    let data = data.path();
+    let (faults, on) = fail_at(|p| matches!(p, Point::Restore));
+    on.store(false, Ordering::SeqCst);
+    let mut vault = Vault::open(data, GIB, faults).unwrap();
+    create(&mut vault, "Kept");
+    on.store(true, Ordering::SeqCst);
+
+    let refused = vault.write(
+        |cfg| -> shards::Result<()> {
+            tasks::create(cfg, "Refused", NewTask::default())?;
+            Err(shards::ShardsError::Validation("injected".into()))
+        },
+        None,
+    );
+    assert!(matches!(refused, Err(WriteError::Core(_))), "{refused:?}");
+    assert!(matches!(vault.page(0), Err(WriteError::Storage)));
+    let waiting = add(&mut vault, "Waiting", "");
+    assert!(matches!(waiting, Err(WriteError::Storage)), "{waiting:?}");
+
+    on.store(false, Ordering::SeqCst);
+    create(&mut vault, "Next");
+    assert_eq!(files(data).len(), 2);
+    assert_eq!(vault.head(), 2);
+    assert_eq!(vault.page(0).unwrap().records.len(), 2);
+}
+
+#[test]
+fn a_panic_while_recording_restores_the_working_copy() {
+    let data = tempfile::tempdir().unwrap();
+    let data = data.path();
+    let mut vault = open(data);
+
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        vault.write(
+            |cfg| tasks::create(cfg, "Refused", NewTask::default()),
+            Some(Box::new(|_, _| panic!("injected panic"))),
+        )
+    }));
+    assert!(panicked.is_err());
+    assert!(matches!(vault.page(0), Err(WriteError::Storage)));
+
+    create(&mut vault, "Next");
+    assert_eq!(files(data).len(), 1);
+    assert_eq!(vault.page(0).unwrap().records.len(), 1);
+}
+
+#[test]
+fn a_linked_folder_is_never_written_through() {
+    let data = tempfile::tempdir().unwrap();
+    let data = data.path();
+    let outside = tempfile::tempdir().unwrap();
+    let mut vault = open(data);
+    std::fs::create_dir_all(volume(data, "tasks")).unwrap();
+    std::os::unix::fs::symlink(outside.path(), volume(data, "tasks/open")).unwrap();
+
+    let refused = add(&mut vault, "Ship it", "");
+    assert!(matches!(refused, Err(WriteError::Storage)), "{refused:?}");
+    assert_eq!(vault.head(), 0);
+    assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+
+    std::fs::remove_file(volume(data, "tasks/open")).unwrap();
+    create(&mut vault, "Next");
+    assert_eq!(files(data).len(), 1);
+}
+
+#[test]
+fn a_pending_journal_is_not_applied_through_a_link() {
+    let data = tempfile::tempdir().unwrap();
+    let data = data.path();
+    let outside = tempfile::tempdir().unwrap();
+    let (faults, on) = fail_at(|p| matches!(p, Point::Apply(_)));
+    let mut vault = Vault::open(data, GIB, faults).unwrap();
+    create(&mut vault, "Ship it");
+    std::fs::create_dir_all(volume(data, "tasks")).unwrap();
+    std::os::unix::fs::symlink(outside.path(), volume(data, "tasks/open")).unwrap();
+
+    on.store(false, Ordering::SeqCst);
+    vault.commit().unwrap();
+    assert!(!vault.healthy());
+    assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn a_linked_folder_in_use_stops_the_start() {
+    for link in ["tasks", "notes/shared", ".shards"] {
+        let data = tempfile::tempdir().unwrap();
+        let data = data.path();
+        let outside = tempfile::tempdir().unwrap();
+        let link = volume(data, link);
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(outside.path(), &link).unwrap();
+
+        let error = Vault::open(data, GIB, no_faults()).err().unwrap();
+        let message = error.to_string();
+        assert!(message.contains("is a link"), "{message}");
+        assert!(message.contains(link.to_str().unwrap()), "{message}");
+    }
+}
+
+#[test]
+fn an_old_text_that_cannot_be_read_fails_the_delete() {
+    let data = tempfile::tempdir().unwrap();
+    let data = data.path();
+    let mut vault = open(data);
+    let id = create(&mut vault, "Ship it");
+    let path = volume(data, &format!("tasks/open/{id}.md"));
+    let text = std::fs::read(&path).unwrap();
+    // A folder where the file was: reading it fails, and not with "not found".
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+
+    let failed = vault.write(|cfg| tasks::delete(cfg, &id).map(|_| ()), None);
+    assert!(matches!(failed, Err(WriteError::Storage)), "{failed:?}");
+    assert_eq!(journal_rows(data), 0);
+    assert!(vault.tombstone(&id).unwrap().is_none());
+
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::write(&path, &text).unwrap();
+    assert_eq!(title(&mut vault, &id).as_deref(), Some("Ship it"));
+    assert_eq!(vault.head(), 1);
+}
+
+#[test]
+fn a_commit_that_had_to_restore_first_reports_the_dropped_edits() {
+    let data = tempfile::tempdir().unwrap();
+    let data = data.path();
+    let (faults, on) = fail_at(|p| matches!(p, Point::Restore));
+    let mut vault = Vault::open(data, GIB, faults).unwrap();
+    let refused = vault.write(
+        |_| -> shards::Result<()> { Err(shards::ShardsError::Validation("injected".into())) },
+        None,
+    );
+    assert!(refused.is_err());
+
+    on.store(false, Ordering::SeqCst);
+    let cfg = vault.config().unwrap();
+    tasks::create(&cfg, "Edited on a stale copy", NewTask::default()).unwrap();
+    assert!(matches!(vault.commit(), Err(WriteError::Storage)));
+    vault.commit().unwrap();
+    assert!(files(data).is_empty());
+}

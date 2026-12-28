@@ -2,6 +2,7 @@
 //! commits what a call changed there, and only then does the change reach the volume.
 
 use std::any::Any;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs::{self, File};
@@ -33,6 +34,12 @@ const TRASH: &str = ".shards/trash";
 #[derive(Debug)]
 pub enum Point {
     BeforeCommit,
+    /// Right after COMMIT: an error here stands for one from COMMIT itself.
+    Committed,
+    /// Before the database is asked whether a failed COMMIT landed.
+    Reread,
+    /// Before the working copy is restored.
+    Restore,
     AfterCommit,
     /// Before the journal entry with this index reaches the volume.
     Apply(usize),
@@ -226,6 +233,42 @@ fn read_if_there(path: &Path) -> io::Result<Option<Vec<u8>>> {
     }
 }
 
+/// Fail if anything below `root` on the way to `path` is a link: it can lead out of the volume.
+fn refuse_links(root: &Path, path: &str) -> io::Result<()> {
+    let mut at = root.to_path_buf();
+    for part in Path::new(path).components() {
+        at.push(part);
+        match fs::symlink_metadata(&at) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                let message = format!("{} is a link", at.display());
+                return Err(io::Error::other(message));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => break,
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
+/// Fail on a link to a folder, or to nothing, anywhere in the volume. The scan skips a link to
+/// a file.
+fn refuse_linked_folders(folder: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        let (path, kind) = (entry.path(), entry.file_type()?);
+        if kind.is_dir() {
+            refuse_linked_folders(&path)?;
+        } else if kind.is_symlink() && !fs::metadata(&path).is_ok_and(|meta| meta.is_file()) {
+            return Err(io::Error::other(format!(
+                "{} is a link; the hub needs a real folder there",
+                path.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn remove_if_there(path: &Path) -> io::Result<()> {
     match fs::remove_file(path) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
@@ -309,10 +352,10 @@ pub struct Vault {
     files: Files,
     head: u64,
     revs: watch::Sender<u64>,
-    /// The journal holds a committed write that the volume lacks.
-    pending: bool,
     /// The working copy may hold changes that were never committed.
     stale: bool,
+    /// A COMMIT failed and the database has not said yet whether it landed.
+    unknown: bool,
 }
 
 impl Vault {
@@ -339,9 +382,10 @@ impl Vault {
             files: Files::new(),
             head,
             revs: watch::Sender::new(head),
-            pending: false,
             stale: false,
+            unknown: false,
         };
+        refuse_linked_folders(&vault.volume).map_err(start)?;
         vault.apply_journal().map_err(start)?;
         vault.copy_volume().map_err(start)?;
         Ok(vault)
@@ -370,11 +414,13 @@ impl Vault {
 
     /// Changes when the hub's history does, so that a laptop starts over.
     pub fn epoch(&self) -> Result<String, WriteError> {
+        self.readable()?;
         self.setting("epoch")?.ok_or(WriteError::Storage)
     }
 
     /// The reply to an earlier request with this ID.
     pub fn verdicts(&self, device: &str, id: &str) -> Result<Option<Vec<Outcome>>, WriteError> {
+        self.readable()?;
         let results: Option<String> = self
             .db
             .conn
@@ -391,10 +437,12 @@ impl Vault {
 
     /// The path and last text of a deleted record, while the text is kept.
     pub fn tombstone(&self, key: &str) -> Result<Option<(String, Vec<u8>)>, WriteError> {
+        self.readable()?;
         Ok(db::tombstone(&self.db.conn, key, now_ms())?)
     }
 
     pub fn todoist_settings(&self) -> Result<Option<TodoistSettings>, WriteError> {
+        self.readable()?;
         self.setting("todoist")?
             .map(|json| serde_json::from_str(&json).map_err(|_| WriteError::Storage))
             .transpose()
@@ -402,6 +450,7 @@ impl Vault {
 
     /// The config of the working copy, built from `settings` and the agent keys.
     pub fn config(&self) -> Result<Config, WriteError> {
+        self.readable()?;
         let set = |name| -> rusqlite::Result<Option<String>> {
             Ok(self.setting(name)?.filter(|value| !value.is_empty()))
         };
@@ -459,7 +508,10 @@ impl Vault {
             );
         }
         let config = from_table(&config, Some(&self.working))?;
-        Ok(config.with_trash_policy(Policy::vault()))
+        let mut config = config.with_trash_policy(Policy::vault());
+        // `from_table` reads SHARDS_AGENT. The server's environment names no caller.
+        config.core.agent = None;
+        Ok(config)
     }
 
     /// Run one core call and commit what it changed. `record` runs in the commit transaction, and
@@ -471,6 +523,8 @@ impl Vault {
     ) -> Result<T, WriteError> {
         self.prepare()?;
         let config = self.config()?;
+        // Until the commit, or the restore, a panic leaves the copy marked for a restore.
+        self.stale = true;
         let result = catch_unwind(AssertUnwindSafe(|| change(&config)));
         // The core moves a deleted file to the trash. The hub keeps deleted text in SQLite.
         // A leftover is outside the diff, so a failure here loses nothing.
@@ -486,7 +540,12 @@ impl Vault {
 
     /// Commit whatever the working copy holds, after retrying a pending journal.
     pub fn commit(&mut self) -> Result<(), WriteError> {
+        let dirty = self.stale && !self.unknown;
         self.prepare()?;
+        if dirty {
+            // The restore dropped whatever the caller had edited.
+            return Err(WriteError::Storage);
+        }
         self.commit_step(None::<fn(&Records) -> rusqlite::Result<()>>)
     }
 
@@ -497,7 +556,7 @@ impl Vault {
 
     /// Whether every committed write is on the volume.
     pub fn healthy(&self) -> bool {
-        !self.pending
+        !self.unknown && !self.pending()
     }
 
     pub fn page(&self, since: u64) -> Result<Page, WriteError> {
@@ -514,32 +573,83 @@ impl Vault {
     }
 
     fn prepare(&mut self) -> Result<(), WriteError> {
+        self.readable()?;
         if self.stale {
+            // The journal then the volume hold what was committed, whether or not an unknown
+            // commit landed.
             self.restore()?;
         }
-        if self.pending {
-            // Still failing keeps `pending`, which refuses changes later on.
+        self.unknown = false;
+        if self.pending() {
+            // Still failing leaves the journal, which refuses changes later on.
             let _ = self.apply_journal();
+        }
+        self.publish()?;
+        Ok(())
+    }
+
+    /// Whether the journal holds a committed write that the volume lacks.
+    fn pending(&self) -> bool {
+        let count = "SELECT COUNT(*) FROM journal";
+        let count = self
+            .db
+            .conn
+            .query_row(count, [], |row| row.get::<_, i64>(0));
+        count.map_or(true, |count| count > 0)
+    }
+
+    /// The number of the last commit that landed.
+    fn marker(&self) -> rusqlite::Result<u64> {
+        Ok(self
+            .setting("commit")?
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(0))
+    }
+
+    /// The marker, asked after a failed COMMIT.
+    fn reread(&self) -> Result<u64, WriteError> {
+        (self.faults)(Point::Reread)?;
+        Ok(self.marker()?)
+    }
+
+    /// Refuse to answer while an unknown commit cannot be read back.
+    fn readable(&self) -> Result<(), WriteError> {
+        if self.unknown {
+            self.reread()?;
         }
         Ok(())
     }
 
+    /// Tell the listeners about a new head.
+    fn publish(&mut self) -> rusqlite::Result<()> {
+        let head = db::head(&self.db.conn)?;
+        if head != self.head {
+            self.head = head;
+            self.revs.send_replace(head);
+        }
+        Ok(())
+    }
+
+    /// The bytes of any vault file on the volume.
+    fn on_volume(&self, path: &str) -> io::Result<Option<Vec<u8>>> {
+        refuse_links(&self.volume, path)?;
+        read_if_there(&self.volume.join(path))
+    }
+
     /// The committed bytes of any vault file: the pending journal first, then the volume.
     fn committed(&self, path: &str) -> io::Result<Option<Vec<u8>>> {
-        if self.pending {
-            let entry: Option<Option<Vec<u8>>> = self
-                .db
-                .conn
-                .query_row("SELECT body FROM journal WHERE path = ?1", [path], |row| {
-                    row.get(0)
-                })
-                .optional()
-                .map_err(io::Error::other)?;
-            if let Some(body) = entry {
-                return Ok(body);
-            }
+        let entry: Option<Option<Vec<u8>>> = self
+            .db
+            .conn
+            .query_row("SELECT body FROM journal WHERE path = ?1", [path], |row| {
+                row.get(0)
+            })
+            .optional()
+            .map_err(io::Error::other)?;
+        match entry {
+            Some(body) => Ok(body),
+            None => self.on_volume(path),
         }
-        read_if_there(&self.volume.join(path))
     }
 
     /// What differs from the last commit, writes before deletes, and the working copy as it is.
@@ -565,6 +675,7 @@ impl Vault {
     /// Put the committed bytes back under every file that changed in the working copy.
     fn restore(&mut self) -> io::Result<()> {
         self.stale = true;
+        (self.faults)(Point::Restore)?;
         let now = scan(&self.working)?;
         let changed: BTreeSet<&String> = self
             .files
@@ -608,48 +719,62 @@ impl Vault {
         &mut self,
         record: Option<impl FnOnce(&Records) -> rusqlite::Result<()>>,
     ) -> Result<(), WriteError> {
+        self.stale = true;
         let (entries, after) = match self.diff() {
             Ok(diff) => diff,
             Err(error) => return Err(self.abandon(error.into())),
         };
         if entries.is_empty() && record.is_none() {
             self.files = after;
+            self.stale = false;
             return Ok(());
         }
         if !entries.is_empty() {
-            if self.pending {
+            if self.pending() {
                 return Err(self.abandon(WriteError::Unavailable));
             }
             if self.over_limit(&entries, &after) {
                 return Err(self.abandon(WriteError::Full));
             }
         }
-        let head = match self.transact(&entries, record) {
-            Ok(head) => head,
-            Err(error) => return Err(self.abandon(error)),
-        };
+        let mut committing = None;
+        if let Err(error) = self.transact(&entries, record, &mut committing) {
+            let Some(marker) = committing else {
+                return Err(self.abandon(error));
+            };
+            // A COMMIT that reports an error can still be durable: ask the database.
+            match self.reread() {
+                Ok(landed) if landed == marker => {}
+                Ok(_) => return Err(self.abandon(error)),
+                Err(unreadable) => {
+                    self.unknown = true;
+                    return Err(unreadable);
+                }
+            }
+        }
         self.files = after;
+        self.stale = false;
         if !entries.is_empty() {
             // The write is committed: from here on it succeeds, on the volume now or later.
-            self.pending = true;
             let applied = (self.faults)(Point::AfterCommit).and_then(|()| self.apply_journal());
             if let Err(error) = applied {
                 eprintln!("shards-server: cannot write the volume, will retry: {error}");
             }
         }
-        if head != self.head {
-            self.head = head;
-            self.revs.send_replace(head);
+        if let Err(error) = self.publish() {
+            eprintln!("shards-server: cannot read the head, will retry: {error}");
         }
         Ok(())
     }
 
     /// The commit point: journal, revisions and the caller's records in one transaction.
+    /// `committing` gets the number of this commit once COMMIT is about to run.
     fn transact(
         &self,
         entries: &[Entry],
         record: Option<impl FnOnce(&Records) -> rusqlite::Result<()>>,
-    ) -> Result<u64, WriteError> {
+        committing: &mut Option<u64>,
+    ) -> Result<(), WriteError> {
         let tx = self.db.conn.unchecked_transaction()?;
         for entry in entries {
             let (path, body) = match entry {
@@ -662,14 +787,23 @@ impl Vault {
             )?;
         }
         let now_ms = now_ms();
+        let unread = RefCell::new(None);
         db::revise(
             &tx,
             entries,
             &|path| self.working.join(path).is_file(),
             // Changes are refused while a journal is pending, so the volume is what was before.
-            &|path| fs::read(self.volume.join(path)).ok(),
+            &|path| {
+                self.on_volume(path).unwrap_or_else(|error| {
+                    *unread.borrow_mut() = Some(error);
+                    None
+                })
+            },
             now_ms,
         )?;
+        if let Some(error) = unread.into_inner() {
+            return Err(error.into());
+        }
         if let Some(record) = record {
             record(&Records {
                 tx: &tx,
@@ -678,10 +812,17 @@ impl Vault {
                 now_ms,
             })?;
         }
-        let head = db::head(&tx)?;
+        let marker = self.marker()? + 1;
+        tx.execute(
+            "INSERT INTO settings (name, value) VALUES ('commit', ?1) \
+             ON CONFLICT (name) DO UPDATE SET value = ?1",
+            [marker.to_string()],
+        )?;
         (self.faults)(Point::BeforeCommit)?;
+        *committing = Some(marker);
         tx.commit()?;
-        Ok(head)
+        (self.faults)(Point::Committed)?;
+        Ok(())
     }
 
     /// Write the journal to the volume and clear it. Entries are whole files, so a repeat after
@@ -702,6 +843,7 @@ impl Vault {
         if !entries.is_empty() {
             for (index, (path, body)) in entries.iter().enumerate() {
                 (self.faults)(Point::Apply(index))?;
+                refuse_links(&self.volume, path)?;
                 let target = self.volume.join(path);
                 match body {
                     Some(body) => put(&target, body)?,
@@ -715,7 +857,6 @@ impl Vault {
                 .execute("DELETE FROM journal", [])
                 .map_err(io::Error::other)?;
         }
-        self.pending = false;
         Ok(())
     }
 }
