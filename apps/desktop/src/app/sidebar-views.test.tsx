@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * ttv/13: the sidebar "Views" group, rendered from the real `AppSidebar` in jsdom: live counts over the
+ * ttv/13: the sidebar groups and "Views", rendered from the real `AppSidebar` in jsdom: live counts over the
  * loaded tasks, the modified dot, the hover menu's actions, the empty state and collapsing.
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -32,12 +32,19 @@ const mk = (id: string, over: Partial<Task>): Task =>
 const tasks = vi.hoisted(() => ({ list: [] as unknown[] }));
 const counts = vi.hoisted(() => ({ waiting: 0 }));
 const labels = vi.hoisted(() => ({ list: [] as { name: string; count: number }[] }));
+const fake = vi.hoisted(() => ({ projects: [] as unknown[], tasksError: null as Error | null, projectsError: null as Error | null, refetch: () => {} }));
 const members: Member[] = [{ id: "lennard", name: "Lennard", kind: "human" }];
 
 vi.mock("@/lib/hooks", () => ({
-  useTasks: () => ({ data: tasks.list, isLoading: false, isError: false, error: null, refetch: vi.fn() }),
+  useTasks: () =>
+    fake.tasksError
+      ? { data: undefined, isLoading: false, isError: true, error: fake.tasksError, refetch: fake.refetch }
+      : { data: tasks.list, isLoading: false, isError: false, error: null, refetch: fake.refetch },
   useTaskCounts: () => ({ inbox: 0, today: 0, overdue: 0, waiting: counts.waiting }),
-  useProjects: () => ({ data: [], isLoading: false, isError: false, error: null }),
+  useProjects: () =>
+    fake.projectsError
+      ? { data: undefined, isLoading: false, isError: true, error: fake.projectsError, refetch: () => {} }
+      : { data: fake.projects, isLoading: false, isError: false, error: null },
   useProjectCounts: () => null,
   useLabels: () => labels.list,
   useHostStatus: () => ({ data: { me: "lennard", vault: "/v" } }),
@@ -58,7 +65,7 @@ vi.mock("@/app/routes", () => ({
   preloadRoute: () => {},
 }));
 vi.mock("@/app/ThemeControls", () => ({ ThemeToggle: () => null }));
-vi.mock("@/components/task/AddProjectDialog", () => ({ AddProjectDialog: () => null }));
+vi.mock("@/components/task/AddProjectDialog", () => ({ AddProjectDialog: ({ open }: { open: boolean }) => (open ? <div data-add-project="" /> : null) }));
 vi.mock("@/components/task/ProjectMenu", () => ({ ProjectDialogs: () => null, ProjectMenuItems: () => null }));
 vi.mock("@/components/task/LabelMenu", () => ({ LabelDialogs: () => null, LabelMenuItems: () => null }));
 vi.mock("@/components/task/label-actions", () => ({ useFavoriteLabels: () => [] }));
@@ -91,7 +98,30 @@ function render() {
   });
 }
 
-const more = () => document.querySelector<HTMLElement>("[data-sidebar-more]");
+const buttons = () => [...document.querySelectorAll<HTMLButtonElement>("button")];
+const heading = (name: string) => buttons().find((b) => b.textContent?.trim() === name) as HTMLButtonElement;
+const byLabel = (label: string) => document.querySelector<HTMLElement>(`[aria-label="${label}"]`) as HTMLElement;
+const links = () => [...document.querySelectorAll<HTMLAnchorElement>("[data-sidebar=content] a")].map((a) => a.getAttribute("href"));
+async function openViewsMenu() {
+  const trigger = byLabel("Views actions");
+  await act(async () => {
+    trigger.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, ctrlKey: false }));
+    trigger.click();
+  });
+}
+const menuItem = (text: string) => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent?.trim() === text) as HTMLElement;
+async function choose(text: string) {
+  const item = menuItem(text);
+  await act(async () => {
+    item.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+    item.click();
+  });
+}
+const go = (hash: string) =>
+  act(() => {
+    window.location.hash = hash;
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
 const rows = () => [...document.querySelectorAll<HTMLElement>("[data-view-row]")];
 const click = (el: Element) => act(() => void el.dispatchEvent(new MouseEvent("click", { bubbles: true })));
 
@@ -114,6 +144,10 @@ beforeEach(() => {
   } as typeof ResizeObserver;
   tasks.list = [mk("a", { priority: "urgent" }), mk("b", { priority: "urgent", status: "claimed", claimed_by: "claude" }), mk("c", { priority: "low" }), mk("d", { priority: "urgent", status: "done" })];
   labels.list = [{ name: "ops", count: 1 }];
+  fake.projects = [];
+  fake.tasksError = null;
+  fake.projectsError = null;
+  fake.refetch = () => {};
 });
 
 afterEach(() => {
@@ -123,16 +157,6 @@ afterEach(() => {
 });
 
 describe("ttv/13 sidebar Views group", () => {
-  it("keeps New view and Manage views behind More, closed at first, and remembers it", () => {
-    render();
-    expect(more()).toBeNull();
-    expect(rows()).toHaveLength(0);
-    click([...document.querySelectorAll("button")].find((b) => b.textContent === "More") as HTMLElement);
-    expect(more()?.textContent).toContain("New view");
-    expect(more()?.textContent).toContain("Manage views");
-    expect(localStorage.getItem("shards.sidebar.more")).toBe("1");
-  });
-
   it("lists views in order with live counts over the loaded open and claimed tasks", () => {
     savedViews.create("Urgent", { ...DEFAULT_VIEW_STATE, query: "p1" });
     savedViews.create("Everything");
@@ -207,7 +231,8 @@ describe("ttv/13 sidebar Views group", () => {
     expect(savedViews.snapshot().views.map((v) => v.id)).toEqual([b, a]);
   });
 
-  it("New view and Manage views open their dialogs through the store", () => {
+  it.each([[false], [true]])("New view and Manage views open their dialogs from the Views menu (saved views: %s)", async (withView) => {
+    if (withView) savedViews.create("One");
     let seen: ReturnType<typeof useSavedViewsDialog> | null = null;
     const Probe = () => {
       const d = useSavedViewsDialog();
@@ -217,14 +242,15 @@ describe("ttv/13 sidebar Views group", () => {
       return null;
     };
     closeSavedViewsDialog();
-    localStorage.setItem("shards.sidebar.more", "1");
     render();
-    const probeHost = document.createElement("div");
-    const probe = createRoot(probeHost);
+    const probe = createRoot(document.createElement("div"));
     act(() => probe.render(<Probe />));
-    click([...(more()?.querySelectorAll("button") ?? [])].find((b) => b.textContent === "New view") as HTMLElement);
+    await openViewsMenu();
+    await choose("New view");
     expect(seen).toMatchObject({ kind: "new", fromCurrent: false });
-    click(document.querySelector('[aria-label="Manage views"]') as HTMLElement);
+    act(() => closeSavedViewsDialog());
+    await openViewsMenu();
+    await choose("Manage views");
     expect((seen as unknown as { kind: string }).kind).toBe("manage");
     act(() => probe.unmount());
     closeSavedViewsDialog();
@@ -261,74 +287,131 @@ describe("ttv/13 sidebar Views group", () => {
   });
 });
 
-describe("sidebar Labels and Projects rows", () => {
-  beforeEach(() => localStorage.setItem("shards.sidebar.more", "1"));
-  const labelsTrigger = () => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === "Labels") as HTMLElement;
+const project = (id: string, over: Record<string, unknown> = {}) => ({ id, title: id, archived: false, open_count: 0, ...over });
+
+describe("the sidebar groups", () => {
   const labelRow = () => document.querySelector('a[href="#/label/ops"]');
+  const projectRow = (id: string) => document.querySelector(`a[href="#/project/${id}"]`);
 
-  it("starts the Labels group collapsed when nothing was saved", () => {
+  it("puts every destination in its own group, with no More row", () => {
     render();
-    expect(labelsTrigger().getAttribute("data-state")).toBe("closed");
-    expect(labelRow()).toBeNull();
+    expect(heading("More")).toBeUndefined();
+    expect(links()).toEqual(["search", "inbox", "today", "upcoming", "waiting", "completed", "agents", "notes", "memories", "scratch"].map((r) => `#/${r}`));
+    expect(["Projects", "Views", "Labels"].map((n) => heading(n)?.getAttribute("data-state"))).toEqual(["open", "open", "closed"]);
+    expect(byLabel("Views actions")).not.toBeNull();
   });
 
-  it("honours a saved open choice for Labels", () => {
-    localStorage.setItem("shards.sidebar.labels", "1");
+  it("ignores what the old More row saved", () => {
+    localStorage.setItem("shards.sidebar.more", "0");
     render();
-    expect(labelsTrigger().getAttribute("data-state")).toBe("open");
-    expect(labelRow()).not.toBeNull();
+    expect(links()).toContain("#/completed");
   });
 
-  it("opening Labels persists the choice and it stays open on the next render", () => {
+  it("adds a project from the Projects heading, with or without projects", () => {
     render();
-    click(labelsTrigger());
+    expect(document.querySelector("[data-add-project]")).toBeNull();
+    click(byLabel("Add project"));
+    expect(document.querySelector("[data-add-project]")).not.toBeNull();
+    act(() => root.unmount());
+    host.remove();
+    fake.projects = [project("n-1")];
+    render();
+    click(byLabel("Add project"));
+    expect(document.querySelector("[data-add-project]")).not.toBeNull();
+  });
+
+  it("labels the empty projects row \"Add project\" and no longer says \"Create your first project\"", () => {
+    render();
+    const text = document.querySelector("[data-sidebar=content]")?.textContent ?? "";
+    expect(text).toContain("Add project");
+    expect(text).not.toContain("Create your first project");
+  });
+
+  it("remembers a closed or opened group", () => {
+    fake.projects = [project("n-1")];
+    savedViews.create("Urgent");
+    render();
+    click(heading("Projects"));
+    click(heading("Views"));
+    click(heading("Labels"));
+    expect(projectRow("n-1")).toBeNull();
+    expect(rows()).toHaveLength(0);
     expect(labelRow()).not.toBeNull();
-    expect(localStorage.getItem("shards.sidebar.labels")).toBe("1");
+    act(() => root.unmount());
+    host.remove();
+    render();
+    expect(projectRow("n-1")).toBeNull();
+    expect(rows()).toHaveLength(0);
+    expect(labelRow()).not.toBeNull();
+    // The heading actions stay while the group is closed.
+    expect(byLabel("Add project")).not.toBeNull();
+    expect(byLabel("Views actions")).not.toBeNull();
+  });
+
+  it("opens the group that holds the current view, for that visit only when closed", () => {
+    fake.projects = [project("n-1")];
+    localStorage.setItem("shards.sidebar.projects", "0");
+    window.location.hash = "#/project/n-1";
+    render();
+    expect(projectRow("n-1")).not.toBeNull();
+    click(heading("Projects"));
+    expect(projectRow("n-1")).toBeNull();
+    go("#/today");
+    go("#/project/n-1");
+    expect(projectRow("n-1")).not.toBeNull();
+    expect(localStorage.getItem("shards.sidebar.projects")).toBe("0");
+  });
+
+  it("opens Views on a saved view even when the group was closed", () => {
+    const id = savedViews.create("Urgent") as string;
+    localStorage.setItem("shards.sidebar.views", "0");
+    window.location.hash = `#/view/${id}`;
+    render();
+    expect(rows()).toHaveLength(1);
+  });
+
+  it("shows the current project while archived projects are hidden", () => {
+    fake.projects = [project("n-old", { archived: true })];
+    window.location.hash = "#/project/n-old";
+    render();
+    expect(projectRow("n-old")).not.toBeNull();
   });
 
   it("shows the current label on a label page, and can still be closed there", () => {
     window.location.hash = "#/label/ops";
     render();
     expect(labelRow()).not.toBeNull();
-    click(labelsTrigger());
+    click(heading("Labels"));
     expect(labelRow()).toBeNull();
     expect(localStorage.getItem("shards.sidebar.labels")).toBeNull();
   });
 
-  it("labels the empty projects row \"Add project\" and no longer says \"Create your first project\"", () => {
+  it("shows the current label when it is past the first eight, or has no open task", () => {
+    labels.list = Array.from({ length: 12 }, (_, i) => ({ name: `l${i}`, count: 1 }));
+    window.location.hash = "#/label/l11";
     render();
-    const text = document.querySelector("[data-sidebar]")?.textContent ?? document.body.textContent ?? "";
-    expect(text).toContain("Add project");
-    expect(text).not.toContain("Create your first project");
-  });
-});
-
-describe("sidebar More on a view it holds", () => {
-  const more = () => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "More") as HTMLElement;
-
-  it("closes on request without rewriting the saved choice", () => {
-    localStorage.setItem("shards.sidebar.more", "1");
-    window.location.hash = "#/completed";
-    render();
-    expect(document.querySelector("[data-sidebar-more]")).not.toBeNull();
-    click(more());
-    expect(document.querySelector("[data-sidebar-more]")).toBeNull();
-    expect(document.querySelector('[data-slot="motion-highlight"]')).toBeNull();
-    expect(localStorage.getItem("shards.sidebar.more")).toBe("1");
-    click(more());
-    expect(document.querySelector("[data-sidebar-more]")).not.toBeNull();
+    expect(document.querySelector('a[href="#/label/l11"]')).not.toBeNull();
+    labels.list = [];
+    go("#/label/gone");
+    expect(document.querySelector('a[href="#/label/gone"]')).not.toBeNull();
   });
 
-  it("opens again on the next visit to that view", () => {
-    window.location.hash = "#/completed";
+  it("shows the projects load error even while the group is closed", () => {
+    fake.projectsError = new Error("boom");
+    localStorage.setItem("shards.sidebar.projects", "0");
     render();
-    click(more());
-    for (const hash of ["#/today", "#/completed"])
-      act(() => {
-        window.location.hash = hash;
-        window.dispatchEvent(new HashChangeEvent("hashchange"));
-      });
-    expect(document.querySelector("[data-sidebar-more]")).not.toBeNull();
+    expect(document.body.textContent).toContain("Couldn’t load projects");
+  });
+
+  it("shows the labels load error and its retry under Labels, even while the group is closed", () => {
+    let retried = 0;
+    fake.tasksError = new Error("boom");
+    fake.refetch = () => void retried++;
+    labels.list = [];
+    render();
+    expect(document.body.textContent).toContain("Couldn’t load labels");
+    click(heading("Retry"));
+    expect(retried).toBe(1);
   });
 });
 

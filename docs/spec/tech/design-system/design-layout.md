@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-12-27
+updated: 2026-12-28
 ---
 
 # design: Layout
@@ -16,9 +16,11 @@ edge; a panel holds no boxes, only space and 13px section labels.
 on the frame with no panel and no divider. It starts at 224px; its docked width and the detail
 width are adjustable with pointer and keyboard and saved locally.
 
-**Sidebar order.** Inbox, Today, Upcoming, Waiting on me; projects (and the saved views the person
-made); Agents, Notes, Memories, More. Groups are separated by 24px with no headings. More holds
-Completed, Search, Scratch, labels, New view, Manage views and Add project. The footer holds the person,
+**Sidebar order.** Search; Inbox, Today, Upcoming, Waiting on me, Completed; Projects; Views;
+Labels; Agents, Notes, Memories, Scratch. Groups are separated by 24px. Only Projects, Views and
+Labels have a heading: it collapses the group, and the choice is kept. A group's own actions sit on
+its heading: Add project (+) on Projects, a More menu (New view, Manage views) on Views. No group
+mixes in another's items, and the current item stays on screen. The footer holds the person,
 appearance, Settings and the sync state in words when it is not live.
 
 **Layouts.**

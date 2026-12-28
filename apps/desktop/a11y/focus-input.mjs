@@ -54,8 +54,6 @@ try {
     assert.ok(await marked(), `${name}: focus did not return, it is on ${await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 100))}`);
     console.log("ok", name);
   };
-  // Projects actions sit behind the sidebar's More row.
-  await page.getByRole("button", { name: "More", exact: true }).click();
   const button = page.getByRole("button", { name: "Add project" }).first();
 
   await mark(button);
