@@ -64,6 +64,9 @@ pub struct Report {
     pub skipped: Vec<Skipped>,
     /// Changes the hub would not store, each asked alone. They stay here and are tried again.
     pub refused: Vec<Skipped>,
+    /// Changes the hub answered as invalid. They are listed in `skipped` too.
+    #[serde(skip)]
+    pub invalid: usize,
     pub held_deletes: Vec<String>,
     /// Local changes the hub does not have yet.
     pub unsynced: usize,
@@ -795,6 +798,7 @@ impl<'a> Pass<'a> {
         match outcome.verdict {
             Verdict::Invalid { message } => {
                 // The hub's record must not replace an edit the hub refused.
+                self.report.invalid += 1;
                 self.report.skipped.push(skipped(&key, &message));
                 self.blocked.insert(key, message);
                 return Ok(());

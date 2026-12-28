@@ -2233,7 +2233,8 @@ async fn serve(
     let config_core = core.clone();
     let tx2 = tx.clone();
     let sync = shards_host::sync_loop::start(host.clone(), core.linked.clone());
-    let _watcher = match shards_host::watch(&host, Duration::from_millis(150), move |c| {
+    let (changes, lost) = (sync.clone(), sync.clone());
+    let emit = move |c: shards_host::VaultChange| {
         if idle_override.is_none() && c.paths.is_empty() {
             if let Ok(config) = config_host.admitted_config() {
                 config_core
@@ -2258,11 +2259,15 @@ async fn serve(
             }
         }
         eprintln!("vault-changed {} path(s) in {:?}", c.paths.len(), c.spaces);
-        sync.vault_changed(&c);
+        changes.vault_changed(&c);
         let _ = tx2.send(c);
-    }) {
+    };
+    let debounce = Duration::from_millis(150);
+    let watched = shards_host::watch(&host, debounce, emit, move || lost.unwatched());
+    let _watcher = match watched {
         Ok(w) => Some(w),
         Err(e) => {
+            sync.unwatched();
             eprintln!("watcher disabled: {e}");
             let _ = core.observer_error.set(e.to_string());
             None

@@ -1,6 +1,7 @@
 //! The daemon's background sync through the real binaries against an in-process fake hub. One
-//! loop second is 100 ms here: fallback 6 s, ping 3 s, silence 9 s. The merge itself is tested
-//! with the hub. Needs `cargo build -p shards --bins`.
+//! loop second is 100 ms here: fallback 6 s, or 60 s while the stream is up and nothing waits to
+//! be sent again, ping 3 s, silence 9 s. The merge itself is tested with the hub. Needs
+//! `cargo build -p shards --bins`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod support;
@@ -36,6 +37,18 @@ struct Hub {
     refused: usize,
     /// Streams up to this number stay open and say nothing.
     silent: usize,
+    /// A change whose text holds this is never taken.
+    unwanted: Option<(&'static str, Rejection)>,
+    /// `/sync` requests that carried such a change.
+    unwanted_seen: usize,
+}
+
+#[derive(Clone, Copy)]
+enum Rejection {
+    /// The whole request is turned down and nothing is stored.
+    Refused,
+    /// The change alone is answered `invalid`.
+    Invalid,
 }
 
 impl Hub {
@@ -66,11 +79,27 @@ impl Hub {
             }
             ("POST", "/sync") => {
                 self.syncs += 1;
+                let unwanted = self.unwanted;
+                let is_unwanted = |change: &Value| {
+                    let text = change["text"].as_str().unwrap_or_default();
+                    unwanted.is_some_and(|(mark, _)| text.contains(mark))
+                };
+                let carried = body["changes"].as_array().into_iter().flatten();
+                if carried.clone().any(is_unwanted) {
+                    self.unwanted_seen += 1;
+                    if let Some((_, Rejection::Refused)) = unwanted {
+                        return (400, json!({}));
+                    }
+                }
                 let mut results = Vec::new();
                 for change in body["changes"].as_array().into_iter().flatten() {
                     let key = change["key"].as_str().unwrap();
                     let text = change["text"].as_str().unwrap_or_default().to_string();
                     let claim = "claimed_by: tester";
+                    if is_unwanted(change) {
+                        results.push(json!({ "key": key, "status": "invalid", "message": "no" }));
+                        continue;
+                    }
                     match &self.winner {
                         Some(winner) if text.contains(claim) => {
                             let winner = winner.clone();
@@ -288,6 +317,13 @@ impl Laptop {
         laptop
     }
 
+    /// Linked, with a loop second of 20 ms: fallback 1.2 s or 12 s, silence 1.8 s.
+    fn quick() -> Laptop {
+        let laptop = Laptop::unlinked(&[("SHARDS_SYNC_UNIT_MS", "20")]);
+        laptop.link();
+        laptop
+    }
+
     fn link(&self) {
         let url = self.hub.url.clone();
         self.ok(&["sync", "setup", "--hub", &url, "--device", "air"]);
@@ -365,9 +401,11 @@ impl Laptop {
     }
 
     fn settle(&self) {
-        until("the passes to stop", 5, || {
-            self.syncs_during(Duration::from_millis(600)) == 0
-        });
+        self.quiet_for(Duration::from_millis(600));
+    }
+
+    fn quiet_for(&self, window: Duration) {
+        until("the passes to stop", 10, || self.syncs_during(window) == 0);
     }
 }
 
@@ -399,7 +437,7 @@ fn changes_travel_both_ways_without_a_command_and_passes_stop() {
     until("the announced task", 2, || {
         laptop.file("t-HUB1").contains("Cloud")
     });
-    // Well before the 6 s fallback: the stream brought it.
+    // Well before the 60 s fallback: the stream brought it.
     assert!(announced.elapsed() < Duration::from_secs(2));
     // The pass wrote a file the watcher sees. One more empty pass, then quiet.
     assert!(laptop.syncs_during(Duration::from_secs(2)) <= 2);
@@ -631,4 +669,59 @@ fn a_linked_daemon_whose_config_is_gone_idles_out() {
     until("the daemon to exit", 10, || {
         laptop.daemon.child.try_wait().unwrap().is_some()
     });
+}
+
+/// Longer than the short fallback of a quick laptop, so only the long one leaves it quiet.
+const SLOWED: Duration = Duration::from_millis(1800);
+
+#[test]
+fn the_fallback_slows_while_the_stream_is_up() {
+    let laptop = Laptop::quick();
+    laptop.quiet_for(SLOWED);
+    assert_eq!(laptop.syncs_during(Duration::from_secs(4)), 0);
+    {
+        let mut hub = laptop.hub.state();
+        hub.refuse_stream = Some(503);
+        hub.silent = hub.streams;
+    }
+    std::thread::sleep(SLOWED);
+    assert!(laptop.syncs_during(Duration::from_secs(4)) >= 2);
+}
+
+/// The change stays on the laptop, and only a later pass sends it again.
+fn a_change_the_hub_will_not_take_is_sent_again_soon(rejection: Rejection) {
+    let laptop = Laptop::quick();
+    laptop.quiet_for(SLOWED);
+    laptop.hub.state().unwanted = Some(("Unwanted", rejection));
+    laptop.new_task("Unwanted");
+    until("the change to be sent", 3, || {
+        laptop.hub.state().unwanted_seen > 0
+    });
+    let first = laptop.hub.state().unwanted_seen;
+    std::thread::sleep(Duration::from_secs(4));
+    assert!(laptop.hub.state().unwanted_seen >= first + 2);
+}
+
+#[test]
+fn a_refused_change_keeps_the_short_fallback() {
+    a_change_the_hub_will_not_take_is_sent_again_soon(Rejection::Refused);
+}
+
+#[test]
+fn an_invalid_change_keeps_the_short_fallback() {
+    a_change_the_hub_will_not_take_is_sent_again_soon(Rejection::Invalid);
+}
+
+#[test]
+fn a_changed_conflicts_folder_syncs_within_the_short_fallback() {
+    let laptop = Laptop::quick();
+    laptop.quiet_for(SLOWED);
+    let dir = laptop.env.vault.join("tasks/.conflicts");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("t-KEPT.0123456789ab.md"),
+        task("t-KEPT", "A losing version"),
+    )
+    .unwrap();
+    assert!(laptop.syncs_during(Duration::from_secs(3)) >= 1);
 }

@@ -342,7 +342,7 @@ scenario('background sync carries agent, CLI and hand edits within seconds', asy
   const within = async (what: string, act: () => Promise<unknown>, arrived: () => unknown) => {
     const from = Date.now();
     await act();
-    // The daemon's own delay is 1 s, and its fallback pass is 60 s away: 3 s means it was pushed.
+    // The daemon's own delay is 1 s, and its fallback pass is at least 60 s away: 3 s means it was pushed.
     await until(what, 3000, arrived);
     took.push(`${what}: ${Date.now() - from} ms`);
   };
