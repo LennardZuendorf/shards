@@ -57,7 +57,9 @@ The operations in `crates/shards-hub/src/main.rs` become plain function calls. `
 ## HTTP
 
 One outer layer runs before every handler, in the Worker's order: declared size, key, route, admin
-secret, bounded body read (chunked bodies too), rate limit. Status codes and bodies stay the same.
+secret, then key lookup and rate limit, then the bounded body read (chunked bodies too) and a queue place.
+The key is looked up before the body is read, unlike the Worker. Status codes and bodies stay the same.
+Headers have 10 s and a body 30 s; at most 256 connections are open.
 
 | Credential | Routes |
 |---|---|
@@ -133,8 +135,12 @@ schema version. A server that finds a newer schema refuses to start.
 | Core error or panic before step 3 | Restore the changed files in the working copy, from a pending journal first and then the volume. Nothing is stored |
 | Step 3 fails | Same restore. `/sync` returns 500 `nothing_stored`, or 507 when space is out |
 | Crash after step 3 | Startup replays the journal. Replay writes whole files, so repeating it is safe |
-| Step 4 fails | The write is committed, so reply with success. Keep the journal, refuse new writes with 503, report unhealthy, retry |
+| Step 4 fails | The write is committed, so reply with success. Keep the journal, refuse new writes, report unhealthy, retry in the background until health recovers |
 | Reply lost | The client repeats the request ID and gets the stored verdicts |
+
+A refused or failed write is 503 (pending journal) or 500 on `/sync`, both marked `nothing_stored`, and
+507 when space is out. On `/mcp` the status stays 200 and the tool result is a `hub_error`, as in the
+Worker: the `rmcp` handler cannot set 503.
 
 A lost MCP reply still has an unknown outcome, as today: the agent reads the task before it tries again.
 
@@ -142,6 +148,8 @@ A lost MCP reply still has an unknown outcome, as today: the agent reads the tas
 `records`, build the working copy, then listen.
 
 - A file edited while the hub was stopped gets a new revision.
+- A file that is not UTF-8 is never sent as deleted: only a deleted record has null text. The hub skips
+  such a record, leaves the file and logs its path.
 - A missing file becomes a delete. If more than 5 files and more than 20% are missing, the hub refuses
   to start, because a missing mount looks the same (the laptop's rule). The owner restores the files or
   runs `new-epoch`, which accepts the volume as it is.
@@ -156,8 +164,8 @@ A lost MCP reply still has an unknown outcome, as today: the agent reads the tas
 - One mutex covers the core call and its commit, for reads too. Two claims run in order, so one wins
   and the other gets the core's conflict error.
 - Calls run in `spawn_blocking`. A client that disconnects does not stop a started call.
-- At most 64 calls wait; the next gets 503 with `retry-after`. The plan measures a call on 2,000 tasks
-  before anyone adds a read path without the mutex.
+- At most 64 calls wait; the next gets 503 with `retry-after`, decided before `rmcp` runs. As in the
+  Worker, seven calls on 5,000 tasks each answer within 2 s, tested on a release build.
 
 ## Todoist
 
@@ -169,7 +177,11 @@ keeps `paused.rs` as its default until phase 5, so the Worker keeps working. The
 2. does the HTTP request with the Worker's rules: `/api/` paths only, no redirects, 30 s, 8 MiB. It waits
    and retries a 429 itself, up to three times, and tells the core client to do no retries, because that
    client would sleep while the mutex is held;
-3. takes the mutex again, reloads, and stops the run if Todoist was switched off.
+3. takes the mutex again, also on failure, and returns the reply of a request it sent.
+
+A stop (Todoist switched off, seen before a send; a failed commit; a timeout or other transport failure)
+is final for the run, because the core records a per-task error and goes on: every later exchange
+refuses, uncommitted files are restored, and the reason is recorded (nothing if switched off).
 
 - The hub adds the token at step 2. The core never sees it.
 - Native entity locks are real files, unlike in WASM. A run must hold none across an HTTP request, or
@@ -213,7 +225,8 @@ is no config file.
 
 `crates/shards-server/Dockerfile` has two stages: `rust:1.94.1` builds with `--locked`; Debian slim runs.
 Both bases are pinned by digest. The image holds the binary and CA certificates and runs as UID 10001. A
-root `.dockerignore` lists only what the build needs, so no secret or `target/` enters the context.
+root `.dockerignore` lists only what the build needs (including the sources of every workspace member,
+which Cargo requires), so no secret or `target/` enters the context.
 
 ```bash
 docker build -f crates/shards-server/Dockerfile -t shards-server .
@@ -228,7 +241,8 @@ docker run -d --name shards-hub -p 127.0.0.1:8080:8080 -v shards-data:/data \
 - **Permissions:** if `/data` is not writable, the server exits and names the UID it needs.
 - **Health:** `/health` returns 503 when a commit cannot reach the volume or SQLite cannot be read.
   `HEALTHCHECK` runs `shards-server health`.
-- **Shutdown:** SIGTERM stops new requests, finishes the running call and its commit, then exits.
+- **Shutdown:** SIGTERM stops new requests and drops open connections after 30 s; it always finishes the
+  running call and its commit, then exits.
 - **Upgrade:** back up, rebuild or pull, restart. Migrations go forward only; going back needs the backup.
 - **Backup:** stop the container and copy `/data`, or take an atomic volume snapshot.
 - **Restore:** put `/data` back and run `shards-server new-epoch` before the start. Laptops then compare
@@ -240,7 +254,7 @@ docker run -d --name shards-hub -p 127.0.0.1:8080:8080 -v shards-data:/data \
 - **Rust tests** in `crates/shards-server/tests/` replace the Worker suites for HTTP, keys, limits, sync
   and Todoist. They start the server on a free port with a temporary data folder and a fake Todoist.
 - **Crash tests** stop at each point of the write path, restart, and check files, revisions and repeated
-  requests. A second test kills the real process during a stream of writes. Fault hooks exist only in
+  requests. A second test kills the real process during `/sync` requests and repeats their IDs. Fault hooks exist only in
   test code; the image has no `/admin/test/*` route.
 - **MCP tests** compare `tools/list` with the tool table and cover scopes, batches and instructions.
 - **The e2e test** (`services/shards-hub/test/e2e.test.ts`) stays TypeScript with the real CLI and
@@ -262,7 +276,8 @@ Each phase leaves `task check` green and the Worker working until phase 5.
 4. **Image.** Dockerfile, compose example, guide, CI. Done when the full e2e passes on the image.
 5. **Worker removal.** Delete `services/shards-hub`, `crates/shards-hub`, `wrangler.jsonc` and the
    `target_family = "wasm"` branches in `src/`. Update `AGENTS.md`, `README.md`, `docs/sync.md` and
-   `docs/configuration.md`. End the TypeScript hub exception.
+   `docs/configuration.md`. End the TypeScript hub exception. The one `docs/spec` edit before wrap-up is
+   the decision's link to the Worker README, which would otherwise fail validation.
 
 Deployment and hub acceptance need the owner's host and come after phase 5.
 
