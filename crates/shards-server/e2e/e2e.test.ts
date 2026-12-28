@@ -1,7 +1,7 @@
 /**
- * Task sync end to end: two laptops running the real binaries, the real Durable Object in the local
- * Workers runtime, and a fake Todoist. Run with `pnpm test:e2e`. With `SHARDS_HUB_BIN` set, the hub
- * is that `shards-server` binary instead. `SHARDS_BIN_DIR` holds the laptops' binaries.
+ * Task sync end to end: two laptops running the real binaries, the real hub and a fake Todoist. Run
+ * with `pnpm test:e2e`. The hub is the `shards-server` binary, or the image `SHARDS_HUB_IMAGE` names.
+ * `SHARDS_BIN_DIR` holds the binaries.
  */
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -181,7 +181,7 @@ let worlds = 0;
 
 /** A hub of its own behind a fixed local address, so that it can be stopped and started again. */
 async function world(vars: Record<string, string> = {}) {
-  const server = hub(`.wrangler/e2e-${++worlds}`);
+  const server = hub(`.data/e2e-${++worlds}`);
   const sockets = new Set<Socket>();
   let target: URL | null = null;
   const proxy = createServer((from) => {

@@ -36,7 +36,7 @@ single-owner release. Their account, team and billing requirements remain later 
 
 **Status:** the container is not built and not designed in detail.
 
-**Transition:** the Cloudflare Worker ([hub service](../../../services/shards-hub/README.md),
+**Transition:** the Cloudflare Worker (hub service,
 `crates/shards-hub`, `wrangler.jsonc`) is built and tested locally and was never deployed. It
 stays in the tree until the container passes the same end-to-end test. Then it is removed, and
 the TypeScript hub language exception ends. `services/shards-remote` and `crates/shards-gateway`

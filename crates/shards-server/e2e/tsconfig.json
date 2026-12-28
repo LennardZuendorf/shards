@@ -11,7 +11,7 @@
     "verbatimModuleSyntax": true,
     "allowImportingTsExtensions": true,
     "skipLibCheck": true,
-    "types": ["@cloudflare/workers-types"]
+    "types": ["node"]
   },
-  "include": ["src/**/*.ts", "test/worker.ts", "test/todoist/worker.ts"]
+  "include": ["*.ts"]
 }

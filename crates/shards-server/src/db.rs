@@ -1,5 +1,5 @@
 //! The hub's SQLite bookkeeping: which vault files sync, the revision each record has, and the
-//! text of deleted ones. It ports the Worker's `records.ts`.
+//! text of deleted ones.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -151,7 +151,7 @@ pub fn revise(
         written: Option<(&'a str, &'a [u8])>,
         removed: Option<&'a str>,
     }
-    // Writes first, so a batch gets its revisions in the order the Worker gave them.
+    // Writes first, so a batch gets its revisions in the order of the batch: writes, then deletes.
     let writes = entries.iter().filter_map(|entry| match entry {
         Entry::Write { path, body } => Some((path.as_str(), Some(body.as_slice()))),
         Entry::Delete { .. } => None,

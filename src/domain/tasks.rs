@@ -392,7 +392,6 @@ pub(crate) fn folder(cfg: &Config, sub: &str) -> Result<PathBuf> {
 }
 
 /// Whether the tasks space resolves and at least one of its `open/` or `done/` folders exists.
-#[cfg_attr(target_family = "wasm", allow(dead_code))]
 pub(crate) fn folders_present(cfg: &Config) -> bool {
     let Ok(base) = root(cfg) else {
         return false;
@@ -808,7 +807,6 @@ pub(crate) fn persist(cfg: &Config, path: &Path, doc: &Doc, actor: Option<&str>)
 
 /// [`persist`] for a write nobody asked for: it gives way when the file is no longer the one
 /// `doc` was read from, so a delete or a newer edit wins. `false` means nothing was written.
-#[cfg(not(target_family = "wasm"))]
 pub(crate) fn persist_unchanged(
     cfg: &Config,
     path: &Path,
@@ -975,7 +973,6 @@ fn copy_to_conflicts(cfg: &Config, id: &str, content: &str) -> Result<PathBuf> {
 }
 
 /// Keep the current bytes of one task file in `.conflicts/` before a sync replaces them.
-#[cfg_attr(target_family = "wasm", allow(dead_code))]
 pub(crate) fn keep_conflict_copy(cfg: &Config, path: &Path, id: &str) -> Result<PathBuf> {
     let current = std::fs::read_to_string(path)?;
     copy_to_conflicts(cfg, id, &current)
@@ -1498,7 +1495,6 @@ pub(crate) fn claim_view(
 ) -> Result<(View<Task>, Vec<String>, bool)> {
     // The entity lock is released when this returns: the pass needs it.
     let (view, blockers) = claim_locked(cfg, id, claimer, strict, takeover, session)?;
-    #[cfg(not(target_family = "wasm"))]
     if cfg.sync.hub.is_some() && !is_terminal(&view.item.status) {
         let tentative = crate::sync::claim::confirm(cfg, id, claimer)?;
         return Ok((view, blockers, tentative));

@@ -1,16 +1,8 @@
-//! One HTTP exchange with Todoist: the only part of the client that differs by target, and
-//! the seam through which a caller supplies its own. Retries, status codes, pagination and error
-//! text stay in `client.rs`.
+//! One HTTP exchange with Todoist: the seam through which a caller supplies its own transport.
+//! Retries, status codes, pagination and error text stay in `client.rs`.
 
-#[cfg(not(target_family = "wasm"))]
 mod native;
-#[cfg(not(target_family = "wasm"))]
 pub(super) use native::Transport;
-
-#[cfg(target_family = "wasm")]
-mod paused;
-#[cfg(target_family = "wasm")]
-pub(super) use paused::Transport;
 
 /// The answer to one request.
 pub struct ExchangeReply {

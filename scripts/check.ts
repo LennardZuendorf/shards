@@ -35,8 +35,8 @@ const pnpm = (dir: string, ...argv: string[]) => run('pnpm', ['-C', dir, ...argv
 const install = (dir: string) => pnpm(dir, 'install', '--frozen-lockfile');
 const APP = 'apps/desktop';
 const REMOTE = 'services/shards-remote';
-// Its end-to-end test drives the hub server too, as a binary or as the image.
-const HUB = 'services/shards-hub';
+// The end-to-end test of the hub server, run against the binary or the image.
+const HUB = 'crates/shards-server/e2e';
 
 function spec() {
   const vibe = found('vibe') ? ['vibe', 'spec'] : ['vibe-spec'];
@@ -114,6 +114,10 @@ function lint() {
     install(REMOTE);
     pnpm(REMOTE, 'lint');
   }
+  if (has('rust')) {
+    install(HUB);
+    pnpm(HUB, 'lint');
+  }
   if (has('release')) {
     run('node', ['scripts/release/version.mjs', 'check']);
     // Explicit files from apps/desktop, which holds the compiler and the Node types.
@@ -180,7 +184,7 @@ function macos(testedAlready = false) {
 
 // Two laptops on the release CLI and daemon against one hub server, which `hub` names.
 function hubE2e(hub: NodeJS.ProcessEnv) {
-  run('node', ['--test', `${HUB}/test/e2e.test.ts`], { SHARDS_BIN_DIR: resolve('target/release'), ...hub });
+  run('node', ['--test', `${HUB}/e2e.test.ts`], { SHARDS_BIN_DIR: resolve('target/release'), ...hub });
 }
 
 // The harness puts the container on the host's network, which reaches loopback on Linux only.

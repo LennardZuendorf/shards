@@ -107,7 +107,6 @@ pub fn write_doc(spaces: &Spaces, path: &Path, doc: &Doc) -> Result<()> {
 }
 
 /// [`write_doc`], but only while the file still holds `seen`. `false` means nothing was written.
-#[cfg(not(target_family = "wasm"))]
 pub fn replace_doc(spaces: &Spaces, path: &Path, doc: &Doc, seen: Option<&str>) -> Result<bool> {
     let (resolved, text) = checked(spaces, path, doc)?;
     crate::storage::atomic::replace_unchanged(&resolved, &text, seen)

@@ -4359,18 +4359,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "shards-hub"
-version = "0.1.0"
-dependencies = [
- "assert_cmd",
- "chrono",
- "serde",
- "serde_json",
- "shards",
- "tempfile",
-]
-
-[[package]]
 name = "shards-server"
 version = "0.7.1"
 dependencies = [

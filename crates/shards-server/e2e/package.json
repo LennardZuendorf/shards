@@ -1,0 +1,18 @@
+{
+  "name": "@shards/hub-e2e",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "packageManager": "pnpm@12.6.0",
+  "scripts": {
+    "lint": "tsc",
+    "test:e2e": "node --test e2e.test.ts"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "2.4.0",
+    "@types/node": "26.6.6",
+    "typescript": "7.0.2"
+  }
+}

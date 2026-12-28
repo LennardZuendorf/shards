@@ -171,7 +171,7 @@ strict = false
 # token is never stored here: macOS keychain, else an owner-only file under
 # ~/.shards/secrets/. $SHARDS_SYNC_TOKEN overrides it.
 # [sync]
-# hub = "https://shards-hub.example.workers.dev"
+# hub = "https://hub.example.com"
 # device = "laptop"
 
 # Todoist sync. Commented out by default. A pull mirrors every project; this table

@@ -9,9 +9,7 @@ use std::path::Path;
 use crate::error::{Result, ShardsError};
 use crate::storage::trash::Placed;
 
-#[cfg(not(target_family = "wasm"))]
 mod native;
-#[cfg(not(target_family = "wasm"))]
 pub use native::write_new;
 
 /// Read `path` as UTF-8 text, then move it to the Trash, returning both. Nothing is removed

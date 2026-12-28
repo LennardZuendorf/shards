@@ -36,12 +36,8 @@ pub enum Mode {
 }
 
 /// The invoking process supplies its trash mode and platform location together.
-#[derive(Clone, Debug)]
-#[cfg_attr(
-    not(target_family = "wasm"),
-    derive(serde::Serialize, serde::Deserialize)
-)]
-#[cfg_attr(not(target_family = "wasm"), serde(deny_unknown_fields))]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Policy {
     mode: Mode,
     // OsString preserves non-UTF-8 paths across local IPC.

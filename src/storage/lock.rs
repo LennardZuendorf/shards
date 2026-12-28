@@ -5,15 +5,9 @@ use std::time::Duration;
 
 use crate::error::{Result, ShardsError};
 
-#[cfg(not(target_family = "wasm"))]
 mod native;
-#[cfg(target_family = "wasm")]
-mod single;
 
-#[cfg(not(target_family = "wasm"))]
 pub use native::{acquire, hold, is_stale, touch, LockGuard};
-#[cfg(target_family = "wasm")]
-pub use single::{acquire, hold, is_stale, touch, LockGuard};
 
 /// A lock older than this is a candidate for reclaim regardless of its contents.
 pub const LOCK_TTL: Duration = Duration::from_secs(300);

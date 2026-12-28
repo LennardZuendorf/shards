@@ -5,14 +5,12 @@
 
 use std::cell::Cell;
 use std::path::Path;
-#[cfg(not(target_family = "wasm"))]
 use std::path::PathBuf;
 use std::time::Duration;
 
 use serde::de::DeserializeOwned;
 use serde_json::Value as Json;
 
-#[cfg(not(target_family = "wasm"))]
 use super::secret::SecretStore;
 use super::transport::{Exchange, Transport};
 use crate::config::TodoistConfig;
@@ -23,7 +21,6 @@ pub const MAX_RETRIES: u32 = 3;
 /// The longest server-supplied `Retry-After` the pull will honour.
 const MAX_RETRY_AFTER_SECS: u64 = 30;
 
-#[cfg(not(target_family = "wasm"))]
 /// The `.env` files that may hold the token: one beside the config, then one in the vault root.
 pub fn dotenv_candidates(config_path: &Path, vault: &Path) -> Vec<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
@@ -37,14 +34,12 @@ pub fn dotenv_candidates(config_path: &Path, vault: &Path) -> Vec<PathBuf> {
     candidates
 }
 
-#[cfg(not(target_family = "wasm"))]
 /// The token store for this config: the configured variable, the keychain, the owner-only file,
 /// then the legacy `.env` files.
 pub fn token_store(cfg: &TodoistConfig, config_path: &Path, vault: &Path) -> SecretStore {
     SecretStore::standard(&cfg.token_env, dotenv_candidates(config_path, vault))
 }
 
-#[cfg(not(target_family = "wasm"))]
 /// Read the token through the store. An empty value counts as unset, like every other Shards
 /// environment variable. The error names the places searched, never a value.
 pub fn resolve_token(cfg: &TodoistConfig, config_path: &Path, vault: &Path) -> Result<String> {
@@ -66,7 +61,6 @@ pub fn resolve_token(cfg: &TodoistConfig, config_path: &Path, vault: &Path) -> R
     ))
 }
 
-#[cfg(not(target_family = "wasm"))]
 /// One `KEY=VALUE` line from a dotenv file, with optional `export` and matching quotes.
 pub(crate) fn read_dotenv(path: &Path, key: &str) -> Option<String> {
     let text = std::fs::read_to_string(path).ok()?;
@@ -95,13 +89,6 @@ pub(crate) fn read_dotenv(path: &Path, key: &str) -> Option<String> {
         }
     }
     None
-}
-
-/// The hosted hub's Worker holds the token and decides whether a run may start, so the core
-/// treats it as present and never sees it.
-#[cfg(target_family = "wasm")]
-pub fn resolve_token(_cfg: &TodoistConfig, _config_path: &Path, _vault: &Path) -> Result<String> {
-    Ok(String::new())
 }
 
 /// Percent-encode a pagination cursor so a base64 value survives the query string.

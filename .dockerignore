@@ -6,6 +6,8 @@
 !LICENSE
 !src/
 !crates/
+# The hub's end-to-end test is not part of the image.
+crates/shards-server/e2e
 # Cargo refuses a workspace member without its manifest and targets.
 !apps/desktop/src-tauri/Cargo.toml
 !apps/desktop/src-tauri/build.rs

@@ -2,40 +2,11 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { mkdirSync, rmSync } from 'node:fs';
 import { open, readdir, readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
-import { unstable_startWorker as startWorker } from 'wrangler';
 
 export const ADMIN = 'test-admin-secret-test-admin-secret';
-
-/** What differs between the Worker in the local runtime and the `shards-server` binary. */
-interface Backend {
-  start(vars: Record<string, string>): Promise<URL>;
-  stop(): Promise<void>;
-  files(): Promise<Record<string, string>>;
-  /** A value that changes when a Todoist run ends. */
-  runs(): Promise<string>;
-}
-
-function workerHub(persist: string): Backend {
-  let worker: Awaited<ReturnType<typeof startWorker>>;
-  let url: URL;
-  const admin = async (path: string): Promise<any> => (await fetch(new URL(path, url), { headers: { authorization: `Bearer ${ADMIN}` } })).json();
-
-  const start = async (vars: Record<string, string>) => {
-    const bindings = Object.fromEntries(Object.entries(vars).map(([name, value]) => [name, { type: 'plain_text' as const, value }]));
-    worker = await startWorker({ bindings, config: `${import.meta.dirname}/wrangler.jsonc`, dev: { server: { port: 0 }, inspector: false, logLevel: 'error', watch: false, persist } });
-    await worker.ready;
-    url = await worker.url;
-    return url;
-  };
-  return {
-    start,
-    stop: () => worker.dispose(),
-    files: () => admin('/admin/test/files'),
-    runs: async () => String(await admin('/admin/test/runs')),
-  };
-}
 
 /** Kills for the servers still running, run even if a test is cut off. */
 const servers = new Set<() => void>();
@@ -89,7 +60,7 @@ function imageServer(image: string, data: string, vars: Record<string, string>):
   return { child, kill: () => void spawnSync('docker', ['rm', '--force', name], { stdio: 'ignore' }) };
 }
 
-function serverHub(launch: (vars: Record<string, string>) => Server, data: string): Backend {
+function serverHub(launch: (vars: Record<string, string>) => Server, data: string) {
   let server: Server | null = null;
   let url: URL;
 
@@ -103,7 +74,7 @@ function serverHub(launch: (vars: Record<string, string>) => Server, data: strin
   };
 
   return {
-    async start(vars) {
+    async start(vars: Record<string, string>) {
       const started = launch({ ADMIN_SECRET: ADMIN, PORT: '0', ...vars });
       const { child, kill } = started;
       servers.add(kill);
@@ -163,17 +134,14 @@ function serverHub(launch: (vars: Record<string, string>) => Server, data: strin
 
 /**
  * One local hub with its own storage, and the ways into it: the image `SHARDS_HUB_IMAGE` names, else
- * the `shards-server` binary `SHARDS_HUB_BIN` names, else the Worker.
+ * the `shards-server` binary `SHARDS_HUB_BIN` names, else the one in `SHARDS_BIN_DIR` or `target/debug`.
  */
 export function hub(storage: string) {
   const persist = `${import.meta.dirname}/${storage}`;
   rmSync(persist, { recursive: true, force: true });
-  const { SHARDS_HUB_IMAGE: image, SHARDS_HUB_BIN: binary } = process.env;
-  const backend = image
-    ? serverHub((vars) => imageServer(image, persist, vars), persist)
-    : binary
-      ? serverHub((vars) => nativeServer(binary, persist, vars), persist)
-      : workerHub(persist);
+  const { SHARDS_HUB_IMAGE: image, SHARDS_HUB_BIN, SHARDS_BIN_DIR } = process.env;
+  const binary = SHARDS_HUB_BIN || resolve(SHARDS_BIN_DIR || `${import.meta.dirname}/../../../target/debug`, 'shards-server');
+  const backend = serverHub(image ? (vars) => imageServer(image, persist, vars) : (vars) => nativeServer(binary, persist, vars), persist);
   let url: URL;
 
   const start = async (vars: Record<string, string> = {}) => {

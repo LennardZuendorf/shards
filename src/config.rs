@@ -894,12 +894,10 @@ pub struct FirstConfig {
 }
 
 /// Longest id made from a name; it also names files (scratch, locks).
-#[cfg(not(target_family = "wasm"))]
 const MAX_MEMBER_ID_CHARS: usize = 64;
 
 /// Set up a machine with no config: create the vault folder and write what `shards init` writes,
 /// plus the person as `[core].me` and a human `[[members]]` row. Never replaces a config file.
-#[cfg(not(target_family = "wasm"))]
 pub fn create_first_config(cfg_path: &Path, vault: &Path, name: &str) -> Result<FirstConfig> {
     let name = name.trim();
     if name.is_empty() {
@@ -1049,7 +1047,7 @@ mod tests {
     #[test]
     fn a_hub_address_needs_tls_unless_it_is_loopback() {
         for good in [
-            "https://hub.example.workers.dev/",
+            "https://hub.example.com/",
             "http://127.0.0.1:8787",
             "http://localhost",
             "http://[::1]:1",

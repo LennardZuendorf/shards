@@ -1,4 +1,4 @@
-/** A Todoist that lives in the test process, for a hub that runs in the local Workers runtime. */
+/** A Todoist that lives in the test process, for the hub under test. */
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
