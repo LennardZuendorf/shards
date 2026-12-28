@@ -29,4 +29,6 @@ services:
 
 volumes:
   shards-data:
+    # The name `docker run` in the README uses, without the project prefix.
+    name: shards-data
   caddy-data:
