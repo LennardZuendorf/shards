@@ -47,11 +47,11 @@ impl Default for Options {
 
 fn lookup() -> Lookup {
     Arc::new(|_, _: Kind, key| {
-        (key == KEY).then(|| Grant {
+        Ok((key == KEY).then(|| Grant {
             id: "k1".into(),
             name: "tester".into(),
             scopes: vec!["tasks:write".into()],
-        })
+        }))
     })
 }
 

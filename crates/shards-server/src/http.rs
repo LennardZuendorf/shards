@@ -226,7 +226,7 @@ async fn health(State(hub): State<Arc<Hub>>) -> Response {
     if hub.healthy().await {
         "ok".into_response()
     } else {
-        (StatusCode::SERVICE_UNAVAILABLE, "unavailable").into_response()
+        unavailable()
     }
 }
 
@@ -286,12 +286,18 @@ async fn outer(State(outer): State<Outer>, mut request: Request, next: Next) -> 
             }
         }
         Some(Route::Key(kind)) => {
-            let grant = match bearer {
+            let found = match bearer {
                 Some(key) => outer.hub.lookup(kind, &key).await,
-                None => None,
+                None => Ok(None),
             };
-            let Some(grant) = grant else {
-                return unauthorized();
+            let grant = match found {
+                Ok(Some(grant)) => grant,
+                Ok(None) => return unauthorized(),
+                // Not a 401: a laptop takes that as final and asks to be set up again.
+                Err(error) => {
+                    eprintln!("shards-server: cannot look up a key: {error}");
+                    return unavailable();
+                }
             };
             if !outer.hub.admit(&grant.id) {
                 return too_many();
@@ -340,6 +346,10 @@ pub(crate) fn problem(status: StatusCode, message: &str) -> Response {
 
 pub(crate) fn not_found() -> Response {
     problem(StatusCode::NOT_FOUND, "not found")
+}
+
+fn unavailable() -> Response {
+    (StatusCode::SERVICE_UNAVAILABLE, "unavailable").into_response()
 }
 
 fn too_many() -> Response {

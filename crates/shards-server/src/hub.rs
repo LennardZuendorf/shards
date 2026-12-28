@@ -32,7 +32,8 @@ pub struct Grant {
 }
 
 /// Find the live key of this kind. It runs with the vault locked, so it must be quick.
-pub type Lookup = Arc<dyn Fn(&mut Vault, Kind, &str) -> Option<Grant> + Send + Sync>;
+pub type Lookup =
+    Arc<dyn Fn(&mut Vault, Kind, &str) -> rusqlite::Result<Option<Grant>> + Send + Sync>;
 
 /// One of the queue places. It is free again when the call starts, or when this is dropped.
 #[derive(Clone)]
@@ -123,7 +124,7 @@ impl Hub {
     }
 
     /// Look a key up, outside the queue.
-    pub(crate) async fn lookup(&self, kind: Kind, key: &str) -> Option<Grant> {
+    pub(crate) async fn lookup(&self, kind: Kind, key: &str) -> rusqlite::Result<Option<Grant>> {
         (self.lookup)(&mut *self.vault.lock().await, kind, key)
     }
 

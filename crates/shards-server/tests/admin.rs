@@ -302,15 +302,16 @@ async fn a_secret_is_shown_once_and_only_its_hash_is_stored() {
     let file = std::fs::read(hub.database()).unwrap();
     assert!(!file.windows(secret.len()).any(|w| w == secret.as_bytes()));
 
-    let found = keys::lookup(&c, secret, Kind::Agent, now_ms()).unwrap();
+    let find = |token: &str, kind, now| keys::lookup(&c, token, kind, now).unwrap();
+    let found = find(secret, Kind::Agent, now_ms()).unwrap();
     assert_eq!(
         (found.name.as_str(), found.id.as_str()),
         ("claude", made["id"].as_str().unwrap())
     );
-    assert!(keys::lookup(&c, secret, Kind::Agent, expires - 1).is_some());
-    assert!(keys::lookup(&c, secret, Kind::Agent, expires).is_none());
+    assert!(find(secret, Kind::Agent, expires - 1).is_some());
+    assert!(find(secret, Kind::Agent, expires).is_none());
     let forever = laptop["token"].as_str().unwrap();
-    assert!(keys::lookup(&c, forever, Kind::Device, i64::MAX).is_some());
+    assert!(find(forever, Kind::Device, i64::MAX).is_some());
 }
 
 #[tokio::test]
@@ -409,5 +410,23 @@ async fn other_admin_routes_are_not_found() {
     ] {
         let reply = admin(&hub, method, path, Value::Null).await;
         assert_eq!(error(&reply), (404, "not found".into()), "{method} {path}");
+    }
+}
+
+#[tokio::test]
+async fn a_key_that_cannot_be_looked_up_is_not_refused() {
+    let hub = start().await;
+    configure(&hub).await;
+    let made = issue(&hub, json!({"agent": "claude"})).await;
+    let token = made["token"].as_str().unwrap();
+    let c = rusqlite::Connection::open(hub.database()).unwrap();
+    for broken in [
+        "UPDATE tokens SET scopes = 'not json'",
+        "ALTER TABLE tokens RENAME TO gone",
+    ] {
+        c.execute_batch(broken).unwrap();
+        let reply = hub.request("POST", "/mcp", Some(token), b"{}").await;
+        assert_eq!(reply.status, 503, "{broken}: {}", reply.body);
+        assert!(!reply.body.contains("nothing_stored"), "{}", reply.body);
     }
 }

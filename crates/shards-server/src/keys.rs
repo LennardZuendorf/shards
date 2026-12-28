@@ -161,24 +161,31 @@ pub(crate) fn hash(secret: &str) -> String {
     hex(&Sha256::digest(secret))
 }
 
-/// The live key of this kind with this secret. A kind never passes for another.
-pub fn lookup(c: &Connection, bearer: &str, kind: Kind, now_ms: i64) -> Option<Grant> {
+/// The live key of this kind with this secret. A kind never passes for another. An error
+/// says nothing about the key: the database could not answer.
+pub fn lookup(
+    c: &Connection,
+    bearer: &str,
+    kind: Kind,
+    now_ms: i64,
+) -> rusqlite::Result<Option<Grant>> {
     let sql = "SELECT id, agent, scopes FROM tokens WHERE hash = ?1 AND kind = ?2 \
                AND revoked IS NULL AND (expires IS NULL OR expires > ?3)";
-    let row = c
-        .query_row(sql, params![hash(bearer), kind.name(), now_ms], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get::<_, String>(2)?))
+    c.query_row(sql, params![hash(bearer), kind.name(), now_ms], |row| {
+        let scopes: String = row.get(2)?;
+        let scopes = serde_json::from_str(&scopes).map_err(unreadable)?;
+        Ok(Grant {
+            id: row.get(0)?,
+            name: row.get(1)?,
+            scopes,
         })
-        .optional();
-    let (id, name, scopes) = match row {
-        Ok(row) => row?,
-        Err(error) => {
-            eprintln!("shards-server: cannot look up a key: {error}");
-            return None;
-        }
-    };
-    let scopes = serde_json::from_str(&scopes).ok()?;
-    Some(Grant { id, name, scopes })
+    })
+    .optional()
+}
+
+/// A stored value that is not the JSON it must be.
+fn unreadable(error: serde_json::Error) -> rusqlite::Error {
+    rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(error))
 }
 
 /// The settings, once an owner and a time zone are set.
@@ -196,13 +203,7 @@ pub(crate) fn settings(c: &Connection) -> rusqlite::Result<Option<Settings>> {
         return Ok(None);
     };
     let members = match get("members")? {
-        Some(json) => serde_json::from_str(&json).map_err(|error| {
-            rusqlite::Error::FromSqlConversionFailure(
-                0,
-                rusqlite::types::Type::Text,
-                Box::new(error),
-            )
-        })?,
+        Some(json) => serde_json::from_str(&json).map_err(unreadable)?,
         None => Vec::new(),
     };
     Ok(Some(Settings {
