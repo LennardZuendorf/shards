@@ -357,5 +357,5 @@ pub async fn serve(hub: Arc<Hub>, listener: tokio::net::TcpListener, stop: impl 
 
 **Files:** `AGENTS.md`, `README.md`, `docs/sync.md`, `docs/configuration.md`
 
-- [ ] **Step 1:** Replace Worker text with the container; end the TypeScript hub exception; say in `docs/sync.md` that replies are gzipped and that with a live stream the daemon's fallback pass is every 10 minutes (60 s otherwise), so `sync status` can show a last success that old; say that nothing is deployed and next is deployment and hub acceptance on the owner's host.
-- [ ] **Step 2:** `vibe spec validate --strict && node scripts/check.ts --all` → no errors, `check passed`. Commit `docs: move the hub guide to the container`.
+- [x] **Step 1:** Replace Worker text with the container; end the TypeScript hub exception; say in `docs/sync.md` that replies are gzipped and that with a live stream the daemon's fallback pass is every 10 minutes (60 s otherwise), so `sync status` can show a last success that old; say that nothing is deployed and next is deployment and hub acceptance on the owner's host.
+- [x] **Step 2:** `vibe spec validate --strict && node scripts/check.ts --all` → no errors, `check passed`. Commit `docs: move the hub guide to the container`.
