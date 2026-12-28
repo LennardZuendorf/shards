@@ -5,6 +5,7 @@ mod stream;
 
 use std::fs;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::{Extension, State};
@@ -20,14 +21,20 @@ use crate::hub::{refused, Grant, Hub, Slot, Vault, WriteError};
 
 const MAX_SYNC_BYTES: usize = 2 * 1024 * 1024;
 
-pub(crate) fn routes() -> Router<Arc<Hub>> {
+/// `silence` is how long a stream's client may send nothing before it is dropped.
+pub(crate) fn routes(silence: Duration) -> Router<Arc<Hub>> {
     let missing = || async { refused(StatusCode::NOT_FOUND, "not found") };
     Router::new()
         .route(
             "/sync",
             post(sync).fallback(missing).layer(CompressionLayer::new()),
         )
-        .route("/sync/stream", get(stream::open).fallback(missing))
+        .route(
+            "/sync/stream",
+            get(stream::open)
+                .fallback(missing)
+                .layer(Extension(stream::Silence(silence))),
+        )
         .route("/sync/restore", post(restore).fallback(missing))
         .route("/sync/todoist/files", put(upload).fallback(missing))
 }

@@ -117,7 +117,7 @@ impl Mcp {
         let instructions = self.run(context, |_, principal| {
             Ok(format!("{WORKFLOW}\n\n{}", principal.instructions()))
         });
-        instructions.await?.map_err(|_| unreadable())
+        instructions.await?.map_err(unreadable)
     }
 }
 
@@ -125,7 +125,12 @@ fn internal(why: &'static str) -> McpError {
     McpError::internal_error(why, None)
 }
 
-fn unreadable() -> McpError {
+/// The kind alone goes to the log: an error's text can quote a task or a path.
+fn unreadable(error: WriteError) -> McpError {
+    eprintln!(
+        "shards-server: cannot answer an agent's client: {}",
+        error.kind()
+    );
     internal("the hub cannot read its database")
 }
 
@@ -182,7 +187,7 @@ impl ServerHandler for Mcp {
         context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, McpError> {
         let tools = self.run(&context, |_, principal| Ok(principal.tools()));
-        let tools = tools.await?.map_err(|_| unreadable())?;
+        let tools = tools.await?.map_err(unreadable)?;
         typed(json!({"tools": tools}))
     }
 

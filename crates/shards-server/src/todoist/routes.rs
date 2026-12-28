@@ -32,6 +32,7 @@ fn failed(error: WriteError) -> Response {
         WriteError::Full | WriteError::DiskFull => StatusCode::INSUFFICIENT_STORAGE,
         _ => StatusCode::SERVICE_UNAVAILABLE,
     };
+    eprintln!("shards-server: a Todoist call failed: {}", error.kind());
     refused(status, cause(&error))
 }
 

@@ -256,6 +256,43 @@ async fn a_client_that_left_frees_its_connection() {
     assert_eq!(reply.status, 200, "{reply:?}");
 }
 
+/// One connection place, and a silence limit short enough to wait for.
+async fn start_impatient(silence: Duration) -> TestHub {
+    TestHub::start_with(Options {
+        limits: Limits {
+            connections: 1,
+            silence,
+            ..Limits::default()
+        },
+        ..Options::default()
+    })
+    .await
+}
+
+#[tokio::test]
+async fn a_silent_client_is_closed_with_1001_and_frees_its_connection() {
+    let hub = start_impatient(Duration::from_millis(300)).await;
+    let mut socket = open(&hub, KEY).await;
+    revision(&mut socket).await;
+    // Still connected, but it says nothing and reads nothing, as a sleeping laptop does.
+    let reply = hub.request("GET", "/health", None, b"").await;
+    assert_eq!(reply.status, 200, "{reply:?}");
+    assert_eq!(close_code(&mut socket).await, AWAY);
+}
+
+#[tokio::test]
+async fn a_client_that_keeps_pinging_stays_connected() {
+    let hub = start_impatient(Duration::from_secs(1)).await;
+    let mut socket = open(&hub, KEY).await;
+    revision(&mut socket).await;
+    // Twice the limit, never more than a fifth of it between two messages.
+    for _ in 0..10 {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        socket.send(Message::text("ping")).await.unwrap();
+        assert_eq!(next(&mut socket).await, Message::text("pong"));
+    }
+}
+
 #[tokio::test]
 async fn an_open_stream_gets_the_revision_after_a_restore() {
     let hub = start().await;

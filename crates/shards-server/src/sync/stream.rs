@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use axum::extract::ws::rejection::WebSocketUpgradeRejection;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
-use axum::extract::State;
+use axum::extract::{Extension, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde_json::json;
@@ -30,9 +30,15 @@ const AWAY: u16 = 1001;
 const POLICY: u16 = 1008;
 const ERROR: u16 = 1011;
 
+/// How long a client may send nothing before its socket is dropped. One that sleeps or changes
+/// network may never say that it has gone, and would keep its connection place.
+#[derive(Clone, Copy)]
+pub(crate) struct Silence(pub(crate) Duration);
+
 /// The queue place of the request ends with this call: an open stream holds none.
 pub(crate) async fn open(
     State(hub): State<Arc<Hub>>,
+    Extension(Silence(silence)): Extension<Silence>,
     headers: HeaderMap,
     upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> Response {
@@ -52,12 +58,13 @@ pub(crate) async fn open(
     let revocations = hub.revocations();
     upgrade
         .max_message_size(MAX_MESSAGE_BYTES)
-        .on_upgrade(move |socket| stream(socket, hub, key, closing, revocations))
+        .on_upgrade(move |socket| stream(socket, hub, key, silence, closing, revocations))
 }
 
 /// What woke the stream.
 enum Woke {
     Stop,
+    Silent,
     Check,
     Ping,
     Revision(u64),
@@ -67,13 +74,17 @@ async fn stream(
     mut socket: WebSocket,
     hub: Arc<Hub>,
     key: String,
+    silence: Duration,
     mut closing: watch::Receiver<bool>,
     mut revocations: watch::Receiver<()>,
 ) {
     let mut revs = hub.revs();
     // The head goes out on connect.
     revs.mark_changed();
-    let mut check = interval_at(Instant::now() + CHECK, CHECK);
+    // A shorter limit than the key check needs the shorter tick to be seen.
+    let every = CHECK.min(silence);
+    let mut check = interval_at(Instant::now() + every, every);
+    let mut heard = Instant::now();
     loop {
         let woke = tokio::select! {
             biased;
@@ -82,19 +93,28 @@ async fn stream(
                 Ok(()) => Woke::Check,
                 Err(_) => Woke::Stop,
             },
-            _ = check.tick() => Woke::Check,
+            _ = check.tick() => if heard.elapsed() < silence {
+                Woke::Check
+            } else {
+                Woke::Silent
+            },
             changed = revs.changed() => match changed {
                 Ok(()) => Woke::Revision(*revs.borrow_and_update()),
                 Err(_) => Woke::Stop,
             },
             // The server lets a client half-close, so only reading tells that it has gone.
             message = socket.recv() => match message {
-                Some(Ok(Message::Text(text))) if text.as_str() == "ping" => Woke::Ping,
-                Some(Ok(_)) => continue,
+                Some(Ok(message)) => {
+                    heard = Instant::now();
+                    match message {
+                        Message::Text(text) if text.as_str() == "ping" => Woke::Ping,
+                        _ => continue,
+                    }
+                }
                 Some(Err(_)) | None => return,
             },
         };
-        if matches!(woke, Woke::Stop) {
+        if matches!(woke, Woke::Stop | Woke::Silent) {
             return close(socket, AWAY).await;
         }
         // Before each send: a revoked or expired key gets nothing more.
@@ -109,7 +129,7 @@ async fn stream(
         let text = match woke {
             Woke::Ping => "pong".to_string(),
             Woke::Revision(rev) => json!({"rev": rev}).to_string(),
-            Woke::Check | Woke::Stop => continue,
+            Woke::Check | Woke::Stop | Woke::Silent => continue,
         };
         let sent = timeout(STALL, socket.send(Message::text(text))).await;
         if !matches!(sent, Ok(Ok(()))) {

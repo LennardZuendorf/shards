@@ -43,6 +43,7 @@ fn the_default_limits_are_the_promised_ones() {
     assert_eq!(limits.connections, 256);
     assert_eq!(limits.deadline, Duration::from_secs(30));
     assert_eq!(limits.retry, Duration::from_secs(5));
+    assert_eq!(limits.silence, Duration::from_secs(90));
 }
 
 #[tokio::test]

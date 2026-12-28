@@ -49,6 +49,8 @@ pub struct Limits {
     pub deadline: Duration,
     /// Between retries of an unfinished write.
     pub retry: Duration,
+    /// For a message from a stream's client; a laptop pings every 30 s.
+    pub silence: Duration,
 }
 
 impl Default for Limits {
@@ -60,6 +62,7 @@ impl Default for Limits {
             connections: 256,
             deadline: Duration::from_secs(30),
             retry: Duration::from_secs(5),
+            silence: Duration::from_secs(90),
         }
     }
 }
@@ -98,7 +101,7 @@ pub async fn serve_with(
 ) -> io::Result<()> {
     println!("shards-server listening on {}", listener.local_addr()?);
     let retry = tokio::spawn(retry(hub.clone(), limits.retry));
-    let app = router(hub.clone(), limits.body);
+    let app = router(hub.clone(), limits);
     let places = Arc::new(Semaphore::new(limits.connections));
     let (stopping, stopped) = watch::channel(());
     let mut connections = JoinSet::new();
@@ -240,18 +243,18 @@ struct Outer {
     body_timeout: Duration,
 }
 
-fn router(hub: Arc<Hub>, body_timeout: Duration) -> Router {
+fn router(hub: Arc<Hub>, limits: Limits) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/admin/{*path}", any(admin::serve))
         .fallback(|| async { not_found() })
         .merge(mcp::routes(hub.clone()))
-        .merge(crate::sync::routes())
+        .merge(crate::sync::routes(limits.silence))
         .merge(todoist::routes())
         .layer(middleware::from_fn_with_state(
             Outer {
                 hub: hub.clone(),
-                body_timeout,
+                body_timeout: limits.body,
             },
             outer,
         ))
