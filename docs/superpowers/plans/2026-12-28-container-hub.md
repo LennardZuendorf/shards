@@ -248,9 +248,9 @@ pub async fn serve(hub: Arc<Hub>, listener: tokio::net::TcpListener, stop: impl 
 
 **Files:** Create `tests/kill.rs`
 
-- [ ] **Step 1: Write the test** `a_killed_server_replays_and_applies_each_request_once`: spawn the binary (`env!("CARGO_BIN_EXE_shards-server")`) and send `POST /sync` requests with ids, 200 changes each (creates and appended text), so that applying takes long. SIGKILL at a varying point, restart on the same data, send the same id again; 20 rounds. Assert the stored verdicts match the volume: every accepted task is there exactly once with each appended text once, no task is reported or removed as deleted, and `head` never goes back. MCP replies cannot show this: a reply leaves only after the volume is written.
-- [ ] **Step 2:** `cargo test -p shards-server --test kill` → PASS. Prove it can fail: skip the replay call locally, see FAIL, restore.
-- [ ] **Step 3:** Commit `test(hub): kill the server during a sync`.
+- [x] **Step 1: Write the test** `a_killed_server_replays_and_applies_each_request_once`: spawn the binary (`env!("CARGO_BIN_EXE_shards-server")`) and send `POST /sync` requests with ids, 200 changes each (creates and appended text), so that applying takes long. SIGKILL at a varying point, restart on the same data, send the same id again; 20 rounds. Assert the stored verdicts match the volume: every accepted task is there exactly once with each appended text once, no task is reported or removed as deleted, and `head` never goes back. MCP replies cannot show this: a reply leaves only after the volume is written.
+- [x] **Step 2:** `cargo test -p shards-server --test kill` → PASS. Prove it can fail: skip the replay call locally, see FAIL, restore.
+- [x] **Step 3:** Commit `test(hub): kill the server during a sync`.
 
 ### Task 11: WebSocket stream and slower fallback pass
 
