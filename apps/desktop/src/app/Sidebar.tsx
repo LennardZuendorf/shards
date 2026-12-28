@@ -409,7 +409,8 @@ export function AppSidebar() {
   const labelsError = open.isError && !open.data;
   const projectsError = projects.isError && !projects.data;
   const is = (n: RouteName) => route.name === n;
-  const highlighted = shellRoutes().includes(route.name) ? route.name : null;
+  // Footer routes are buttons outside the list, so they have no row for the pill.
+  const highlighted = shellRoutes().includes(route.name) && !SIDEBAR_FOOTER.includes(route.name) ? route.name : null;
   const navItem = (n: RouteName) => {
     if (n === "inbox") return <NavItem key={n} name={n} to={paths.inbox()} active={is(n)} badge={counts.inbox} />;
     if (n === "today")

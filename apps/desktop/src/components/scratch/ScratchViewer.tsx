@@ -179,9 +179,12 @@ export function ScratchViewer({ agent, name, onClose }: { agent: string; name: s
   return (
     <div className="flex h-full min-h-0 flex-col">
       <Bar onClose={onClose}>
-        <MemberAvatar id={agent} size="sm" />
-        <div className="min-w-0 truncate text-[13px]">
-          <span className="text-muted-foreground">{who} /</span> <span className="font-mono font-medium">{name}</span>
+        {/* The title keeps its full width; the controls take a second line when they do not fit. */}
+        <div className="flex min-w-0 items-center gap-2">
+          <MemberAvatar id={agent} size="sm" />
+          <div data-testid="scratch-title" title={`${who} / ${name}`} className="min-w-0 truncate text-[13px]">
+            <span className="text-muted-foreground">{who} /</span> <span className="font-mono font-medium">{name}</span>
+          </div>
         </div>
         {live === "live" && (
           <span className="inline-flex items-center gap-1.5 rounded-full bg-status-working/10 px-2 py-0.5 text-xs font-medium text-status-working">
@@ -388,11 +391,13 @@ export function ScratchViewer({ agent, name, onClose }: { agent: string; name: s
 
 function Bar({ children, onClose }: { children: ReactNode; onClose: () => void }) {
   return (
-    <div className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
-      {children}
-      <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label="Close" className="shrink-0">
-        <XIcon />
-      </Button>
+    <div className="flex shrink-0 items-start gap-2 border-b px-4">
+      <div className="flex min-h-12 min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 py-2">{children}</div>
+      <div className="flex h-12 shrink-0 items-center">
+        <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label="Close">
+          <XIcon />
+        </Button>
+      </div>
     </div>
   );
 }

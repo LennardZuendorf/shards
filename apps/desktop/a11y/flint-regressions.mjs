@@ -236,6 +236,78 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
     } finally { await context.close(); }
   });
 
+  // Notes and Memories draw their own panels, so their title row belongs on the frame.
+  for (const [route, action] of [["notes", null], ["memories", "Add memory"]]) await check(`overlay layout keeps the ${route} title row on the frame above its panels`, async () => {
+    const { context, page } = await create({ data: taskData(), nativeToolbar: true, platform: "MacIntel", hash: "#/today" });
+    try {
+      for (const [width, sidebar] of [[900, "open"], [1280, "open"], [1900, "open"], [1280, "collapsed"]]) {
+        await page.setViewportSize({ width, height: 900 });
+        if (sidebar === "collapsed") await page.locator('header[aria-label="Window toolbar"]').getByRole("button", { name: "Toggle Sidebar" }).click();
+        await routeTo(page, `#/${route}`);
+        const title = page.getByRole("heading", { level: 1, name: route === "notes" ? "Notes" : "Memories", exact: true });
+        await expect(title).toBeVisible();
+        if (action) await expect(page.getByRole("button", { name: action })).toBeVisible();
+        // The view is lazy: with no panel on screen the gap below would be Infinity and pass.
+        await expect(page.locator("#main .bg-card").first()).toBeVisible();
+        const layout = await title.evaluate(el => {
+          const header = el.closest("header");
+          const panels = [...document.querySelectorAll("#main .bg-card")];
+          return {
+            boxed: !!header.closest("[data-panel]"),
+            drag: header.getAttribute("data-tauri-drag-region"),
+            top: header.getBoundingClientRect().top,
+            gap: Math.min(...panels.map(panel => panel.getBoundingClientRect().top)) - header.getBoundingClientRect().bottom,
+          };
+        });
+        assert.deepEqual({ boxed: layout.boxed, drag: layout.drag }, { boxed: false, drag: "deep" }, `${width} ${sidebar}`);
+        assert.ok(layout.top >= 48, "the title row stays below the window buttons");
+        assert.ok(layout.gap >= 0, `panels start below the title row at ${width} ${sidebar}, got ${layout.gap}`);
+      }
+      await routeTo(page, "#/today");
+      assert.equal(await page.locator("[data-panel] header nav[aria-label=Breadcrumb]").count(), 1, "other routes keep the title row in their panel");
+    } finally { await context.close(); }
+  });
+
+  await check("overlay layout shows the whole scratchpad title beside the list", async () => {
+    const data = taskData();
+    data.scratch = [{ type: "scratch", agent: "claude-code", name: "current-session", created: "2026-10-18T09:00:00Z", updated: new Date().toISOString(), body: "Scratch base" }];
+    const { context, page } = await create({ data, nativeToolbar: true, platform: "MacIntel", hash: "#/scratch/claude-code/current-session" });
+    try {
+      for (const width of [900, 1280, 1900]) {
+        await page.setViewportSize({ width, height: 900 });
+        await waitForLayout(page);
+        const title = page.getByTestId("scratch-title");
+        await expect(title).toBeVisible();
+        await expect.poll(() => title.evaluate(el => el.scrollWidth - el.clientWidth), { message: `title is clipped at ${width}` }).toBeLessThanOrEqual(0);
+        await expect(page.getByRole("radio", { name: "Rendered" })).toBeVisible();
+        await expect(page.getByRole("button", { name: "Close", exact: true })).toBeVisible();
+        // The Live badge belongs to the title, on one line or two.
+        const badge = await page.locator("aside").getByText("Live", { exact: true }).boundingBox();
+        const name = await title.boundingBox();
+        const aside = await page.locator("aside").filter({ has: title }).boundingBox();
+        if (badge.y < name.y + name.height) {
+          const gap = badge.x - (name.x + name.width);
+          assert.ok(gap >= 0 && gap <= 24, `the Live badge follows the title at ${width}, gap ${gap}`);
+        } else assert.ok(badge.x - aside.x <= 24, `a wrapped Live badge starts the line under the title at ${width}`);
+      }
+    } finally { await context.close(); }
+  });
+
+  await check("sidebar selection leaves no pill on a route without a row", async () => {
+    const { context, page } = await create({ hash: "#/notes" });
+    try {
+      const pill = page.locator("[data-slot=sidebar-content] [data-slot=motion-highlight]");
+      await expect(pill).toHaveCount(1);
+      // Settings is a footer button and a project has its own row mark: neither is under the pill.
+      for (const hash of ["#/settings", "#/project/n-project1"]) {
+        await routeTo(page, "#/notes");
+        await expect(pill).toHaveCount(1);
+        await routeTo(page, hash);
+        await expect(pill).toHaveCount(0);
+      }
+    } finally { await context.close(); }
+  });
+
   await check("macOS toolbar controls remain reachable while panes resize", async () => {
     const data = taskData();
     data.tasks[0].path = "/fixture/tasks/t-a11y1.md";

@@ -39,12 +39,12 @@ import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { chromium } from "@playwright/test";
+import { freePort, sleep, waitForHttp } from "./real-host.ts";
 import { documentsNaming } from "./vault-files.mjs";
 
 const execFileP = promisify(execFile);
@@ -64,32 +64,6 @@ const flag = (name) => argv.includes(`--${name}`);
 const keep = flag("keep");
 const shardsBin = path.resolve(root, process.env.SHARDS_BIN ?? "target/release/shards");
 const hostBin = path.resolve(root, process.env.SHARDS_HOST_BIN ?? "target/release/shards-host");
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-const freePort = async () => {
-  const server = createServer();
-  await new Promise((r) => server.listen(0, "127.0.0.1", r));
-  const { port } = server.address();
-  await new Promise((r) => server.close(r));
-  return port;
-};
-
-const waitForHttp = async (url, what, timeoutMs = 30_000) => {
-  const until = Date.now() + timeoutMs;
-  let last = "";
-  while (Date.now() < until) {
-    try {
-      const r = await fetch(url, { signal: AbortSignal.timeout(2_000) });
-      if (r.ok) return;
-      last = `HTTP ${r.status}`;
-    } catch (e) {
-      last = e.message;
-    }
-    await sleep(150);
-  }
-  throw new Error(`${what} did not answer ${url} within ${timeoutMs} ms (${last})`);
-};
 
 const tail = (lines, n = 25) => lines.slice(-n).join("\n");
 

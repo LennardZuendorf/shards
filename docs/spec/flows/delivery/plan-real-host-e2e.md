@@ -1,6 +1,6 @@
 ---
 type: flow
-updated: 2026-12-24
+updated: 2026-12-28
 ---
 
 # plan: Real-host desktop workflows (M1 evidence harness)
@@ -34,6 +34,12 @@ talked to `shards-host`. This flow is the frame M1's five workflows run in
 
 The tally step fails the job unless all five rows ran and every UI id equals its CLI id: a workflow
 that silently stopped running would otherwise make the job look better, not worse.
+
+## Second suite: the other views
+
+The same command then runs `apps/desktop/e2e/views-workflow.ts` on a second, fully seeded demo
+vault: every route except saved views in the browser and macOS overlay layouts, memories, scratchpads, notes, projects,
+the command menu and sidebar state after a reload.
 
 ## Not covered
 
