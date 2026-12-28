@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+use std::io;
+use std::pin::pin;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
@@ -46,29 +48,38 @@ fn serve(env: Env) -> ExitCode {
              spaces; the admin routes answer 503"
         );
     }
-    let port = env.port;
-    let hub = match Hub::open(env, Arc::new(|_| Ok(()))) {
-        Ok(hub) => hub,
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => runtime,
         Err(error) => return fail(error),
     };
-    let served = tokio::runtime::Runtime::new().and_then(|runtime| {
-        runtime.block_on(async {
-            let mut terminate = signal(SignalKind::terminate())?;
-            let mut interrupt = signal(SignalKind::interrupt())?;
-            let listener = TcpListener::bind(("0.0.0.0", port)).await?;
-            http::serve(hub, listener, async move {
-                tokio::select! {
-                    _ = terminate.recv() => {}
-                    _ = interrupt.recv() => {}
-                }
-            })
-            .await
-        })
-    });
+    let served = runtime.block_on(run(env));
+    // A stop during the open leaves it running; the journal recovers, as after a kill.
+    runtime.shutdown_background();
     match served {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => fail(error),
     }
+}
+
+async fn run(env: Env) -> io::Result<()> {
+    // Before the open, which can wait 30 s: as PID 1 of a container, a signal without a handler
+    // is ignored.
+    let mut terminate = signal(SignalKind::terminate())?;
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    let mut stop = pin!(async move {
+        tokio::select! {
+            _ = terminate.recv() => {}
+            _ = interrupt.recv() => {}
+        }
+    });
+    let port = env.port;
+    let opening = tokio::task::spawn_blocking(move || Hub::open(env, Arc::new(|_| Ok(()))));
+    let hub = tokio::select! {
+        () = &mut stop => return Ok(()),
+        opened = opening => opened.map_err(io::Error::other)?.map_err(io::Error::other)?,
+    };
+    let listener = TcpListener::bind(("0.0.0.0", port)).await?;
+    http::serve(hub, listener, stop).await
 }
 
 /// The container's health check: exit 0 when the running server answers 200.

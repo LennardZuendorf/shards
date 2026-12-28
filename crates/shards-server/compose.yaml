@@ -1,0 +1,32 @@
+# The hub behind Caddy, which gets the TLS certificate. Put ADMIN_SECRET in hub.env next to this
+# file, then, from the repository root:
+#   HUB_DOMAIN=hub.example.com docker compose -f crates/shards-server/compose.yaml up -d --build
+name: shards
+
+services:
+  hub:
+    build:
+      context: ../..
+      dockerfile: crates/shards-server/Dockerfile
+    image: shards-server
+    env_file: hub.env
+    volumes:
+      - shards-data:/data
+    restart: unless-stopped
+    stop_grace_period: 60s
+
+  caddy:
+    image: caddy:2
+    environment:
+      HUB_DOMAIN: ${HUB_DOMAIN:?set HUB_DOMAIN to the name the hub is reached at}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    restart: unless-stopped
+
+volumes:
+  shards-data:
+  caddy-data:

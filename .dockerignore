@@ -1,0 +1,21 @@
+# The build context of crates/shards-server/Dockerfile: only what is listed here.
+*
+!Cargo.toml
+!Cargo.lock
+!rust-toolchain.toml
+!LICENSE
+!src/
+!crates/
+# Cargo refuses a workspace member without its manifest and targets.
+!apps/desktop/src-tauri/Cargo.toml
+!apps/desktop/src-tauri/build.rs
+!apps/desktop/src-tauri/src/
+# Compiled into the core by src/mcp/guide.rs.
+!plugins/shards/skills/
+# Never in the context, wherever they are.
+**/.env
+**/.env.*
+**/*.env
+**/target
+**/node_modules
+**/*.profraw

@@ -1,10 +1,14 @@
 //! The binary: its warning, its `health` command and its exit on SIGTERM.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::thread;
+use std::time::Duration;
 
+use rustix::fs::{flock, FlockOperation};
 use rustix::process::{kill_process, Pid, Signal};
 
 fn server(args: &[&str], data: &Path, port: &str) -> Command {
@@ -56,4 +60,19 @@ fn serve_warns_about_an_unusable_secret_answers_health_and_stops_on_sigterm() {
 
     let health = server(&["health"], data.path(), &port).status().unwrap();
     assert_eq!(health.code(), Some(1));
+}
+
+#[test]
+fn sigterm_while_the_start_waits_for_the_data_folder_stops_cleanly() {
+    let data = tempfile::tempdir().unwrap();
+    let held = File::create(data.path().join("hub.lock")).unwrap();
+    flock(&held, FlockOperation::LockExclusive).unwrap();
+    let mut child = server(&["serve"], data.path(), "0").spawn().unwrap();
+    // Nothing is printed while the start waits, so give the process time to get there.
+    thread::sleep(Duration::from_secs(1));
+
+    kill_process(Pid::from_child(&child), Signal::TERM).unwrap();
+
+    // Without a handler the signal kills the process; as PID 1 of a container it is ignored.
+    assert_eq!(child.wait().unwrap().code(), Some(0));
 }
