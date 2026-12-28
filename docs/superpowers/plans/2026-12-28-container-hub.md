@@ -347,11 +347,11 @@ pub async fn serve(hub: Arc<Hub>, listener: tokio::net::TcpListener, stop: impl 
 - Delete: `services/shards-hub/`, `crates/shards-hub/`, `src/todoist/transport/paused.rs`, `src/storage/lock/single.rs`
 - Modify: `Cargo.toml`, `scripts/check.ts`, `.github/workflows/ci.yml`, `.dockerignore`, `docs/spec/decisions/hosted-hub.md` (link only, through the `spec` skill), every `target_family = "wasm"` site (`grep -rn 'target_family' src Cargo.toml`)
 
-- [ ] **Step 1:** Move the three files; drop the Worker backend and `wrangler`; `lint` runs `tsc` (strict) and `check.ts lint` runs it for `rust`.
-- [ ] **Step 2:** Delete the Worker, the hub crate and the WASM branches; `test/wrangler.jsonc` goes with the folder.
-- [ ] **Step 3:** Through the `spec` skill, turn the link to `services/shards-hub/README.md` in the decision into plain text; change nothing else. `vibe spec validate --strict` → no errors.
-- [ ] **Step 4:** `grep -rniE 'wasm|wrangler|shards-hub/' src crates scripts .github Cargo.toml` → no hit except the hub's device name `shards-hub`.
-- [ ] **Step 5:** `node scripts/check.ts --all` → `check passed`. Commit `refactor(hub): remove the Worker`.
+- [x] **Step 1:** Move the three files; drop the Worker backend and `wrangler`; `lint` runs `tsc` (strict) and `check.ts lint` runs it for `rust`.
+- [x] **Step 2:** Delete the Worker, the hub crate and the WASM branches; `test/wrangler.jsonc` goes with the folder.
+- [x] **Step 3:** Through the `spec` skill, turn the link to `services/shards-hub/README.md` in the decision into plain text; change nothing else. `vibe spec validate --strict` → no errors.
+- [x] **Step 4:** `grep -rniE 'wasm|wrangler|shards-hub/' src crates scripts .github Cargo.toml` → no hit except the hub's device name `shards-hub`.
+- [x] **Step 5:** `node scripts/check.ts --all` → `check passed`. Commit `refactor(hub): remove the Worker`.
 
 ### Task 19: Docs
 
