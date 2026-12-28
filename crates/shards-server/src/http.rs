@@ -23,6 +23,7 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{watch, OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinSet;
+use tokio::time::Sleep;
 
 use crate::hub::{Hub, Kind};
 
@@ -35,6 +36,8 @@ pub struct Limits {
     pub header: Duration,
     /// To receive the request body.
     pub body: Duration,
+    /// For a write the client does not take; idle time does not count.
+    pub write: Duration,
     /// Open connections; the next one waits.
     pub connections: usize,
     /// For open connections to finish after a stop.
@@ -48,6 +51,7 @@ impl Default for Limits {
         Limits {
             header: Duration::from_secs(10),
             body: Duration::from_secs(30),
+            write: Duration::from_secs(30),
             connections: 256,
             deadline: Duration::from_secs(30),
             retry: Duration::from_secs(5),
@@ -99,6 +103,8 @@ pub async fn serve_with(
         };
         let io = TokioIo::new(Counted {
             stream,
+            write_limit: limits.write,
+            stalled: None,
             _place: place,
         });
         let connection = http1::Builder::new()
@@ -140,9 +146,13 @@ async fn retry(hub: Arc<Hub>, every: Duration) {
     }
 }
 
-/// A socket that holds its connection place, also after an upgrade.
+/// A socket that holds its connection place, also after an upgrade. A write the client does not
+/// take within the limit fails, which closes the connection and frees the place.
 struct Counted {
     stream: TcpStream,
+    write_limit: Duration,
+    /// Runs only while a write is blocked.
+    stalled: Option<Pin<Box<Sleep>>>,
     _place: OwnedSemaphorePermit,
 }
 
@@ -162,9 +172,23 @@ impl AsyncWrite for Counted {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
-        Pin::new(&mut self.stream).poll_write(cx, buf)
+        let this = &mut *self;
+        if let Poll::Ready(written) = Pin::new(&mut this.stream).poll_write(cx, buf) {
+            this.stalled = None;
+            return Poll::Ready(written);
+        }
+        let limit = this.write_limit;
+        let timer = this
+            .stalled
+            .get_or_insert_with(|| Box::pin(tokio::time::sleep(limit)));
+        timer
+            .as_mut()
+            .poll(cx)
+            .map(|()| Err(io::ErrorKind::TimedOut.into()))
     }
 
+    // `poll_write_vectored` keeps its default, which goes through `poll_write`. A TCP flush and
+    // shutdown never wait for the client, so they need no timer.
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         Pin::new(&mut self.stream).poll_flush(cx)
     }

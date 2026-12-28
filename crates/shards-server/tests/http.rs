@@ -52,6 +52,7 @@ fn the_default_limits_are_the_promised_ones() {
     let limits = Limits::default();
     assert_eq!(limits.header, Duration::from_secs(10));
     assert_eq!(limits.body, Duration::from_secs(30));
+    assert_eq!(limits.write, Duration::from_secs(30));
     assert_eq!(limits.connections, 256);
     assert_eq!(limits.deadline, Duration::from_secs(30));
     assert_eq!(limits.retry, Duration::from_secs(5));
@@ -368,4 +369,49 @@ async fn stop_waits_for_a_running_core_call() {
         .unwrap();
     hub.stop().await;
     assert!(done.load(Ordering::SeqCst));
+}
+
+fn one_place_with_a_short_write_limit() -> Options {
+    Options {
+        limits: Limits {
+            write: Duration::from_millis(300),
+            connections: 1,
+            ..Limits::default()
+        },
+        ..Options::default()
+    }
+}
+
+#[tokio::test]
+async fn a_client_that_never_reads_loses_its_connection_place() {
+    let hub = TestHub::start_with(one_place_with_a_short_write_limit()).await;
+    // A small receive buffer, so the replies back up after little data.
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.set_recv_buffer_size(4096).unwrap();
+    let stream = socket.connect(hub.addr).await.unwrap();
+    let (_unread, mut write) = stream.into_split();
+    let pipeline = head("GET", "/nope", None, "").repeat(200_000);
+    let sender = tokio::spawn(async move {
+        // It fails when the server closes the connection.
+        let _ = write.write_all(&pipeline).await;
+        write
+    });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    assert_eq!(hub.request("GET", "/health", None, b"").await.status, 200);
+    sender.abort();
+}
+
+#[tokio::test]
+async fn an_idle_connection_outlives_the_write_limit() {
+    let hub = TestHub::start_with(one_place_with_a_short_write_limit()).await;
+    let mut stream = hub.connect().await;
+    for _ in 0..2 {
+        stream
+            .write_all(&head("GET", "/health", None, ""))
+            .await
+            .unwrap();
+        assert_eq!(read_reply(&mut stream).await.status, 200);
+        tokio::time::sleep(Duration::from_millis(600)).await;
+    }
 }
