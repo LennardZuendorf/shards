@@ -14,7 +14,7 @@ use serde_json::Value as Json;
 
 #[cfg(not(target_family = "wasm"))]
 use super::secret::SecretStore;
-use super::transport::Transport;
+use super::transport::{Exchange, Transport};
 use crate::config::TodoistConfig;
 use crate::error::{Result, ShardsError};
 
@@ -126,14 +126,19 @@ fn task_path(id: &str, suffix: &str) -> String {
 
 /// A blocking Todoist client scoped to one pull.
 pub struct Client {
-    transport: Transport,
+    transport: Box<dyn Exchange>,
     retries: Cell<u32>,
 }
 
 impl Client {
     pub fn new(base_url: &str, token: String) -> Client {
+        Client::with_exchange(Box::new(Transport::new(base_url, token)))
+    }
+
+    /// A client whose requests go through `exchange`, which holds any credential.
+    pub(crate) fn with_exchange(exchange: Box<dyn Exchange>) -> Client {
         Client {
-            transport: Transport::new(base_url, token),
+            transport: exchange,
             retries: Cell::new(0),
         }
     }
@@ -244,12 +249,12 @@ impl Client {
                 .map_err(|error| {
                     ShardsError::Validation(format!("todoist: {method} {path} failed: {error}"))
                 })?;
-            let status = response.status();
+            let status = response.status;
             if status == 429 {
-                if attempt == Transport::RETRIES {
+                if attempt == self.transport.retries() {
                     return Err(http_error(method, path, status));
                 }
-                let wait = retry_after(response.retry_after_secs(), attempt);
+                let wait = retry_after(response.retry_after_secs, attempt);
                 self.retries.set(self.retries.get() + 1);
                 attempt += 1;
                 if !wait.is_zero() {
@@ -264,7 +269,7 @@ impl Client {
                 return Err(http_error(method, path, status));
             }
             let text = response
-                .text()
+                .body
                 .ok_or_else(|| invalid_shape(method, path, "the body was not readable"))?;
             if payload.is_some() && text.trim().is_empty() {
                 return Ok(Json::Null);

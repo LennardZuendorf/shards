@@ -12,11 +12,12 @@ use chrono::NaiveDateTime;
 use serde_json::{json, Map, Value as Json};
 
 use super::base::{self, Base};
-use super::client;
+use super::client::Client;
 use super::merge::{self, Field, Merge};
 use super::model::{Desired, Project, Section, Snapshot, TaskIn};
 use super::status::{self, Counts, Source, SyncLock};
 use super::store::{self, Applied, VaultTask};
+use super::transport::Exchange;
 use super::{
     apply_pull, desired_for, fetch, is_pushed, release_returned, todoist_cfg, Action, Remote,
     Report, TaskReport,
@@ -405,11 +406,35 @@ impl SyncReport {
 /// ([`SyncOptions::deferring_outcome`]) records the outcome itself, so it can publish it and
 /// `next_due` in one update.
 pub fn sync(cfg: &Config, config_path: &Path, options: SyncOptions) -> Result<SyncOutcome> {
+    // The error every command gives for a missing token, naming where it was looked for.
+    let connect = || super::connect(cfg, config_path).map(|(_, client)| client);
+    sync_connected(cfg, config_path, options, connect)
+}
+
+/// [`sync`] over the caller's `exchange`, which holds the credential: no token is resolved or
+/// read. Locks, status and report are the same.
+pub fn sync_with(
+    cfg: &Config,
+    config_path: &Path,
+    options: SyncOptions,
+    exchange: Box<dyn Exchange>,
+) -> Result<SyncOutcome> {
+    let connect = || Ok(Client::with_exchange(exchange));
+    sync_connected(cfg, config_path, options, connect)
+}
+
+/// The one sync. `connect` makes the client, only once the run may start.
+fn sync_connected(
+    cfg: &Config,
+    config_path: &Path,
+    options: SyncOptions,
+    connect: impl FnOnce() -> Result<Client>,
+) -> Result<SyncOutcome> {
     // A missing [todoist] section is a config error: no lock, no status.
-    let todoist = todoist_cfg(cfg)?;
+    todoist_cfg(cfg)?;
     super::refuse_linked(cfg)?;
     if options.dry_run {
-        let report = run(cfg, config_path, true, None)?;
+        let report = run(cfg, connect()?, true, None)?;
         return Ok(SyncOutcome::Done(Box::new(report)));
     }
     let vault = cfg.vault();
@@ -422,15 +447,17 @@ pub fn sync(cfg: &Config, config_path: &Path, options: SyncOptions) -> Result<Sy
         super::refuse_linked(&crate::config::load_config(Some(config_path), Some(vault))?)?;
     }
     // The status is advisory: a sync never fails because it could not be written.
-    // The same error every command gives, naming where the token was looked for.
-    if let Err(error) = client::resolve_token(todoist, config_path, vault) {
-        if options.record_outcome {
-            let _ = status::record_no_token(vault, options.source, None);
+    let client = match connect() {
+        Ok(client) => client,
+        Err(error) => {
+            if options.record_outcome {
+                let _ = status::record_no_token(vault, options.source, None);
+            }
+            return Err(error);
         }
-        return Err(error);
-    }
+    };
     let _ = status::record_running(vault, options.source);
-    match run(cfg, config_path, false, Some(&lock)) {
+    match run(cfg, client, false, Some(&lock)) {
         Ok(report) => {
             if options.record_outcome {
                 let _ = status::record_ok(vault, options.source, report.counts(), None);
@@ -447,13 +474,8 @@ pub fn sync(cfg: &Config, config_path: &Path, options: SyncOptions) -> Result<Sy
 }
 
 /// One merge pass. `lock` is refreshed per task so a long run is never reclaimed as stale.
-fn run(
-    cfg: &Config,
-    config_path: &Path,
-    dry_run: bool,
-    lock: Option<&SyncLock>,
-) -> Result<SyncReport> {
-    let remote = fetch(cfg, config_path)?;
+fn run(cfg: &Config, client: Client, dry_run: bool, lock: Option<&SyncLock>) -> Result<SyncReport> {
+    let remote = fetch(cfg, client)?;
     let todoist = todoist_cfg(cfg)?;
     let vault_dir = cfg.vault();
 

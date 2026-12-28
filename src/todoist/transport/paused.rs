@@ -7,6 +7,8 @@ use std::io::{Read, Write};
 use serde::Deserialize;
 use serde_json::json;
 
+use super::{Exchange, ExchangeReply};
+
 const HTTP_FILE: &str = "/run/http";
 
 /// Holds nothing: the address and the token never enter the module.
@@ -19,19 +21,19 @@ pub(crate) struct Reply {
 }
 
 impl Transport {
-    /// The host has already retried a 429.
-    pub(crate) const RETRIES: u32 = 0;
-
     pub(crate) fn new(_base_url: &str, _token: String) -> Transport {
         Transport
     }
+}
 
+/// The host has already retried a 429, so the default of no retries applies.
+impl Exchange for Transport {
     /// One open per request. A payload makes it a POST.
-    pub(crate) fn exchange(
+    fn exchange(
         &self,
         path: &str,
         payload: Option<&str>,
-    ) -> std::result::Result<Reply, String> {
+    ) -> std::result::Result<ExchangeReply, String> {
         let method = if payload.is_some() { "POST" } else { "GET" };
         let request = json!({ "method": method, "path": path, "body": payload }).to_string();
         let mut file = std::fs::OpenOptions::new()
@@ -44,20 +46,12 @@ impl Transport {
         let mut text = String::new();
         file.read_to_string(&mut text)
             .map_err(|error| error.to_string())?;
-        serde_json::from_str(&text).map_err(|_| "the host sent an unreadable reply".to_string())
-    }
-}
-
-impl Reply {
-    pub(crate) fn status(&self) -> u16 {
-        self.status
-    }
-
-    pub(crate) fn retry_after_secs(&self) -> Option<u64> {
-        None
-    }
-
-    pub(crate) fn text(self) -> Option<String> {
-        Some(self.body)
+        let reply: Reply = serde_json::from_str(&text)
+            .map_err(|_| "the host sent an unreadable reply".to_string())?;
+        Ok(ExchangeReply {
+            status: reply.status,
+            retry_after_secs: None,
+            body: Some(reply.body),
+        })
     }
 }
