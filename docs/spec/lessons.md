@@ -1277,3 +1277,9 @@ after credential repair. Never print the secret while diagnosing repository perm
 **Pattern:** the macOS overlay moved the title row into the main panel. Notes and Memories draw their own panels, so they broke only under `data-macos-titlebar="overlay"`. The overlay checks visited task, agent and scratch routes and stayed green.
 **Rule:** a layout branch behind a platform flag gets a browser check for each view shape, including views that draw their own panels. Set the flag in Chromium before app scripts run, and state that WebKit and the real window remain unchecked.
 **Tags:** desktop, macos, titlebar, a11y-harness, layout
+
+### A new transport must report an unknown outcome on every route
+**Pattern:** the hub's MCP route and its sync route each answered a failed commit with a definite result, although the write could have happened. The core already kept the outcome unknown, and the final review found both routes separately.
+**Rule:** when a server or adapter adds a route over a write, map the unknown outcome on that route and test it with a commit whose result cannot be read back. Never say that nothing was stored unless that is proven.
+**Tags:** server, mcp, sync, errors
+**Date:** 2026-12-28
