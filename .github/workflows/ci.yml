@@ -103,6 +103,7 @@ jobs:
           cache-dependency-path: |
             apps/desktop/pnpm-lock.yaml
             services/shards-remote/pnpm-lock.yaml
+            crates/shards-server/e2e/pnpm-lock.yaml
       - if: contains(needs.changes.outputs.parts, 'rust')
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - name: Install pinned actionlint with its Go toolchain
@@ -175,7 +176,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.e2e == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # A cold image build compiles the hub server inside Docker, without the Rust cache.
+    timeout-minutes: 45
     env:
       PARTS: ${{ needs.changes.outputs.parts }}
       DESKTOP: ${{ inputs.desktop != false }}
@@ -192,7 +194,9 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
-          cache-dependency-path: apps/desktop/pnpm-lock.yaml
+          cache-dependency-path: |
+            apps/desktop/pnpm-lock.yaml
+            crates/shards-server/e2e/pnpm-lock.yaml
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - if: inputs.desktop != false
         run: |
