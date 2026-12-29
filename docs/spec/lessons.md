@@ -1283,3 +1283,8 @@ after credential repair. Never print the secret while diagnosing repository perm
 **Rule:** when a server or adapter adds a route over a write, map the unknown outcome on that route and test it with a commit whose result cannot be read back. Never say that nothing was stored unless that is proven.
 **Tags:** server, mcp, sync, errors
 **Date:** 2026-12-28
+
+### A byte cap is not a memory cap
+
+**Rule:** Bound what a parser allocates, not only the bytes it reads. Small JSON values cost tens of times their size in memory. Measure the worst input before calling a scanner alert a false positive.
+**Tags:** security, server, review
