@@ -1,7 +1,7 @@
 {
   "name": "shards",
   "description": "Coordinate notes, tasks, memories, scratch and assets over one shared Markdown vault with MCP tools and workflow skills.",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "author": {
     "name": "Lennard Zundorf"
   },
