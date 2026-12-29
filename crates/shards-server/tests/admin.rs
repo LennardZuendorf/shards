@@ -154,7 +154,7 @@ fn secrets_are_32_random_bytes() {
         let rest = secret.strip_prefix("shards_").unwrap();
         assert_eq!(rest.len(), 43);
         let url_safe = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
-        assert!(rest.chars().all(url_safe), "{secret}");
+        assert!(rest.chars().all(url_safe));
     }
 }
 
