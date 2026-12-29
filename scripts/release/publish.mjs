@@ -12,6 +12,22 @@ export function releaseNotes(manifest, root = ROOT) {
   if (existsSync(written)) return readFileSync(written, 'utf8');
   return `Shards ${manifest.version}\n\nCLI + MCP and desktop packages are built from ${manifest.source_sha}.\n\nMac packages are ad-hoc signed, without Developer ID or notarization. See the installation guide for the expected macOS security prompt.\n\nServer packaging is unavailable until the separate server implementation is enabled.\n`;
 }
+/**
+ * GitHub's release API is read-after-write eventually consistent: a draft created one call ago
+ * can still answer 404. Three consecutive releases (v0.7.0, v0.7.1, v0.7.2) each failed their
+ * first read-back with "created release is not an empty draft" and needed one manual rerun —
+ * the only hand left in a flow that is otherwise "push the tag, it ships". Retry before refusing.
+ */
+export function releaseAppears(repo, tag, lookup = releaseFor, { attempts = 5, delayMs = 2_000, sleep = syncSleep } = {}) {
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    const release = lookup(repo, tag);
+    if (release) return release;
+    if (attempt < attempts) sleep(delayMs * 2 ** (attempt - 1));
+  }
+  return undefined;
+}
+function syncSleep(ms) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); }
+
 export function requireChecks(results, required) {
   for (const name of required) invariant((results[name]?.result ?? results[name]) === 'success', `required check ${name}: ${results[name]?.result ?? results[name] ?? 'missing'}`);
 }
@@ -129,9 +145,9 @@ export function publishRelease(options) {
     const notes = join(mkdtempSync(join(tmpdir(), 'shards-notes-')), 'notes.md');
     writeFileSync(notes, releaseNotes(manifest));
     run('gh', ['release', 'create', manifest.tag, '--repo', repo, '--verify-tag', '--target', expectedSha, '--draft', '--latest=false', '--title', `Shards ${manifest.version}`, '--notes-file', notes, ...(plan.prerelease ? ['--prerelease'] : [])]);
-    release = releaseFor(repo, manifest.tag);
+    release = releaseAppears(repo, manifest.tag);
     state = publicationState(release, { plan, payloads });
-    invariant(state === 'complete-draft', 'created release is not an empty draft');
+    invariant(state === 'complete-draft', 'created release is not an empty draft after repeated read-backs');
   }
   for (const artifact of payloads) {
     const existing = release.assets.find(a => a.name === artifact.filename);

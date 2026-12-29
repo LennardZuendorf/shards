@@ -5,6 +5,33 @@ import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { feature, configFixture, workspace, put } from './test-support.mjs';
 
+test('a release that is not yet visible is read again before publication refuses', async () => {
+  // GitHub's release API is read-after-write eventually consistent; v0.7.0-v0.7.2 each failed
+  // their first read-back after `gh release create` and needed one manual rerun.
+  const { releaseAppears } = await feature('publish');
+  const draft = { tag_name: 'v0.7.3', draft: true, assets: [] };
+
+  // Appears on the third read: two exponential sleeps, then the draft.
+  let seen = 0;
+  const sleeps = [];
+  const third = (repo, tag) => (++seen === 3 ? draft : undefined);
+  assert.deepEqual(releaseAppears('owner/repo', 'v0.7.3', third, { delayMs: 100, sleep: ms => sleeps.push(ms) }), draft);
+  assert.deepEqual(sleeps, [100, 200]);
+
+  // Visible immediately: no sleep at all.
+  const immediate = () => draft;
+  assert.deepEqual(releaseAppears('owner/repo', 'v0.7.3', immediate, { sleep: () => { throw new Error('must not sleep'); } }), draft);
+
+  // Never appears: exactly `attempts` reads, `attempts - 1` sleeps, then undefined — the caller's
+  // invariant names the failure instead of a rerun hiding it.
+  let misses = 0;
+  const never = () => { misses++; return undefined; };
+  const sleeps2 = [];
+  assert.equal(releaseAppears('owner/repo', 'v0.7.3', never, { attempts: 4, delayMs: 10, sleep: ms => sleeps2.push(ms) }), undefined);
+  assert.equal(misses, 4);
+  assert.equal(sleeps2.length, 3);
+});
+
 test('publication finds a draft on a later release page and retains its notes', async () => {
   const { releaseFor } = await feature('publish');
   const draft = { id: 42, tag_name: 'v0.1.0', draft: true, body: 'Prepared release notes', assets: [] };
