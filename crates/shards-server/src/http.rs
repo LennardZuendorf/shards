@@ -34,6 +34,7 @@ use crate::todoist;
 
 const MAX_BODY: usize = 4 * 1024 * 1024;
 /// A byte limit is not a memory limit: a parsed value costs far more than its bytes.
+/// Object keys count too: they take memory as values do.
 const MAX_VALUES: usize = 100_000;
 
 /// The server's timeouts and bounds. Tests shorten them.
@@ -363,7 +364,7 @@ async fn outer(State(outer): State<Outer>, mut request: Request, next: Next) -> 
         }
     };
     if too_many_values(&body) {
-        let message = "request body has too many JSON values";
+        let message = "request body has too many JSON keys and values";
         return problem(StatusCode::PAYLOAD_TOO_LARGE, message);
     }
     let mut request = Request::from_parts(parts, Body::from(body));

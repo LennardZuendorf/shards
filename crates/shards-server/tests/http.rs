@@ -404,7 +404,7 @@ async fn an_idle_connection_outlives_the_write_limit() {
     }
 }
 
-const TOO_MANY_VALUES: &str = r#"{"error":"request body has too many JSON values"}"#;
+const TOO_MANY_VALUES: &str = r#"{"error":"request body has too many JSON keys and values"}"#;
 
 /// A JSON array with `count` members.
 fn array_of(count: usize, member: &str) -> String {
@@ -427,6 +427,19 @@ async fn a_body_with_too_many_json_values_answers_413_on_every_key_route() {
             (413, TOO_MANY_VALUES),
             "{method} {path}"
         );
+    }
+}
+
+#[tokio::test]
+async fn object_keys_count_toward_the_value_limit() {
+    let hub = TestHub::start().await;
+    for (members, refused) in [(50_000, false), (50_001, true)] {
+        let fields: Vec<String> = (0..members).map(|n| format!("\"{n}\":0")).collect();
+        let body = format!("{{{}}}", fields.join(","));
+        let reply = hub
+            .request("POST", "/sync", Some(KEY), body.as_bytes())
+            .await;
+        assert_eq!(reply.body == TOO_MANY_VALUES, refused, "{members} members");
     }
 }
 
