@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpStream;
+use std::net::{SocketAddr, TcpStream};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::thread;
@@ -39,12 +39,13 @@ impl Server {
         BufReader::new(child.stdout.take().unwrap())
             .read_line(&mut line)
             .unwrap();
+        // `[::]:PORT`, or `0.0.0.0:PORT` on a machine without IPv6.
         let port = line
             .trim()
-            .strip_prefix("shards-server listening on 0.0.0.0:")
+            .strip_prefix("shards-server listening on ")
+            .and_then(|address| address.parse::<SocketAddr>().ok())
             .unwrap_or_else(|| panic!("the server did not start: {line:?}"))
-            .parse()
-            .unwrap();
+            .port();
         Server { child, port }
     }
 

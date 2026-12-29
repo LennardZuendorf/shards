@@ -3,6 +3,7 @@
 
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
+use std::net::SocketAddr;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::thread;
@@ -37,10 +38,13 @@ fn serve_warns_about_an_unusable_secret_answers_health_and_stops_on_sigterm() {
     BufReader::new(child.stdout.take().unwrap())
         .read_line(&mut line)
         .unwrap();
+    // `[::]:PORT`, or `0.0.0.0:PORT` on a machine without IPv6.
     let port = line
         .trim()
-        .strip_prefix("shards-server listening on 0.0.0.0:")
+        .strip_prefix("shards-server listening on ")
+        .and_then(|address| address.parse::<SocketAddr>().ok())
         .unwrap_or_else(|| panic!("unexpected first line: {line:?}"))
+        .port()
         .to_string();
 
     let health = server(&["health"], data.path(), &port).status().unwrap();
