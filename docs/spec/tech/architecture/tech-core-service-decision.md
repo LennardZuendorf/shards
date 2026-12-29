@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-12-10
+updated: 2026-12-28
 ---
 
 # Decision: one local daemon per vault
@@ -17,7 +17,7 @@ one local Rust process, `shards-daemon`, which calls the existing synchronous do
 | Native clients use the same-user socket. A guarded loopback transport supports browser development. | [Transport](tech-resident-core-transport.md) |
 | Vault access requires the daemon. A missing binary, refused call or incompatible version produces an actionable error. | [Consumers](tech-resident-core-consumers.md) |
 | Each caller retains its tool profile and authority at dispatch. Desktop-only tools and the local event stream stay local. | [API](tech-resident-core-api.md) |
-| Future hosted MCP terminates at the distinct `shards-server` and forwards authorized vault requests to the reachable daemon. | [Design](tech-resident-core-design.md) |
+| Hosted MCP terminates at the distinct `shards-server`, which runs the core on its own synced copy. It forwards nothing to the daemon. | [Hosted hub](../../decisions/hosted-hub.md) |
 
 ## Ownership
 
@@ -26,7 +26,7 @@ one local Rust process, `shards-daemon`, which calls the existing synchronous do
 | Vault domain | Five spaces, readiness, filters, frontmatter, entity locks and atomic writes belong to the existing Rust core, executed inside the daemon. |
 | Retrieval and integrations | The daemon invokes retrieval and Todoist operations through the same domain. Indexes and receipts remain rebuildable or auxiliary. |
 | UI, CLI and MCP | Rendering, terminal interaction and protocol negotiation belong to their respective clients. |
-| Remote service | Authenticates callers. The vault-side dispatcher enforces the verified principal, grants and visibility on each request. |
+| Remote service | Authenticates callers. Its dispatcher enforces the verified principal, grants and visibility on each request. |
 
 ## Previous decisions
 

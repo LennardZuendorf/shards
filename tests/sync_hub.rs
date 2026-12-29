@@ -1129,3 +1129,31 @@ fn the_new_id_of_a_clash_is_as_long_as_a_synced_one_and_stays_the_same() {
     assert_eq!(v.one(&send), Verdict::Renamed { id: new });
     assert_eq!(v.files("open").len(), 2);
 }
+
+#[test]
+fn an_io_error_fails_the_batch() {
+    let vault = Vault::new();
+    let (id, text) = vault.create("Ship it");
+    let done = edit(&text, &[("status", "done")], "");
+    // A regular file where the move to `done/` needs a folder: the machine fails, not the change.
+    std::fs::write(vault.path("done"), "in the way").unwrap();
+    let error = hub::apply(&vault.cfg, &[sent(&id, Some(&text), &done)]).unwrap_err();
+    assert!(
+        matches!(error.inner(), shards::ShardsError::Io(_)),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_kept_version_that_is_not_utf8_fails_only_its_own_change() {
+    let vault = Vault::new();
+    std::fs::create_dir_all(vault.path(".conflicts")).unwrap();
+    let kept = vault.path(".conflicts/t-ABCD1234.0123456789ab.md");
+    std::fs::write(&kept, [0xff, 0xfe]).unwrap();
+    let key = "conflict/t-ABCD1234.0123456789ab.md";
+
+    let edited = vault.one(&change(key, None, Some("text")));
+    assert!(matches!(edited, Verdict::Invalid { .. }), "{edited:?}");
+    assert_eq!(vault.one(&change(key, None, None)), Verdict::Accepted);
+    assert!(!kept.exists());
+}

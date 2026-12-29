@@ -12,16 +12,13 @@ pub mod instructions;
 pub mod proto;
 pub mod remote;
 pub mod schema;
-#[cfg(not(target_family = "wasm"))]
 mod session;
-#[cfg(not(target_family = "wasm"))]
 mod stdio;
 pub mod tools;
 
 use crate::config::Config;
 use crate::error::ShardsError;
 
-#[cfg(not(target_family = "wasm"))]
 pub use stdio::{serve, serve_as, serve_stdio, serve_stdio_code, serve_with_config};
 
 /// The server name every client sees.

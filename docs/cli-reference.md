@@ -320,7 +320,7 @@ interval_secs = 300               # how often `shards watch` syncs; 0 turns that
 
 ## `shards sync`
 
-Syncs your tasks with a [hub](../services/shards-hub/README.md) that you deploy yourself, so cloud agents and
+Syncs your tasks with a [hub](../crates/shards-server/README.md) that you deploy yourself, so cloud agents and
 other laptops see them.
 
 ```bash
@@ -340,13 +340,14 @@ shards sync token revoke ID
 `SHARDS_HUB_ADMIN_SECRET`.
 
 - The daemon of a linked vault syncs on its own, and does not exit when idle.
+- An agent token reaches tasks only, so `--spaces` accepts only `tasks`, which is the default.
 - `task claim` asks the hub at once. If someone else got there first, it exits with 4. If the hub does not
   answer within 3 seconds, the claim stands for now and is checked at the next sync.
 - Deletes that look like an accident, such as many tasks missing at once, are held. `status` lists them, and
   `--once --allow-deletes` sends them.
 - `--once` does not exit with 0 if the hub refused some changes. They stay here and are tried again.
 
-The [hub guide](../services/shards-hub/README.md) covers deployment, tokens and limits.
+The [hub guide](../crates/shards-server/README.md) covers deployment, tokens and limits.
 
 ## Overviews and admin
 

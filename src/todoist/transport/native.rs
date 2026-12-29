@@ -2,6 +2,8 @@
 
 use std::time::Duration;
 
+use super::{Exchange, ExchangeReply};
+
 /// Holds the token, which only ever becomes the `Authorization` header.
 pub(crate) struct Transport {
     agent: ureq::Agent,
@@ -9,13 +11,7 @@ pub(crate) struct Transport {
     token: String,
 }
 
-/// A response whose body has not been read yet.
-pub(crate) struct Reply(ureq::http::Response<ureq::Body>);
-
 impl Transport {
-    /// How many times `client.rs` retries a 429.
-    pub(crate) const RETRIES: u32 = super::super::client::MAX_RETRIES;
-
     pub(crate) fn new(base_url: &str, token: String) -> Transport {
         let config = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(30)))
@@ -27,13 +23,15 @@ impl Transport {
             token,
         }
     }
+}
 
-    /// A payload makes it a POST. The error names the cause, never the token.
-    pub(crate) fn exchange(
+impl Exchange for Transport {
+    /// The error names the cause, never the token. Only a success body is read.
+    fn exchange(
         &self,
         path: &str,
         payload: Option<&str>,
-    ) -> std::result::Result<Reply, String> {
+    ) -> std::result::Result<ExchangeReply, String> {
         let url = format!("{}{}", self.base, path);
         let auth = format!("Bearer {}", self.token);
         let response = match payload {
@@ -51,25 +49,26 @@ impl Transport {
                 .header("Accept", "application/json")
                 .call(),
         };
-        response.map(Reply).map_err(|error| error.to_string())
-    }
-}
-
-impl Reply {
-    pub(crate) fn status(&self) -> u16 {
-        self.0.status().as_u16()
-    }
-
-    /// `Retry-After` in seconds, when the server sent one.
-    pub(crate) fn retry_after_secs(&self) -> Option<u64> {
-        self.0
+        let mut response = response.map_err(|error| error.to_string())?;
+        let status = response.status().as_u16();
+        let retry_after_secs = response
             .headers()
             .get("retry-after")
             .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.trim().parse().ok())
+            .and_then(|value| value.trim().parse().ok());
+        let body = if response.status().is_success() {
+            response.body_mut().read_to_string().ok()
+        } else {
+            None
+        };
+        Ok(ExchangeReply {
+            status,
+            retry_after_secs,
+            body,
+        })
     }
 
-    pub(crate) fn text(mut self) -> Option<String> {
-        self.0.body_mut().read_to_string().ok()
+    fn retries(&self) -> u32 {
+        super::super::client::MAX_RETRIES
     }
 }

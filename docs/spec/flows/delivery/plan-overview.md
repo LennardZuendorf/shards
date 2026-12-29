@@ -1,6 +1,6 @@
 ---
 type: flow
-updated: 2026-12-10
+updated: 2026-12-28
 ---
 
 # plan: Overview
@@ -14,7 +14,8 @@ adds compat fallbacks; **task-model-v2** (15) adds Todoist-parity task fields an
 **desktop-app** (16) adds `crates/shards-host` and the Tauri + React app on top of the same core.
 The current architecture milestone gives all three surfaces the same [vault daemon](plan-resident-core-rollout.md). It builds on those arcs and has its own end-to-end gate.
 **Next** adds app-polish (17), sync (18), billing (18b), remote MCP (19) and capture (19b). Sync,
-billing, remote MCP and capture live in the reserved `crates/shards-server`. Target dates:
+billing, remote MCP and capture extend `crates/shards-server`, which first holds the single-owner
+[hub](../../decisions/hosted-hub.md) (not built). Target dates:
 [product-roadmap.md](../../concepts/roadmap/README.md) § Dated milestones.
 
 **Parent specs:** [product.md](../../concepts/product/README.md), [tech.md](../../tech/architecture/README.md), [design.md](../../tech/design-system/README.md)

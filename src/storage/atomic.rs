@@ -1,31 +1,7 @@
 //! Atomic, mode-preserving file writes: sibling temp → fsync → rename → parent fsync.
 
-#[cfg(target_family = "wasm")]
-use std::path::Path;
-
-#[cfg(target_family = "wasm")]
-use crate::error::Result;
-
-#[cfg(not(target_family = "wasm"))]
 mod native;
-#[cfg(not(target_family = "wasm"))]
-pub use native::{atomic_write, create_new, fresh_file_mode, replace_unchanged};
-
-/// Replace `path` through a rename. The hub commits the whole in-memory tree to its database
-/// after the call, so there is no mode to keep and nothing to sync here.
-#[cfg(target_family = "wasm")]
-pub fn atomic_write(path: &Path, contents: &str) -> Result<()> {
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    std::fs::create_dir_all(parent)?;
-    let name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("shards");
-    let temp = parent.join(format!(".{name}.tmp"));
-    std::fs::write(&temp, contents)?;
-    std::fs::rename(&temp, path)?;
-    Ok(())
-}
+pub use native::{atomic_replace, atomic_write, create_new, fresh_file_mode, replace_unchanged};
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]

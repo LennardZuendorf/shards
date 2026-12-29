@@ -28,16 +28,17 @@ Start with no listed projects: everything is copied in and nothing is sent back.
 
 ## Your own hub
 
-A hub is a small server in your Cloudflare account. It holds your tasks, offers MCP over HTTP to cloud
-agents, and runs the Todoist sync while your laptop is off. It needs a paid Workers plan.
+A hub is a Docker container that you run on your own host. It holds your tasks, offers MCP over HTTP to
+cloud agents, and runs the Todoist sync while your laptop is off.
 
-It has been tested only in a local Workers runtime, never deployed. Start with throwaway tasks.
+Nothing is deployed yet. The next step is deployment and hub acceptance on the owner's host, so start with
+throwaway tasks.
 
-1. Deploy it, following the [hub guide](../services/shards-hub/README.md).
+1. Deploy it, following the [hub guide](../crates/shards-server/README.md).
 2. Link this vault:
 
    ```bash
-   shards sync setup --hub https://shards-hub.YOUR-SUBDOMAIN.workers.dev   # not run
+   shards sync setup --hub https://hub.example.com   # not run
    shards sync status
    ```
 
@@ -49,5 +50,10 @@ It has been tested only in a local Workers runtime, never deployed. Start with t
 
 4. Connect the agent with that token, and [schedule it](agent-tasks.md#cloud-agents).
 
-Notes, memories, scratch and assets do not sync. See
+The daemon keeps a live stream open to the hub and syncs when something changes. It also makes a
+fallback pass: every 10 minutes while the stream is connected, the last pass had nothing refused and
+the folder watcher runs, and every 60 seconds otherwise. So `sync status` can show a last success up
+to 10 minutes old on a healthy link. The hub's sync and MCP replies are gzipped.
+
+Notes, memories, scratch and assets do not sync, and an agent token reaches tasks only. See
 [`shards sync`](cli-reference.md#shards-sync) for conflicts, deletes and unlinking.

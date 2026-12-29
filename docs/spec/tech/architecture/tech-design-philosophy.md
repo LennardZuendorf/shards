@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-12-10
+updated: 2026-12-28
 ---
 
 # tech: Design Philosophy
@@ -12,7 +12,7 @@ updated: 2026-12-10
 2. **The folder is the database.** Indexes, sync state and caches are rebuildable dot-paths.
 3. **Sync core, async edges.** No async runtime in core; outer crates use `spawn_blocking`.
 4. **Local trust, server enforcement.** Locally any process may act as anyone; on the server the
-   actor comes from the token and nothing else (research: mcp-oauth §7).
+   actor comes from the API key and nothing else.
 5. **Local-first operation.** The first vault client starts the daemon. The UI, remote service and sync are optional.
 
 Parent: [Section index](README.md).

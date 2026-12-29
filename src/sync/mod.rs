@@ -4,21 +4,23 @@
 //! and does every merge ([`hub`]); a laptop only sends what changed since its base and writes
 //! what the hub answers. See `docs/superpowers/specs/2026-12-22-shards-hub-design.md`, "Sync".
 
-#[cfg(not(target_family = "wasm"))]
 pub(crate) mod claim;
-#[cfg(not(target_family = "wasm"))]
 pub mod client;
 pub mod hub;
-#[cfg(not(target_family = "wasm"))]
 pub mod link;
 pub mod merge;
-#[cfg(not(target_family = "wasm"))]
 pub mod pass;
 pub mod record;
-#[cfg(not(target_family = "wasm"))]
 pub mod state;
 
 use serde::{Deserialize, Serialize};
+
+/// Too many missing files to be deletions a person made: more than 5, and more than a fifth of
+/// `total`. An unmounted or half-synced folder looks like this.
+pub fn too_many_missing(missing: usize, total: usize) -> bool {
+    const HELD_ABOVE: usize = 5;
+    missing > HELD_ABOVE && missing * HELD_ABOVE > total
+}
 
 /// One changed record, as a laptop sends it and the hub merges it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

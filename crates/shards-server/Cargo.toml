@@ -1,0 +1,43 @@
+[package]
+name = "shards-server"
+version = "0.7.2"
+edition = "2021"
+rust-version = "1.94"
+description = "The single-owner Shards hub: a self-hosted container server"
+publish = false
+license-file = "../../LICENSE"
+
+[dependencies]
+shards = { path = "../.." }
+axum = { version = "0.8.9", features = ["ws"] }
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+getrandom = "0.3"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["service", "tokio"] }
+rustix = { version = "1", features = ["fs", "net", "process"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = "0.10"
+subtle = "2.6"
+tempfile = "3"
+tokio = { version = "1.53", features = ["rt-multi-thread", "macros", "net", "sync", "signal", "time"] }
+toml = "0.9"
+# TLS for Todoist. `health` only calls 127.0.0.1.
+ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }
+rmcp = { version = "=3.17.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
+tower-http = { version = "0.6", default-features = false, features = ["compression-gzip"] }
+
+[dev-dependencies]
+futures-util = "0.3"
+tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "handshake"] }
+flate2 = "1"
+tokio = { version = "1.53", features = ["io-util"] }
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+string_slice = "deny"

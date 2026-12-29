@@ -44,7 +44,7 @@ fn watcher_pid_at(path: &Path) -> Option<u32> {
     read_pid(path)
 }
 
-#[cfg(all(test, not(target_family = "wasm")))]
+#[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;

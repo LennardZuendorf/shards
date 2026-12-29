@@ -19,21 +19,40 @@ use crate::sync::record::{self, Key};
 use crate::sync::{Change, Outcome, Verdict};
 use crate::timefmt::{iso_z, now_utc, parse_since};
 
-/// Merge each change into the vault. A bad change is reported in its own outcome; only a vault
-/// without a tasks space fails the whole call.
+/// Merge each change into the vault. A bad change is reported in its own outcome. The whole call
+/// fails for a vault without a tasks space, and for a lock or I/O error: the machine failed there,
+/// so no verdict about the change would hold.
 ///
 /// A task lives at `open/<id>.md` or `done/<id>.md`, so no change ever scans the vault.
 pub fn apply(cfg: &Config, changes: &[Change]) -> Result<Vec<Outcome>> {
     root(cfg)?;
-    Ok(changes
+    changes
         .iter()
-        .map(|change| Outcome {
-            key: change.key.clone(),
-            verdict: apply_one(cfg, change).unwrap_or_else(|error| Verdict::Invalid {
-                message: error.to_string(),
-            }),
+        .map(|change| {
+            let verdict = match apply_one(cfg, change) {
+                Ok(verdict) => verdict,
+                Err(error) if fails_the_call(&error) => return Err(error),
+                Err(error) => Verdict::Invalid {
+                    message: error.to_string(),
+                },
+            };
+            Ok(Outcome {
+                key: change.key.clone(),
+                verdict,
+            })
         })
-        .collect())
+        .collect()
+}
+
+/// Bad data and a bad name belong to one change. Failing the batch for them would block every
+/// later batch from the same laptop.
+fn fails_the_call(error: &ShardsError) -> bool {
+    use std::io::ErrorKind::{InvalidData, InvalidFilename};
+    match error.inner() {
+        ShardsError::Lock(_) => true,
+        ShardsError::Io(io) => !matches!(io.kind(), InvalidData | InvalidFilename),
+        _ => false,
+    }
 }
 
 fn invalid(message: &str) -> ShardsError {

@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-12-10
+updated: 2026-12-28
 ---
 
 # tech: Resident core — network threat model
@@ -50,7 +50,7 @@ address, actor, tool, status; no bodies and no arguments. A per-token rate limit
 - A stolen token grants its configured scope until rotation; Tailscale ACLs are the outer control and rotation is manual
   (`shards daemon token rotate --network`). A compromised peer machine, or a token copied to a machine the operator did not intend, is out of scope: the
   core cannot see peer identity, so ACLs must restrict which users and tags reach the port — the core documents that rather than pretending to enforce it.
-- One token means one principal: no per-user attribution, revocation or audit identity. That is `shards-server`'s OAuth job (features 18–19), not this API.
+- One token means one principal: no per-user attribution, revocation or audit identity. That is `shards-server`'s per-agent API key job, not this API.
 - A compromised local account can already read the vault and the token; the local boundary is not improved by this design and is not claimed to be.
 - Tailscale identity is deliberately unused, so the core cannot distinguish two tailnet users who share the token.
 ## Later, explicitly not now

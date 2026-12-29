@@ -1,6 +1,6 @@
 ---
 type: flow
-updated: 2026-12-10
+updated: 2026-12-28
 ---
 
 # product-cli: Overview
@@ -15,8 +15,8 @@ the vault directory and config before a daemon exists. Vault records go through 
 `shards daemon` is the operator's lifecycle command family.
 
 Local MCP speaks stdio to its client and forwards vault tools with that session's tool profile
-and actor. Remote MCP is the same user-facing surface via the future `shards-server`, with
-authenticated grants for the request. The [consumer contract](../../tech/architecture/tech-resident-core-consumers.md)
+and actor. Remote MCP is served by the [hub](../../decisions/hosted-hub.md), which
+authenticates each agent. The [consumer contract](../../tech/architecture/tech-resident-core-consumers.md)
 governs connection failures, recovery and the desktop connection.
 
 Parent: [Section index](README.md).

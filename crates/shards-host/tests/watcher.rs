@@ -41,9 +41,14 @@ fn vault() -> Vault {
 fn start(v: &Vault) -> (Watcher, Receiver<VaultChange>) {
     let host = Host::new(Some(v.cfg.clone()), Some(v.root.clone()));
     let (send, receive) = channel();
-    let watcher = watch(&host, DEBOUNCE, move |change| {
-        let _ = send.send(change);
-    })
+    let watcher = watch(
+        &host,
+        DEBOUNCE,
+        move |change| {
+            let _ = send.send(change);
+        },
+        || {},
+    )
     .unwrap();
     (watcher, receive)
 }

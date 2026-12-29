@@ -18,6 +18,9 @@ test('each kind of change runs its own checks and nothing else', () => {
     [['apps/desktop/src-tauri/src/lib.rs'], ['shell']],
     [['src/lib.rs', 'crates/shards-host/tests/open.rs'], ['rust']],
     [['plugins/shards/skills/shards/SKILL.md'], ['rust', 'release']],
+    [['crates/shards-server/src/lib.rs'], ['rust', 'image']],
+    [['crates/shards-server/Dockerfile'], ['rust', 'image']],
+    [['.dockerignore'], ['image']],
     [['tests/fixtures/golden/a.md'], ['rust']],
     [['services/shards-remote/src/mcp.ts'], ['remote']],
     [['scripts/release/publish.mjs'], ['release']],
@@ -27,6 +30,7 @@ test('each kind of change runs its own checks and nothing else', () => {
     [['scripts/changes.ts'], every],
     [['apps/desktop/pnpm-lock.yaml'], every],
     [['crates/shards-host/Cargo.toml'], every],
+    [['Cargo.lock'], every],
     [['tests/common/mod.rs'], every],
     [['something/new.bin'], every],
     [[], every],
@@ -36,6 +40,8 @@ test('each kind of change runs its own checks and nothing else', () => {
 
 test('a web change never starts macOS and a docs change starts nothing', () => {
   assert.deepEqual(jobsFor(['web']), { spec: false, lint: true, test: true, macos: false, e2e: true });
+  // The image is checked end to end only; `src/lib.rs` above leaves it to the native binary.
+  assert.deepEqual(jobsFor(['image']), { spec: false, lint: false, test: false, macos: false, e2e: true });
   assert.deepEqual(jobsFor([]), { spec: false, lint: false, test: false, macos: false, e2e: false });
 });
 

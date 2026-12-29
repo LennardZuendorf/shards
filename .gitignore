@@ -2,6 +2,7 @@
 .shards/
 config.toml
 config.local.toml
+hub.env
 .env
 .env.*
 *.secret

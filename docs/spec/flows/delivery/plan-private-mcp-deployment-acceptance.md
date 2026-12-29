@@ -1,6 +1,6 @@
 ---
 type: flow
-updated: 2026-12-10
+updated: 2026-12-28
 ---
 
 # Private MCP deployment acceptance
@@ -19,7 +19,7 @@ instances. No deployment, installation, live-vault trial or tailnet change is ap
 [receipt](../../../research/private-remote-feasibility.md) records local evidence and limits; the
 [runbook](../../../private-remote-mcp.md) owns operator steps. Local tests, one loopback run and
 official platform documentation cannot establish the combined topology.
-Feature 19 is the future hosted MCP endpoint on `shards-server`. Its daemon-backed vault operations require a reachable vault host. The private gateway tested here uses an in-process dispatcher. Repeat authorization and availability tests against the daemon before adopting that path. The [local milestone](plan-resident-core-rollout.md) can ship independently of private deployment, public OAuth and sync.
+The [hosted hub](../../decisions/hosted-hub.md) replaces this path after hub acceptance. It needs no reachable vault machine. The [local milestone](plan-resident-core-rollout.md) can ship independently of private deployment, public OAuth and sync.
 
 - [ ] Obtain explicit trial authorization identifying disposable project/team, spend limit,
   synthetic vault/config and receiver, client environments, tailnet Service/tags/HTTPS grants,

@@ -1,18 +1,18 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-12-10
+updated: 2026-12-28
 ---
 
 # tech: Overview
 
 # Shards — Technical Architecture
 
-The three surfaces use one local `shards-daemon` per vault. The daemon executes the synchronous Rust core against the authoritative Markdown folder. A future remote `shards-server` authenticates hosted MCP calls for a reachable daemon. The checkout already has parts of this path in `crates/shards-host`. See the [daemon design](tech-resident-core-design.md) and [rollout](../../flows/delivery/plan-resident-core-rollout.md).
+The three surfaces use one local `shards-daemon` per vault. The daemon executes the synchronous Rust core against the authoritative Markdown folder. `shards-server`, the [hosted hub](../../decisions/hosted-hub.md), serves remote MCP and task sync from its own synced copy. It is built in `crates/shards-server` and not deployed. See the [daemon design](tech-resident-core-design.md) and [rollout](../../flows/delivery/plan-resident-core-rollout.md).
 
 Release and installation architecture is defined in
-[release-pipeline](../../features/release-pipeline/tech.md): CLI/MCP, desktop with embedded tools,
-and a separately gated future server target. v0.1.0 is published; native lifecycle and
+[release-pipeline](../../features/release-pipeline/tech.md): CLI/MCP and desktop with embedded tools.
+The server image is built from source and not published. v0.1.0 is published; native lifecycle and
 public-URL Homebrew installation checks passed on both Mac architectures.
 
 The locally implemented [private MCP profile](../surfaces/tech-surfaces-private-remote-mcp-1.md#private-remote-mcp) provides a

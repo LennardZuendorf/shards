@@ -36,12 +36,8 @@ pub enum Mode {
 }
 
 /// The invoking process supplies its trash mode and platform location together.
-#[derive(Clone, Debug)]
-#[cfg_attr(
-    not(target_family = "wasm"),
-    derive(serde::Serialize, serde::Deserialize)
-)]
-#[cfg_attr(not(target_family = "wasm"), serde(deny_unknown_fields))]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Policy {
     mode: Mode,
     // OsString preserves non-UTF-8 paths across local IPC.
@@ -49,6 +45,14 @@ pub struct Policy {
 }
 
 impl Policy {
+    /// Always the vault's own `.shards/trash`, whatever the environment says.
+    pub fn vault() -> Policy {
+        Policy {
+            mode: Mode::Vault,
+            system_root: None,
+        }
+    }
+
     pub fn from_environment() -> Result<Self> {
         let mode = mode()?;
         let root = if mode == Mode::Auto {

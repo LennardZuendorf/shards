@@ -1,6 +1,6 @@
 ---
 type: flow
-updated: 2026-12-10
+updated: 2026-12-28
 ---
 
 # Shared vault daemon rollout
@@ -32,6 +32,6 @@ Test config changes via CLI, UI and external replacement during concurrent reads
 
 ## Remote delivery gate
 
-After local acceptance, `shards-server` can provide the authenticated hosted MCP endpoint and send authorized requests to the reachable vault daemon. Test scoped actor/space restrictions and revocation end to end, refusal of UI-only tools, and the offline-vault response with the host asleep or disconnected. Remote access stays opt-in. The [network threat model](../../tech/architecture/tech-resident-core-network-threat-model.md), applicable deployment acceptance and feature 19 gates apply before release. Sync replicas, billing and offline writes have separate delivery gates.
+The [hosted hub](../../decisions/hosted-hub.md) serves remote MCP from its own copy of synced tasks. It does not forward to this daemon. It does not wait for this milestone. Test scoped actor/space restrictions and revocation end to end, and refusal of UI-only tools. Remote access stays opt-in. The [network threat model](../../tech/architecture/tech-resident-core-network-threat-model.md), applicable deployment acceptance and feature 19 gates apply before release. Sync replicas, billing and offline writes have separate delivery gates.
 
 Parent: [Section index](README.md).

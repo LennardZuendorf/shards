@@ -16,15 +16,12 @@ pub mod client;
 pub mod linkstate;
 pub(crate) mod merge;
 pub mod model;
-#[cfg(not(target_family = "wasm"))]
 pub mod overview;
 pub mod schedule;
-#[cfg(not(target_family = "wasm"))]
 pub mod secret;
 pub mod status;
 pub mod store;
 pub mod sync;
-#[cfg(not(target_family = "wasm"))]
 pub mod tick;
 mod transport;
 
@@ -46,7 +43,8 @@ pub const KIND_NO_TOKEN: &str = "todoist_no_token";
 /// The envelope `kind` of "the config has no `[todoist]` section".
 pub const KIND_NOT_CONFIGURED: &str = "todoist_not_configured";
 
-pub use sync::{sync, SyncOptions, SyncOutcome, SyncReport};
+pub use sync::{sync, sync_with, SyncOptions, SyncOutcome, SyncReport};
+pub use transport::{Exchange, ExchangeReply};
 
 /// How far back the completed-task fetch reaches. Todoist allows "up to 3 months" for
 /// `GET /api/v1/tasks/completed/by_completion_date` (`research.md`); 90 days stays inside that.
@@ -275,8 +273,8 @@ pub(crate) fn desired_for(
 }
 
 /// Read projects, sections, active tasks and the recently completed window.
-pub(crate) fn fetch(cfg: &Config, config_path: &Path) -> Result<Remote> {
-    let (todoist, client) = connect(cfg, config_path)?;
+pub(crate) fn fetch(cfg: &Config, client: Client) -> Result<Remote> {
+    let todoist = todoist_cfg(cfg)?;
     let allow_list: Vec<String> = todoist
         .projects
         .iter()
@@ -327,7 +325,8 @@ pub(crate) fn refuse_linked(cfg: &Config) -> Result<()> {
 /// Pull every Todoist project into the vault; the allow-list only governs push. `dry_run` reads and reports only.
 pub fn pull(cfg: &Config, config_path: &Path, dry_run: bool) -> Result<Report> {
     refuse_linked(cfg)?;
-    let remote = fetch(cfg, config_path)?;
+    let (_, client) = connect(cfg, config_path)?;
+    let remote = fetch(cfg, client)?;
     let mut returned = Vec::new();
     let mut no_create = HashSet::new();
     for (row, released) in release_returned(cfg, &store::index(cfg), dry_run) {

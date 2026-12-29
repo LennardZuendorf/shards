@@ -4,7 +4,7 @@ feature: sync
 status: planned
 sibling: product.md
 parent: ../../tech/architecture/README.md
-updated: 2026-12-22
+updated: 2026-12-28
 ---
 
 # Feature: Sync — Architecture
@@ -23,7 +23,7 @@ object_store).
 **Parent:** [../../tech.md](../../tech/architecture/README.md)
 **Requirements:** [product.md](product.md)
 **Research:** [research.md](research.md)
-**Execution boundary.** The [daemon design](../../tech/architecture/tech-resident-core-design.md) routes hosted MCP to the reachable vault daemon. The server replica below belongs to this separately designed sync service.
+**Execution boundary.** The server replica below belongs to this separately designed sync service.
 
 ---
 

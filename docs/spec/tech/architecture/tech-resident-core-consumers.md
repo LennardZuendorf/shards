@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-12-27
+updated: 2026-12-28
 ---
 
 # Daemon clients
@@ -17,7 +17,7 @@ authorization failure without opening the vault to complete the request. [Lifecy
 | Local MCP | `shards-mcp` speaks stdio JSON-RPC, binds the selected vault and tool profile at initialization, and dispatches through the daemon with per-request actor context. Existing tool schemas, results, errors and profile exclusions stay stable. |
 | Harness | Hooks retain native receipts and approval handling. Vault checks and actions use the same daemon, config and identity as MCP. A failed hook reports the socket and recovery action within its five-second budget. |
 | Watch | `shards watch` holds a lease on the daemon’s maintenance loop until interrupted or disconnected, including when no files change. One-shot maintenance releases its lease after the run. One watcher owns filesystem invalidation and reconciliation for a vault. |
-| Future server | `shards-server` exposes hosted MCP and routes authorized calls to the selected daemon. A disconnected vault reports unavailability. Hosted requests cannot enable local UI tools or assume the daemon operator's identity. |
+| Server (not built) | `shards-server` serves hosted MCP from its own synced copy. A linked daemon syncs tasks with it. A disconnected laptop does not block remote calls. Hosted requests cannot enable local UI tools or assume the daemon operator's identity. |
 | Existing private remote MCP | The current Rust gateway enforces local grants. Migrating execution to the daemon requires preserving principal-bound authorization, scope and visibility through dispatch. |
 
 ## Request behavior

@@ -196,9 +196,9 @@ say how they treat MCP servers, and it was not tried here.
 
 An agent that runs in the cloud cannot reach a vault on your machine. It needs your own
 [hub](sync.md#your-own-hub) and a token for the agent, connected as in the
-[hub guide](../services/shards-hub/README.md#connect-claude-code). Then schedule it with the provider, for
+[hub guide](../crates/shards-server/README.md#connect-claude-code). Then schedule it with the provider, for
 example as a Claude Code [cloud scheduled task](https://code.claude.com/docs/en/routines) using the prompt
-above. The hub has only been tested in a local Workers runtime, so none of this has been run.
+above. No hub is deployed yet, so none of this has been run.
 
 ## When the agent needs you
 

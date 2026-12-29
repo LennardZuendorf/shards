@@ -5,7 +5,6 @@ pub mod emit;
 pub mod load;
 pub mod value;
 
-#[cfg(not(target_family = "wasm"))]
 pub use doc::replace_doc;
 pub use doc::{dump_doc, read_body, read_doc, read_meta_only, write_doc, Doc, Row, View};
 pub use emit::emit_meta;

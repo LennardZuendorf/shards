@@ -1,4 +1,4 @@
-//! The hub's merge of one task: pure, so that it behaves the same natively and in the Worker.
+//! The hub's merge of one task. It is pure.
 //!
 //! Every rule follows one constraint: a reply can be lost after the hub stored a change, so
 //! merging the same change into its own result must give that result again. Where both sides

@@ -6,7 +6,7 @@ sibling: tech.md
 parent: ../../concepts/product/README.md
 children:
   - research.md
-updated: 2026-12-22
+updated: 2026-12-28
 ---
 
 # Feature: Sync — Product
@@ -25,7 +25,7 @@ identity: on the server, every change carries a verified actor.
 **Parent:** [../../product.md](../../concepts/product/README.md)
 **Architecture:** [tech.md](tech.md)
 **Research:** [research.md](research.md)
-**Related feature:** [Hosted MCP](../remote-mcp/product.md) routes calls to the selected vault’s reachable daemon. Replication, export and recovery belong to separate opt-in sync and hosting contracts. See the [daemon design](../../tech/architecture/tech-resident-core-design.md).
+**Related feature:** [Hosted MCP](../remote-mcp/product.md) serves cloud agents. Replication, export and recovery belong to separate opt-in sync and hosting contracts. See the [daemon design](../../tech/architecture/tech-resident-core-design.md).
 
 ---
 

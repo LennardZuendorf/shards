@@ -33,8 +33,6 @@ pub const MAX_CHANGES: usize = 200;
 /// The most change bytes one request carries. The hub takes 2 MiB, and the JSON around the changes
 /// needs some of it.
 pub const MAX_BATCH_BYTES: usize = 2 * 1024 * 1024 - 64 * 1024;
-/// Above this many missing tasks, and a fifth of all tasks, deletes wait for a person.
-const HELD_ABOVE: usize = 5;
 /// How long to wait for another pass: the daemon runs them on its own, so a command meets one
 /// often and should not fail for it.
 const PASS_WAIT: Duration = Duration::from_secs(30);
@@ -66,6 +64,9 @@ pub struct Report {
     pub skipped: Vec<Skipped>,
     /// Changes the hub would not store, each asked alone. They stay here and are tried again.
     pub refused: Vec<Skipped>,
+    /// Changes the hub answered as invalid. They are listed in `skipped` too.
+    #[serde(skip)]
+    pub invalid: usize,
     pub held_deletes: Vec<String>,
     /// Local changes the hub does not have yet.
     pub unsynced: usize,
@@ -330,7 +331,7 @@ fn local(cfg: &Config, options: Options) -> Result<Local> {
 
     // An unmounted or half-synced vault must not delete everything.
     let folder_gone = task_bases > 0 && !tasks::folders_present(cfg);
-    let many = missing_tasks.len() > HELD_ABOVE && missing_tasks.len() * HELD_ABOVE > task_bases;
+    let many = super::too_many_missing(missing_tasks.len(), task_bases);
     // A file that names no task could be any of the missing ones.
     let remembered: BTreeSet<&str> = bases.values().filter_map(|b| b.file.as_deref()).collect();
     let unknown: Vec<String> = scan
@@ -797,6 +798,7 @@ impl<'a> Pass<'a> {
         match outcome.verdict {
             Verdict::Invalid { message } => {
                 // The hub's record must not replace an edit the hub refused.
+                self.report.invalid += 1;
                 self.report.skipped.push(skipped(&key, &message));
                 self.blocked.insert(key, message);
                 return Ok(());

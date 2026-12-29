@@ -138,7 +138,8 @@ This is an HTTP interface, not an MCP server. `config.example.toml` has the deta
 ### Hub
 
 `shards sync setup` writes a `[sync]` table and `shards sync unlink` removes it, so you do not edit it by
-hand. See [`shards sync`](cli-reference.md#shards-sync).
+hand. See [`shards sync`](cli-reference.md#shards-sync). The hub server has its own
+environment variables, listed in the [hub guide](../crates/shards-server/README.md#run).
 
 ## Environment variables
 

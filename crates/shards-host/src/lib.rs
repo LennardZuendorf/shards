@@ -473,7 +473,77 @@ fn watch_targets(roots: &[PathBuf], config: &Path) -> Targets {
     targets
 }
 
-pub fn watch<F>(host: &Host, debounce: Duration, emit: F) -> notify::Result<Watcher>
+/// Watch the next set of folders. True when it differs, which makes everything suspect.
+/// `lost` is called for a folder that cannot be watched.
+fn rewatch(
+    debouncer: &mut Debouncer,
+    registered: &mut Targets,
+    next: Targets,
+    lost: &impl Fn(),
+) -> bool {
+    if next == *registered {
+        return false;
+    }
+    registered.retain(|path, mode| {
+        if next.get(path) == Some(mode) {
+            return true;
+        }
+        let _ = debouncer.unwatch(path);
+        false
+    });
+    for (path, mode) in next {
+        if registered.contains_key(&path) {
+            continue;
+        }
+        if debouncer.watch(&path, mode).is_ok() {
+            registered.insert(path, mode);
+        } else {
+            lost();
+        }
+    }
+    true
+}
+
+/// What one debouncer result says: whether everything may have changed, and the paths that did.
+/// Lost events and errors name no path, so they count as a change to everything.
+fn read_events(
+    result: notify_debouncer_full::DebounceEventResult,
+    config: &Path,
+    roots: &[PathBuf],
+) -> (bool, Vec<PathBuf>) {
+    let Ok(events) = result else {
+        return (true, Vec::new());
+    };
+    let mut everything = false;
+    let mut paths = Vec::new();
+    for ev in events {
+        everything |= ev.event.need_rescan();
+        for p in &ev.event.paths {
+            if p == config {
+                everything |= matches!(
+                    ev.event.kind,
+                    notify::EventKind::Create(_)
+                        | notify::EventKind::Modify(_)
+                        | notify::EventKind::Remove(_)
+                );
+            } else if roots.iter().any(|root| p.starts_with(root))
+                && interesting(&ev.event.kind, p, roots)
+                && !paths.contains(p)
+            {
+                paths.push(p.clone());
+            }
+        }
+    }
+    (everything, paths)
+}
+
+/// Emit each batch of changes. `lost` is called when a folder can no longer be watched.
+pub fn watch<F>(
+    host: &Host,
+    debounce: Duration,
+    emit: F,
+    lost: impl Fn() + Send + 'static,
+) -> notify::Result<Watcher>
 where
     F: Fn(VaultChange) + Send + 'static,
 {
@@ -487,47 +557,16 @@ where
         debounce,
         None,
         move |result: notify_debouncer_full::DebounceEventResult| {
-            let Ok(events) = result else { return };
             let Some(state) = weak.upgrade() else { return };
             let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
             let Some((watcher, registered)) = state.as_mut() else {
                 return;
             };
             let next = watch_targets(&roots, &config);
-            let mut invalidate_all = next != *registered;
-            if invalidate_all {
-                registered.retain(|path, mode| {
-                    if next.get(path) == Some(mode) {
-                        return true;
-                    }
-                    let _ = watcher.unwatch(path);
-                    false
-                });
-                for (path, mode) in next {
-                    if !registered.contains_key(&path) && watcher.watch(&path, mode).is_ok() {
-                        registered.insert(path, mode);
-                    }
-                }
-            }
+            let moved = rewatch(watcher, registered, next, &lost);
             drop(state);
-            let mut paths = Vec::new();
-            for ev in events {
-                for p in &ev.event.paths {
-                    if p == &config {
-                        invalidate_all |= matches!(
-                            ev.event.kind,
-                            notify::EventKind::Create(_)
-                                | notify::EventKind::Modify(_)
-                                | notify::EventKind::Remove(_)
-                        );
-                    } else if roots.iter().any(|root| p.starts_with(root))
-                        && interesting(&ev.event.kind, p, &roots)
-                        && !paths.contains(p)
-                    {
-                        paths.push(p.clone());
-                    }
-                }
-            }
+            let (everything, paths) = read_events(result, &config, &roots);
+            let invalidate_all = moved || everything;
             if paths.is_empty() && !invalidate_all {
                 return;
             }
@@ -547,4 +586,40 @@ where
     }
     *state.lock().unwrap_or_else(|e| e.into_inner()) = Some((debouncer, targets));
     Ok(Watcher { _state: state })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod watch_tests {
+    use super::*;
+    use notify_debouncer_full::DebouncedEvent;
+
+    #[test]
+    fn lost_events_and_watcher_errors_count_as_a_change_to_everything() {
+        let rescan =
+            notify::Event::new(notify::EventKind::Other).set_flag(notify::event::Flag::Rescan);
+        let lost = Ok(vec![DebouncedEvent::new(rescan, std::time::Instant::now())]);
+        let failed = Err(vec![notify::Error::generic("overflow")]);
+        for result in [lost, failed] {
+            let (everything, paths) = read_events(result, Path::new("/c/config.toml"), &[]);
+            assert!(everything);
+            assert!(paths.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_watched_again_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut debouncer =
+            notify_debouncer_full::new_debouncer(Duration::from_millis(50), None, |_| {}).unwrap();
+        let mut registered = Targets::new();
+        let lost = std::cell::Cell::new(0);
+        let report = || lost.set(lost.get() + 1);
+        let there = Targets::from([(dir.path().to_owned(), notify::RecursiveMode::Recursive)]);
+        assert!(rewatch(&mut debouncer, &mut registered, there, &report));
+        assert_eq!(lost.get(), 0);
+        let gone = Targets::from([(dir.path().join("gone"), notify::RecursiveMode::Recursive)]);
+        assert!(rewatch(&mut debouncer, &mut registered, gone, &report));
+        assert_eq!(lost.get(), 1);
+    }
 }

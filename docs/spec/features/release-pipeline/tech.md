@@ -3,7 +3,7 @@ type: feature-tech
 feature: release-pipeline
 sibling: product.md
 parent: ../../tech/architecture/README.md
-updated: 2026-12-24
+updated: 2026-12-29
 ---
 
 # Release pipeline — Architecture

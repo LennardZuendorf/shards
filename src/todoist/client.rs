@@ -5,16 +5,14 @@
 
 use std::cell::Cell;
 use std::path::Path;
-#[cfg(not(target_family = "wasm"))]
 use std::path::PathBuf;
 use std::time::Duration;
 
 use serde::de::DeserializeOwned;
 use serde_json::Value as Json;
 
-#[cfg(not(target_family = "wasm"))]
 use super::secret::SecretStore;
-use super::transport::Transport;
+use super::transport::{Exchange, Transport};
 use crate::config::TodoistConfig;
 use crate::error::{Result, ShardsError};
 
@@ -23,7 +21,6 @@ pub const MAX_RETRIES: u32 = 3;
 /// The longest server-supplied `Retry-After` the pull will honour.
 const MAX_RETRY_AFTER_SECS: u64 = 30;
 
-#[cfg(not(target_family = "wasm"))]
 /// The `.env` files that may hold the token: one beside the config, then one in the vault root.
 pub fn dotenv_candidates(config_path: &Path, vault: &Path) -> Vec<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
@@ -37,14 +34,12 @@ pub fn dotenv_candidates(config_path: &Path, vault: &Path) -> Vec<PathBuf> {
     candidates
 }
 
-#[cfg(not(target_family = "wasm"))]
 /// The token store for this config: the configured variable, the keychain, the owner-only file,
 /// then the legacy `.env` files.
 pub fn token_store(cfg: &TodoistConfig, config_path: &Path, vault: &Path) -> SecretStore {
     SecretStore::standard(&cfg.token_env, dotenv_candidates(config_path, vault))
 }
 
-#[cfg(not(target_family = "wasm"))]
 /// Read the token through the store. An empty value counts as unset, like every other Shards
 /// environment variable. The error names the places searched, never a value.
 pub fn resolve_token(cfg: &TodoistConfig, config_path: &Path, vault: &Path) -> Result<String> {
@@ -66,7 +61,6 @@ pub fn resolve_token(cfg: &TodoistConfig, config_path: &Path, vault: &Path) -> R
     ))
 }
 
-#[cfg(not(target_family = "wasm"))]
 /// One `KEY=VALUE` line from a dotenv file, with optional `export` and matching quotes.
 pub(crate) fn read_dotenv(path: &Path, key: &str) -> Option<String> {
     let text = std::fs::read_to_string(path).ok()?;
@@ -97,13 +91,6 @@ pub(crate) fn read_dotenv(path: &Path, key: &str) -> Option<String> {
     None
 }
 
-/// The hosted hub's Worker holds the token and decides whether a run may start, so the core
-/// treats it as present and never sees it.
-#[cfg(target_family = "wasm")]
-pub fn resolve_token(_cfg: &TodoistConfig, _config_path: &Path, _vault: &Path) -> Result<String> {
-    Ok(String::new())
-}
-
 /// Percent-encode a pagination cursor so a base64 value survives the query string.
 pub fn encode_component(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
@@ -126,14 +113,19 @@ fn task_path(id: &str, suffix: &str) -> String {
 
 /// A blocking Todoist client scoped to one pull.
 pub struct Client {
-    transport: Transport,
+    transport: Box<dyn Exchange>,
     retries: Cell<u32>,
 }
 
 impl Client {
     pub fn new(base_url: &str, token: String) -> Client {
+        Client::with_exchange(Box::new(Transport::new(base_url, token)))
+    }
+
+    /// A client whose requests go through `exchange`, which holds any credential.
+    pub(crate) fn with_exchange(exchange: Box<dyn Exchange>) -> Client {
         Client {
-            transport: Transport::new(base_url, token),
+            transport: exchange,
             retries: Cell::new(0),
         }
     }
@@ -244,12 +236,12 @@ impl Client {
                 .map_err(|error| {
                     ShardsError::Validation(format!("todoist: {method} {path} failed: {error}"))
                 })?;
-            let status = response.status();
+            let status = response.status;
             if status == 429 {
-                if attempt == Transport::RETRIES {
+                if attempt == self.transport.retries() {
                     return Err(http_error(method, path, status));
                 }
-                let wait = retry_after(response.retry_after_secs(), attempt);
+                let wait = retry_after(response.retry_after_secs, attempt);
                 self.retries.set(self.retries.get() + 1);
                 attempt += 1;
                 if !wait.is_zero() {
@@ -264,7 +256,7 @@ impl Client {
                 return Err(http_error(method, path, status));
             }
             let text = response
-                .text()
+                .body
                 .ok_or_else(|| invalid_shape(method, path, "the body was not readable"))?;
             if payload.is_some() && text.trim().is_empty() {
                 return Ok(Json::Null);

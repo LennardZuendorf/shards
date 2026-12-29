@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: "**"
-updated: 2026-12-10
+updated: 2026-12-28
 ---
 
 # tech: Resident core — transport
@@ -54,7 +54,7 @@ same stable token from a loopback port, because `tailscaled` cannot vouch for th
   agent verb. `host_*` tools are never reachable, at any scope.
 - **Actor.** Off-loopback the actor comes from `[core.network].actor`, never from tool arguments; `owner`, `claimed_by`, `agent` and similar arguments
   must be absent or equal it, else the call fails `identity_mismatch` before dispatch, and no actor configured means the network listener does not start.
-  This reuses the `shards-server` rule (invariant 7) without OAuth.
+  This reuses the `shards-server` actor rule (invariant 7).
 - **Tailscale identity is not trusted.** `Tailscale-User-Login` is not read at all in this slice: any peer can forge it, and a loopback listener cannot
   prove a request came from `tailscaled`. It can only ever become an audit label behind `tailscale serve`; the bearer token remains the credential.
 - **One error mapping and one serializer serve every transport**, so a refusal or a success is byte-identical whichever listener carried it.

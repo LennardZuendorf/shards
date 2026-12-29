@@ -1399,3 +1399,30 @@ fn guide_is_not_exposed_remotely() {
     let local_guide = local(&cfg, "shards_guide", json!({}));
     assert_eq!(local_guide["topic"], json!("claim"));
 }
+
+#[test]
+fn a_remote_call_naming_over_a_thousand_dependencies_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = cfg(dir.path());
+    let new = |title: &str| {
+        local(&cfg, "shards_task_new", json!({"title": title}))["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let (id, other) = (new("seed"), new("other"));
+    for (count, accepted) in [(1000, true), (1001, false)] {
+        let many = vec![other.clone(); count];
+        for (name, args) in [
+            ("shards_task_block", json!({"task_id": id, "on": many})),
+            ("shards_task_new", json!({"title": "t", "blocks": many})),
+            (
+                "shards_task_update",
+                json!({"task_id": id, "blocked_by": many}),
+            ),
+        ] {
+            let result = remote(&cfg, "alice", &all_scopes(), name, args);
+            assert_eq!(result.is_ok(), accepted, "{name} with {count}");
+        }
+    }
+}
