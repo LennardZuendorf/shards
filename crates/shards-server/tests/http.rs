@@ -403,3 +403,53 @@ async fn an_idle_connection_outlives_the_write_limit() {
         tokio::time::sleep(Duration::from_millis(600)).await;
     }
 }
+
+const TOO_MANY_VALUES: &str = r#"{"error":"request body has too many JSON values"}"#;
+
+/// A JSON array with `count` members.
+fn array_of(count: usize, member: &str) -> String {
+    format!("[{}]", vec![member; count].join(","))
+}
+
+#[tokio::test]
+async fn a_body_with_too_many_json_values_answers_413_on_every_key_route() {
+    let hub = TestHub::start().await;
+    let body = array_of(100_001, "0");
+    for (method, path) in [
+        ("POST", "/sync"),
+        ("POST", "/sync/restore"),
+        ("PUT", "/sync/todoist/files"),
+        ("POST", "/mcp"),
+    ] {
+        let reply = hub.request(method, path, Some(KEY), body.as_bytes()).await;
+        assert_eq!(
+            (reply.status, reply.body.as_str()),
+            (413, TOO_MANY_VALUES),
+            "{method} {path}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn punctuation_inside_a_string_is_not_counted_as_a_value() {
+    let hub = TestHub::start().await;
+    // The escaped quote does not end the string.
+    let body = format!(r#"{{"key":"\"{}"}}"#, ",:[{".repeat(50_000));
+    let reply = hub
+        .request("POST", "/sync", Some(KEY), body.as_bytes())
+        .await;
+    assert_ne!(reply.status, 413, "{}", reply.body);
+}
+
+#[tokio::test]
+async fn a_restore_body_over_64_kib_answers_413() {
+    let hub = TestHub::start().await;
+    let body = format!(r#"{{"key":"{}"}}"#, "a".repeat(64 * 1024));
+    let reply = hub
+        .request("POST", "/sync/restore", Some(KEY), body.as_bytes())
+        .await;
+    assert_eq!(
+        (reply.status, reply.body.as_str()),
+        (413, r#"{"error":"a restore request is at most 64 KiB"}"#)
+    );
+}

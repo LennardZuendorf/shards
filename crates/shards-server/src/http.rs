@@ -33,6 +33,8 @@ use crate::mcp;
 use crate::todoist;
 
 const MAX_BODY: usize = 4 * 1024 * 1024;
+/// A byte limit is not a memory limit: a parsed value costs far more than its bytes.
+const MAX_VALUES: usize = 100_000;
 
 /// The server's timeouts and bounds. Tests shorten them.
 #[derive(Clone, Copy)]
@@ -288,7 +290,8 @@ fn route(path: &str) -> Option<Route> {
 }
 
 /// Every refusal that needs no body comes first, in this order: declared size, bearer prefix,
-/// route, admin secret, key, rate limit. Then the bounded body, then a queue place.
+/// route, admin secret, key, rate limit. Then the bounded body, its value count,
+/// then a queue place.
 async fn outer(State(outer): State<Outer>, mut request: Request, next: Next) -> Response {
     let declared = request
         .headers()
@@ -359,6 +362,10 @@ async fn outer(State(outer): State<Outer>, mut request: Request, next: Next) -> 
             return ([(header::CONNECTION, "close")], timeout).into_response();
         }
     };
+    if too_many_values(&body) {
+        let message = "request body has too many JSON values";
+        return problem(StatusCode::PAYLOAD_TOO_LARGE, message);
+    }
     let mut request = Request::from_parts(parts, Body::from(body));
     let Ok(slot) = outer.hub.reserve() else {
         let busy = problem(StatusCode::SERVICE_UNAVAILABLE, "the hub is busy");
@@ -366,6 +373,25 @@ async fn outer(State(outer): State<Outer>, mut request: Request, next: Next) -> 
     };
     request.extensions_mut().insert(slot);
     next.run(request).await
+}
+
+/// Counts `,` `:` `[` `{` outside JSON strings, before anything parses the body.
+/// Every JSON value but the outermost follows one of them.
+fn too_many_values(body: &[u8]) -> bool {
+    let (mut count, mut quoted, mut escaped) = (0_usize, false, false);
+    for &byte in body {
+        if escaped {
+            escaped = false;
+        } else if quoted {
+            escaped = byte == b'\\';
+            quoted = byte != b'"';
+        } else if byte == b'"' {
+            quoted = true;
+        } else if matches!(byte, b',' | b':' | b'[' | b'{') {
+            count += 1;
+        }
+    }
+    count > MAX_VALUES
 }
 
 /// `Authorization: Bearer <token>`: 1 to 512 bytes without spaces.

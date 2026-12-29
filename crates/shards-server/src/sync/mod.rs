@@ -20,6 +20,7 @@ use tower_http::compression::CompressionLayer;
 use crate::hub::{refused, Grant, Hub, Slot, Vault, WriteError};
 
 const MAX_SYNC_BYTES: usize = 2 * 1024 * 1024;
+const MAX_RESTORE_BYTES: usize = 64 * 1024;
 
 /// `silence` is how long a stream's client may send nothing before it is dropped.
 pub(crate) fn routes(silence: Duration) -> Router<Arc<Hub>> {
@@ -185,6 +186,10 @@ async fn restore(
     Extension(slot): Extension<Slot>,
     raw: Bytes,
 ) -> Response {
+    if raw.len() > MAX_RESTORE_BYTES {
+        let message = "a restore request is at most 64 KiB";
+        return refused(StatusCode::PAYLOAD_TOO_LARGE, message);
+    }
     let Some(key) = body::key(&raw) else {
         return refused(StatusCode::BAD_REQUEST, "the body must be {key}");
     };

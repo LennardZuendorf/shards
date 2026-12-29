@@ -108,7 +108,7 @@ to the hub, which then runs it while the laptop is off. It repeats at `[todoist]
 
 | What | Limit |
 |---|---|
-| Request body | 4 MiB; a sync request 2 MiB and 200 changes |
+| Request body | 4 MiB and 100 000 JSON values; a sync request 2 MiB and 200 changes; a restore request 64 KiB |
 | Vault | 1 GiB, `SHARDS_MAX_VAULT_MB` |
 | Requests | 300 a minute for each key |
 | Members | 100 |
