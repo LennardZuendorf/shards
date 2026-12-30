@@ -9,7 +9,7 @@ use serde_json::value::RawValue;
 use shards::sync::record::Key;
 use shards::sync::Change;
 
-use crate::http::json_object;
+use crate::hub::json_object;
 
 const MAX_CHANGES: usize = 200;
 /// The largest revision a JSON number carries exactly.

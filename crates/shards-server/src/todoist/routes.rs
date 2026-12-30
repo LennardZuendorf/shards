@@ -13,8 +13,7 @@ use serde::Deserialize;
 use serde_json::{json, value::RawValue, Number};
 
 use super::{cause, enabled, record};
-use crate::http::json_object;
-use crate::hub::{refused, Grant, Hub, Slot, TodoistSettings, Vault, WriteError};
+use crate::hub::{json_object, refused, Grant, Hub, Slot, TodoistSettings, Vault, WriteError};
 
 /// The largest integer a JSON number holds exactly.
 const MAX_INTERVAL_SECS: f64 = 9_007_199_254_740_991.0;
