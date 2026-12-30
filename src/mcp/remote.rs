@@ -3,6 +3,8 @@ use std::cell::OnceCell;
 use std::collections::HashSet;
 use std::path::Path;
 
+pub mod graph;
+
 use crate::config::Config;
 use crate::error::{Result, ShardsError};
 use crate::fm::{read_meta_only, Meta};
@@ -25,6 +27,8 @@ pub struct Principal {
     scopes: HashSet<String>,
     members: Vec<RemoteMember>,
     operations: HashSet<Operation>,
+    // Set by the hub after the linked device resolves a project. Never accepted on the wire.
+    linked_project: Option<(String, String)>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -90,6 +94,7 @@ impl Principal {
             scopes: scopes.iter().cloned().collect(),
             members: members.to_vec(),
             operations: HashSet::new(),
+            linked_project: None,
         })
     }
 
@@ -133,6 +138,38 @@ impl Principal {
         Ok(principal)
     }
 
+    pub fn for_linked_project(&self, seed: &str, id: &str) -> Result<Self> {
+        self.require(Space::Notes, false)?;
+        if !id.starts_with("n-") {
+            return Err(denied());
+        }
+        let mut hub = self.hub_only();
+        hub.linked_project = Some((seed.to_owned(), id.to_owned()));
+        Ok(hub)
+    }
+
+    pub(crate) fn project_id(&self, seed: &str) -> Option<&str> {
+        self.linked_project
+            .as_ref()
+            .filter(|(raw, _)| raw == seed)
+            .map(|(_, id)| id.as_str())
+    }
+
+    pub fn project_sections(&self, cfg: &Config, seed: &str) -> Result<Json> {
+        let id = self.project_id(seed).ok_or_else(denied)?;
+        self.validate_config(cfg)?;
+        let mut cfg = cfg.clone();
+        cfg.spaces.set_principal(Some(self.clone()));
+        cfg.core.agent = Some(self.actor.clone());
+        let spaces: Vec<_> = [Space::Tasks, Space::Memories]
+            .into_iter()
+            .filter(|s| self.allows(*s, false))
+            .collect();
+        let mut sections = crate::domain::lenses::project_sections(&cfg, seed, id, &spaces)?;
+        redact(&cfg, "shards_project", &mut sections);
+        Ok(sections)
+    }
+
     /// Restrict local hub dispatch to the hub-owned corpus.
     pub fn hub_only(&self) -> Self {
         let mut principal = self.clone();
@@ -147,12 +184,30 @@ impl Principal {
     /// The principal as JSON for the resident core's loopback hop (`x-shards-principal`). It
     /// carries the whole declaration, so the core re-validates it through [`Principal::new`].
     pub fn to_wire(&self) -> String {
+        self.serialize_wire(self.members.iter())
+    }
+
+    /// A linked daemon admits the actor and their sponsor against its local registry.
+    pub fn to_link(&self) -> String {
+        let sponsor = self
+            .members
+            .iter()
+            .find(|member| member.id == self.actor)
+            .and_then(|member| member.sponsor.as_deref());
+        self.serialize_wire(
+            self.members
+                .iter()
+                .filter(|member| member.id == self.actor || sponsor == Some(member.id.as_str())),
+        )
+    }
+
+    fn serialize_wire<'a>(&self, members: impl Iterator<Item = &'a RemoteMember>) -> String {
         let mut scopes: Vec<&String> = self.scopes.iter().collect();
         scopes.sort();
         json!({
             "actor": self.actor,
             "scopes": scopes,
-            "members": self.members.iter().map(|m| json!({
+            "members": members.map(|m| json!({
                 "id": m.id,
                 "kind": m.kind,
                 "sponsor": m.sponsor,
@@ -619,18 +674,18 @@ pub(crate) fn redact(cfg: &Config, name: &str, value: &mut Json) {
         "shards_graph" => {
             if let Some(Json::Array(nodes)) = value.get_mut("nodes") {
                 for node in nodes {
-                    redact_entry(cfg, &known, node, true);
+                    redact_entry(cfg, &known, node, true, false);
                 }
             }
         }
         "shards_project" => {
             if let Some(project) = value.get_mut("project") {
-                redact_entry(cfg, &known, project, true);
+                redact_entry(cfg, &known, project, true, false);
             }
             for key in ["tasks", "notes", "memories"] {
                 if let Some(Json::Array(entries)) = value.get_mut(key) {
                     for entry in entries {
-                        redact_entry(cfg, &known, entry, true);
+                        redact_entry(cfg, &known, entry, true, false);
                     }
                 }
             }
@@ -647,19 +702,19 @@ pub(crate) fn redact(cfg: &Config, name: &str, value: &mut Json) {
         | "shards_session_start" => {
             if let Json::Array(entries) = value {
                 for entry in entries {
-                    redact_entry(cfg, &known, entry, true);
+                    redact_entry(cfg, &known, entry, true, false);
                 }
             }
         }
         "shards_note_get" | "shards_task_get" | "shards_memory_get" | "shards_scratch_get"
-        | "shards_asset_get" | "shards_task_next" => redact_entry(cfg, &known, value, true),
-        _ => redact_entry(cfg, &known, value, false),
+        | "shards_asset_get" | "shards_task_next" => redact_entry(cfg, &known, value, true, false),
+        _ => redact_entry(cfg, &known, value, false, false),
     }
 }
 pub(crate) fn redact_session_entries(cfg: &Config, entries: &mut [Json]) {
     let known = OnceCell::new();
     for entry in entries {
-        redact_entry(cfg, &known, entry, true);
+        redact_entry(cfg, &known, entry, true, false);
     }
 }
 fn redact_entry(
@@ -667,6 +722,7 @@ fn redact_entry(
     known: &OnceCell<HashSet<String>>,
     value: &mut Json,
     generated_path: bool,
+    defer_related: bool,
 ) {
     let Some(map) = value.as_object_mut() else {
         return;
@@ -721,6 +777,9 @@ fn redact_entry(
         _ => &[],
     };
     for key in list_keys {
+        if defer_related && *key == "related" {
+            continue;
+        }
         if let Some(Json::Array(ids)) = map.get_mut(*key) {
             ids.retain(|id| {
                 id.as_str()

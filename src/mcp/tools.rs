@@ -97,6 +97,34 @@ struct Args<'a> {
     raw: &'a Json,
 }
 
+/// Canonical graph arguments shared by the local dispatcher and the unified hub.
+pub struct GraphQuery {
+    pub seed_id: String,
+    pub depth: i64,
+    pub direction: String,
+}
+
+impl GraphQuery {
+    pub fn parse(arguments: &Json, graph: bool) -> Result<Self> {
+        let args = Args::new(arguments);
+        let direction = if graph {
+            args.str_or("direction", "out")?
+        } else {
+            "out".into()
+        };
+        if !DIRECTIONS.contains(&direction.as_str()) {
+            return Err(ShardsError::Validation(format!(
+                "invalid direction: '{direction}' (use out, in, both)"
+            )));
+        }
+        Ok(Self {
+            seed_id: args.req_str("seed_id")?,
+            depth: args.int_or("depth", 1)?,
+            direction,
+        })
+    }
+}
+
 /// The MCP boundary's copy of `GlobalOpts::normalize`'s rule: a blank `owner` is absent.
 ///
 /// The CLI drops a blank `--owner` where the flags enter, so `--owner ""` and
@@ -1488,10 +1516,11 @@ impl Server {
 
     fn build_context(&self, a: &Args) -> Result<Outcome> {
         let ctx = self.ctx(None)?;
+        let query = GraphQuery::parse(a.raw, false)?;
         let values = context::build_context_in(
             ctx.cfg()?,
-            &a.req_str("seed_id")?,
-            a.int_or("depth", 1)?,
+            &query.seed_id,
+            query.depth,
             profile_spaces(self.profile).unwrap_or(&context::DEFAULT_SPACES),
         )?;
         Ok(rows(values))
@@ -1499,19 +1528,12 @@ impl Server {
 
     fn graph(&self, a: &Args) -> Result<Outcome> {
         let ctx = self.ctx(None)?;
-        // The direction is validated before the seed resolves: a bad direction on a missing
-        // seed is a validation failure, not a not-found.
-        let direction = a.str_or("direction", "out")?;
-        if !DIRECTIONS.contains(&direction.as_str()) {
-            return Err(ShardsError::Validation(format!(
-                "invalid direction: '{direction}' (use out, in, both)"
-            )));
-        }
+        let query = GraphQuery::parse(a.raw, true)?;
         let result = context::graph_query_in(
             ctx.cfg()?,
-            &a.req_str("seed_id")?,
-            a.int_or("depth", 1)?,
-            &direction,
+            &query.seed_id,
+            query.depth,
+            &query.direction,
             profile_spaces(self.profile).unwrap_or(&context::DEFAULT_SPACES),
         )?;
         Ok(object(result.to_json()))

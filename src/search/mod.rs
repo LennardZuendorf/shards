@@ -283,6 +283,15 @@ fn project_members(cfg: &Config, f: &SearchFilter) -> Result<Option<HashSet<Stri
         .copied()
         .filter(|space| cfg.root(*space).is_ok())
         .collect();
+    if let Some(principal) = cfg.spaces.principal() {
+        if let Some(id) = principal.project_id(project_id) {
+            let allowed: Vec<_> = spaces
+                .into_iter()
+                .filter(|s| principal.allows(*s, false))
+                .collect();
+            return lenses::linked_members(cfg, project_id, id, &allowed).map(Some);
+        }
+    }
     Ok(Some(
         lenses::envelope_in(cfg, project_id, &spaces)?.member_ids(),
     ))
