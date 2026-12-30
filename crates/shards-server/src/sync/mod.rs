@@ -14,7 +14,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use serde_json::json;
-use shards::sync::{hub::apply, Change, Outcome, Verdict};
+use shards::sync::{hub::apply, record::Key, Change, Outcome, Verdict};
 use tower_http::compression::CompressionLayer;
 
 use crate::hub::{refused, Grant, Hub, Slot, Vault, WriteError};
@@ -28,13 +28,30 @@ pub(crate) fn routes(silence: Duration) -> Router<Arc<Hub>> {
     Router::new()
         .route(
             "/sync",
-            post(sync).fallback(missing).layer(CompressionLayer::new()),
+            post(sync)
+                .layer(Extension(Stream::Tasks))
+                .fallback(missing)
+                .layer(CompressionLayer::new()),
+        )
+        .route(
+            "/sync/memories",
+            get(capabilities)
+                .post(sync)
+                .layer(Extension(Stream::Memories))
+                .fallback(missing)
+                .layer(CompressionLayer::new()),
         )
         .route(
             "/sync/stream",
             get(stream::open)
                 .fallback(missing)
                 .layer(Extension(stream::Silence(silence))),
+        )
+        .route(
+            "/sync/forward",
+            get(crate::bridge::capabilities)
+                .post(crate::bridge::exchange)
+                .fallback(missing),
         )
         .route("/sync/restore", post(restore).fallback(missing))
         .route("/sync/todoist/files", put(upload).fallback(missing))
@@ -84,12 +101,40 @@ async fn run(
     done.unwrap_or_else(|_| refused(StatusCode::INTERNAL_SERVER_ERROR, "the hub failed"))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stream {
+    Tasks,
+    Memories,
+}
+
+fn memory_key(key: &str) -> bool {
+    matches!(
+        Key::parse(key),
+        Some(Key::Memory(_) | Key::MemoryConflict(_))
+    )
+}
+
+fn trusted(grant: &Grant) -> bool {
+    grant.scopes.iter().any(|scope| scope == "replica:memories")
+}
+
+async fn capabilities(Extension(grant): Extension<Grant>) -> Response {
+    if !trusted(&grant) {
+        return refused(StatusCode::FORBIDDEN, "memory replication is disabled");
+    }
+    Json(json!({"memory_sync":1})).into_response()
+}
+
 async fn sync(
+    Extension(stream): Extension<Stream>,
     State(hub): State<Arc<Hub>>,
     Extension(grant): Extension<Grant>,
     Extension(slot): Extension<Slot>,
     raw: Bytes,
 ) -> Response {
+    if stream == Stream::Memories && !trusted(&grant) {
+        return refused(StatusCode::FORBIDDEN, "memory replication is disabled");
+    }
     if raw.len() > MAX_SYNC_BYTES {
         let message = "a sync request is at most 2 MiB";
         return refused(StatusCode::PAYLOAD_TOO_LARGE, message);
@@ -98,14 +143,36 @@ async fn sync(
         Ok(request) => request,
         Err(message) => return refused(StatusCode::BAD_REQUEST, message),
     };
+    let memories = stream == Stream::Memories;
+    if request
+        .changes
+        .iter()
+        .any(|c| memory_key(&c.key) != memories)
+    {
+        return refused(
+            StatusCode::BAD_REQUEST,
+            "record belongs to another sync stream",
+        );
+    }
     let max = hub.env().max_vault_bytes;
     run(&hub, slot, move |vault| {
-        exchange(vault, &grant.name, request, max)
+        let device = if memories {
+            format!("memories:{}", grant.name)
+        } else {
+            grant.name
+        };
+        exchange(vault, &device, request, max, memories)
     })
     .await
 }
 
-fn exchange(vault: &mut Vault, device: &str, request: body::Request, max: u64) -> Response {
+fn exchange(
+    vault: &mut Vault,
+    device: &str,
+    request: body::Request,
+    max: u64,
+    memories: bool,
+) -> Response {
     // A request answered from stored verdicts writes nothing, and `page` refuses a working copy
     // that was left unrestored. A failure here shows in the calls below.
     if !vault.healthy() {
@@ -119,7 +186,11 @@ fn exchange(vault: &mut Vault, device: &str, request: body::Request, max: u64) -
         let message = "this is not the hub this laptop synced with";
         return of_kind(StatusCode::CONFLICT, message, "other_hub");
     }
-    let head = match vault.stored_head() {
+    let head = match if memories {
+        vault.stored_memory_head()
+    } else {
+        vault.stored_head()
+    } {
         Ok(head) => head,
         Err(error) => return unread(error),
     };
@@ -131,14 +202,28 @@ fn exchange(vault: &mut Vault, device: &str, request: body::Request, max: u64) -
     if let Some(id) = request.request {
         results = match vault.verdicts(device, &id) {
             Ok(Some(stored)) => stored,
-            Ok(None) => match merge(vault, device.to_string(), id, request.changes) {
-                Ok(results) => results,
-                Err(error) => return not_written(vault, error, max),
-            },
+            Ok(None) => {
+                if memories
+                    && request
+                        .changes
+                        .iter()
+                        .any(|change| vault.memory_quarantined(&change.key))
+                {
+                    return refused(StatusCode::BAD_REQUEST, "a memory requires manual review");
+                }
+                match merge(vault, device.to_string(), id, request.changes, memories) {
+                    Ok(results) => results,
+                    Err(error) => return not_written(vault, error, max),
+                }
+            }
             Err(error) => return unread(error),
         };
     }
-    match vault.page(request.since) {
+    match if memories {
+        vault.memory_page(request.since)
+    } else {
+        vault.page(request.since)
+    } {
         Ok(page) => Json(json!({
             "rev": page.rev,
             "epoch": epoch,
@@ -157,14 +242,25 @@ fn merge(
     device: String,
     id: String,
     mut changes: Vec<Change>,
+    memories: bool,
 ) -> Result<Vec<Outcome>, WriteError> {
     for change in &mut changes {
         let kept = vault.tombstone(&change.key)?;
+        if memories && kept.is_none() && vault.memory_deleted(&change.key)? {
+            change.deleted = Some(String::new());
+            continue;
+        }
         change.deleted = kept.and_then(|(_, last)| String::from_utf8(last).ok());
     }
     let sent: Vec<Option<String>> = changes.iter().map(|change| change.text.clone()).collect();
     vault.write(
-        move |config| apply(config, &changes),
+        move |config| {
+            if memories {
+                shards::sync::memory::apply(config, &changes)
+            } else {
+                apply(config, &changes)
+            }
+        },
         Some(Box::new(move |records, results: &Vec<Outcome>| {
             // One outcome per change, in order.
             for (outcome, sent) in results.iter().zip(&sent) {
@@ -182,6 +278,7 @@ fn merge(
 }
 
 async fn restore(
+    Extension(grant): Extension<Grant>,
     State(hub): State<Arc<Hub>>,
     Extension(slot): Extension<Slot>,
     raw: Bytes,
@@ -193,6 +290,9 @@ async fn restore(
     let Some(key) = body::key(&raw) else {
         return refused(StatusCode::BAD_REQUEST, "the body must be {key}");
     };
+    if memory_key(&key) && !trusted(&grant) {
+        return refused(StatusCode::FORBIDDEN, "memory replication is disabled");
+    }
     let max = hub.env().max_vault_bytes;
     run(&hub, slot, move |vault| {
         let (path, last) = match vault.tombstone(&key) {
@@ -209,10 +309,19 @@ async fn restore(
                 if let Some(folder) = target.parent() {
                     fs::create_dir_all(folder)?;
                 }
-                Ok(fs::write(target, last)?)
+                use std::io::Write;
+                let mut file = fs::File::create_new(target)?;
+                file.write_all(&last)?;
+                Ok(())
             },
             None,
         );
+        if memory_key(&key) && written.is_ok() {
+            return match vault.stored_memory_head() {
+                Ok(rev) => Json(json!({"rev":rev})).into_response(),
+                Err(error) => unread(error),
+            };
+        }
         revision(vault, written, max)
     })
     .await

@@ -8,6 +8,8 @@ use crate::fm::{doc::dump_doc, load::parse_meta, load::split_frontmatter, Doc, M
 pub enum Key {
     /// `t-XXXX`: a task, wherever its status files it.
     Task(String),
+    Memory(String),
+    MemoryConflict(String),
     /// `conflict/<name>.md`: a kept version in `<tasks>/.conflicts/`.
     Conflict(String),
     /// `todoist/<stem>` or `todoist/deleted/<stem>`: a file in `.shards/todoist/`. The hub writes
@@ -17,6 +19,14 @@ pub enum Key {
 
 impl Key {
     pub fn parse(key: &str) -> Option<Key> {
+        if let Some(body) = key.strip_prefix("m-") {
+            return (safe_name(body) && body.len() <= 180 && !body.contains('.'))
+                .then(|| Key::Memory(key.into()));
+        }
+        if let Some(name) = key.strip_prefix("memory-conflict/") {
+            return (safe_name(name) && name.starts_with("m-") && name.ends_with(".md"))
+                .then(|| Key::MemoryConflict(name.into()));
+        }
         if let Some(name) = key.strip_prefix("conflict/") {
             return (safe_name(name) && name.ends_with(".md")).then(|| Key::Conflict(name.into()));
         }

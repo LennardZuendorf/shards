@@ -14,7 +14,7 @@ use shards::sync::Record;
 pub const KEPT_MS: i64 = 30 * 86_400_000;
 const PAGE_RECORDS: usize = 500;
 const PAGE_BYTES: usize = 2 * 1024 * 1024;
-const VERSION: i64 = 1;
+const VERSION: i64 = 2;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
@@ -23,9 +23,16 @@ CREATE TABLE IF NOT EXISTS tokens (
   created INTEGER NOT NULL, expires INTEGER, revoked INTEGER
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS requests (device TEXT NOT NULL, id TEXT NOT NULL, at INTEGER NOT NULL, results TEXT NOT NULL, PRIMARY KEY (device, id)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS memory_replacements (
+ agent TEXT NOT NULL, actor TEXT NOT NULL, reference TEXT NOT NULL, created TEXT NOT NULL,
+ PRIMARY KEY(agent,actor,reference)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS forward_verdicts (
+ agent TEXT NOT NULL, actor TEXT NOT NULL, reference TEXT NOT NULL, digest TEXT NOT NULL,
+ status TEXT NOT NULL, PRIMARY KEY(agent,actor,reference)
+) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS requests_at ON requests (at);
 CREATE TABLE IF NOT EXISTS records (key TEXT PRIMARY KEY, rev INTEGER NOT NULL, path TEXT NOT NULL, hash TEXT, last BLOB, deleted_at INTEGER) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS records_rev ON records (rev);
 CREATE INDEX IF NOT EXISTS records_kept ON records (deleted_at) WHERE last IS NOT NULL;
 CREATE TABLE IF NOT EXISTS journal (seq INTEGER PRIMARY KEY, path TEXT NOT NULL, body BLOB);
 INSERT OR IGNORE INTO settings (name, value) VALUES ('epoch', lower(hex(randomblob(16))));
@@ -77,6 +84,15 @@ impl Db {
         conn.pragma_update(None, "synchronous", "EXTRA")?;
         let tx = conn.transaction()?;
         tx.execute_batch(SCHEMA)?;
+        if version < 2 {
+            tx.execute_batch(
+                "ALTER TABLE records ADD COLUMN memory INTEGER NOT NULL DEFAULT 0;
+                 ALTER TABLE records ADD COLUMN quarantined INTEGER NOT NULL DEFAULT 0;
+                 ALTER TABLE tokens ADD COLUMN profile TEXT;
+                 DROP INDEX IF EXISTS records_rev;
+                 CREATE INDEX records_stream_rev ON records (memory, rev);",
+            )?;
+        }
         tx.pragma_update(None, "user_version", VERSION)?;
         tx.commit()?;
         Ok(Db { conn })
@@ -100,6 +116,17 @@ pub fn record_key(path: &str) -> Option<String> {
         id.starts_with("t-").then(|| id.to_string())?
     } else if let Some(name) = path.strip_prefix("tasks/.conflicts/") {
         format!("conflict/{name}")
+    } else if let Some(name) = path.strip_prefix("memories/.conflicts/") {
+        format!("memory-conflict/{name}")
+    } else if let Some(rel) = path.strip_prefix("memories/") {
+        if rel
+            .split('/')
+            .any(|part| part.is_empty() || part.starts_with('.'))
+        {
+            return None;
+        }
+        let id = rel.rsplit('/').next()?.strip_suffix(".md")?;
+        id.starts_with("m-").then(|| id.to_string())?
     } else {
         let stem = path
             .strip_prefix(".shards/todoist/")?
@@ -111,16 +138,21 @@ pub fn record_key(path: &str) -> Option<String> {
 
 /// Where a record's file can be. A task moves between folders and stays one record.
 pub fn record_paths(key: &str) -> Vec<String> {
-    if let Some(name) = key.strip_prefix("conflict/") {
-        vec![format!("tasks/.conflicts/{name}")]
-    } else if let Some(stem) = key.strip_prefix("todoist/") {
-        vec![format!(".shards/todoist/{stem}.json")]
-    } else {
-        vec![
+    match Key::parse(key) {
+        Some(Key::Conflict(name)) => vec![format!("tasks/.conflicts/{name}")],
+        Some(Key::Todoist(stem)) => vec![format!(".shards/todoist/{stem}.json")],
+        Some(Key::MemoryConflict(name)) => vec![format!("memories/.conflicts/{name}")],
+        Some(Key::Memory(_)) => vec![format!("memories/{key}.md")],
+        Some(Key::Task(_)) => vec![
             format!("tasks/open/{key}.md"),
             format!("tasks/done/{key}.md"),
-        ]
+        ],
+        None => Vec::new(),
     }
+}
+
+pub(crate) fn is_memory(key: &str) -> bool {
+    key.starts_with("m-") || key.starts_with("memory-conflict/")
 }
 
 /// The content hash that `records.hash` holds for a live record.
@@ -128,11 +160,21 @@ pub fn content_hash(body: &[u8]) -> String {
     format!("{:x}", Sha256::digest(body))
 }
 
-/// The newest revision, 0 before the first one.
+/// The newest task-stream revision, 0 before the first one.
 pub fn head(c: &Connection) -> rusqlite::Result<u64> {
-    let rev: i64 = c.query_row("SELECT COALESCE(MAX(rev), 0) FROM records", [], |row| {
-        row.get(0)
-    })?;
+    stream_head(c, false)
+}
+
+pub fn memory_head(c: &Connection) -> rusqlite::Result<u64> {
+    stream_head(c, true)
+}
+
+fn stream_head(c: &Connection, memory: bool) -> rusqlite::Result<u64> {
+    let rev: i64 = c.query_row(
+        "SELECT COALESCE(MAX(rev), 0) FROM records WHERE memory = ?1",
+        [memory],
+        |row| row.get(0),
+    )?;
     Ok(rev.unsigned_abs())
 }
 
@@ -142,6 +184,17 @@ pub fn head(c: &Connection) -> rusqlite::Result<u64> {
 pub fn revise(
     tx: &Transaction<'_>,
     entries: &[Entry],
+    exists: &dyn Fn(&str) -> bool,
+    old_text: &dyn Fn(&str) -> Option<Vec<u8>>,
+    now_ms: i64,
+) -> rusqlite::Result<bool> {
+    revise_by(tx, entries, &record_key, exists, old_text, now_ms)
+}
+
+pub(crate) fn revise_by(
+    tx: &Transaction<'_>,
+    entries: &[Entry],
+    key_at: &dyn Fn(&str) -> Option<String>,
     exists: &dyn Fn(&str) -> bool,
     old_text: &dyn Fn(&str) -> Option<Vec<u8>>,
     now_ms: i64,
@@ -163,7 +216,7 @@ pub fn revise(
     let mut changed: Vec<(String, Changed)> = Vec::new();
     let mut seen: HashMap<String, usize> = HashMap::new();
     for (path, body) in writes.chain(deletes) {
-        let Some(key) = record_key(path) else {
+        let Some(key) = key_at(path) else {
             continue;
         };
         let at = *seen.entry(key.clone()).or_insert_with(|| {
@@ -178,22 +231,34 @@ pub fn revise(
         }
     }
 
-    let mut rev = head(tx)?;
-    let mut live = tx
-        .prepare("INSERT OR REPLACE INTO records (key, rev, path, hash) VALUES (?1, ?2, ?3, ?4)")?;
+    let mut task_rev = head(tx)?;
+    let mut memory_rev = memory_head(tx)?;
+    let mut live = tx.prepare(
+        "INSERT OR REPLACE INTO records (key, rev, path, hash, memory) VALUES (?1, ?2, ?3, ?4, ?5)",
+    )?;
     let mut gone = tx.prepare(
-        "INSERT OR REPLACE INTO records (key, rev, path, last, deleted_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+        "INSERT OR REPLACE INTO records (key, rev, path, last, deleted_at, memory)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
     )?;
     for (key, change) in &changed {
-        rev += 1;
+        let memory = is_memory(key);
+        let rev = if memory {
+            &mut memory_rev
+        } else {
+            &mut task_rev
+        };
+        *rev += 1;
         let number = rev.cast_signed();
         if let Some((path, body)) = change.written {
-            live.execute(params![key, number, path, content_hash(body)])?;
-        } else if let Some(path) = record_paths(key).into_iter().find(|path| exists(path)) {
+            live.execute(params![key, number, path, content_hash(body), memory])?;
+        } else if let Some(path) = record_paths(key)
+            .into_iter()
+            .find(|path| !memory && exists(path))
+        {
             let hash = old_text(&path).map(|body| content_hash(&body));
-            live.execute(params![key, number, path, hash])?;
+            live.execute(params![key, number, path, hash, memory])?;
         } else if let Some(path) = change.removed {
-            gone.execute(params![key, number, path, old_text(path), now_ms])?;
+            gone.execute(params![key, number, path, old_text(path), now_ms, memory])?;
         }
     }
     tx.execute(
@@ -223,9 +288,18 @@ pub fn restate(
     }
     tx.execute(
         "UPDATE records SET rev = ?1 WHERE key = ?2",
-        params![(head(tx)? + 1).cast_signed(), key],
+        params![(stream_head(tx, is_memory(key))? + 1).cast_signed(), key],
     )?;
     Ok(true)
+}
+
+/// Whether the hub accepted a deletion, even after its restorable bytes expired.
+pub fn deleted(c: &Connection, key: &str) -> rusqlite::Result<bool> {
+    c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM records WHERE key = ?1 AND deleted_at IS NOT NULL)",
+        [key],
+        |row| row.get(0),
+    )
 }
 
 /// The path and last text of a deleted record, while the text is kept.
@@ -259,11 +333,29 @@ pub fn page(
     since: u64,
     read: &dyn Fn(&str) -> Option<String>,
 ) -> rusqlite::Result<Page> {
+    stream_page(c, false, since, read)
+}
+
+pub fn memory_page(
+    c: &Connection,
+    since: u64,
+    read: &dyn Fn(&str) -> Option<String>,
+) -> rusqlite::Result<Page> {
+    stream_page(c, true, since, read)
+}
+
+fn stream_page(
+    c: &Connection,
+    memory: bool,
+    since: u64,
+    read: &dyn Fn(&str) -> Option<String>,
+) -> rusqlite::Result<Page> {
     // No LIMIT: records that are left out must not shorten a page. Rows are read one at a time.
     let mut query = c.prepare(
-        "SELECT key, rev, path, deleted_at IS NOT NULL FROM records WHERE rev > ?1 ORDER BY rev",
+        "SELECT key, rev, path, deleted_at IS NOT NULL FROM records
+         WHERE memory = ?1 AND rev > ?2 AND quarantined = 0 ORDER BY rev",
     )?;
-    let mut rows = query.query([i64::try_from(since).unwrap_or(i64::MAX)])?;
+    let mut rows = query.query(params![memory, i64::try_from(since).unwrap_or(i64::MAX)])?;
     let mut records: Vec<Record> = Vec::new();
     let mut bytes = 0;
     let mut more = false;
@@ -293,7 +385,7 @@ pub fn page(
     }
     let rev = match records.last() {
         Some(last) if more => last.rev,
-        _ => head(c)?,
+        _ => stream_head(c, memory)?,
     };
     Ok(Page { rev, records, more })
 }

@@ -1029,3 +1029,339 @@ async fn a_gzipped_reply_round_trips_through_the_real_client() {
     assert!(sent.contains("accept-encoding: gzip"), "{sent}");
     assert!(got.contains("content-encoding: gzip"), "{got}");
 }
+
+#[tokio::test]
+async fn memory_sync_is_opt_in_separate_replayable_and_visible_to_authorized_mcp() {
+    let (hub, legacy) = start().await;
+    let token = admin(
+        &hub,
+        "POST",
+        "tokens",
+        json!({"device":"trusted","memories":true}),
+    )
+    .await;
+    let trusted = token["token"].as_str().unwrap();
+    let route = "/sync/memories";
+    for method in ["GET", "POST"] {
+        assert_eq!(
+            exchange(&hub, method, route, &legacy, b"").await.status,
+            403
+        );
+    }
+    assert_eq!(
+        parsed(&exchange(&hub, "GET", route, trusted, b"").await)["memory_sync"],
+        1
+    );
+    let doc = "---\nid: m-alpha\ntype: memory\ntitle: First lesson\nowner: bot\nscope: private\ncreated: 2026-12-01T00:00:00Z\nupdated: 2026-12-01T00:00:00Z\ncustom: retained\n---\n\n  indented\n\nbody  \n";
+    let upload = body(0, &[new("m-alpha", doc)]);
+    assert_eq!(post(&hub, &legacy, &upload).await.status, 400);
+    let raw = upload.to_string();
+    let reply = exchange(&hub, "POST", route, trusted, raw.as_bytes()).await;
+    assert_eq!(reply.status, 200, "{reply:?}");
+    let first = parsed(&reply);
+    assert_eq!(statuses(&first), ["accepted"], "{first}");
+    assert_eq!(text(&first, "m-alpha"), doc);
+    let replay = exchange(&hub, "POST", route, trusted, raw.as_bytes()).await;
+    assert_eq!(parsed(&replay), first);
+    let agent = admin(
+        &hub,
+        "POST",
+        "tokens",
+        json!({"agent":"bot","spaces":["memories"]}),
+    )
+    .await;
+    let agent = agent["token"].as_str().unwrap();
+    let read = call(
+        &hub,
+        agent,
+        "shards_memory_get",
+        json!({"target":"m-alpha"}),
+    )
+    .await;
+    assert!(read.to_string().contains("indented"));
+    call(
+        &hub,
+        agent,
+        "shards_memory_append",
+        json!({"target":"m-alpha","text":"from the hub"}),
+    )
+    .await;
+    let pull = body(rev(&first), &[]).to_string();
+    let second = parsed(&exchange(&hub, "POST", route, trusted, pull.as_bytes()).await);
+    let edited = text(&second, "m-alpha");
+    assert!(edited.contains("from the hub"));
+    let delete = body(rev(&second), &[change("m-alpha", Some(edited), None)]).to_string();
+    let deleted = parsed(&exchange(&hub, "POST", route, trusted, delete.as_bytes()).await);
+    assert_eq!(statuses(&deleted), ["accepted"]);
+    assert!(record(&deleted, "m-alpha")["text"].is_null());
+    let restore = json!({"key":"m-alpha"}).to_string();
+    assert_eq!(
+        exchange(&hub, "POST", "/sync/restore", &legacy, restore.as_bytes())
+            .await
+            .status,
+        403
+    );
+    let tasks = sync(&hub, &legacy, 0, &[]).await;
+    assert_eq!(rev(&tasks), 0);
+    assert!(records(&tasks).is_empty());
+}
+
+#[tokio::test]
+async fn memory_replicas_backfill_edit_and_delete_across_two_linked_devices() {
+    let (hub, _) = start().await;
+    let mut credentials = vec![];
+    for name in ["west", "east"] {
+        let issued = admin(
+            &hub,
+            "POST",
+            "tokens",
+            json!({"device":name,"memories":true}),
+        )
+        .await;
+        credentials.push(issued["token"].as_str().unwrap().to_string());
+    }
+    let url = format!("http://{}", hub.addr);
+    tokio::task::spawn_blocking(move || {
+        let [west, east] = &credentials[..] else {unreachable!()};
+        let replica = |token:&str| {
+            let tmp=tempfile::tempdir().unwrap();
+            let mut cfg=shards::config::from_table(&toml::Table::new(),Some(tmp.path())).unwrap();
+            cfg.sync.hub=Some(url.clone());
+            cfg.sync.memories=true;
+            let client=Client::new(&url,token,Duration::from_secs(8)).with_memories(true);
+            let dir=tmp.path().join("memories");
+            fs::create_dir_all(&dir).unwrap();
+            let run=move || {
+                let report=shards::sync::memory_pass::run(&cfg,&client,Default::default()).unwrap();
+                assert!(report.refused.is_empty(),"{:?}",report.refused);
+            };
+            (tmp,dir.join("m-test.md"),run)
+        };
+        let (_a,path_a,a)=replica(west);
+        let (_b,path_b,b)=replica(east);
+        let doc = "---\nid: m-test\ntype: memory\ntitle: First lesson\nowner: bot\nscope: private\ncreated: 2026-12-01T00:00:00Z\nupdated: 2026-12-01T00:00:00Z\ncustom: retained\n---\n\n  indented\n\nbody  \n";
+        fs::write(&path_a,doc).unwrap();
+        a(); b();
+        assert_eq!(fs::read_to_string(&path_b).unwrap(),doc);
+        let edited = doc.replace("body","body from east");
+        fs::write(&path_b,&edited).unwrap();
+        b(); a();
+        assert_eq!(fs::read_to_string(&path_a).unwrap(),edited);
+        fs::remove_file(&path_a).unwrap();
+        a(); b(); b(); a();
+        assert!(!path_a.exists() && !path_b.exists());
+    }).await.unwrap();
+}
+#[tokio::test]
+async fn compact_live_link_is_exclusive_and_never_forwards_a_bearer() {
+    let (hub, ordinary) = start().await;
+    let device = admin(
+        &hub,
+        "POST",
+        "tokens",
+        json!({"device":"live","days":1,"forwarding":true}),
+    )
+    .await;
+    let device = device["token"].as_str().unwrap();
+    let key=admin(&hub,"POST","tokens",json!({"agent":"bot","spaces":["tasks","notes"],"access":"write","days":1,"profile":"compact"})).await;
+    let key = key["token"].as_str().unwrap();
+    let lease = "a".repeat(32);
+    let path = "/sync/forward";
+    let poll = json!({"op":"poll","lease":lease}).to_string();
+    assert_eq!(
+        exchange(&hub, "POST", path, &ordinary, poll.as_bytes())
+            .await
+            .status,
+        403
+    );
+    let rpc = json!({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"shards_note_query","arguments":{"op":"list"}}});
+    let offline = exchange(&hub, "POST", "/mcp", key, rpc.to_string().as_bytes()).await;
+    assert!(offline.body.contains("vault_unavailable"), "{offline:?}");
+    assert!(offline.body.contains("not_started"));
+    let partial = call(&hub, key, "shards_search", json!({"query":"test"})).await;
+    assert_eq!(partial["missing_spaces"], json!(["notes"]));
+    let ready = exchange(&hub, "POST", path, device, poll.as_bytes()).await;
+    assert_eq!(ready.status, 200, "{ready:?}");
+    assert_eq!(
+        exchange(
+            &hub,
+            "POST",
+            path,
+            device,
+            poll.replace(&lease, &"b".repeat(32)).as_bytes()
+        )
+        .await
+        .status,
+        409
+    );
+    let emulate = async {
+        for _ in 0..50 {
+            tokio::time::sleep(Duration::from_millis(15)).await;
+            let response = exchange(&hub, "POST", path, device, poll.as_bytes()).await;
+            let job = parsed(&response);
+            if job["id"].is_null() {
+                continue;
+            }
+            assert_eq!(job["tool"], "shards_note_new");
+            assert!(!response.body.contains(key));
+            for op in ["start", "complete"] {
+                let body = json!({"op":op,"lease":lease,"id":job["id"],"result":shards::mcp::errors::success(&json!([{"id":"n-linked"}]),true)});
+                let reply = exchange(&hub, "POST", path, device, body.to_string().as_bytes()).await;
+                assert_eq!(parsed(&reply)["ok"], true, "{reply:?}");
+            }
+            return;
+        }
+        panic!("no forwarded request")
+    };
+    let mut write = json!({"jsonrpc":"2.0","id":10,"method":"tools/call","params":{
+        "name":"shards_note_write","arguments":{"op":"create","title":"Test","note_type":"note","body":"body"},
+        "_meta":{"shards/requestId":"1234567890abcdef1234567890abcdef"}
+    }});
+    let body = write.to_string();
+    let (result, ()) = tokio::join!(
+        exchange(&hub, "POST", "/mcp", key, body.as_bytes()),
+        emulate
+    );
+    assert!(result.body.contains("n-linked"), "{result:?}");
+    let duplicate = exchange(&hub, "POST", "/mcp", key, body.as_bytes()).await;
+    assert!(
+        duplicate.body.contains("already_dispatched"),
+        "{duplicate:?}"
+    );
+    write["params"]["_meta"]["shards/outcome"] = true.into();
+    let body = write.to_string();
+    let lookup = exchange(&hub, "POST", "/mcp", key, body.as_bytes()).await;
+    assert_eq!(
+        parsed(&lookup)["result"]["structuredContent"]["outcome"],
+        "completed",
+        "{lookup:?}"
+    );
+    let second = admin(
+        &hub,
+        "POST",
+        "tokens",
+        json!({"agent":"other","spaces":["notes"],"profile":"compact"}),
+    )
+    .await;
+    let denied = exchange(
+        &hub,
+        "POST",
+        "/mcp",
+        second["token"].as_str().unwrap(),
+        body.as_bytes(),
+    )
+    .await;
+    assert!(!denied.body.contains("completed"));
+    assert_eq!(parsed(&denied)["result"]["isError"], true);
+    write["params"]["arguments"]["title"] = "Changed".into();
+    let changed = exchange(&hub, "POST", "/mcp", key, write.to_string().as_bytes()).await;
+    assert_eq!(parsed(&changed)["result"]["isError"], true);
+    assert!(!changed.body.contains("completed"));
+}
+
+#[tokio::test]
+async fn incomplete_attachment_recovers_after_restart_without_rewriting_the_parent() {
+    let (mut hub, _) = start().await;
+    let token = admin(
+        &hub,
+        "POST",
+        "tokens",
+        json!({"device":"live","forwarding":true}),
+    )
+    .await;
+    let device = token["token"].as_str().unwrap();
+    let grant = admin(
+        &hub,
+        "POST",
+        "tokens",
+        json!({"agent":"bot","spaces":["tasks","assets"],"profile":"compact"}),
+    )
+    .await;
+    let key = grant["token"].as_str().unwrap();
+    let task = call(
+        &hub,
+        key,
+        "shards_task_create",
+        json!({"title":"Attach once"}),
+    )
+    .await;
+    let mut rpc = json!({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{
+        "name":"shards_asset_attach","arguments":{"asset_id":"a-123456","target":task["id"]},
+        "_meta":{"shards/requestId":"1234567890abcdef1234567890abcdef"}
+    }});
+    let lease = "c".repeat(32);
+    let path = "/sync/forward";
+    let poll = json!({"op":"poll","lease":lease}).to_string();
+    for recover in [false, true] {
+        if recover {
+            hub = hub.restart(options(Arc::new(|_| Ok(())))).await;
+            rpc["params"]["_meta"]["shards/reconcile"] = true.into();
+        }
+        let ready = exchange(&hub, "POST", path, device, poll.as_bytes()).await;
+        assert_eq!(ready.status, 200);
+        let emulate = async {
+            for phase in [
+                "shards_internal_asset_reserve",
+                "shards_internal_asset_finalize",
+            ] {
+                let mut job = Value::Null;
+                for _ in 0..50 {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                    job = parsed(&exchange(&hub, "POST", path, device, poll.as_bytes()).await);
+                    if !job["id"].is_null() {
+                        break;
+                    }
+                }
+                assert_eq!(job["tool"], phase, "{job}");
+                let result = if phase.ends_with("reserve") {
+                    shards::mcp::errors::success(
+                        &json!({"asset_id":"a-123456","blob":"a-123456.txt","revision":"a".repeat(64)}),
+                        false,
+                    )
+                } else if recover {
+                    shards::mcp::errors::success(
+                        &json!({"asset_id":"a-123456","linked":true}),
+                        false,
+                    )
+                } else {
+                    shards::mcp::errors::failure_envelope(&json!({"kind":"unavailable"}))
+                };
+                for op in ["start", "complete"] {
+                    let body = json!({"op":op,"lease":lease,"id":job["id"],"result":result});
+                    let reply =
+                        exchange(&hub, "POST", path, device, body.to_string().as_bytes()).await;
+                    assert_eq!(reply.status, 200, "{reply:?}");
+                }
+            }
+        };
+        let request = rpc.to_string();
+        let (reply, ()) = tokio::join!(
+            exchange(&hub, "POST", "/mcp", key, request.as_bytes()),
+            emulate
+        );
+        if recover {
+            assert_eq!(
+                parsed(&reply)["result"]["structuredContent"]["linked"],
+                true,
+                "{reply:?}"
+            );
+        } else {
+            assert!(reply.body.contains("partial_attachment"), "{reply:?}");
+        }
+        let parent = call(
+            &hub,
+            key,
+            "shards_task_query",
+            json!({"op":"get","id":task["id"]}),
+        )
+        .await;
+        assert_eq!(
+            parent["body"]
+                .as_str()
+                .unwrap()
+                .matches("![[a-123456.txt]]")
+                .count(),
+            1
+        );
+    }
+}

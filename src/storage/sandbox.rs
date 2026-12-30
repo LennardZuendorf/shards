@@ -63,6 +63,9 @@ pub fn safe_resolve(spaces: &Spaces, candidate: &Path) -> Result<PathBuf> {
         base.join(candidate)
     };
     let resolved = realpath(&absolute);
+    if !spaces.profile_allows_path(&resolved) {
+        return Err(ShardsError::validation("path outside mounted MCP spaces"));
+    }
     for root in roots {
         let root_real = realpath(root);
         if resolved == root_real || resolved.starts_with(&root_real) {

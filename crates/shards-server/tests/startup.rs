@@ -54,6 +54,180 @@ fn record<'a>(records: &'a [Record], key: &str) -> &'a Record {
     records.iter().find(|r| r.key == key).unwrap()
 }
 
+fn private_memory() -> &'static str {
+    "---\nid: m-CARD\ntype: memory\ntitle: My card\ntags: []\nowner: alice\n\
+      created: 2026-01-02T00:00:00Z\nupdated: 2026-01-02T00:00:00Z\nrelated: []\n\
+      scope: private\nunknown_custom: [a, b]\n---\n\n  Keep exact spaces  \n\nAnother line\n"
+}
+
+#[test]
+fn memory_backfill_keeps_exact_bytes_and_tracks_renames_by_frontmatter_id() {
+    let (data, _) = seeded(1);
+    let original = volume(data.path(), "memories/m-CARD.md");
+    fs::create_dir_all(original.parent().unwrap()).unwrap();
+    fs::write(&original, private_memory()).unwrap();
+    let vault = open(data.path());
+    assert_eq!(vault.page(0).unwrap().records.len(), 1);
+    assert_eq!(vault.stored_memory_head().unwrap(), 1);
+    drop(vault);
+
+    let renamed = volume(data.path(), "memories/archive/card.md");
+    fs::create_dir_all(renamed.parent().unwrap()).unwrap();
+    fs::rename(original, &renamed).unwrap();
+    let mut vault = open(data.path());
+    assert_eq!(
+        vault.memory_paths().unwrap()["m-CARD"],
+        "memories/archive/card.md"
+    );
+    let page = vault.memory_page(1).unwrap();
+    assert_eq!(page.rev, 2);
+    assert_eq!(
+        record(&page.records, "m-CARD").text.as_deref(),
+        Some(private_memory())
+    );
+    assert_eq!(vault.head(), 1);
+    assert_eq!(*vault.revs().borrow(), 1);
+
+    vault
+        .write(
+            |cfg| {
+                fs::remove_file(cfg.vault().join("memories/archive/card.md"))?;
+                Ok(())
+            },
+            None,
+        )
+        .unwrap();
+    assert!(vault.memory_deleted("m-CARD").unwrap());
+    assert_eq!(
+        vault.tombstone("m-CARD").unwrap(),
+        Some((
+            "memories/archive/card.md".into(),
+            private_memory().as_bytes().into()
+        ))
+    );
+    assert!(!renamed.exists());
+    let reused = vault.write(
+        |cfg| {
+            let rewritten = private_memory().replace("My card", "Unrelated new record");
+            fs::write(cfg.vault().join("memories/archive/card.md"), rewritten)?;
+            Ok(())
+        },
+        None,
+    );
+    assert!(reused.is_err());
+    assert!(vault.memory_deleted("m-CARD").unwrap());
+    assert!(vault.healthy());
+    drop(vault);
+    fs::write(&renamed, private_memory()).unwrap();
+
+    let vault = open(data.path());
+    assert!(vault.memory_quarantined("m-CARD"));
+    assert!(vault.memory_deleted("m-CARD").unwrap());
+    assert!(!vault
+        .config()
+        .unwrap()
+        .vault()
+        .join("memories/archive/card.md")
+        .exists());
+    assert_eq!(
+        record(&vault.memory_page(2).unwrap().records, "m-CARD").text,
+        None
+    );
+}
+
+#[test]
+fn missing_root_and_duplicate_files_cannot_become_memory_deletions() {
+    let data = tempfile::tempdir().unwrap();
+    let original = volume(data.path(), "memories/m-CARD.md");
+    fs::create_dir_all(original.parent().unwrap()).unwrap();
+    fs::write(&original, private_memory()).unwrap();
+    assert_eq!(open(data.path()).stored_memory_head().unwrap(), 1);
+
+    let away = data.path().join("disconnected-memory-root");
+    fs::rename(original.parent().unwrap(), &away).unwrap();
+    let vault = open(data.path());
+    assert!(vault.memory_quarantined("m-CARD"));
+    assert!(vault.memory_page(0).unwrap().records.is_empty());
+    assert!(!vault.memory_deleted("m-CARD").unwrap());
+    drop(vault);
+    fs::rename(away, original.parent().unwrap()).unwrap();
+
+    let duplicate = volume(data.path(), "memories/second-copy.md");
+    fs::write(&duplicate, private_memory()).unwrap();
+    let vault = open(data.path());
+    assert!(vault.memory_quarantined("m-CARD"));
+    assert!(vault.memory_page(0).unwrap().records.is_empty());
+    assert!(!vault.memory_deleted("m-CARD").unwrap());
+    let working = vault.config().unwrap();
+    assert!(!working.vault().join("memories/m-CARD.md").exists());
+    assert!(!working.vault().join("memories/second-copy.md").exists());
+    drop(vault);
+
+    fs::remove_file(duplicate).unwrap();
+    let vault = open(data.path());
+    let page = vault.memory_page(1).unwrap();
+    assert!(!vault.memory_quarantined("m-CARD"));
+    assert_eq!(page.rev, 2);
+    assert_eq!(
+        record(&page.records, "m-CARD").text.as_deref(),
+        Some(private_memory())
+    );
+}
+
+#[test]
+fn memory_journal_replays_the_conflict_and_deletion_together() {
+    use shards_server::vault::Point;
+    use support::fail_at;
+
+    let data = tempfile::tempdir().unwrap();
+    let original = volume(data.path(), "memories/m-CARD.md");
+    let hash: String = shards::ids::sha256_hex(private_memory().as_bytes())
+        .chars()
+        .take(12)
+        .collect();
+    let name = format!("m-CARD.{hash}.md");
+    let conflict_path = format!("memories/.conflicts/{name}");
+    fs::create_dir_all(original.parent().unwrap()).unwrap();
+    fs::write(&original, private_memory()).unwrap();
+    let (faults, _) = fail_at(|point| matches!(point, Point::AfterCommit));
+    let mut vault = Vault::open(data.path(), GIB, faults).unwrap();
+    vault
+        .write(
+            |cfg| {
+                let conflict = cfg.vault().join(&conflict_path);
+                fs::create_dir_all(conflict.parent().unwrap())?;
+                fs::write(conflict, private_memory())?;
+                fs::remove_file(cfg.vault().join("memories/m-CARD.md"))?;
+                Ok(())
+            },
+            None,
+        )
+        .unwrap();
+    assert!(original.exists());
+    assert!(!volume(data.path(), &conflict_path).exists());
+    drop(vault);
+
+    let vault = open(data.path());
+    assert!(!original.exists());
+    let conflict = volume(data.path(), &conflict_path);
+    assert_eq!(fs::read_to_string(&conflict).unwrap(), private_memory());
+    let mode = fs::metadata(conflict.parent().unwrap())
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o700);
+    let page = vault.memory_page(1).unwrap();
+    assert_eq!(page.records.len(), 2);
+    assert_eq!(record(&page.records, "m-CARD").text, None);
+    assert_eq!(
+        record(&page.records, &format!("memory-conflict/{name}"))
+            .text
+            .as_deref(),
+        Some(private_memory())
+    );
+    assert!(vault.page(0).unwrap().records.is_empty());
+}
+
 #[test]
 fn a_second_hub_waits_for_the_lock_and_gives_up() {
     let data = tempfile::tempdir().unwrap();

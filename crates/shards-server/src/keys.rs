@@ -8,6 +8,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use shards::mcp::remote::{Principal, RemoteMember};
+use shards::mcp::ToolProfile;
 use shards::ShardsError;
 
 use crate::hub::{Grant, Kind};
@@ -21,6 +22,7 @@ pub struct NewToken {
     pub kind: Kind,
     pub name: String,
     pub scopes: Vec<String>,
+    pub profile: Option<ToolProfile>,
     /// Milliseconds since 1970; `None` never expires.
     pub expires: Option<i64>,
 }
@@ -61,7 +63,10 @@ pub fn parse_new_token(body: &Value, now_ms: i64) -> Result<NewToken, String> {
     };
     let field = kind.name();
     let known = |key: &str| {
-        key == field || key == "days" || (kind == Kind::Agent && matches!(key, "spaces" | "access"))
+        key == field
+            || key == "days"
+            || (kind == Kind::Device && matches!(key, "memories" | "forwarding"))
+            || (kind == Kind::Agent && matches!(key, "spaces" | "access" | "profile" | "allow"))
     };
     if let Some(extra) = body.keys().find(|key| !known(key)) {
         return Err(format!("unknown field: {extra}"));
@@ -80,14 +85,33 @@ pub fn parse_new_token(body: &Value, now_ms: i64) -> Result<NewToken, String> {
             "{DEVICE} is the hub's own name; choose another device name"
         ));
     }
-    let tasks = body.get("spaces").is_none_or(|spaces| {
-        spaces
-            .as_array()
-            .is_some_and(|list| !list.is_empty() && list.iter().all(|space| space == "tasks"))
-    });
-    if !tasks {
-        return Err("spaces must be a list of tasks".into());
-    }
+    let invalid_spaces =
+        "spaces must be a non-empty list of tasks, memories, notes, scratch or assets";
+    let spaces = match body.get("spaces") {
+        None => vec!["tasks"],
+        Some(value) => {
+            let list = value
+                .as_array()
+                .filter(|l| !l.is_empty())
+                .ok_or(invalid_spaces)?;
+            let mut selected = Vec::new();
+            for entry in list {
+                let name = entry
+                    .as_str()
+                    .filter(|value| {
+                        matches!(
+                            *value,
+                            "tasks" | "memories" | "notes" | "scratch" | "assets"
+                        )
+                    })
+                    .ok_or(invalid_spaces)?;
+                if !selected.contains(&name) {
+                    selected.push(name);
+                }
+            }
+            selected
+        }
+    };
     let access = match body.get("access") {
         None => "write",
         Some(access) => access
@@ -95,6 +119,23 @@ pub fn parse_new_token(body: &Value, now_ms: i64) -> Result<NewToken, String> {
             .filter(|access| matches!(*access, "read" | "write"))
             .ok_or("access must be read or write")?,
     };
+    let profile =
+        body.get("profile")
+            .map(|value| {
+                value.as_str().and_then(ToolProfile::parse).ok_or_else(|| {
+                    format!("profile must be one of {}", ToolProfile::NAMES.join(", "))
+                })
+            })
+            .transpose()?;
+    let compatible = match profile {
+        Some(ToolProfile::Memory | ToolProfile::MemoryCompact) => spaces.contains(&"memories"),
+        Some(ToolProfile::Tasks) => spaces.contains(&"tasks"),
+        Some(ToolProfile::Knowledge) => spaces.contains(&"notes") || spaces.contains(&"assets"),
+        _ => true,
+    };
+    if !compatible {
+        return Err("profile requires a supported scope for its data".into());
+    }
     let expires = match body.get("days") {
         Some(Value::Null) => None,
         days => {
@@ -106,13 +147,59 @@ pub fn parse_new_token(body: &Value, now_ms: i64) -> Result<NewToken, String> {
         }
     };
     let scopes = match kind {
-        Kind::Agent => vec![format!("tasks:{access}")],
-        Kind::Device => Vec::new(),
+        Kind::Agent => {
+            let mut scopes: Vec<_> = spaces
+                .iter()
+                .map(|space| format!("{space}:{access}"))
+                .collect();
+            if let Some(value) = body.get("allow") {
+                let values = value
+                    .as_array()
+                    .ok_or("allow must be a list of operation scopes")?;
+                for value in values {
+                    let scope = value
+                        .as_str()
+                        .ok_or("allow must be a list of operation scopes")?;
+                    let allowed = match scope {
+                        "guide:read" => true,
+                        "notes:adopt" => spaces.contains(&"notes") && access == "write",
+                        "memories:forget" | "memories:supersede" => {
+                            spaces.contains(&"memories") && access == "write"
+                        }
+                        _ => return Err("unsupported operation scope in allow".into()),
+                    };
+                    if !allowed {
+                        return Err(
+                            "an operation scope requires its corresponding write access".into()
+                        );
+                    }
+                    if !scopes.iter().any(|value| value == scope) {
+                        scopes.push(scope.into());
+                    }
+                }
+            }
+            scopes
+        }
+        Kind::Device => {
+            let mut capabilities = Vec::new();
+            for (setting, scope) in [
+                ("memories", "replica:memories"),
+                ("forwarding", "replica:forward"),
+            ] {
+                match body.get(setting) {
+                    Some(Value::Bool(true)) => capabilities.push(scope.to_string()),
+                    None | Some(Value::Bool(false)) => {}
+                    _ => return Err(format!("{setting} must be a boolean")),
+                }
+            }
+            capabilities
+        }
     };
     Ok(NewToken {
         kind,
         name: name.into(),
         scopes,
+        profile,
         expires,
     })
 }
@@ -169,15 +256,27 @@ pub fn lookup(
     kind: Kind,
     now_ms: i64,
 ) -> rusqlite::Result<Option<Grant>> {
-    let sql = "SELECT id, agent, scopes FROM tokens WHERE hash = ?1 AND kind = ?2 \
+    let sql = "SELECT id, agent, scopes, profile FROM tokens WHERE hash = ?1 AND kind = ?2 \
                AND revoked IS NULL AND (expires IS NULL OR expires > ?3)";
     c.query_row(sql, params![hash(bearer), kind.name(), now_ms], |row| {
         let scopes: String = row.get(2)?;
         let scopes = serde_json::from_str(&scopes).map_err(unreadable)?;
+        let profile: Option<String> = row.get(3)?;
+        let profile = match profile {
+            Some(profile) => ToolProfile::parse(&profile).ok_or_else(|| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    3,
+                    rusqlite::types::Type::Text,
+                    Box::new(std::io::Error::other("invalid stored tool profile")),
+                )
+            })?,
+            None => ToolProfile::All,
+        };
         Ok(Grant {
             id: row.get(0)?,
             name: row.get(1)?,
             scopes,
+            profile,
         })
     })
     .optional()
@@ -260,7 +359,7 @@ pub(crate) fn declare(
         sponsor: Some(owner.into()),
     });
     let members: Vec<RemoteMember> = std::iter::once(human).chain(agents).collect();
-    Principal::new(actor, scopes, &members)
+    Principal::new_hub(actor, scopes, &members)
 }
 
 /// The core's view of a caller, from what is stored.

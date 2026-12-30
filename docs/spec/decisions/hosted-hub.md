@@ -1,16 +1,14 @@
 ---
 type: decision
-updated: 2026-12-28
+updated: 2026-12-30
 ---
 
 # Hosted hub
 
 **Decision (owner, 2026-12-28):** the single-owner remote hub is a self-hosted Docker container.
-It holds its own copy of the synced tasks. The laptop keeps a full vault and syncs with the hub.
-Remote calls do not depend on a reachable vault machine.
+Synced tasks remain available while the laptop holding the full vault sleeps.
 
-- **Server:** one native Rust server, `crates/shards-server`. It serves MCP Streamable HTTP with
-  the official `rmcp` SDK on `axum`.
+- **Server** — `crates/shards-server` serves Streamable HTTP using Rust, `rmcp` and `axum`.
 - **Rules:** the Rust core is the only implementation of task rules, merges and authorization.
 - **Auth:** one bearer API key per agent. The hub stores only its hash. A key is scoped to spaces
   and to read or write, expires, can be revoked and is rate limited. Laptops sync with device
@@ -19,9 +17,7 @@ Remote calls do not depend on a reachable vault machine.
   sync bookkeeping and a redo journal. It also holds task text in two cases: the text of a write
   until the volume has it, and the last text of a deleted task for 30 days, which delete-versus-edit
   merges need. One instance serves one vault.
-- **Network:** the hub is publicly reachable over HTTPS, because not every cloud agent can join a
-  private network. The platform or a reverse proxy provides TLS. Network restriction is not part
-  of this release.
+- **Network** — Public HTTPS supports cloud agents. The platform or reverse proxy provides TLS.
 - **Hosting:** any host with Docker and a persistent disk. No platform is chosen or required.
 - **Sync:** the first release syncs tasks only. The hub orders revisions and decides claims.
   Todoist syncs only from the hub once a vault is linked. The laptop uses the same HTTP routes.
@@ -36,12 +32,28 @@ deploy it, without platform lock-in. A native core needs no WASM and has no 128 
 and the server, storage and client-state choices in [sync](../features/sync/tech.md) for the
 single-owner release. Their account, team and billing requirements remain later scope.
 
-**Status:** the container is built in `crates/shards-server` and is not deployed. No image is
-published: it is built from source ([server guide](../../../crates/shards-server/README.md)). The
-next step is deployment and hub acceptance on the owner's host.
+**Status:** The owner reports a read-only task MCP check on Fly.io in a fresh desktop Codex
+session. Write, memory and linked-vault acceptance remain open. The following extension is planned.
 
-`services/shards-remote` and `crates/shards-gateway`
-([private gateway](../tech/surfaces/tech-surfaces-private-remote-mcp-1.md)) retire after hub
-acceptance. `shards setup` is not built; a laptop links to the hub with `shards sync setup`.
+## One endpoint per linked vault
+
+- Use one Rust hub MCP URL and one scoped key per agent per vault. Keep local Desktop and the
+  daemon. Recommend replacing the local MCP entry only after a remote-only workflow passes.
+- First extend task sync to full shared and private memory Markdown, including existing records,
+  edits, deletes, conflict copies and tombstones. Require explicit memory access. Hub revisions
+  settle replicated changes. Task and memory operations keep working while the laptop sleeps.
+- Then bring the private gateway's admission, visibility and outcome rules into the Rust hub
+  and linked daemon. The daemon owns notes, projects, scratch and assets through an authenticated
+  outbound link. A disconnected link returns vault_unavailable for dependent operations.
+  Search reports missing authorized spaces. Reconcile uncertain mutations before retrying.
+- A fully authorized linked vault must support all 43 local operations. Require separate
+  opt-ins for note adoption, memory supersession, forgetting and guide access on the unified
+  hub. Preserve existing grants and the legacy gateway exclusions. Enforce the same checks
+  on nested inputs, resource reads and compact branches. Full access still respects ownership.
+- Share the Rust catalog and branch policy across transports. Retain the private gateway for
+  migration until its supported workflows pass on the unified endpoint. Then retire
+  `services/shards-remote` and `crates/shards-gateway` together. Keep the
+  [private contract](../tech/surfaces/tech-surfaces-private-remote-mcp-1.md) for parity checks.
+- `shards setup` is not built. A laptop links to the hub with `shards sync setup`.
 
 Parent: [Tech hub](../tech.md).

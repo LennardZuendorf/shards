@@ -49,7 +49,7 @@ pub enum Parsed {
 fn usable_id(value: Option<&Json>) -> Option<Json> {
     match value {
         Some(Json::String(s)) => Some(Json::String(s.clone())),
-        Some(Json::Number(n)) => Some(Json::Number(n.clone())),
+        Some(Json::Number(n)) if n.is_i64() || n.is_u64() => Some(Json::Number(n.clone())),
         _ => None,
     }
 }
@@ -77,6 +77,15 @@ pub fn parse(line: &str) -> Option<Parsed> {
         )));
     };
     let id = usable_id(object.get("id"));
+    if object.get("jsonrpc").and_then(Json::as_str) != Some("2.0")
+        || (object.contains_key("id") && id.is_none())
+    {
+        return Some(Parsed::Error(failure(
+            &Json::Null,
+            INVALID_REQUEST,
+            "invalid JSON-RPC version or request id",
+        )));
+    }
     let Some(method) = object.get("method").and_then(Json::as_str) else {
         return Some(Parsed::Error(failure(
             &id.clone().unwrap_or(Json::Null),

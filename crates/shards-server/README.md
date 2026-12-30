@@ -56,7 +56,7 @@ shards sync token list
 shards sync token revoke ID
 ```
 
-An agent token reaches tasks only. Notes, memories, scratch and assets are not on the hub.
+An agent token defaults to tasks. See [extended links](../../docs/sync.md#extend-a-trusted-link) for memory replication, live forwarding and profiles.
 
 The same admin routes work without the CLI, with the admin secret as the bearer token: `GET` and `PUT
 /admin/vault`, `GET` and `POST /admin/tokens`, and `DELETE /admin/tokens/{id}`. Set the vault (`owner` and

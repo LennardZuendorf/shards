@@ -24,6 +24,7 @@ use crate::error::{Result, ShardsError};
 use crate::model::common::{meta_str, meta_time};
 use crate::model::task::{is_terminal, Task};
 use crate::storage::atomic::replace_unchanged;
+use crate::storage::lock::LockGuard;
 use crate::storage::walk::{iter_md, MAX_FILE_BYTES};
 use crate::storage::{atomic_write, create_lock, hold, lock, safe_resolve};
 use crate::timefmt::{iso_seconds_z, iso_z, now_utc};
@@ -384,20 +385,26 @@ fn local(cfg: &Config, options: Options) -> Result<Local> {
 }
 
 /// How many local changes the hub does not have yet.
-pub fn unsynced(cfg: &Config) -> Result<usize> {
+fn task_unsynced(cfg: &Config) -> Result<usize> {
     let local = local(cfg, Options::default())?;
     Ok(local.changes.len() + local.held.len() + local.scan.blocked.len())
 }
 
-/// Exchange changes and records with the hub until neither side has more.
-pub fn run(cfg: &Config, client: &Client, options: Options) -> Result<Report> {
-    let hub = cfg.sync.hub.clone().ok_or_else(not_linked)?;
-    let vault = cfg.vault();
-    tasks::root(cfg)?;
+pub fn unsynced(cfg: &Config) -> Result<usize> {
+    let task_count = task_unsynced(cfg)?;
+    let memory_count = if cfg.sync.memories {
+        super::memory_pass::unsynced(cfg)?
+    } else {
+        0
+    };
+    Ok(task_count + memory_count)
+}
+
+pub(super) fn wait_for_pass(vault: &Path) -> Result<LockGuard> {
     let waiting_since = Instant::now();
-    let guard = loop {
+    loop {
         if let Some(guard) = state::pass_lock(vault)? {
-            break guard;
+            return Ok(guard);
         }
         if waiting_since.elapsed() >= PASS_WAIT {
             return Err(ShardsError::Lock(
@@ -405,7 +412,15 @@ pub fn run(cfg: &Config, client: &Client, options: Options) -> Result<Report> {
             ));
         }
         std::thread::sleep(Duration::from_millis(50));
-    };
+    }
+}
+
+/// Exchange changes and records with the hub until neither side has more.
+pub fn run(cfg: &Config, client: &Client, options: Options) -> Result<Report> {
+    let hub = cfg.sync.hub.clone().ok_or_else(not_linked)?;
+    let vault = cfg.vault();
+    tasks::root(cfg)?;
+    let guard = wait_for_pass(vault)?;
     let mut report = Report::default();
     let mut result = exchange(cfg, client, options, &hub, guard.path(), &mut report);
     // Another hub, or one that lost data: forget what the old one held and upload, once.
@@ -417,6 +432,25 @@ pub fn run(cfg: &Config, client: &Client, options: Options) -> Result<Report> {
         report = Report::default();
         result = exchange(cfg, client, options, &hub, guard.path(), &mut report);
     }
+    let task_count = task_unsynced(cfg).ok();
+    let mut memory_count = 0;
+    if result.is_ok() && client.memories_enabled() {
+        match super::memory_pass::exchange_locked(cfg, client, options, guard.path()) {
+            Ok(memory) => {
+                memory_count = memory.unsynced;
+                report.sent += memory.sent;
+                report.merged += memory.merged;
+                report.conflicts += memory.conflicts;
+                report.written += memory.written;
+                report.removed += memory.removed;
+                report.skipped.extend(memory.skipped);
+                report.refused.extend(memory.refused);
+                report.invalid += memory.invalid;
+                report.held_deletes.extend(memory.held_deletes);
+            }
+            Err(error) => result = Err(error),
+        }
+    }
 
     // The status is advisory: a pass never fails because it could not be written.
     let mut status = state::status(vault);
@@ -427,7 +461,7 @@ pub fn run(cfg: &Config, client: &Client, options: Options) -> Result<Report> {
         }
         Err(error) => status.last_error = Some(error.to_string()),
     }
-    report.unsynced = unsynced(cfg).unwrap_or(status.unsynced);
+    report.unsynced = task_count.map_or(status.unsynced, |count| count + memory_count);
     status.unsynced = report.unsynced;
     status.skipped = report.skipped.clone();
     status.refused = report.refused.clone();
@@ -444,7 +478,7 @@ pub fn not_linked() -> ShardsError {
 }
 
 /// A random id for one request. The standard library seeds each hasher state from the system.
-fn request_id() -> String {
+pub(super) fn request_id() -> String {
     let random = || {
         std::collections::hash_map::RandomState::new()
             .build_hasher()
@@ -941,6 +975,12 @@ impl<'a> Pass<'a> {
                 Applied::Done
             }
             Some(Key::Todoist(stem)) => self.mirror(&stem, text)?,
+            Some(Key::Memory(_) | Key::MemoryConflict(_)) => {
+                self.report
+                    .skipped
+                    .push(skipped(&record.key, "the hub sent a non-task stream key"));
+                Applied::Done
+            }
             Some(_) if self.unsent.contains_key(&record.key) => Applied::Held(None),
             Some(_) if self.blocked.contains_key(&record.key) => Applied::Held(None),
             Some(Key::Conflict(name)) => self.copy(&record.key, &name, record.rev, text)?,

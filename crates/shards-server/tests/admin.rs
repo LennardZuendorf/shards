@@ -77,7 +77,7 @@ fn a_new_token_is_refused_with_the_reason() {
     let name = "agent must be a short name such as claude-cloud";
     let device = "device must be a short name such as laptop";
     let days = "days must be 1 to 3650, or null for no expiry";
-    let spaces = "spaces must be a list of tasks";
+    let spaces = "spaces must be a non-empty list of tasks, memories, notes, scratch or assets";
     let long = "a".repeat(65);
     for (body, message) in [
         (Value::Null, name),
@@ -106,13 +106,10 @@ fn a_new_token_is_refused_with_the_reason() {
             json!({"device": "Shards-Hub"}),
             "shards-hub is the hub's own name; choose another device name",
         ),
-        (json!({"agent": "x", "spaces": ["notes"]}), spaces),
         (
-            json!({"agent": "x", "spaces": ["tasks", "memories"]}),
+            json!({"agent": "x", "spaces": ["tasks", "unknown"]}),
             spaces,
         ),
-        (json!({"agent": "x", "spaces": ["scratch"]}), spaces),
-        (json!({"agent": "x", "spaces": ["assets"]}), spaces),
         (json!({"agent": "x", "spaces": []}), spaces),
         (json!({"agent": "x", "spaces": null}), spaces),
         (json!({"agent": "x", "spaces": "tasks"}), spaces),
@@ -144,6 +141,23 @@ fn a_new_token_gets_its_scopes_and_expiry() {
     let device = keys::parse_new_token(&json!({"device": "laptop", "days": 1}), 5).unwrap();
     assert_eq!((device.kind, device.scopes.len()), (Kind::Device, 0));
     assert_eq!(device.expires, Some(5 + DAY_MS));
+    let linked = keys::parse_new_token(&json!({"device":"laptop","forwarding":true}), 5).unwrap();
+    assert_eq!(linked.scopes, ["replica:forward"]);
+    let note = keys::parse_new_token(
+        &json!({"agent":"researcher","spaces":["notes"],"profile":"knowledge"}),
+        5,
+    )
+    .unwrap();
+    assert_eq!(note.scopes, ["notes:write"]);
+    assert_eq!(note.profile.unwrap().name(), "knowledge");
+    for body in [
+        json!({"agent":"researcher","profile":"unknown"}),
+        json!({"agent":"researcher","profile":"memory"}),
+        json!({"device":"laptop","profile":"compact"}),
+        json!({"device":"laptop","forwarding":"true"}),
+    ] {
+        assert!(keys::parse_new_token(&body, 5).is_err(), "{body}");
+    }
 }
 
 #[test]
@@ -248,20 +262,24 @@ async fn the_owner_cannot_change_once_an_agent_has_a_key() {
 }
 
 #[tokio::test]
-async fn a_space_other_than_tasks_stores_no_key() {
+async fn unsupported_spaces_store_no_key() {
     let hub = start().await;
     configure(&hub).await;
     for spaces in [
-        json!(["notes"]),
-        json!(["tasks", "memories"]),
-        json!(["scratch"]),
-        json!(["assets"]),
+        json!(["projects"]),
+        json!(["tasks", "unknown"]),
+        json!(["scratch", ""]),
+        json!(["assets", true]),
     ] {
         let body = json!({"agent": "x", "spaces": spaces});
         let reply = admin(&hub, "POST", "tokens", body).await;
         assert_eq!(
             error(&reply),
-            (400, "spaces must be a list of tasks".into())
+            (
+                400,
+                "spaces must be a non-empty list of tasks, memories, notes, scratch or assets"
+                    .into()
+            )
         );
     }
     assert!(tokens(&hub).await.is_empty());

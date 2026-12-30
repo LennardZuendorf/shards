@@ -6,7 +6,7 @@ Shards works on one machine. Two optional things connect it to others. Back to t
 |---|---|---|
 | Your Todoist tasks in the vault, and changes sent back | [Todoist](#todoist) | tasks |
 | Cloud agents and other laptops to see your tasks | [Your own hub](#your-own-hub) | tasks |
-| Notes and memories on another machine | git or a file sync you already have | files |
+| Other Markdown on another machine | git or a file sync you already have | files |
 
 Neither needs a Shards account. The commands below need a Todoist account or a deployed hub, so they were
 **not run** for this page, apart from the two `status` commands.
@@ -55,5 +55,41 @@ fallback pass: every 10 minutes while the stream is connected, the last pass had
 the folder watcher runs, and every 60 seconds otherwise. So `sync status` can show a last success up
 to 10 minutes old on a healthy link. The hub's sync and MCP replies are gzipped.
 
-Notes, memories, scratch and assets do not sync, and an agent token reaches tasks only. See
+See
 [`shards sync`](cli-reference.md#shards-sync) for conflicts, deletes and unlinking.
+### Extend a trusted link
+
+By default, the hub synchronizes tasks and a new agent key grants task access.
+For a fresh disposable link, enable either or both options explicitly.
+
+```bash
+shards sync setup --hub https://hub.example.com --memories --forwarding
+shards sync token create worker --profile agent --spaces tasks,memories,scratch
+```
+
+**Enabling memory replication copies complete shared and private Markdown to the hub volume
+and every memory-enabled replica.** Protect those devices and their backups accordingly.
+Agent keys are separate. A read grant respects the authenticated actor's visibility.
+A device key for an existing task-only link does not gain privileges by editing configuration.
+First finish outstanding syncs and back up the vault. Revoke the old device key through
+`shards sync token revoke ID` and run setup again with the desired options.
+
+Forwarding lets the daemon poll the hub for authorized note, project, scratch and asset calls.
+Only one live device can serve the link. Tasks and synchronized memories stay available while
+the laptop sleeps. Check `partial` and `missing_spaces` before treating search results as complete.
+A local-only request that could not start reports `vault_unavailable` and `not_started`.
+
+Connect each agent to the hub's HTTPS `/mcp` endpoint with its own bearer key.
+Use `--read-only` for read access. Available spaces are tasks, memories, notes, scratch and assets.
+Use `--allow` with a comma-separated subset of `guide:read`, `notes:adopt`,
+`memories:supersede` and `memories:forget` for individual additional permissions.
+Each mutation also requires write access to its space. Prefer separate create and supersede calls.
+
+For linked mutations and memory creation with `supersedes`, clients may set a unique 32-digit hexadecimal `_meta["shards/requestId"]`
+in the MCP call parameters. To look up the recorded status, send the same tool and arguments
+with the same key and ID and set `_meta["shards/outcome"]` to true. A lookup never executes
+the write. An unknown outcome requires reading the authoritative record before retrying.
+If the lookup reports `parent_committed`, inspect the embed and sidecar. To reconcile a
+pending attachment, repeat the same arguments and ID with `_meta["shards/reconcile"]` set to true
+and omit `shards/outcome`. The hub verifies the existing parent link and embed before allowing
+the daemon to finish the sidecar. A changed asset revision or missing embed needs review. Keep existing clients on their original profile during the pilot.

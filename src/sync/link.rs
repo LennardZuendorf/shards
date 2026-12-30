@@ -54,7 +54,7 @@ pub fn client(cfg: &Config) -> Result<Client> {
             "sync: no device token is stored (run `shards sync setup --hub URL` again)",
         )
     })?;
-    Ok(Client::new(hub, &token, DEFAULT_TIMEOUT))
+    Ok(Client::new(hub, &token, DEFAULT_TIMEOUT).with_memories(cfg.sync.memories))
 }
 
 /// The client for the admin routes. The secret is never stored.
@@ -285,6 +285,7 @@ pub fn setup(
     let stored = admin.get_vault()?;
     if stored.is_null() {
         state::reset(vault)?;
+        state::reset_memories(vault)?;
     }
     // The hub replaces its list, so another laptop's names are sent back with this one's. It
     // refuses two spellings of one name, so this laptop's spelling replaces a stored one.
@@ -314,7 +315,14 @@ pub fn setup(
 
     if !works {
         // No expiry: a laptop that stops syncing after some months would do so unnoticed.
-        let reply = admin.create_token(&json!({ "device": device, "days": null }))?;
+        let mut grant = json!({ "device": device, "days": null });
+        if cfg.sync.memories {
+            grant["memories"] = true.into();
+        }
+        if cfg.sync.forwarding {
+            grant["forwarding"] = true.into();
+        }
+        let reply = admin.create_token(&grant)?;
         let token = reply
             .get("token")
             .and_then(|t| t.as_str())
@@ -324,12 +332,22 @@ pub fn setup(
     let token = store
         .get()
         .ok_or_else(|| ShardsError::validation("sync setup: the device token was not stored"))?;
+    if cfg.sync.memories {
+        Client::new(&hub, &token, DEFAULT_TIMEOUT)
+            .with_memories(true)
+            .check_memory_sync()?;
+    }
+    if cfg.sync.forwarding {
+        Client::new(&hub, &token, DEFAULT_TIMEOUT).check_forwarding()?;
+    }
     refuse_double_import(cfg, &Client::new(&hub, &token, DEFAULT_TIMEOUT))?;
 
     let mut linked = cfg.clone();
     linked.sync = SyncConfig {
         hub: Some(hub.clone()),
         device: Some(device.to_string()),
+        memories: cfg.sync.memories,
+        forwarding: cfg.sync.forwarding,
     };
     // Held until the bases are on the hub: a local Todoist sync in between would move them.
     let lock = match cfg.todoist {
@@ -342,6 +360,12 @@ pub fn setup(
         write_config_setting(config_path, key, value, None, Some(vault))?;
     }
 
+    if cfg.sync.memories {
+        write_config_setting(config_path, "sync.memories", "true", None, Some(vault))?;
+    }
+    if cfg.sync.forwarding {
+        write_config_setting(config_path, "sync.forwarding", "true", None, Some(vault))?;
+    }
     let client = client(&linked)?;
     let mut report = pass::run(&linked, &client, Options::default())?;
     for _ in 1..MAX_SETUP_PASSES {
@@ -479,8 +503,12 @@ fn hand_back(cfg: &Config, config_path: &Path) -> Result<Unlinked> {
 
 /// Bring back a task the hub deleted, then fetch it.
 pub fn restore(cfg: &Config, id: &str) -> Result<Report> {
-    if !matches!(Key::parse(id), Some(Key::Task(_))) {
-        return Err(ShardsError::validation("sync restore: not a task id"));
+    if !(matches!(Key::parse(id), Some(Key::Task(_)))
+        || cfg.sync.memories && matches!(Key::parse(id), Some(Key::Memory(_))))
+    {
+        return Err(ShardsError::validation(
+            "sync restore: expected a task or enabled memory id",
+        ));
     }
     let client = client(cfg)?;
     if !client.restore(id)? {

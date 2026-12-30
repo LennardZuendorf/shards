@@ -24,6 +24,27 @@ pub struct Principal {
     kind: String,
     scopes: HashSet<String>,
     members: Vec<RemoteMember>,
+    operations: HashSet<Operation>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+enum Operation {
+    NoteAdopt,
+    MemorySupersede,
+    MemoryForget,
+    Guide,
+}
+
+impl Operation {
+    fn from_scope(scope: &str) -> Option<Self> {
+        Some(match scope {
+            "notes:adopt" => Self::NoteAdopt,
+            "memories:supersede" => Self::MemorySupersede,
+            "memories:forget" => Self::MemoryForget,
+            "guide:read" => Self::Guide,
+            _ => return None,
+        })
+    }
 }
 fn denied() -> ShardsError {
     ShardsError::validation("remote access denied")
@@ -68,7 +89,60 @@ impl Principal {
             kind: member.kind.clone(),
             scopes: scopes.iter().cloned().collect(),
             members: members.to_vec(),
+            operations: HashSet::new(),
         })
+    }
+
+    /// Build a principal for the unified hub's version-one operation allowances. The legacy
+    /// gateway and its wire form continue to validate only space scopes.
+    pub fn new_hub(actor: &str, scopes: &[String], members: &[RemoteMember]) -> Result<Self> {
+        let space_scopes = scopes
+            .iter()
+            .filter(|scope| Operation::from_scope(scope).is_none())
+            .cloned()
+            .collect::<Vec<_>>();
+        let mut principal = Self::new(actor, &space_scopes, members)?;
+        for operation in scopes
+            .iter()
+            .filter_map(|scope| Operation::from_scope(scope))
+        {
+            match operation {
+                Operation::NoteAdopt => principal.require(Space::Notes, true)?,
+                Operation::MemorySupersede | Operation::MemoryForget => {
+                    principal.require(Space::Memories, true)?;
+                }
+                Operation::Guide => {}
+            }
+            principal.operations.insert(operation);
+        }
+        Ok(principal)
+    }
+
+    /// Limit a verified link caller to the spaces served by the daemon. Adoption is issued
+    /// separately by the hub; the legacy principal wire cannot grant it.
+    pub fn from_link(text: &str, adopt: bool) -> Result<Self> {
+        let mut principal = Self::from_wire(text)?;
+        principal.scopes.retain(|scope| {
+            scope
+                .split_once(':')
+                .is_some_and(|(space, _)| matches!(space, "notes" | "scratch" | "assets"))
+        });
+        if adopt && principal.allows(Space::Notes, true) {
+            principal.operations.insert(Operation::NoteAdopt);
+        }
+        Ok(principal)
+    }
+
+    /// Restrict local hub dispatch to the hub-owned corpus.
+    pub fn hub_only(&self) -> Self {
+        let mut principal = self.clone();
+        principal.scopes.retain(|scope| {
+            scope
+                .split_once(':')
+                .is_some_and(|(space, _)| matches!(space, "tasks" | "memories"))
+        });
+        principal.operations.remove(&Operation::NoteAdopt);
+        principal
     }
     /// The principal as JSON for the resident core's loopback hop (`x-shards-principal`). It
     /// carries the whole declaration, so the core re-validates it through [`Principal::new`].
@@ -176,9 +250,28 @@ impl Principal {
                     .is_some_and(|name| self.permitted(name))
             })
             .cloned()
+            .map(|mut tool| {
+                if tool["name"] == "shards_memory_new" && !self.permitted("shards_memory_supersede")
+                {
+                    if let Some(properties) = tool["inputSchema"]["properties"].as_object_mut() {
+                        properties.remove("supersedes");
+                    }
+                }
+                tool
+            })
             .collect()
     }
-    fn permitted(&self, name: &str) -> bool {
+    pub fn permitted(&self, name: &str) -> bool {
+        let operation = match name {
+            "shards_note_adopt" => Some(Operation::NoteAdopt),
+            "shards_memory_supersede" => Some(Operation::MemorySupersede),
+            "shards_memory_forget" => Some(Operation::MemoryForget),
+            "shards_guide" => Some(Operation::Guide),
+            _ => None,
+        };
+        if let Some(operation) = operation {
+            return self.operations.contains(&operation);
+        }
         match policy(name) {
             Some(Policy::Space(s, w)) => self.allows(s, w),
             Some(Policy::Corpus) => Space::ALL.into_iter().any(|s| self.allows(s, false)),
@@ -193,9 +286,21 @@ impl Principal {
             None => false,
         }
     }
+
+    pub(crate) fn check_adoption_owner(&self, owner: Option<&str>) -> Result<()> {
+        if !self.permitted("shards_note_adopt") || owner.is_some_and(|owner| !self.namespace(owner))
+        {
+            return Err(denied());
+        }
+        Ok(())
+    }
     pub(crate) fn authorize(&self, cfg: &Config, name: &str, args: &Json) -> Result<()> {
         self.validate_config(cfg)?;
         if !self.permitted(name) {
+            return Err(denied());
+        }
+        // Creation can otherwise amend a second record even though supersede is withheld.
+        if name == "shards_memory_new" && args.get("supersedes").is_some_and(|v| !v.is_null()) {
             return Err(denied());
         }
         let acting = match name {
@@ -338,13 +443,15 @@ impl Principal {
         }
         // A narrower configured root changes the required space scope, never the
         // underlying private-memory or scratch-namespace object rule.
-        if spaces
-            .root(Space::Memories)
-            .is_ok_and(|root| path.starts_with(root))
-            && meta_str(meta, "scope") == Some("private")
-            && !meta_str(meta, "owner").is_some_and(|owner| self.namespace(owner))
-        {
-            return false;
+        if let Ok(root) = spaces.root(Space::Memories) {
+            if let Ok(relative) = path.strip_prefix(root) {
+                if relative.starts_with(".conflicts")
+                    || (meta_str(meta, "scope") == Some("private")
+                        && !meta_str(meta, "owner").is_some_and(|owner| self.namespace(owner)))
+                {
+                    return false;
+                }
+            }
         }
         if let Ok(root) = spaces.root(Space::Scratch) {
             if let Ok(relative) = path.strip_prefix(root) {
@@ -463,12 +570,23 @@ pub(crate) fn space_of(spaces: &Spaces, path: &Path) -> Option<Space> {
 }
 /// Apply visibility using the existing frontmatter reader before selection or ranking.
 pub(crate) fn visible_path(cfg: &Config, path: &Path) -> bool {
-    cfg.spaces
-        .principal()
-        .is_none_or(|p| read_meta_only(path).is_some_and(|m| p.visible(&cfg.spaces, path, &m)))
+    profile_allows_path(cfg, path)
+        && cfg
+            .spaces
+            .principal()
+            .is_none_or(|p| read_meta_only(path).is_some_and(|m| p.visible(&cfg.spaces, path, &m)))
+}
+fn profile_allows_path(cfg: &Config, path: &Path) -> bool {
+    !cfg.spaces.profile_restricted()
+        || cfg
+            .spaces
+            .profile_allows_path(&crate::storage::realpath(path))
 }
 /// Authorize the exact metadata snapshot returned to a selector, rather than discovery data.
 pub(crate) fn read_meta(cfg: &Config, path: &Path) -> Option<Meta> {
+    if !profile_allows_path(cfg, path) {
+        return None;
+    }
     let meta = read_meta_only(path)?;
     if cfg
         .spaces
@@ -481,6 +599,9 @@ pub(crate) fn read_meta(cfg: &Config, path: &Path) -> Option<Meta> {
 }
 /// The same reader with per-call visibility; locked mutation paths call this after locking.
 pub(crate) fn read_doc(cfg: &Config, path: &Path) -> Option<crate::fm::Doc> {
+    if !profile_allows_path(cfg, path) {
+        return None;
+    }
     let doc = crate::fm::read_doc(path)?;
     if cfg
         .spaces
@@ -533,6 +654,12 @@ pub(crate) fn redact(cfg: &Config, name: &str, value: &mut Json) {
         "shards_note_get" | "shards_task_get" | "shards_memory_get" | "shards_scratch_get"
         | "shards_asset_get" | "shards_task_next" => redact_entry(cfg, &known, value, true),
         _ => redact_entry(cfg, &known, value, false),
+    }
+}
+pub(crate) fn redact_session_entries(cfg: &Config, entries: &mut [Json]) {
+    let known = OnceCell::new();
+    for entry in entries {
+        redact_entry(cfg, &known, entry, true);
     }
 }
 fn redact_entry(
@@ -690,6 +817,25 @@ mod tests {
         assert!(back.allows(Space::Memories, true));
         assert!(!back.allows(Space::Notes, false));
         assert_eq!(back.to_wire(), principal.to_wire());
+    }
+
+    #[test]
+    fn hub_operation_allowances_are_independent_and_do_not_cross_the_legacy_wire() {
+        let scopes = vec![
+            "memories:write".into(),
+            "memories:forget".into(),
+            "guide:read".into(),
+        ];
+        assert!(Principal::new("bot", &scopes, &members()).is_err());
+        assert!(Principal::new_hub("bot", &["memories:forget".into()], &members()).is_err());
+        let hub = Principal::new_hub("bot", &scopes, &members()).unwrap();
+        assert!(hub.permitted("shards_memory_forget"));
+        assert!(hub.permitted("shards_guide"));
+        assert!(!hub.permitted("shards_memory_supersede"));
+        let gateway = Principal::from_wire(&hub.to_wire()).unwrap();
+        assert!(gateway.permitted("shards_memory_append"));
+        assert!(!gateway.permitted("shards_memory_forget"));
+        assert!(!gateway.permitted("shards_guide"));
     }
 
     #[test]

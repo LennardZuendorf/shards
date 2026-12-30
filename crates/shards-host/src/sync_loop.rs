@@ -21,6 +21,9 @@ use tokio_tungstenite::{connect_async_with_config, MaybeTlsStream, WebSocketStre
 
 use crate::{Host, VaultChange};
 
+#[path = "forwarding.rs"]
+mod forwarding;
+
 /// Shortens the loop's second, so tests of minute-long waits take seconds. `0` stops the loop, for
 /// tests that run each pass themselves.
 const UNIT_ENV: &str = "SHARDS_SYNC_UNIT_MS";
@@ -71,9 +74,10 @@ impl Timing {
 }
 
 enum Event {
-    /// The watcher saw a change; `tasks` when task files were among it.
+    /// The watcher saw files in one or both replica spaces.
     Changed {
         tasks: bool,
+        memories: bool,
     },
     /// A stream event carries the generation of the connection that saw it.
     Connected(u64),
@@ -92,7 +96,8 @@ impl SyncSignal {
         // A change without paths names every space: the config changed, or a space folder
         // appeared with files the watcher was too late to see. Both are worth a pass.
         let tasks = change.spaces.iter().any(|s| s == "tasks");
-        let _ = self.0.send(Event::Changed { tasks });
+        let memories = change.spaces.iter().any(|s| s == "memories");
+        let _ = self.0.send(Event::Changed { tasks, memories });
     }
 
     /// The watcher did not start, or could not watch a folder again.
@@ -108,21 +113,34 @@ pub fn start(host: Host, linked: Arc<AtomicBool>) -> SyncSignal {
     if Timing::from_env().debounce.is_zero() {
         return SyncSignal(events);
     }
-    linked.store(hub_of(&host).flatten().is_some(), Ordering::SeqCst);
+    linked.store(
+        settings_of(&host).is_some_and(|(hub, _, _)| hub.is_some()),
+        Ordering::SeqCst,
+    );
     tokio::spawn(run(host, events.clone(), inbox, linked));
     SyncSignal(events)
 }
 
-/// The configured hub; `None` when the config cannot be read just now.
-fn hub_of(host: &Host) -> Option<Option<String>> {
-    host.admitted_config().ok().map(|cfg| cfg.sync.hub)
+/// The configured hub and memory opt-in; `None` while the config cannot be read.
+fn settings_of(host: &Host) -> Option<(Option<String>, bool, bool)> {
+    host.admitted_config()
+        .ok()
+        .map(|cfg| (cfg.sync.hub, cfg.sync.memories, cfg.sync.forwarding))
 }
 
 /// The watcher ignores dot folders, so a kept version that is dropped there is seen only by this.
-fn conflicts_changed_at(host: &Host) -> Option<SystemTime> {
-    let cfg = host.admitted_config().ok()?;
-    let dir = cfg.root(Space::Tasks).ok()?.join(".conflicts");
-    std::fs::metadata(dir).ok()?.modified().ok()
+fn conflicts_changed_at(host: &Host, memories: bool) -> (Option<SystemTime>, Option<SystemTime>) {
+    let Ok(cfg) = host.admitted_config() else {
+        return (None, None);
+    };
+    let mtime = |space| {
+        let dir = cfg.root(space).ok()?.join(".conflicts");
+        std::fs::metadata(dir).ok()?.modified().ok()
+    };
+    (
+        mtime(Space::Tasks),
+        memories.then(|| mtime(Space::Memories)).flatten(),
+    )
 }
 
 /// What decides when the next pass is due.
@@ -171,12 +189,12 @@ impl Schedule {
         cursor: impl FnOnce() -> u64,
     ) {
         match event {
-            Event::Changed { tasks: true } => {
+            Event::Changed { tasks: true, .. } | Event::Changed { memories: true, .. } => {
                 self.retry = Duration::ZERO;
                 kick.notify_one();
                 self.due = self.due.min(Instant::now() + timing.debounce);
             }
-            Event::Changed { tasks: false } => {}
+            Event::Changed { .. } => {}
             Event::Connected(generation) if generation == self.generation => {
                 self.up = true;
                 if !self.retry.is_zero() {
@@ -235,14 +253,29 @@ async fn run(
     let kick = Arc::new(Notify::new());
     let mut stream: Option<(String, tokio::task::JoinHandle<()>)> = None;
     let mut hub = None;
+    let mut memories = false;
+    let mut connector: Option<tokio::task::JoinHandle<()>> = None;
     let mut schedule = Schedule::new();
     // The `.conflicts` folder as it was before the last pass.
-    let mut conflicts = None;
+    let mut conflicts = (None, None);
     let mut last_error = None;
     let mut config_seen = Instant::now();
     loop {
-        if let Some(seen) = hub_of(&host) {
+        if let Some((seen, memory_opt_in, forward_opt_in)) = settings_of(&host) {
             hub = seen;
+            match (forward_opt_in && hub.is_some(), connector.is_some()) {
+                (true, false) => connector = Some(tokio::spawn(forwarding::run(host.clone()))),
+                (false, true) => {
+                    if let Some(connector) = connector.take() {
+                        connector.abort();
+                    }
+                }
+                _ => {}
+            }
+            if memories != memory_opt_in {
+                memories = memory_opt_in;
+                schedule.pass_now();
+            }
             config_seen = Instant::now();
         }
         // An editor may be saving the config. One that stays unreadable is gone, perhaps with its
@@ -273,13 +306,17 @@ async fn run(
             }
             continue;
         }
-        if schedule.retry.is_zero() && conflicts_changed_at(&host) != conflicts {
+        if schedule.retry.is_zero() && conflicts_changed_at(&host, memories) != conflicts {
             schedule.due = Instant::now();
         }
         // The config and `.conflicts` are read at least once in each short fallback.
         let wake = schedule.due.min(Instant::now() + timing.fallback);
         tokio::select! {
             event = inbox.recv() => match event {
+                Some(Event::Changed { tasks, memories: changed }) => schedule.event(
+                    Event::Changed { tasks, memories: changed && memories },
+                    &timing, &kick, || cursor(&host)
+                ),
                 Some(event) => schedule.event(event, &timing, &kick, || cursor(&host)),
                 None => return,
             },
@@ -287,10 +324,15 @@ async fn run(
                 if Instant::now() < schedule.due {
                     continue;
                 }
-                conflicts = conflicts_changed_at(&host);
+                conflicts = conflicts_changed_at(&host, memories);
                 let result = one_pass(host.clone()).await;
                 let error = result.as_ref().err().cloned();
                 schedule.passed(result, &timing);
+                // The WebSocket's revision is for tasks only. Poll remote memory changes on
+                // the short fallback even while a healthy task stream is connected.
+                if memories {
+                    schedule.shorten(&timing);
+                }
                 if error != last_error {
                     if let Some(error) = &error {
                         eprintln!("sync: {error}");

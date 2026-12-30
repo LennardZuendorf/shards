@@ -54,6 +54,7 @@ pub struct Client {
     agent: ureq::Agent,
     base: String,
     bearer: String,
+    memories: bool,
 }
 
 impl Client {
@@ -66,6 +67,7 @@ impl Client {
             .build();
         Client {
             agent: config.into(),
+            memories: false,
             base: hub.trim_end_matches('/').to_string(),
             bearer: format!("Bearer {secret}"),
         }
@@ -124,9 +126,65 @@ impl Client {
     }
 
     pub fn sync(&self, request: &SyncRequest) -> Result<SyncReply> {
+        self.exchange("/sync", request)
+    }
+
+    pub fn with_memories(mut self, enabled: bool) -> Self {
+        self.memories = enabled;
+        self
+    }
+
+    pub fn memories_enabled(&self) -> bool {
+        self.memories
+    }
+
+    /// Probe before uploading any private data, including a pending retry.
+    pub fn check_memory_sync(&self) -> Result<()> {
+        if self.memories {
+            let (status, body) = self.send("GET", "/sync/memories", None)?;
+            if status == 200
+                && serde_json::from_str::<Json>(&body)
+                    .ok()
+                    .is_some_and(|v| v["memory_sync"] == 1)
+            {
+                return Ok(());
+            }
+        }
+        Err(ShardsError::validation(
+            "sync: memory replication requires a compatible hub and a memory-enabled device token",
+        ))
+    }
+
+    /// One device-side exchange on the authenticated live link.
+    pub fn check_forwarding(&self) -> Result<()> {
+        let reply = self.call("GET", "/sync/forward", None)?;
+        if serde_json::from_str::<Json>(&reply).is_ok_and(|r| r["forwarding"] == 1) {
+            Ok(())
+        } else {
+            Err(ShardsError::validation(
+                "sync: forwarding requires a compatible hub and forwarding-enabled device token",
+            ))
+        }
+    }
+
+    pub fn forward(&self, message: &Json) -> Result<Json> {
+        let path = "/sync/forward";
+        Self::read("POST", path, &self.call("POST", path, Some(message))?)
+    }
+
+    pub fn sync_memories(&self, request: &SyncRequest) -> Result<SyncReply> {
+        if !self.memories {
+            return Err(ShardsError::validation(
+                "sync: memory replication is disabled",
+            ));
+        }
+        self.exchange("/sync/memories", request)
+    }
+
+    fn exchange(&self, path: &str, request: &SyncRequest) -> Result<SyncReply> {
         let body = serde_json::to_string(request)
             .map_err(|e| ShardsError::validation(format!("sync: cannot encode changes: {e}")))?;
-        let (status, text) = self.send("POST", "/sync", Some(&body))?;
+        let (status, text) = self.send("POST", path, Some(&body))?;
         let kind = || {
             let body: Json = serde_json::from_str(&text).ok()?;
             Some(body.get("kind")?.as_str()?.to_string())
@@ -146,13 +204,13 @@ impl Client {
         // A failure without this mark may have stored the change, so the request is kept.
         let nothing_stored = status >= 500 && kind().as_deref() == Some("nothing_stored");
         if matches!(status, 400 | 413) || nothing_stored {
-            let error = failed("POST", "/sync", status);
+            let error = failed("POST", path, status);
             return Err(ShardsError::kinded(KIND_REFUSED, error.to_string()));
         }
         if !(200..300).contains(&status) {
-            return Err(failed("POST", "/sync", status));
+            return Err(failed("POST", path, status));
         }
-        Self::read("POST", "/sync", &text)
+        Self::read("POST", path, &text)
     }
 
     /// Whether the hub accepts this device token. An unreachable hub is an error, not a "no".

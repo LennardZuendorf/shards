@@ -815,6 +815,10 @@ pub fn find(name: &str) -> Option<&'static ToolDef> {
 
 /// The `tools/list` payload: every tool the mounted profile carries, in registration order.
 pub fn tools_list(profile: ToolProfile) -> Json {
+    if profile.compact() {
+        let tools = TOOLS.iter().map(ToolDef::json).collect::<Vec<_>>();
+        return Json::Array(super::catalog::project(profile, &tools, false));
+    }
     Json::Array(
         TOOLS
             .iter()

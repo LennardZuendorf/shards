@@ -230,7 +230,7 @@ pub(crate) fn query_with_bodies(
     let threshold = f.threshold.unwrap_or(builtin::DEFAULT_THRESHOLD_FLOOR);
     let docs = corpus::docs(cfg, &f.spaces);
     let mut hits = builtin::search(&docs, q, f, threshold, f.engine.is_substring());
-    if full && cfg.spaces.principal().is_some() {
+    if full && (cfg.spaces.principal().is_some() || cfg.spaces.profile_restricted()) {
         for hit in &mut hits {
             hit.snippet = docs
                 .iter()
@@ -440,7 +440,7 @@ fn apply_limit(hits: &mut Vec<Hit>, limit: i64) {
 
 /// Whether this engine setting asks for the `indexed` branch at all.
 fn wants_indexed(cfg: &Config, engine: Engine) -> bool {
-    if cfg.spaces.principal().is_some() {
+    if cfg.spaces.principal().is_some() || cfg.spaces.profile_restricted() {
         return false;
     }
     match engine {

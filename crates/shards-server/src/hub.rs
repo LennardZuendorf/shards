@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use shards::mcp::ToolProfile;
 use tokio::sync::{watch, Notify, OwnedSemaphorePermit, Semaphore};
 
 use crate::env::Env;
@@ -29,11 +30,12 @@ pub enum Kind {
 }
 
 /// Who a live key belongs to.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Grant {
     pub id: String,
     pub name: String,
     pub scopes: Vec<String>,
+    pub profile: ToolProfile,
 }
 
 /// Find the live key of this kind. It runs with the vault locked, so it must be quick.
@@ -56,6 +58,7 @@ pub struct Failed;
 
 pub struct Hub {
     env: Env,
+    pub(crate) bridge: crate::bridge::Bridge,
     vault: SharedVault,
     waiting: Arc<Semaphore>,
     lookup: Lookup,
@@ -86,6 +89,7 @@ impl Hub {
         let revs = vault.revs();
         Ok(Arc::new(Hub {
             env,
+            bridge: Default::default(),
             vault: Arc::new(tokio::sync::Mutex::new(vault)),
             waiting: Arc::new(Semaphore::new(QUEUE)),
             lookup,
@@ -186,6 +190,17 @@ impl Hub {
     /// Look a key up, outside the queue.
     pub(crate) async fn lookup(&self, kind: Kind, key: &str) -> rusqlite::Result<Option<Grant>> {
         (self.lookup)(&mut *self.vault.lock().await, kind, key)
+    }
+
+    /// Validate the admitted key again under the same vault lock as dispatch.
+    pub(crate) fn confirms(
+        &self,
+        vault: &mut Vault,
+        kind: Kind,
+        key: &str,
+        granted: &Grant,
+    ) -> rusqlite::Result<bool> {
+        Ok((self.lookup)(vault, kind, key)?.as_ref() == Some(granted))
     }
 
     /// Whether every committed write is on the volume and SQLite answers.

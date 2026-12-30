@@ -251,11 +251,14 @@ fn neighbour_candidates(
 /// whole vault, and a body can name tens of thousands of those.
 pub(crate) fn known_ids(cfg: &Config) -> HashSet<String> {
     let mut known = HashSet::new();
-    for root in Space::ALL
-        .into_iter()
-        .filter_map(|s| cfg.spaces.root(s).ok())
-    {
-        for path in iter_md(root, true, &[]) {
+    for space in Space::ALL {
+        let Ok(root) = cfg.root(space) else {
+            continue;
+        };
+        for path in iter_md(root, true, cfg.spaces.exclusions_for(space)) {
+            if cfg.spaces.profile_restricted() && !crate::mcp::remote::visible_path(cfg, &path) {
+                continue;
+            }
             known.extend(
                 path.file_stem()
                     .and_then(|s| s.to_str())

@@ -421,7 +421,8 @@ pub fn session_start_entries(
     let mut seen: HashSet<String> = HashSet::new();
 
     for view in tasks {
-        let current = if cfg.spaces.principal().is_some() && !meta_only {
+        let restricted = cfg.spaces.principal().is_some() || cfg.spaces.profile_restricted();
+        let current = if restricted && !meta_only {
             match crate::domain::tasks::get(cfg, &view.item.id) {
                 Ok(view) => Some(view),
                 Err(_) => continue,
@@ -455,7 +456,7 @@ pub fn session_start_entries(
             if !meta_only {
                 obj.insert(
                     "body".to_string(),
-                    Json::String(if cfg.spaces.principal().is_some() {
+                    Json::String(if restricted {
                         view.body.clone()
                     } else {
                         crate::fm::read_body(&view.path)
@@ -496,11 +497,19 @@ pub fn session_start_entries(
     sort_recent_then_id(&mut remaining);
     out.extend(remaining);
 
-    let dropped = apply_budget(&mut out, budget);
-    if dropped > 0 {
-        out.push(truncated_entry(dropped));
+    if cfg.spaces.profile_restricted() {
+        crate::mcp::remote::redact_session_entries(cfg, &mut out);
     }
+    bound_session(&mut out, budget);
     out
+}
+
+/// Apply the same body and entry limits after a hub combines multiple sources.
+pub fn bound_session(entries: &mut Vec<Json>, budget: usize) {
+    let dropped = apply_budget(entries, budget);
+    if dropped > 0 {
+        entries.push(truncated_entry(dropped));
+    }
 }
 
 // --------------------------------------------------------------------------------------------

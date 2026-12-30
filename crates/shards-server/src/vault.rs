@@ -7,9 +7,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs::{self, File};
 use std::io;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use shards::config::{from_table, Config};
 use shards::storage::atomic::atomic_replace;
 use shards::storage::trash::Policy;
+use shards::sync::memory_pass::scan_root;
 use shards::sync::{too_many_missing, Outcome};
 use shards::ShardsError;
 use tokio::sync::watch;
@@ -34,10 +35,13 @@ const TRASH: &str = ".shards/trash";
 /// The temp files of writes to the volume, so that startup knows the ones a killed hub left.
 const TEMP_PREFIX: &str = ".shards-hub-write-";
 /// The folders of the volume that the hub writes. A link there can lead out of the volume.
-const WRITTEN: [&str; 4] = [
+const MEMORY_ROOT: &str = "memories";
+const MEMORY_CONFLICTS: &str = "memories/.conflicts";
+const WRITTEN: [&str; 5] = [
     "tasks/open",
     "tasks/done",
     "tasks/.conflicts",
+    MEMORY_CONFLICTS,
     ".shards/todoist/deleted",
 ];
 /// How long a start waits for another hub to stop, as when a deploy overlaps two.
@@ -299,10 +303,33 @@ pub struct Records<'tx> {
     tx: &'tx Transaction<'tx>,
     working: &'tx Path,
     before: u64,
+    memory_before: u64,
     now_ms: i64,
 }
 
 impl Records<'_> {
+    pub(crate) fn record_replacement(
+        &self,
+        agent: &crate::hub::Grant,
+        reference: &str,
+        digest: &str,
+        id: &str,
+    ) -> rusqlite::Result<()> {
+        self.tx.execute("INSERT INTO forward_verdicts(agent,actor,reference,digest,status) VALUES (?1,?2,?3,?4,'created')",(&agent.id,&agent.name,reference,digest))?;
+        self.tx.execute(
+            "INSERT INTO memory_replacements(agent,actor,reference,created) VALUES (?1,?2,?3,?4)",
+            (&agent.id, &agent.name, reference, id),
+        )?;
+        Ok(())
+    }
+    pub(crate) fn finish_replacement(
+        &self,
+        agent: &crate::hub::Grant,
+        reference: &str,
+    ) -> rusqlite::Result<()> {
+        self.tx.execute("UPDATE forward_verdicts SET status='completed' WHERE agent=?1 AND actor=?2 AND reference=?3",(&agent.id,&agent.name,reference))?;
+        Ok(())
+    }
     /// The path and last text of a deleted record, while the text is kept.
     pub fn tombstone(&self, key: &str) -> rusqlite::Result<Option<(String, Vec<u8>)>> {
         db::tombstone(self.tx, key, self.now_ms)
@@ -311,10 +338,25 @@ impl Records<'_> {
     /// Give `key` a new revision if the hub now holds another text than `sent`. See
     /// [`db::restate`].
     pub fn restate(&self, key: &str, sent: Option<&str>) -> rusqlite::Result<bool> {
-        let stored = db::record_paths(key)
-            .into_iter()
-            .find_map(|path| fs::read_to_string(self.working.join(path)).ok());
-        db::restate(self.tx, key, sent, stored.as_deref(), self.before)
+        let (stored, before) = if db::is_memory(key) {
+            let path: Option<String> = self.tx.query_row(
+                "SELECT path FROM records WHERE key = ?1 AND deleted_at IS NULL AND quarantined = 0",
+                [key],
+                |row| row.get(0),
+            ).optional()?;
+            (
+                path.and_then(|path| fs::read_to_string(self.working.join(path)).ok()),
+                self.memory_before,
+            )
+        } else {
+            (
+                db::record_paths(key)
+                    .into_iter()
+                    .find_map(|path| fs::read_to_string(self.working.join(path)).ok()),
+                self.before,
+            )
+        };
+        db::restate(self.tx, key, sent, stored.as_deref(), before)
     }
 
     /// Keep the verdicts of one request, so that a repeated request gets the same reply.
@@ -390,6 +432,14 @@ fn total(files: &Files) -> u64 {
     files.values().map(|stamp| stamp.size).sum()
 }
 
+fn memory_path(path: &str) -> bool {
+    path.starts_with("memories/") && path.ends_with(".md")
+}
+
+fn relative_path(root: &Path, path: &Path) -> Option<String> {
+    path.strip_prefix(root).ok()?.to_str().map(str::to_owned)
+}
+
 fn read_if_there(path: &Path) -> io::Result<Option<Vec<u8>>> {
     match fs::read(path) {
         Ok(body) => Ok(Some(body)),
@@ -400,8 +450,15 @@ fn read_if_there(path: &Path) -> io::Result<Option<Vec<u8>>> {
 
 /// Fail if anything below `root` on the way to `path` is a link: it can lead out of the volume.
 fn refuse_links(root: &Path, path: &str) -> io::Result<()> {
+    let path = Path::new(path);
+    if path
+        .components()
+        .any(|part| !matches!(part, Component::Normal(_)))
+    {
+        return Err(io::Error::other("expected a relative vault path"));
+    }
     let mut at = root.to_path_buf();
-    for part in Path::new(path).components() {
+    for part in path.components() {
         at.push(part);
         match fs::symlink_metadata(&at) {
             Ok(meta) if meta.file_type().is_symlink() => {
@@ -496,6 +553,10 @@ pub struct Vault {
     files: Files,
     head: u64,
     revs: watch::Sender<u64>,
+    /// Memories whose identity or destination needs operator review.
+    memory_quarantine: BTreeSet<String>,
+    /// Quarantined originals stay on the volume, outside all agent reads of the working copy.
+    memory_withheld: BTreeSet<String>,
     /// The working copy may hold changes that were never committed.
     stale: bool,
     /// A COMMIT failed and the database has not said yet whether it landed.
@@ -537,11 +598,13 @@ impl Vault {
         let lock = lock(data, wait)?;
         let volume = data.join("vault");
         // Before the writability probe, which must not write through a link.
+        refuse_links(data, "vault").map_err(|error| unwritable(&volume, error))?;
         for folder in WRITTEN {
             refuse_links(&volume, folder)
                 .map_err(|error| unwritable(&volume.join(folder), error))?;
         }
         check_writable(data)?;
+        let volume = fs::canonicalize(&volume).map_err(start)?;
         let database = data.join("hub.sqlite");
         let db = Db::open(&database).map_err(|error| match error {
             DbError::Newer(_) => StartError::NewerSchema,
@@ -555,6 +618,7 @@ impl Vault {
         fs::create_dir(&working)
             .map_err(named(&working))
             .map_err(start)?;
+        let working = fs::canonicalize(&working).map_err(start)?;
         let mut vault = Vault {
             volume,
             working,
@@ -565,6 +629,8 @@ impl Vault {
             files: Files::new(),
             head: 0,
             revs: watch::Sender::new(0),
+            memory_quarantine: BTreeSet::new(),
+            memory_withheld: BTreeSet::new(),
             stale: false,
             unknown: false,
             _lock: lock,
@@ -577,24 +643,43 @@ impl Vault {
     }
 
     /// Give a revision to every record whose file changed or went away while no hub ran.
-    fn reconcile(&self, accept: bool) -> Result<(), StartError> {
+    fn reconcile(&mut self, accept: bool) -> Result<(), StartError> {
+        let files = scan(&self.volume).map_err(start)?;
         let mut found: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for path in scan(&self.volume).map_err(start)?.into_keys() {
-            if let Some(key) = db::record_key(&path) {
-                found.entry(key).or_default().push(path);
+        for path in files.keys().filter(|path| !memory_path(path)) {
+            if let Some(key) = db::record_key(path) {
+                found.entry(key).or_default().push(path.clone());
             }
+        }
+        let memories = scan_root(&self.volume.join(MEMORY_ROOT), &[]).map_err(start)?;
+        self.memory_quarantine = memories.blocked;
+        self.memory_withheld = memories
+            .withheld
+            .iter()
+            .filter_map(|path| relative_path(&self.volume, path))
+            .collect();
+        let mut memory_keys = BTreeMap::new();
+        let mut memory_bodies = BTreeMap::new();
+        for (key, file) in memories.files {
+            let Some(path) = relative_path(&self.volume, &file.path) else {
+                self.memory_quarantine.insert(key);
+                continue;
+            };
+            memory_keys.insert(path.clone(), key.clone());
+            memory_bodies.insert(key.clone(), file.text.into_bytes());
+            found.insert(key, vec![path]);
         }
         let mut query = self
             .db
             .conn
-            .prepare("SELECT key, path, hash FROM records WHERE deleted_at IS NULL")
+            .prepare("SELECT key, path, hash, quarantined FROM records WHERE deleted_at IS NULL")
             .map_err(start)?;
         let live = query
             .query_map([], |row| {
-                Ok((row.get(0)?, (row.get(1)?, row.get::<_, Option<String>>(2)?)))
+                Ok((row.get(0)?, (row.get(1)?, row.get(2)?, row.get(3)?)))
             })
             .map_err(start)?
-            .collect::<rusqlite::Result<BTreeMap<String, (String, Option<String>)>>>()
+            .collect::<rusqlite::Result<BTreeMap<String, (String, Option<String>, bool)>>>()
             .map_err(start)?;
 
         let mut entries = Vec::new();
@@ -603,29 +688,62 @@ impl Vault {
             // A task in both folders is still one record: stay with the file it names.
             let path = paths
                 .iter()
-                .find(|path| known.is_some_and(|(at, _)| at == *path))
+                .find(|path| known.is_some_and(|(at, _, _)| at == *path))
                 .or_else(|| paths.last());
             let Some(path) = path else { continue };
-            let file = self.volume.join(path);
-            let body = fs::read(&file).map_err(named(&file)).map_err(start)?;
+            if db::is_memory(key) && !accept && db::deleted(&self.db.conn, key).map_err(start)? {
+                self.memory_quarantine.insert(key.clone());
+                self.memory_withheld.insert(path.clone());
+                continue;
+            }
+            let body = match memory_bodies.remove(key) {
+                Some(body) => body,
+                None => {
+                    let file = self.volume.join(path);
+                    fs::read(&file).map_err(named(&file)).map_err(start)?
+                }
+            };
             if std::str::from_utf8(&body).is_err() {
                 eprintln!("shards-server: {path} is not UTF-8 text, so it does not sync");
             }
             let hash = db::content_hash(&body);
-            if known.is_none_or(|(at, known)| at != path || known.as_ref() != Some(&hash)) {
+            if known.is_none_or(|(at, known, quarantined)| {
+                *quarantined || at != path || known.as_ref() != Some(&hash)
+            }) {
                 let path = path.clone();
                 entries.push(Entry::Write { path, body });
             }
         }
-        let gone = live.iter().filter(|(key, _)| !found.contains_key(*key));
-        let gone: Vec<&String> = gone.map(|(_, (path, _))| path).collect();
-        if !accept && too_many_missing(gone.len(), live.len()) {
-            return Err(StartError::Missing {
-                missing: gone.len(),
-                total: live.len(),
-            });
+        let mut gone = Vec::new();
+        for (key, (path, _, _)) in live.iter().filter(|(key, _)| !found.contains_key(*key)) {
+            if db::is_memory(key)
+                && (self.memory_quarantined(key)
+                    || files.contains_key(path)
+                    || refuse_links(&self.volume, path).is_err()
+                    || (!accept && (!memories.root_present || !memories.unknown.is_empty())))
+            {
+                self.memory_quarantine.insert(key.clone());
+            } else {
+                if db::is_memory(key) {
+                    memory_keys.insert(path.clone(), key.clone());
+                }
+                gone.push((key, path));
+            }
         }
-        for path in gone {
+        for memory in [false, true] {
+            let missing = gone
+                .iter()
+                .filter(|(key, _)| db::is_memory(key) == memory)
+                .count();
+            let total = live
+                .keys()
+                .filter(|key| db::is_memory(key) == memory)
+                .count();
+            if !accept && too_many_missing(missing, total) {
+                return Err(StartError::Missing { missing, total });
+            }
+        }
+        for (_, path) in gone {
             if fs::symlink_metadata(self.volume.join(path)).is_ok_and(|meta| meta.is_symlink()) {
                 eprintln!("shards-server: {path} is a link, so it counts as deleted");
             }
@@ -635,7 +753,34 @@ impl Vault {
         let tx = self.db.conn.unchecked_transaction().map_err(start)?;
         // Every delete here is a record with no file left anywhere. The text a file had is gone
         // with it: a delete made here keeps no tombstone text.
-        db::revise(&tx, &entries, &|_| false, &|_| None, now_ms()).map_err(start)?;
+        db::revise_by(
+            &tx,
+            &entries,
+            &|path| {
+                if memory_path(path) {
+                    memory_keys.get(path).cloned()
+                } else {
+                    db::record_key(path)
+                }
+            },
+            &|_| false,
+            &|_| None,
+            now_ms(),
+        )
+        .map_err(start)?;
+        for key in &self.memory_quarantine {
+            tx.execute(
+                "UPDATE records SET quarantined = 1 WHERE key = ?1 AND deleted_at IS NULL",
+                [key],
+            )
+            .map_err(start)?;
+        }
+        if !self.memory_quarantine.is_empty() {
+            eprintln!(
+                "shards-server: {} memory records withheld for volume review",
+                self.memory_quarantine.len()
+            );
+        }
         if accept {
             tx.execute(
                 "UPDATE settings SET value = lower(hex(randomblob(16))) WHERE name = 'epoch'",
@@ -648,6 +793,9 @@ impl Vault {
 
     fn copy_volume(&mut self) -> io::Result<()> {
         for path in scan(&self.volume)?.keys() {
+            if self.memory_withheld.contains(path) {
+                continue;
+            }
             let target = self.working.join(path);
             fs::create_dir_all(parent(&target)).map_err(named(parent(&target)))?;
             let from = self.volume.join(path);
@@ -695,6 +843,23 @@ impl Vault {
     pub fn tombstone(&self, key: &str) -> Result<Option<(String, Vec<u8>)>, WriteError> {
         self.readable()?;
         Ok(db::tombstone(&self.db.conn, key, now_ms())?)
+    }
+
+    pub fn memory_deleted(&self, key: &str) -> Result<bool, WriteError> {
+        Ok(db::is_memory(key) && db::deleted(self.conn()?, key)?)
+    }
+
+    pub fn memory_quarantined(&self, key: &str) -> bool {
+        self.memory_quarantine.contains(key)
+    }
+
+    /// The existing locations of valid memory records, which may have been filed into folders.
+    pub fn memory_paths(&self) -> Result<BTreeMap<String, String>, WriteError> {
+        let mut query = self.conn()?.prepare(
+            "SELECT key, path FROM records WHERE memory = 1 AND deleted_at IS NULL AND quarantined = 0",
+        )?;
+        let paths = query.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(paths.collect::<rusqlite::Result<_>>()?)
     }
 
     pub fn todoist_settings(&self) -> Result<Option<TodoistSettings>, WriteError> {
@@ -938,6 +1103,18 @@ impl Vault {
         Ok(db::page(&self.db.conn, since, &read)?)
     }
 
+    pub fn stored_memory_head(&self) -> Result<u64, WriteError> {
+        Ok(db::memory_head(self.conn()?)?)
+    }
+
+    pub fn memory_page(&self, since: u64) -> Result<Page, WriteError> {
+        if self.stale {
+            return Err(WriteError::Storage);
+        }
+        let read = |path: &str| fs::read_to_string(self.working.join(path)).ok();
+        Ok(db::memory_page(self.conn()?, since, &read)?)
+    }
+
     /// The head after each commit.
     pub fn revs(&self) -> watch::Receiver<u64> {
         self.revs.subscribe()
@@ -1043,6 +1220,74 @@ impl Vault {
         Ok((entries, now))
     }
 
+    /// Resolve whole-file journal paths to the identities held before and after the edit.
+    fn memory_changes(&self, entries: &[Entry]) -> Result<BTreeMap<String, String>, WriteError> {
+        if !entries.iter().any(|entry| match entry {
+            Entry::Write { path, .. } | Entry::Delete { path } => memory_path(path),
+        }) {
+            return Ok(BTreeMap::new());
+        }
+        let before: BTreeMap<_, _> = self
+            .memory_paths()?
+            .into_iter()
+            .map(|(key, path)| (path, key))
+            .collect();
+        let memories = scan_root(&self.working.join(MEMORY_ROOT), &[])?;
+        let after: BTreeMap<_, _> = memories
+            .files
+            .into_iter()
+            .filter_map(|(key, file)| {
+                relative_path(&self.working, &file.path).map(|path| (path, key))
+            })
+            .collect();
+        let mut changed = BTreeMap::new();
+        for entry in entries {
+            let path = match entry {
+                Entry::Write { path, .. } | Entry::Delete { path } => path,
+            };
+            if !memory_path(path) {
+                continue;
+            }
+            if self.memory_withheld.contains(path) {
+                return Err(WriteError::Storage);
+            }
+            refuse_links(&self.working, path)?;
+            let key = match entry {
+                Entry::Write { body, .. } => {
+                    let key = after.get(path).ok_or(WriteError::Storage)?;
+                    if before.get(path).is_some_and(|prior| prior != key) {
+                        return Err(WriteError::Storage);
+                    }
+                    // A colliding allocation cannot reuse a deleted canonical identity. Explicit
+                    // restore writes the original retained bytes back to their recorded path.
+                    if key.starts_with("m-")
+                        && self.memory_deleted(key)?
+                        && self
+                            .tombstone(key)?
+                            .is_none_or(|(original, last)| original != *path || last != *body)
+                    {
+                        return Err(WriteError::Storage);
+                    }
+                    Some(key)
+                }
+                Entry::Delete { .. } => {
+                    let key = before.get(path);
+                    if key.is_some() && !memories.root_present {
+                        return Err(WriteError::Storage);
+                    }
+                    key
+                }
+            };
+            if let Some(key) = key {
+                if self.memory_quarantined(key) || memories.blocked.contains(key) {
+                    return Err(WriteError::Storage);
+                }
+                changed.insert(path.clone(), key.clone());
+            }
+        }
+        Ok(changed)
+    }
+
     /// Put the committed bytes back under every file that changed in the working copy.
     fn restore(&mut self) -> io::Result<()> {
         self.stale = true;
@@ -1108,8 +1353,12 @@ impl Vault {
                 return Err(self.abandon(WriteError::Full));
             }
         }
+        let memory_keys = match self.memory_changes(&entries) {
+            Ok(keys) => keys,
+            Err(error) => return Err(self.abandon(error)),
+        };
         let mut committing = None;
-        if let Err(error) = self.transact(&entries, record, &mut committing) {
+        if let Err(error) = self.transact(&entries, &memory_keys, record, &mut committing) {
             let Some(marker) = committing else {
                 return Err(self.abandon(error));
             };
@@ -1143,10 +1392,12 @@ impl Vault {
     fn transact(
         &self,
         entries: &[Entry],
+        memory_keys: &BTreeMap<String, String>,
         record: Option<impl FnOnce(&Records) -> rusqlite::Result<()>>,
         committing: &mut Option<u64>,
     ) -> Result<(), WriteError> {
         let tx = self.db.conn.unchecked_transaction()?;
+        let memory_before = db::memory_head(&tx)?;
         for entry in entries {
             let (path, body) = match entry {
                 Entry::Write { path, body } => (path, Some(body)),
@@ -1159,9 +1410,16 @@ impl Vault {
         }
         let now_ms = now_ms();
         let unread = RefCell::new(None);
-        db::revise(
+        db::revise_by(
             &tx,
             entries,
+            &|path| {
+                if memory_path(path) {
+                    memory_keys.get(path).cloned()
+                } else {
+                    db::record_key(path)
+                }
+            },
             &|path| self.working.join(path).is_file(),
             // Changes are refused while a journal is pending, so the volume is what was before.
             &|path| {
@@ -1180,6 +1438,7 @@ impl Vault {
                 tx: &tx,
                 working: &self.working,
                 before: self.head,
+                memory_before,
                 now_ms,
             })?;
         }
@@ -1217,7 +1476,19 @@ impl Vault {
                 refuse_links(&self.volume, path)?;
                 let target = self.volume.join(path);
                 match body {
-                    Some(body) => put(&target, body).map_err(named(&target))?,
+                    Some(body) => {
+                        if path.starts_with("memories/.conflicts/") {
+                            let folder = self.volume.join(MEMORY_CONFLICTS);
+                            fs::DirBuilder::new()
+                                .recursive(true)
+                                .mode(0o700)
+                                .create(&folder)
+                                .map_err(named(&folder))?;
+                            fs::set_permissions(&folder, fs::Permissions::from_mode(0o700))
+                                .map_err(named(&folder))?;
+                        }
+                        put(&target, body).map_err(named(&target))?;
+                    }
                     None => remove_if_there(&target).map_err(named(&target))?,
                 }
                 sync_parents(&target, &self.volume).map_err(named(&target))?;
