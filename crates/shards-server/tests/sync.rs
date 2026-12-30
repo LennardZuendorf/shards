@@ -1694,3 +1694,42 @@ async fn incomplete_attachment_recovers_after_restart_without_rewriting_the_pare
         );
     }
 }
+
+#[tokio::test]
+async fn both_streams_reject_ambiguous_envelopes_and_changes_before_writing() {
+    let (hub, _) = start().await;
+    let device = memory_device(&hub, "typed").await;
+    for (route, key, text) in [
+        ("/sync", "t-a", open("t-a")),
+        ("/sync/memories", "m-a", memory("m-a", "A memory")),
+    ] {
+        let item = new(key, &text).to_string();
+        let body = format!(r#"{{"since":0,"epoch":null,"request":"test","changes":[{item}]}}"#);
+        for invalid in [
+            body.replacen("\"since\":0", "\"since\":1,\"since\":0", 1),
+            body.replacen("\"key\":", "\"key\":null,\"key\":", 1),
+            format!(r#"[0,null,"test",[{item}]]"#),
+            body.replace(&item, &format!(r#"["{key}",null,null,"{EDITED}"]"#)),
+            format!("{body} null"),
+        ] {
+            let response = exchange(&hub, "POST", route, &device, invalid.as_bytes()).await;
+            assert_eq!(response.status, 400, "{route} {response:?}");
+        }
+        let empty = exchange(
+            &hub,
+            "POST",
+            route,
+            &device,
+            br#"{"since":0,"epoch":null,"request":null,"changes":[]}"#,
+        )
+        .await;
+        assert_eq!(empty.status, 200);
+        assert!(records(&parsed(&empty)).is_empty());
+        assert_eq!(
+            exchange(&hub, "POST", route, &device, body.as_bytes())
+                .await
+                .status,
+            200
+        );
+    }
+}
