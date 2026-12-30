@@ -14,10 +14,10 @@ use shards::mcp::{catalog, surfaces, ToolProfile};
 use shards::ShardsError;
 
 use super::{internal, typed, unreadable, Mcp};
-use crate::bridge::Ticket;
-use crate::http::bearer;
+use crate::hub::bearer;
+use crate::hub::bridge::Ticket;
 use crate::hub::Grant;
-use crate::vault::WriteError;
+use crate::hub::WriteError;
 
 pub(super) fn tools(principal: &Principal) -> Vec<Value> {
     let mut tools = principal.tools();

@@ -49,8 +49,8 @@ pub(crate) fn routes(silence: Duration) -> Router<Arc<Hub>> {
         )
         .route(
             "/sync/forward",
-            get(crate::bridge::capabilities)
-                .post(crate::bridge::exchange)
+            get(crate::hub::bridge::capabilities)
+                .post(crate::hub::bridge::exchange)
                 .fallback(missing),
         )
         .route("/sync/restore", post(restore).fallback(missing))

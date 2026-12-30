@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 mod admin;
-mod bridge;
+pub(crate) mod bridge;
 pub mod db;
 pub mod env;
 pub mod http;

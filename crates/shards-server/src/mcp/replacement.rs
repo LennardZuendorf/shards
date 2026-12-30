@@ -4,7 +4,7 @@ use super::{
     errors, CallCtx, Grant, Hub, Kind, Principal, Server, ShardsError, ToolProfile, Vault,
     WriteError,
 };
-use crate::bridge::Mutation;
+use crate::hub::bridge::Mutation;
 use rusqlite::OptionalExtension;
 use serde_json::{json, Value};
 use shards::mcp::tools::Outcome;

@@ -30,7 +30,7 @@ use shards::mcp::{catalog, errors, surfaces, ToolProfile};
 use shards::ShardsError;
 use tower_http::compression::CompressionLayer;
 
-use crate::http::bearer;
+use crate::hub::bearer;
 use crate::hub::{principal, Grant, Hub, Kind, Slot, Vault, WriteError};
 
 /// How an agent works with tasks, for clients that have the connection but not the plugin.
@@ -337,7 +337,7 @@ impl ServerHandler for Mcp {
                 && shards::mcp::schema::find(name)
                     .is_some_and(|tool| tool.ann != shards::mcp::schema::Ann::ReadOnly)
             {
-                let mutation = crate::bridge::Mutation::parse(&meta, name, &arguments)?;
+                let mutation = crate::hub::bridge::Mutation::parse(&meta, name, &arguments)?;
                 if let Some(result) = mutation.known(vault, &agent)? {
                     return Ok((Some(result), None, vec![], 0));
                 }
