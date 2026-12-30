@@ -10,8 +10,8 @@ Start with full two-way memory sync, then route live vault operations through on
 |---|---:|---:|---:|
 | All today | 43 | — | 41,513 |
 | Reviewed subset, benchmark only | 19 | 56% | 23,446 |
-| Compact proposal | 25 | 42% | Measure |
-| Agent proposal | 13 | 70% | Measure |
+| Compact proposal | 25 | 42% | 33,741 |
+| Agent proposal | 13 | 70% | 20,961 |
 
 The measured sizes come from the UTF-8 compact JSON tool array of a configured test vault and its projected subset. The 19-tool control adds scratch save/restore and memory append to the original 16. Use it to distinguish gains from filtering and gains from consolidation. Larger parameter schemas may offset savings. Measure actual host context separately.
 
@@ -26,12 +26,12 @@ validation. Actual model tokens, cache behavior and task success rates remain un
 | Profile | Tools | Stdio bytes | HTTP bytes |
 |---|---:|---:|---:|
 | all | 43 | 41,513 | 41,492 |
-| compact | 25 | 30,656 | 30,344 |
-| agent | 13 | 18,949 | 18,637 |
-| tasks | 10 | 15,304 | 14,992 |
-| readonly | 11 | 12,894 | 12,874 |
-| knowledge | 9 | 8,866 | 8,846 |
-| memory_compact | 5 | 6,520 | 6,520 |
+| compact | 25 | 33,741 | 33,058 |
+| agent | 13 | 20,961 | 20,278 |
+| tasks | 10 | 16,485 | 15,802 |
+| readonly | 11 | 14,698 | 14,678 |
+| knowledge | 9 | 10,293 | 10,273 |
+| memory_compact | 5 | 7,273 | 7,273 |
 
 Both SDK sessions listed prompts, read the created task via its resource URI,
 claimed it, finished it and verified completion through a fresh query. The HTTP
@@ -41,8 +41,11 @@ scratch, asset attachments to a task and private memory, receipt lookup and daem
 
 The live link polls once per second and accepts one operation at a time. A busy link
 refuses another operation before dispatch. Task and memory writes use the hub directly.
-Graph queries follow the seed's authority. Cross-authority graph traversal and exhaustive
-crash testing between attachment phases remain open. Keep the existing default and the
+Graph queries traverse authorized notes, tasks and memories in both directions. Context follows outgoing links.
+The binary test checks two-hop traversal, denied spaces, private targets and offline results.
+The recovery suites exercise journal replay, tombstone expiry, lost replies, stale leases
+and interrupted attachment phases. The sync suite also kills and restarts the server during writes. Hosted restore
+and downgrade rehearsals remain pending. Keep the existing default and the
 migration gateway until the hosted acceptance and client evaluation below are complete.
 
 ## 1. Experience and scope
