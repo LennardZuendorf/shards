@@ -154,6 +154,14 @@ pub fn read(vault: &Path) -> Result<Status> {
     read_at(vault, now_utc())
 }
 
+/// Discard run evidence from a server whose storage no longer matches this vault.
+pub(crate) fn clear_mirrored(vault: &Path) -> Result<()> {
+    if read(vault).is_ok_and(|status| status.source == Some(Source::Hub)) {
+        write(vault, &Status::default())?;
+    }
+    Ok(())
+}
+
 /// [`read`] with the clock injected.
 pub fn read_at(vault: &Path, now: DateTime<Utc>) -> Result<Status> {
     let mut status = load(vault)?.unwrap_or_default();

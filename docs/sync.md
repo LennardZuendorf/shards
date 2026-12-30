@@ -1,15 +1,14 @@
-# Todoist and your own hub
+# Todoist and your remote server
 
 Shards works on one machine. Two optional things connect it to others. Back to the [README](../README.md).
 
 | You want | Use | Syncs |
 |---|---|---|
 | Your Todoist tasks in the vault, and changes sent back | [Todoist](#todoist) | tasks |
-| Cloud agents and other laptops to see your tasks | [Your own hub](#your-own-hub) | tasks |
+| Cloud agents and other laptops to see your tasks | [Remote server](#remote-server) | tasks by default, memories with [opt-in replication](#extend-a-trusted-link) |
 | Other Markdown on another machine | git or a file sync you already have | files |
 
-Neither needs a Shards account. The commands below need a Todoist account or a deployed hub, so they were
-**not run** for this page, apart from the two `status` commands.
+Neither needs a Shards account. The commands below need a Todoist account or a deployed remote server.
 
 ## Todoist
 
@@ -26,37 +25,43 @@ Start with no listed projects: everything is copied in and nothing is sent back.
 
 `shards watch` repeats the sync while it runs. So does the desktop app.
 
-## Your own hub
+<a id="your-own-hub"></a>
 
-A hub is a Docker container that you run on your own host. It holds your tasks, offers MCP over HTTP to
+## Remote server
+
+The remote server runs as a Docker container on your own host. It holds your tasks, offers MCP over HTTP to
 cloud agents, and runs the Todoist sync while your laptop is off.
 
-Nothing is deployed yet. The next step is deployment and hub acceptance on the owner's host, so start with
-throwaway tasks.
+Start with throwaway tasks. The first Fly.io deployment has passed task sync, Todoist sync and remote MCP checks.
 
-1. Deploy it, following the [hub guide](../crates/shards-server/README.md).
-2. Link this vault:
+### Link from Shards Desktop
 
-   ```bash
-   shards sync setup --hub https://hub.example.com   # not run
-   shards sync status
-   ```
+1. Deploy the server using the [hosting examples](hub-deployment.md) or the [Docker Compose setup](../crates/shards-server/README.md#run).
+2. Set `me` under `[core]` in the vault config. In **Settings → Remote server**, choose **Add server** and enter its base HTTPS URL. **Check server** tests server health before you link.
+3. Enter a device name and the server admin secret. Choose **Link vault** to upload tasks, owner identity, time zone and member names. If this vault uses Todoist, its local Todoist sync stops when the link is saved. The server takes over after the initial task upload succeeds.
+4. If the server needs a Todoist credential, choose **Enter Todoist API token** and enter your Todoist token and the server admin secret. This requires the [server credential key](../crates/shards-server/README.md#todoist). Use **Check credential status** to see how the server gets its token and whether the app can replace it. Verify the first Todoist run in **Settings → Todoist**.
 
-3. Make a token for each cloud agent:
+### Check sync and connect agents
 
-   ```bash
-   shards sync token create worker           # not run
-   ```
+In **Settings → Remote server**, **Check connection** reports server health and device authorization separately. **Task sync** shows the last successful sync, pending changes, conflicts and any changes the server refused or held back. Choose **Sync now** for an immediate pass. If you linked but the initial upload or Todoist handoff did not finish, choose **Resume setup** with the same server and device.
 
-4. Connect the agent with that token, and [schedule it](agent-tasks.md#cloud-agents).
+Open **Agent tokens** to create, list or revoke tokens with the server admin secret. Choose read-only access for agents that only need to read tasks. Copy the new token and `/mcp` URL from the one-time setup dialog, then configure the [agent's MCP client](../crates/shards-server/README.md#connect-a-client).
 
-The daemon keeps a live stream open to the hub and syncs when something changes. It also makes a
+### Use the CLI
+
+```bash
+shards sync setup --hub https://hub.example.com
+shards sync status
+shards sync token create worker --read-only
+```
+
+The daemon keeps a live stream open to the remote server and syncs when something changes. It also makes a
 fallback pass: every 10 minutes while the stream is connected, the last pass had nothing refused and
 the folder watcher runs, and every 60 seconds otherwise. So `sync status` can show a last success up
-to 10 minutes old on a healthy link. The hub's sync and MCP replies are gzipped.
+to 10 minutes old on a healthy link. The remote server's sync and MCP replies are gzipped.
 
-See
-[`shards sync`](cli-reference.md#shards-sync) for conflicts, deletes and unlinking.
+See [`shards sync`](cli-reference.md#shards-sync) for conflicts, deletes and unlinking.
+
 ### Extend a trusted link
 
 By default, the hub synchronizes tasks and a new agent key grants task access.

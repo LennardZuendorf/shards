@@ -1,6 +1,6 @@
 ---
 type: flow
-updated: 2026-12-28
+updated: 2026-12-29
 ---
 
 # plan: Feature Sequence (1/3)
@@ -33,7 +33,7 @@ pre-pivot plan. Their contracts live in [tech-core.md](../../tech/core/README.md
 | 16p | private-remote-mcp | [Private MCP adapter + local Rust gateway](../../tech/surfaces/tech-surfaces-private-remote-mcp-1.md#private-remote-mcp), actor/space grants | [receipt](../../../research/private-remote-feasibility.md), [deployment acceptance](plan-private-mcp-deployment-acceptance.md#private-mcp-deployment-acceptance) | DONE (local source only) | After feature 13; real Vercel topology PASS before release |
 | 16r | release-pipeline | Tested CLI/MCP and desktop candidates, custom Homebrew tap payload, prepared server release workflow | [per-unit evidence](../../features/release-pipeline/plan.md) | IMPLEMENTED; v0.5.1 is the latest published release. v0.7.0 never published and its tag is not on `main`; next release 0.8.0 | Explicit plan approval; distribution brought forward from AP8 at owner request; no server image is published |
 | 16b | brand-v3 | Brand v3 rollout: [design system](../../tech/design-system/README.md) tokens, Geist, Shards icons, mark R7.1, agent identity, [CLI terminal styling](../cli/product-cli-tty-styling.md), `[[members]] avatar`; follow-up (2026-12-05): shard icons for projects and views, [empty-state art](../../tech/design-system/design-empty-states.md), carnelian budget | `pnpm -C apps/desktop test`, contrast test, `cargo test -p shards` | ACTIVE (owner-approved 2026-12-04; follow-up 2026-12-05) | — |
-| 16h | shards-hub | [Self-hosted container hub: always-on MCP, task sync, Todoist and `shards setup`](../../decisions/hosted-hub.md) | `cargo test -p shards-server`, `task e2e` | ACTIVE. Container built, not deployed; its CI image and e2e checks have not run on GitHub. Next: deployment and hub acceptance on the owner's host | Owner approval 2026-12-28; runs before the dogfood gate |
+| 16h | shards-hub | [Self-hosted container hub: always-on MCP, task sync, Todoist and `shards setup`](../../decisions/hosted-hub.md) | `cargo test -p shards-server`, `task e2e` | ACTIVE. Owner Fly.io deployment passed initial sync and MCP checks. Complete the remaining hub acceptance before retiring the private gateway | Owner approval 2026-12-28; runs before the dogfood gate |
 | 16c | memory-adoption | Evals for when agents save and recall, stronger instructions, per-agent separation, then memory sync to the hub | TBD in feature spec | DESIGN | Evals before instruction changes; separation decided before hub sync |
 | 16d | workspaces | Folder workspaces replace flat scratchpads; suggested one-workspace layout for notes and agents (`agents/<name>/`); root `AGENTS.md` instructions | TBD in feature spec | DESIGN | Owner approves the design |
 | 16e | agent-wakeup | In-app steps and a default prompt for scheduled agent routines | TBD in feature spec | NOT STARTED | Plugin MCP registration works |

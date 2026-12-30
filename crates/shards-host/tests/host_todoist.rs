@@ -241,7 +241,6 @@ fn read(path: &Path) -> String {
 
 #[test]
 fn the_five_todoist_tools_are_host_tools_and_never_agent_tools() {
-    assert_eq!(HOST_TOOLS.len(), 22);
     for tool in [
         "host_todoist_status",
         "host_todoist_token_set",
@@ -327,6 +326,8 @@ fn status_reads_the_status_file_counts_and_source() {
 #[test]
 fn a_linked_status_says_whether_the_hub_has_reported_a_todoist_run() {
     let fx = fixture(None);
+    fx.set_token(TOKEN);
+    assert_eq!(fx.status()["token"]["present"], true);
     assert_eq!(fx.status()["hub_reported"], Value::Null, "not linked");
     let cfg = fx._dir.path().join("config.toml");
     let linked = read(&cfg) + "\n[sync]\nhub = \"http://127.0.0.1:9\"\ndevice = \"air\"\n";
@@ -334,11 +335,18 @@ fn a_linked_status_says_whether_the_hub_has_reported_a_todoist_run() {
     std::fs::create_dir_all(fx.status_file().parent().unwrap()).unwrap();
     // A run of this laptop's own, from before the link, is not the hub's.
     for (source, reported) in [("watch", false), ("hub", true)] {
-        let file = json!({"state": "idle", "source": source}).to_string();
+        let file = json!({
+            "state": "error", "source": source,
+            "last_ok": "2026-11-29T10:00:00Z", "last_error": "fixture error",
+        })
+        .to_string();
         std::fs::write(fx.status_file(), file).unwrap();
         let status = fx.status();
         assert_eq!(status["source"], "hub", "{source}");
         assert_eq!(status["hub_reported"], reported, "{source}");
+        assert_eq!(status["last_ok"].is_string(), reported, "{source}");
+        assert_eq!(status["last_error"].is_string(), reported, "{source}");
+        assert_eq!(status["token"], json!({"present": false, "source": "none"}));
     }
 
     // Unlinked: the mirrored file is still there, and the settings must offer the token field.
@@ -346,6 +354,9 @@ fn a_linked_status_says_whether_the_hub_has_reported_a_todoist_run() {
     let status = fx.status();
     assert_eq!(status["source"], Value::Null);
     assert_eq!(status["hub_reported"], Value::Null);
+    assert_eq!(status["token"]["present"], true);
+    assert_eq!(status["last_ok"], Value::Null);
+    assert_eq!(status["last_error"], Value::Null);
 }
 
 #[test]

@@ -13,6 +13,8 @@ export const PARTS = ['spec', 'rust', 'shell', 'web', 'remote', 'release', 'imag
 export type Part = (typeof PARTS)[number];
 
 const RULES: [RegExp, Part[]][] = [
+  // Provider configs run the same hub image. Railway tooling dependencies stay in .railway/.
+  [/^\.railway\/|^fly\.toml$|^render\.yaml$/, ['image']],
   // The workflow, the rules, build config, lockfiles and shared test helpers: everything.
   [/^\.github\/|^Taskfile\.yml$|^scripts\/(changes(\.test)?|check|e2e-binaries)\.ts$|^\.cargo\//, ['all']],
   [/(^|\/)(Cargo\.toml|Cargo\.lock|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml)$/, ['all']],

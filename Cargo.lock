@@ -4370,6 +4370,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "ring",
  "rmcp",
  "rusqlite",
  "rustix",

@@ -70,7 +70,7 @@ For one Claude Code project without the plugin, save the same JSON as `.mcp.json
 | Memory only, not the rest of the vault | `"command": "shards", "args": ["mcp", "--tools", "memory"]` |
 | A shell instead of MCP | `SHARDS_AGENT=my-agent shards … --json`, with [exit codes](cli-reference.md#errors) |
 | Another vault | `SHARDS_CONFIG_PATH` in `env` |
-| An agent in the cloud | Your own [hub](sync.md#your-own-hub) |
+| An agent in the cloud | Your [remote server](sync.md#remote-server) |
 
 ## Check that it works
 

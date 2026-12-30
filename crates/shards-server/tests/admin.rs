@@ -294,7 +294,9 @@ async fn a_secret_is_shown_once_and_only_its_hash_is_stored() {
     assert!(secret.starts_with("shards_") && secret.len() == 50);
     assert_eq!(made["agent"], "claude");
     assert_eq!(made["scopes"], json!(["tasks:write"]));
+    let created = made["created"].as_i64().unwrap();
     let expires = made["expires"].as_i64().unwrap();
+    assert_eq!(expires - created, 90 * DAY_MS);
     assert!((expires - now_ms() - 90 * DAY_MS).abs() < 60_000);
     let laptop = issue(&hub, json!({"device": "laptop", "days": null})).await;
     assert_eq!(
@@ -308,6 +310,7 @@ async fn a_secret_is_shown_once_and_only_its_hash_is_stored() {
     assert_eq!(keys_of(&listed[0]), fields);
     assert_eq!(listed[1]["device"], "laptop");
     assert_eq!(listed[0]["id"], made["id"]);
+    assert_eq!(listed[0]["created"], made["created"]);
 
     let c = rusqlite::Connection::open(hub.database()).unwrap();
     let stored: String = c

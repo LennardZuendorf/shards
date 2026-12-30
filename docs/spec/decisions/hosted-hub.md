@@ -32,8 +32,9 @@ deploy it, without platform lock-in. A native core needs no WASM and has no 128 
 and the server, storage and client-state choices in [sync](../features/sync/tech.md) for the
 single-owner release. Their account, team and billing requirements remain later scope.
 
-**Status:** The owner reports a read-only task MCP check on Fly.io in a fresh desktop Codex
-session. Write, memory and linked-vault acceptance remain open. The following extension is planned.
+**Status:** Fly.io passed HTTPS health after restart, task and Todoist sync, and read-only task MCP
+in a fresh Codex desktop session. Write, memory and linked-vault acceptance remain open. See the
+[deployment guide](../../hub-deployment.md). Railway and Render also await hosted acceptance.
 
 ## One endpoint per linked vault
 

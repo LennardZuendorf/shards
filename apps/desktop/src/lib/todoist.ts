@@ -19,6 +19,11 @@ export type TodoistDisplay =
   | "off"
   | "idle";
 
+export function hubTodoistCredentialMissing(status: TodoistStatus): boolean {
+  return status.source === "hub" && status.hub_reported !== false &&
+    (status.state === "no_token" || (status.state === "error" && !!status.last_error?.includes("set TODOIST_TOKEN")));
+}
+
 /**
  * The state to show. The token fact (`token.present`) beats a stale `no_token` in the status
  * file, and this window's own in-flight sync beats the file's last word.
@@ -29,10 +34,12 @@ export function todoistDisplay(result: TodoistStatusResult | undefined, syncing:
   const { status } = result;
   // On a linked vault the hub can run Todoist with no local [todoist] section.
   if (!status.config.configured && !status.hub_reported) return "not_configured";
-  if (syncing || status.state === "running") return "running";
+  if (syncing) return "running";
+  if (status.source === "hub" && status.hub_reported === false) return "idle";
+  if (status.state === "running") return "running";
   // A linked vault's token is the hub's: only the hub can say it is missing, not a local run from
   // before the link.
-  if (status.source === "hub" ? status.state === "no_token" && status.hub_reported !== false : !status.token.present) return "no_token";
+  if (status.source === "hub" ? hubTodoistCredentialMissing(status) : !status.token.present) return "no_token";
   if (status.state === "error") return "error";
   if (status.state === "off") return "off";
   return "idle";
@@ -54,7 +61,7 @@ export function agoLabel(iso: string | null | undefined, now: Date): string {
 export function todoistLabel(display: TodoistDisplay, status: TodoistStatus | null, now: Date): string {
   switch (display) {
     case "idle": {
-      const ago = agoLabel(status?.last_ok, now);
+      const ago = agoLabel(status?.source === "hub" && status.hub_reported === false ? null : status?.last_ok, now);
       return ago ? `Synced ${ago}` : "Not synced yet";
     }
     case "running":

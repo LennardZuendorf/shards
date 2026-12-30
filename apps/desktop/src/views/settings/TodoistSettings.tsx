@@ -11,7 +11,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useTodoistActions, useTodoistSyncing } from "@/components/todoist/hooks";
+import { todoistCredentialAction, todoistCredentialLabel, type HubTodoistCredential } from "@/lib/api/hub";
 import { useTodoistStatus } from "@/lib/hooks";
+import { isMac } from "@/lib/hotkeys";
 import { timestampLabel } from "@/lib/dates";
 import { useNow } from "@/lib/now";
 import {
@@ -41,13 +43,17 @@ const DOT: Record<TodoistDisplay, string> = {
   not_configured: "bg-muted-foreground/50",
 };
 
-const LINKED_DESC = "Two-way sync with your Todoist account. This vault syncs through the hub, and Todoist is managed there.";
+const LINKED_DESC = "Two-way sync with your Todoist account, managed on the remote server.";
 
 const Hint = ({ children }: { children: React.ReactNode }) => <p className="mt-1 text-xs text-muted-foreground">{children}</p>;
 
 type Inline = { tone: "status" | "alert"; text: string } | null;
 
-export function TodoistSettings() {
+export function TodoistSettings({ onRemoteToken, onRemoteServer, remoteCredential }: {
+  onRemoteToken?: () => void;
+  onRemoteServer?: () => void;
+  remoteCredential?: HubTodoistCredential;
+} = {}) {
   const { data } = useTodoistStatus();
   const syncing = useTodoistSyncing();
   const { sync, connect, removeToken, savingToken, removingToken } = useTodoistActions();
@@ -85,6 +91,7 @@ export function TodoistSettings() {
   // A linked vault has no token field and no local schedule: the hub owns both.
   const linked = s.source === "hub";
   const hubSyncs = linked && s.hub_reported === true;
+  const lastRun = linked && !hubSyncs ? null : s.last_ok;
   const canSync = s.config.configured || hubSyncs;
   const tokenFromStore = s.token.source === "keychain" || s.token.source === "file";
   // A sync from another process (watch, CLI) counts too: the host answers `busy` to a second one.
@@ -119,7 +126,9 @@ export function TodoistSettings() {
     <Section id="todoist" title="Todoist" icon={ShardsGlyph.sync} description={linked ? LINKED_DESC : desc}>
       <Row label="Status">
         <StatusText display={display} status={s} now={now} />
-        {linked && display === "not_configured" && <Hint>This vault syncs through the hub, and Todoist is managed there.</Hint>}
+        <Hint>{linked ? "Runs on the remote server."
+          : !s.config.background || s.config.interval_secs === 0 ? "Background sync is off on this device."
+            : isMac ? "Runs on this Mac." : "Runs on this device."}</Hint>
         {!linked && display === "not_configured" && (
           <Hint>
             Not set up yet. Save a token here: Shards creates the [todoist] section, turns on background sync and runs the first sync. It repeats while Shards is open.
@@ -133,9 +142,9 @@ export function TodoistSettings() {
         )}
       </Row>
       <Row label="Last sync">
-        {s.last_ok ? (
+        {lastRun ? (
           <>
-            {agoLabel(s.last_ok, now)}
+            {agoLabel(lastRun, now)}
             {s.last_report ? ` · ${reportLabel(s.last_report)}` : ""}
           </>
         ) : (
@@ -143,10 +152,10 @@ export function TodoistSettings() {
         )}
       </Row>
       <Row label="Next sync">
-        {s.next_due ? (
+        {s.next_due && (!linked || hubSyncs) ? (
           timestampLabel(new Date(s.next_due))
         ) : linked ? (
-          <span className="text-muted-foreground">Not reported by the hub.</span>
+          <span className="text-muted-foreground">Waiting for the remote server to report its schedule.</span>
         ) : s.config.background && s.config.interval_secs > 0 ? (
           "Waiting for the next background run."
         ) : (
@@ -156,15 +165,19 @@ export function TodoistSettings() {
 
       <Row label="Token">
         {linked ? (
-          display === "no_token" ? (
-            "The linked hub reports that it has no Todoist token."
-          ) : display === "off" ? (
-            "Todoist sync is switched off on the linked hub."
-          ) : hubSyncs ? (
-            "The linked hub holds the token and syncs with Todoist."
-          ) : (
-            "This vault syncs through the hub. Todoist is managed there."
-          )
+          <div className="space-y-2">
+            <p>{display === "no_token" ? remoteCredential?.present
+              ? "Todoist sync paused · waiting for the server’s next run."
+              : "Todoist sync paused · the remote server needs a token."
+              : display === "off" ? "Todoist sync is switched off on the remote server."
+                : "The remote server manages the Todoist token."}</p>
+            {remoteCredential && <Hint>{todoistCredentialLabel(remoteCredential)}</Hint>}
+            {onRemoteToken && remoteCredential?.writable !== false && (
+              <Button type="button" variant="outline" size="sm" onClick={onRemoteToken}>
+                {todoistCredentialAction(remoteCredential, display === "no_token")}
+              </Button>
+            )}
+          </div>
         ) : (
           <form onSubmit={onSave} autoComplete="off">
             <p>{tokenSourceLabel(s.token.source)}</p>
@@ -217,7 +230,13 @@ export function TodoistSettings() {
       </Row>
 
       {linked ? (
-        <Row label="Background sync and projects">Managed on the hub.</Row>
+        <Row label="Background sync and projects">
+          Managed on the remote server.
+          {onRemoteServer && (
+            <Button type="button" className="mt-2 block" variant="outline" size="sm"
+              onClick={onRemoteServer}>View remote server</Button>
+          )}
+        </Row>
       ) : (
         <>
           <Row label="Background sync">
@@ -242,6 +261,12 @@ export function TodoistSettings() {
               Every project is pulled into tasks. Only these are pushed back to Todoist; the rest stay read-only here.
             </Hint>
           </Row>
+          {onRemoteServer && (
+            <Row label="Remote server">
+              <Button type="button" variant="outline" size="sm"
+                onClick={onRemoteServer}>Set up remote server</Button>
+            </Row>
+          )}
         </>
       )}
     </Section>

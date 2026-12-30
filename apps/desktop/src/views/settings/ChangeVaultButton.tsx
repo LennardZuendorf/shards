@@ -6,6 +6,7 @@ import { closeDetail } from "@/app/detail";
 import { forgetQuickAddVault } from "@/app/quickadd-store";
 import { Button } from "@/components/ui/button";
 import { commandError } from "@/lib/command-error";
+import { HUB_REVIEW_KEY } from "./hub-operations";
 import { Row } from "./parts";
 
 export function ChangeVaultButton() {
@@ -19,10 +20,10 @@ export function ChangeVaultButton() {
     setError(null);
     try {
       if (await invoke("host_pick_vault")) {
-        // Nothing read from the old vault may linger.
+        // Reset old vault data, preserving unresolved writes for a later return to that vault.
         closeDetail();
         forgetQuickAddVault();
-        await client.resetQueries();
+        await client.resetQueries({ predicate: (query) => query.queryKey[0] !== HUB_REVIEW_KEY });
       }
     } catch (e) {
       setError(commandError(e));

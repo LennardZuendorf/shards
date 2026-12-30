@@ -5,13 +5,14 @@ use std::str::FromStr;
 
 const TODOIST_API: &str = "https://api.todoist.com";
 
-/// No `Debug`: two fields are secrets.
+/// No `Debug`: this holds secrets.
 pub struct Env {
     /// `None` when unset or unusable; the admin routes then answer 503.
     pub admin_secret: Option<String>,
     /// `ADMIN_SECRET` was set, but `serve` cannot use it and must say so.
     pub admin_secret_unusable: bool,
     pub todoist_token: Option<String>,
+    pub todoist_credential_key: Option<[u8; 32]>,
     pub todoist_url: String,
     pub port: u16,
     pub data: PathBuf,
@@ -31,6 +32,9 @@ impl Env {
             admin_secret_unusable: was_set && admin_secret.is_none(),
             admin_secret,
             todoist_token: secret(&var, "TODOIST_TOKEN")?,
+            todoist_credential_key: var("SHARDS_TODOIST_CREDENTIAL_KEY")
+                .map(|value| credential_key(&value))
+                .transpose()?,
             todoist_url: todoist_url(var("TODOIST_URL"))?,
             port: number(&var, "PORT", 8080)?,
             data: var("SHARDS_DATA_DIR")
@@ -41,6 +45,19 @@ impl Env {
                 .ok_or("SHARDS_MAX_VAULT_MB is too large")?,
         })
     }
+}
+
+fn credential_key(value: &str) -> Result<[u8; 32], String> {
+    let invalid = || "SHARDS_TODOIST_CREDENTIAL_KEY must be 64 hexadecimal characters".to_string();
+    if value.len() != 64 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(invalid());
+    }
+    let mut key = [0; 32];
+    for (byte, encoded) in key.iter_mut().zip(value.as_bytes().chunks_exact(2)) {
+        let pair = std::str::from_utf8(encoded).map_err(|_| invalid())?;
+        *byte = u8::from_str_radix(pair, 16).map_err(|_| invalid())?;
+    }
+    Ok(key)
 }
 
 /// `NAME`, or the content of the file that `NAME_FILE` points to (a Docker secret).

@@ -781,17 +781,44 @@ pub fn write_config_setting(
     )
 }
 
-/// Remove one whole table (`[sync]` on unlink), keeping the rest of the file as it is.
-pub fn remove_config_table(cfg_path: &Path, table: &str) -> Result<()> {
+/// Apply a group of settings only to the same config that authorized the operation.
+pub(crate) fn edit_config(
+    cfg_path: &Path,
+    revision: &str,
+    edit: impl FnOnce(&mut toml_edit::DocumentMut) -> Result<()>,
+) -> Result<()> {
     let _guard = lock_config(cfg_path)?;
     let text = std::fs::read_to_string(cfg_path)?;
-    let mut doc = text.parse::<toml_edit::DocumentMut>().map_err(|e| {
-        ShardsError::Validation(format!("invalid config at {}: {e}", cfg_path.display()))
-    })?;
-    if doc.remove(table).is_some() {
-        crate::storage::atomic_write(cfg_path, &doc.to_string())?;
+    check_config_revision(&text, revision)?;
+    let mut doc = parse_config_document(cfg_path, &text)?;
+    edit(&mut doc)?;
+    let replacement = doc.to_string();
+    if replacement != text
+        && !crate::storage::atomic::replace_unchanged(cfg_path, &replacement, Some(&text))?
+    {
+        return Err(config_edit_conflict());
     }
     Ok(())
+}
+
+pub(crate) fn config_edit_conflict() -> ShardsError {
+    ShardsError::kinded(
+        "conflict",
+        "configuration changed during edit; reload and retry",
+    )
+}
+
+fn check_config_revision(text: &str, revision: &str) -> Result<()> {
+    if revision != crate::ids::sha256_hex(text.as_bytes()) {
+        return Err(config_edit_conflict());
+    }
+    Ok(())
+}
+
+fn parse_config_document(cfg_path: &Path, text: &str) -> Result<toml_edit::DocumentMut> {
+    text.parse().map_err(|e| {
+        ShardsError::Validation(format!("invalid config at {}: {e}", cfg_path.display()))
+    })
 }
 
 /// Add `names` to a restricted `[tasks].collections`, keeping the file as it is. An empty or
@@ -799,16 +826,22 @@ pub fn remove_config_table(cfg_path: &Path, table: &str) -> Result<()> {
 pub(crate) fn add_to_roster(cfg_path: &Path, names: &[&str], write: bool) -> Result<Vec<String>> {
     let _guard = write.then(|| lock_config(cfg_path)).transpose()?;
     let text = std::fs::read_to_string(cfg_path)?;
-    let mut doc = text.parse::<toml_edit::DocumentMut>().map_err(|e| {
-        ShardsError::Validation(format!("invalid config at {}: {e}", cfg_path.display()))
-    })?;
+    let mut doc = parse_config_document(cfg_path, &text)?;
+    let missing = update_roster(&mut doc, names);
+    if write && !missing.is_empty() {
+        crate::storage::atomic_write(&crate::storage::realpath(cfg_path), &doc.to_string())?;
+    }
+    Ok(missing)
+}
+
+pub(crate) fn update_roster(doc: &mut toml_edit::DocumentMut, names: &[&str]) -> Vec<String> {
     let Some(roster) = doc
         .get_mut("tasks")
         .and_then(|tasks| tasks.get_mut("collections"))
         .and_then(toml_edit::Item::as_array_mut)
-        .filter(|roster| !roster.is_empty())
+        .filter(|roster| roster.iter().any(|entry| entry.as_str().is_some()))
     else {
-        return Ok(Vec::new());
+        return Vec::new();
     };
     let missing: Vec<String> = names
         .iter()
@@ -818,10 +851,7 @@ pub(crate) fn add_to_roster(cfg_path: &Path, names: &[&str], write: bool) -> Res
     for name in &missing {
         roster.push(name.as_str());
     }
-    if write && !missing.is_empty() {
-        crate::storage::atomic_write(&crate::storage::realpath(cfg_path), &doc.to_string())?;
-    }
-    Ok(missing)
+    missing
 }
 
 fn lock_config(path: &Path) -> Result<crate::storage::lock::LockGuard> {
@@ -845,18 +875,10 @@ fn apply_config_value(
         Some(seed) => seed.to_owned(),
         None => std::fs::read_to_string(cfg_path)?,
     };
-    let conflict = || {
-        ShardsError::kinded(
-            "conflict",
-            "configuration changed during edit; reload and retry",
-        )
-    };
-    if expected.is_some_and(|revision| revision != crate::ids::sha256_hex(text.as_bytes())) {
-        return Err(conflict());
+    if let Some(revision) = expected {
+        check_config_revision(&text, revision)?;
     }
-    let mut doc = text.parse::<toml_edit::DocumentMut>().map_err(|e| {
-        ShardsError::Validation(format!("invalid config at {}: {e}", cfg_path.display()))
-    })?;
+    let mut doc = parse_config_document(cfg_path, &text)?;
     let rendered = parsed.to_string().trim().to_string();
     let entry = doc
         .entry(table)
@@ -886,7 +908,7 @@ fn apply_config_value(
         Err(error) => return Err(error.into()),
     };
     if conflict_on_disk {
-        return Err(conflict());
+        return Err(config_edit_conflict());
     }
     let changed = seed.is_some() || replacement != text;
     if changed {

@@ -73,6 +73,15 @@ impl Status {
     }
 }
 
+/// Last pass and the changes still pending in the current vault.
+pub fn snapshot(cfg: &crate::config::Config) -> Result<Status> {
+    let mut snapshot = status(cfg.vault());
+    if cfg.sync.hub.is_some() {
+        snapshot.unsynced = super::pass::unsynced(cfg)?;
+    }
+    Ok(snapshot)
+}
+
 fn dir(vault: &Path) -> PathBuf {
     vault.join(".shards").join("sync")
 }

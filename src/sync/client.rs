@@ -25,6 +25,22 @@ pub const KIND_REFUSED: &str = "hub_refused";
 /// The default time one call may take.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_REPLY_BYTES: u64 = 64 * 1024 * 1024;
+const TODOIST_CREDENTIAL_PATH: &str = "/admin/todoist/credential";
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CredentialSource {
+    Deployment,
+    Managed,
+    None,
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct TodoistCredential {
+    pub present: bool,
+    pub source: CredentialSource,
+    pub writable: bool,
+}
 
 /// The body of `POST /sync`. Saved while it is in flight, so that a lost reply is asked again.
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -58,6 +74,17 @@ pub struct Client {
 }
 
 impl Client {
+    /// Probe the public storage health endpoint without attaching any credential.
+    pub fn healthy(hub: &str, timeout: Duration) -> bool {
+        let client = Self::new(hub, "", timeout);
+        client
+            .agent
+            .get(format!("{}/health", client.base))
+            .call()
+            .ok()
+            .is_some_and(|response| response.status().is_success())
+    }
+
     pub fn new(hub: &str, secret: &str, timeout: Duration) -> Client {
         let config = ureq::Agent::config_builder()
             .timeout_global(Some(timeout))
@@ -280,8 +307,26 @@ impl Client {
 
     /// Create a token. The reply carries the secret once, in `token`.
     pub fn create_token(&self, request: &Json) -> Result<Json> {
-        let text = self.call("POST", "/admin/tokens", Some(request))?;
-        Self::read("POST", "/admin/tokens", &text)
+        const PATH: &str = "/admin/tokens";
+        let body = request.to_string();
+        let (status, text) = self
+            .send("POST", PATH, Some(&body))
+            .map_err(|_| unknown_token_outcome())?;
+        if status >= 500 {
+            return Err(unknown_token_outcome());
+        }
+        if !(200..300).contains(&status) {
+            return Err(failed("POST", PATH, status));
+        }
+        let reply: Json = Self::read("POST", PATH, &text).map_err(|_| unknown_token_outcome())?;
+        if reply
+            .get("token")
+            .and_then(Json::as_str)
+            .is_none_or(|token| token.trim().is_empty())
+        {
+            return Err(unknown_token_outcome());
+        }
+        Ok(reply)
     }
 
     pub fn list_tokens(&self) -> Result<Vec<Json>> {
@@ -289,13 +334,62 @@ impl Client {
         Self::read("GET", "/admin/tokens", &text)
     }
 
+    pub fn todoist_credential(&self) -> Result<TodoistCredential> {
+        let text = self.call("GET", TODOIST_CREDENTIAL_PATH, None)?;
+        Self::read("GET", TODOIST_CREDENTIAL_PATH, &text)
+    }
+
+    pub fn set_todoist_credential(
+        &self,
+        token: &str,
+        override_deployment: bool,
+    ) -> Result<TodoistCredential> {
+        let body = json!({ "token": token, "override_deployment": override_deployment });
+        let unknown = || {
+            ShardsError::OutcomeUnknown(
+            "The server may have saved the Todoist token. Check its credential status before trying again.".into(),
+        )
+        };
+        let (status, text) = self
+            .send("PUT", TODOIST_CREDENTIAL_PATH, Some(&body.to_string()))
+            .map_err(|_| unknown())?;
+        if status == 409 {
+            return Err(ShardsError::kinded(
+                "todoist_credential_conflict",
+                "The server could not replace its Todoist credential. Refresh its credential status before trying again.",
+            ));
+        }
+        if status >= 500 {
+            return Err(unknown());
+        }
+        if !(200..300).contains(&status) {
+            return Err(failed("PUT", TODOIST_CREDENTIAL_PATH, status));
+        }
+        Self::read("PUT", TODOIST_CREDENTIAL_PATH, &text).map_err(|_| unknown())
+    }
+
     pub fn revoke_token(&self, id: &str) -> Result<()> {
         if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
             return Err(ShardsError::validation("sync: not a token id"));
         }
-        self.call("DELETE", &format!("/admin/tokens/{id}"), None)
-            .map(drop)
+        let path = format!("/admin/tokens/{id}");
+        let unknown = || {
+            ShardsError::OutcomeUnknown(
+            "The server may have revoked the token. Refresh the token list before trying again.".into(),
+        )
+        };
+        match self.send("DELETE", &path, None).map_err(|_| unknown())?.0 {
+            200..=299 => Ok(()),
+            500..=599 => Err(unknown()),
+            status => Err(failed("DELETE", &path, status)),
+        }
     }
+}
+
+pub(crate) fn unknown_token_outcome() -> ShardsError {
+    ShardsError::OutcomeUnknown(
+        "The server may have created a token, but the result is unavailable. Refresh the token list before trying again.".into(),
+    )
 }
 
 fn failed(method: &str, path: &str, status: u16) -> ShardsError {

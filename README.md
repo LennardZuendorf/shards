@@ -196,16 +196,16 @@ shards todoist connect
 Deletes travel both ways, so read [how the sync behaves](docs/cli-reference.md#shards-todoist) before you
 list a project.
 
-**Through your own hub.** The hub is a Docker container that you run on your own host. It gives
+**Through a remote server.** Run the server as a Docker container on your own host. It gives
 cloud agents your tasks while your laptop is off, and keeps several laptops in step:
 
 ```bash
 shards sync setup --hub https://hub.example.com
 ```
 
-Nothing is deployed yet and no image is published, so you build it from source. Start with throwaway
-tasks. [Todoist and your own hub](docs/sync.md) compares the two, and the
-[hub guide](crates/shards-server/README.md) covers deployment, tokens and limits.
+Build the remote server from source. The [deployment guide](docs/hub-deployment.md) has examples for Fly.io,
+Railway and Render. Start with throwaway tasks. The [remote server operator guide](crates/shards-server/README.md)
+covers tokens, backup and limits.
 
 ## Connect an agent
 
@@ -297,12 +297,12 @@ It keeps no copy of your data. [Concepts](docs/concepts.md) explains the rest.
 - [Connect coding agents](docs/agents.md): install, names and checking the connection
 - [Agents that take tasks](docs/agent-tasks.md): schedules, prompts and answering questions
 - [Desktop app](docs/desktop-app.md): views, quick add and keyboard
-- [Todoist and your own hub](docs/sync.md): connect other tools and machines
+- [Todoist and your remote server](docs/sync.md): connect other tools and machines
 - [CLI reference](docs/cli-reference.md): commands, flags and exit codes, with [JSON output](docs/reference/json-output.md)
 - [MCP reference](docs/mcp-reference.md): tools, permissions and the agent plugin
 - [Configuration](docs/configuration.md): spaces, search, identity and existing vaults
 - [Concepts](docs/concepts.md): how the spaces, claims and dependencies behave
-- [Hub](crates/shards-server/README.md): deploy your own hub and connect laptops and cloud agents
+- [Remote server](crates/shards-server/README.md) to connect laptops and cloud agents
 - [Workspaces](docs/workspaces.md): one folder for notes, tasks and your agents
 - [Compatibility](docs/compatibility.md): upgrade from mesh or the Python version
 

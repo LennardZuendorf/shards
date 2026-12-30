@@ -210,14 +210,36 @@ pub fn status_or_error(vault: &Path) -> Status {
 /// The status file fields, plus `token {present, source}` and
 /// `config {configured, interval_secs, background, allow_list}`.
 pub fn view(cfg: &Config, config_path: &Path) -> Result<Json> {
-    let mut out = serde_json::to_value(status_or_error(cfg.vault()))
+    let linked = cfg.sync.hub.is_some();
+    let mut report = status_or_error(cfg.vault());
+    let hub_reported = report.source == Some(status::Source::Hub);
+    let token = if linked {
+        if !hub_reported {
+            report = Status::default();
+        }
+        report.source = Some(status::Source::Hub);
+        // Only the server can report its credential, after an admin check.
+        TokenInfo {
+            present: false,
+            source: Source::None,
+        }
+    } else {
+        if hub_reported {
+            report = Status::default();
+        }
+        token_info(cfg, config_path)
+    };
+    let mut out = serde_json::to_value(report)
         .map_err(|e| ShardsError::validation(format!("todoist status: cannot encode: {e}")))?;
     let (configured, section) = match &cfg.todoist {
         Some(section) => (true, section.clone()),
         None => (false, TodoistConfig::default()),
     };
     if let Json::Object(map) = &mut out {
-        map.insert("token".into(), token_info(cfg, config_path).to_json());
+        map.insert("token".into(), token.to_json());
+        if linked {
+            map.insert("hub_reported".into(), json!(hub_reported));
+        }
         map.insert(
             "config".into(),
             json!({

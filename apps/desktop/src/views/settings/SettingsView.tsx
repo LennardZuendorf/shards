@@ -2,7 +2,8 @@ import type { IconComponent } from "@/components/shared/ShardsIcon";
 /** Settings: vault & host info, identity, members, appearance, keyboard reference, about. */
 import { CheckIcon, InfoIcon, KeyboardIcon, LanguagesIcon, MonitorIcon, MoonIcon, PaletteIcon, ServerIcon, SunIcon, UsersIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
-import { useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
 import { useTheme, type ThemeMode } from "@/app/theme";
 import { collectMembers } from "@/components/agent/agent-utils";
 import { useAllMemories } from "@/components/memory/hooks";
@@ -18,7 +19,8 @@ import { todoistDisplay } from "@/lib/todoist";
 import { useLocalePrefs, type DateOrder, type HourCycle, type WeekStart } from "@/lib/locale";
 import { timestampLabel, weekdayMonthDay } from "@/lib/dates";
 import { useNow } from "@/lib/now";
-import { useConnection } from "@/lib/query";
+import type { HubStatus, HubTodoistCredential } from "@/lib/api/hub";
+import { qk, useConnection } from "@/lib/query";
 import { runtime } from "@/lib/transport";
 import type { SpaceName } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -27,13 +29,16 @@ import { scrollBehavior } from "@/lib/scroll-behavior";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { PAGE_WIDTH } from "@/components/shared/page-width";
 import { ChangeVaultButton } from "./ChangeVaultButton";
+import { goToSettingsSection } from "./hub-operations";
 import { Row, Section } from "./parts";
+import { RemoteHubSettings } from "./RemoteHubSettings";
 import { TodoistSettings } from "./TodoistSettings";
 
 const SECTIONS: [string, string, IconComponent][] = [
   ["vault", "Vault", ShardsGlyph.vault],
   ["identity", "Identity", ShardsGlyph.human],
   ["members", "Members", UsersIcon],
+  ["remote-server", "Remote server", ServerIcon],
   ["todoist", "Todoist", ShardsGlyph.sync],
   ["appearance", "Appearance", PaletteIcon],
   ["locale", "Locale", LanguagesIcon],
@@ -217,8 +222,21 @@ export function SettingsView() {
   const { theme, setTheme } = useTheme();
   const registered = useHotkeyList();
   // An older host has no Todoist tools: no panel, so no nav entry either.
-  const hasTodoist = todoistDisplay(useTodoistStatus().data, false) !== "unsupported";
+  const todoist = useTodoistStatus().data;
+  const hasTodoist = todoistDisplay(todoist, false) !== "unsupported";
+  const [credentialRequest, setCredentialRequest] = useState(0);
   const s = status.data;
+  const vault = s?.vault ?? null;
+  // Observe the Remote server section's status without adding a second network request.
+  const hub = useQuery<HubStatus>({
+    queryKey: qk.hub.status(vault),
+    enabled: false,
+  });
+  const linkedUrl = !hub.isError && hub.data?.linked && hub.data.vault === vault ? hub.data.hub : null;
+  const remoteCredential = useQuery<HubTodoistCredential>({
+    queryKey: qk.hub.todoistCredential(vault, linkedUrl),
+    enabled: false,
+  }).data;
   // A failed read is not the same as a host without host_status (null).
   const statusFailed = !!status.error && !status.data;
 
@@ -395,7 +413,16 @@ export function SettingsView() {
           )}
         </Section>
 
-        <TodoistSettings />
+        <RemoteHubSettings vault={vault} todoist={todoist?.ok ? todoist.status : undefined}
+          credentialRequest={credentialRequest} />
+        <TodoistSettings
+          remoteCredential={linkedUrl ? remoteCredential : undefined}
+          onRemoteServer={() => goToSettingsSection("remote-server")}
+          onRemoteToken={linkedUrl ? () => {
+            goToSettingsSection("remote-server");
+            setCredentialRequest((value) => value + 1);
+          } : undefined}
+        />
 
         <Section id="appearance" title="Appearance" icon={PaletteIcon}>
           <div className="grid grid-cols-3 gap-3 p-4">

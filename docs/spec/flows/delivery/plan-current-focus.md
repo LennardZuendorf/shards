@@ -1,6 +1,6 @@
 ---
 type: flow
-updated: 2026-12-28
+updated: 2026-12-29
 ---
 
 # plan: Current Focus
@@ -9,8 +9,8 @@ updated: 2026-12-28
 
 Order set with the owner on 2026-12-25. The [hosted hub](../../decisions/hosted-hub.md) stays first.
 
-1. **Deploy the hub and run hub acceptance** with throwaway tasks on the owner's Docker host with a
-   persistent disk. `crates/shards-server` is built.
+1. **Complete Hub acceptance** on the owner's Fly.io deployment. Initial restart, task and Todoist
+   sync, and fresh-session Codex MCP checks passed. Continue the [Hub operator checks](../../../hub-deployment.md#link-and-verify).
 2. **Release 0.8.0** from `main`.
 3. **Retire the private gateway** (`services/shards-remote`, `crates/shards-gateway`) after hub
    acceptance.

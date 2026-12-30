@@ -4,7 +4,6 @@ use std::path::PathBuf;
 
 use serde_json::{json, Value as Json};
 
-use crate::cli::admin::write_config_setting;
 use crate::cli::{out, Keep, OutFlags, SyncArgs, SyncSub, SyncTokenSub};
 use crate::config::{self, Config};
 use crate::ctx::Ctx;
@@ -151,11 +150,12 @@ fn subcommand(ctx: &mut Ctx, sub: SyncSub) -> Result<i32> {
             out: flags,
         } => {
             let (path, mut cfg) = load(ctx, &flags)?;
+            let edit = link::ConfigEdit::capture(&path, &cfg, ctx.g.vault.as_deref())?;
             cfg.sync.memories |= memories;
             cfg.sync.forwarding |= forwarding;
             let secret = given_or_read(admin_secret)?;
             let device = device.unwrap_or_else(|| link::default_device(&cfg));
-            let done = link::setup(&cfg, &path, &hub, &secret, &device)?;
+            let done = link::setup(&cfg, &edit, &hub, &secret, &device)?;
             let mut lines = vec![format!("linked to {} as {}", done.hub, done.device)];
             if done.todoist {
                 lines.push("the hub now syncs with Todoist; this laptop no longer does".into());
@@ -203,7 +203,8 @@ fn subcommand(ctx: &mut Ctx, sub: SyncSub) -> Result<i32> {
         }
         SyncSub::Unlink { force, out: flags } => {
             let (path, cfg) = load(ctx, &flags)?;
-            let done = link::unlink(&cfg, &path, force)?;
+            let edit = link::ConfigEdit::capture(&path, &cfg, ctx.g.vault.as_deref())?;
+            let done = link::unlink(&cfg, &edit, force)?;
             let mut lines = report_lines(&done.pass);
             lines.push("unlinked: this vault no longer syncs with a hub".to_string());
             lines.extend(done.notice.clone());
@@ -217,11 +218,8 @@ fn subcommand(ctx: &mut Ctx, sub: SyncSub) -> Result<i32> {
 
 fn status(ctx: &mut Ctx, flags: &OutFlags) -> Result<()> {
     let (_, cfg) = load(ctx, flags)?;
-    let mut status = state::status(cfg.vault());
+    let status = state::snapshot(&cfg)?;
     let linked = cfg.sync.hub.is_some();
-    if linked {
-        status.unsynced = pass::unsynced(&cfg)?;
-    }
     let mut value = to_json(&status)?;
     if let Some(map) = value.as_object_mut() {
         map.insert("linked".into(), json!(linked));
@@ -292,13 +290,12 @@ fn token(ctx: &mut Ctx, sub: SyncTokenSub) -> Result<i32> {
                     map.insert("days".into(), json!(days));
                 }
             }
-            let reply = admin.create_token(&request)?;
-            let token = reply
-                .get("token")
-                .and_then(Json::as_str)
-                .ok_or_else(|| ShardsError::validation("sync: the hub sent no token"))?;
-            // The hub shows a token once: it is printed even when the roster cannot be written.
-            let roster = allow_agent(&cfg, &path, &agent);
+            let edit = link::ConfigEdit::capture(&path, &cfg, ctx.g.vault.as_deref())?;
+            let link::IssuedAgentToken {
+                metadata: reply,
+                token,
+                roster,
+            } = link::issue_agent_token(&edit, &admin, &agent, &request)?;
             let (added, rebind) = *roster.as_ref().unwrap_or(&(false, false));
             let hub = cfg.sync.hub.as_deref().unwrap_or_default();
             let mcp = json!({ "mcpServers": { "shards": {
@@ -365,20 +362,6 @@ fn token(ctx: &mut Ctx, sub: SyncTokenSub) -> Result<i32> {
             Ok(0)
         }
     }
-}
-
-/// A roster limits who may own and claim here, so a new agent joins it or its synced claims
-/// would be refused. An empty roster already allows everyone. Returns `(added, rebind)`.
-fn allow_agent(cfg: &Config, path: &std::path::Path, agent: &str) -> Result<(bool, bool)> {
-    let mut roster = cfg.tasks.collections.clone();
-    if roster.is_empty() || roster.iter().any(|a| a == agent) {
-        return Ok((false, false));
-    }
-    roster.push(agent.to_string());
-    let value = json!(roster).to_string();
-    let (_, rebind) =
-        write_config_setting(path, "tasks.collections", &value, None, Some(cfg.vault()))?;
-    Ok((true, rebind))
 }
 
 /// One token row: whatever of id, name, scopes and state the hub sent.

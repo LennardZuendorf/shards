@@ -25,7 +25,7 @@ use shards::text::slugify;
 use crate::members::{guess_kind, HostConfig, Member};
 
 /// Every host tool name, for discovery and tests.
-pub const HOST_TOOLS: [&str; 22] = [
+pub const HOST_TOOLS: [&str; 32] = [
     "host_status",
     "host_config_set",
     "host_notes_browse",
@@ -48,6 +48,16 @@ pub const HOST_TOOLS: [&str; 22] = [
     "host_todoist_connect",
     "host_todoist_token_clear",
     "host_todoist_sync",
+    "host_hub_status",
+    "host_hub_check",
+    "host_hub_link",
+    "host_hub_sync_now",
+    "host_hub_unlink",
+    "host_hub_token_list",
+    "host_hub_token_create",
+    "host_hub_token_revoke",
+    "host_hub_todoist_credential_status",
+    "host_hub_todoist_set_credential",
 ];
 
 /// Where the host finds its vault and config.
@@ -111,6 +121,9 @@ pub(crate) fn call(src: &Sources, tool: &str, args: &Json) -> Result<(Json, bool
         "host_todoist_connect" => todoist_connect(src, args).map(obj),
         "host_todoist_token_clear" => todoist_token_clear(src).map(obj),
         "host_todoist_sync" => todoist_sync(src).map(obj),
+        name if name.starts_with("host_hub_") && HOST_TOOLS.contains(&name) => {
+            crate::remote_server::call(src.config, &src.path, name, args).map(obj)
+        }
         "host_notes_browse" => {
             let cfg = src.cfg()?;
             Ok(list(
@@ -500,21 +513,7 @@ fn status(src: &Sources) -> Result<Json> {
 /// source, token: {present, source}, config: {configured, interval_secs, background,
 /// allow_list}}`, and `hub_reported` on a linked vault.
 fn todoist_status(src: &Sources) -> Result<Json> {
-    let cfg = src.cfg()?;
-    let mut view = shards::todoist::overview::view(&cfg, &src.config_path())?;
-    // On a linked vault the status file mirrors the hub's, which holds the token. Say so even
-    // before its first run arrives. Only a mirrored run shows that the hub syncs Todoist at all.
-    // After unlinking, the last mirrored status is history: this laptop owns Todoist again.
-    if let Some(map) = view.as_object_mut() {
-        let reported = map.get("source") == Some(&json!("hub"));
-        if cfg.sync.hub.is_some() {
-            map.insert("hub_reported".into(), json!(reported));
-            map.insert("source".into(), json!("hub"));
-        } else if reported {
-            map.insert("source".into(), Json::Null);
-        }
-    }
-    Ok(view)
+    shards::todoist::overview::view(&src.cfg()?, &src.config_path())
 }
 
 /// `{token}` -> `{present, source}`. The reply never echoes the value.

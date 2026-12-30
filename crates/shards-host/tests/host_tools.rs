@@ -105,7 +105,319 @@ fn every_host_result_is_wrapped_like_the_agent_tools() {
     assert_eq!(status["list"], json!(false));
     let members = v.ok("host_members", json!({}));
     assert_eq!(members["list"], json!(true));
-    assert_eq!(HOST_TOOLS.len(), 22);
+    assert!(HOST_TOOLS.contains(&"host_hub_status"));
+}
+
+#[test]
+fn remote_server_actions_are_scoped_to_the_reviewed_vault_and_target() {
+    let v = vault();
+    let status = v.value("host_hub_status", json!({}));
+    assert_eq!(status["vault"], json!(v.root));
+    assert_eq!(status["owner"], "lennard");
+    assert_eq!(status["linked"], false);
+    assert_eq!(status["todoist_configured"], false);
+
+    let link = json!({
+        "vault": v.root, "url": "https://example.invalid", "device": "laptop",
+        "expected_owner": "lennard", "admin_secret": "fixture-only", "todoist_configured": true,
+    });
+    let err = v.err("host_hub_link", link);
+    assert!(err["message"]
+        .to_string()
+        .contains("Todoist settings changed"));
+
+    let mut config = read(&v.cfg);
+    config.push_str("\n[sync]\nhub = \"https://example.invalid\"\ndevice = \"laptop\"\n");
+    std::fs::write(&v.cfg, config).unwrap();
+    assert_eq!(v.value("host_hub_status", json!({}))["linked"], true);
+    let err = v.err(
+        "host_hub_sync_now",
+        json!({
+            "vault": v.root.join("different"), "url": "https://example.invalid",
+        }),
+    );
+    assert!(err["message"].to_string().contains("active vault changed"));
+    let err = v.err(
+        "host_hub_token_revoke",
+        json!({
+            "vault": v.root, "url": "https://other.invalid", "id": "test",
+            "admin_secret": "fixture-only",
+        }),
+    );
+    let message = err.to_string();
+    assert!(message.contains("linked server changed"));
+    assert!(!message.contains("fixture-only"));
+}
+
+#[test]
+fn checking_an_unlinked_server_sends_no_authorization_header() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    use std::time::Duration;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut reader = BufReader::new(&stream);
+        let mut request = String::new();
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            if line == "\r\n" || line.is_empty() {
+                break;
+            }
+            request.push_str(&line);
+        }
+        assert!(request.starts_with("GET /health "));
+        assert!(!request.to_ascii_lowercase().contains("authorization:"));
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+            .unwrap();
+    });
+    let v = vault();
+    assert_eq!(
+        v.value("host_hub_check", json!({"url": url})),
+        json!({"health": "healthy", "authorization": "unknown"})
+    );
+    server.join().unwrap();
+}
+
+fn token_server(
+    replies: Vec<(&'static str, u16, &'static str)>,
+) -> (String, std::thread::JoinHandle<()>) {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+    use std::time::Duration;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let serve = std::thread::spawn(move || {
+        for (request, status, body) in replies {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut reader = BufReader::new(&stream);
+            let mut first = String::new();
+            reader.read_line(&mut first).unwrap();
+            assert_eq!(first.trim_end(), format!("{request} HTTP/1.1"));
+            let mut size = 0;
+            loop {
+                let mut header = String::new();
+                if reader.read_line(&mut header).unwrap() == 0 || header == "\r\n" {
+                    break;
+                }
+                if let Some((name, value)) = header.split_once(':') {
+                    if name.eq_ignore_ascii_case("content-length") {
+                        size = value.trim().parse().unwrap();
+                    }
+                }
+            }
+            reader.read_exact(&mut vec![0; size]).unwrap();
+            write!(
+                stream,
+                "HTTP/1.1 {status} fixture\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        }
+    });
+    (url, serve)
+}
+
+#[test]
+fn remote_server_uses_the_hubs_creation_time_for_issued_tokens() {
+    let (url, server) = token_server(vec![
+        (
+            "POST /admin/tokens",
+            201,
+            r#"{"id":"agent-key","token":"fixture-token","created":1798630000000}"#,
+        ),
+        (
+            "POST /admin/tokens",
+            201,
+            r#"{"id":"old-key","token":"fixture-token"}"#,
+        ),
+    ]);
+    let v = vault();
+    let config = format!(
+        "{}\n[sync]\nhub = \"{url}\"\ndevice = \"laptop\"\n",
+        read(&v.cfg)
+    );
+    std::fs::write(&v.cfg, config).unwrap();
+    let args = json!({
+        "vault": v.root, "url": url, "agent": "reader", "days": 90, "admin_secret": "fixture-only",
+    });
+    let issued = v.value("host_hub_token_create", args.clone());
+    assert_eq!(issued["created"], 1_798_630_000_000_i64);
+    let older = v.value("host_hub_token_create", args);
+    assert_eq!(older["created"], Value::Null);
+    server.join().unwrap();
+}
+
+#[test]
+fn an_incomplete_agent_row_cannot_result_in_a_successful_token_list() {
+    let (url, server) = token_server(vec![(
+        "GET /admin/tokens",
+        200,
+        r#"[{"id":"device-key","device":"laptop"},{"agent":"reader","scopes":["tasks:read"]}]"#,
+    )]);
+    let v = vault();
+    std::fs::write(
+        &v.cfg,
+        format!("{}\n[sync]\nhub = \"{url}\"\n", read(&v.cfg)),
+    )
+    .unwrap();
+    let error = v.err(
+        "host_hub_token_list",
+        json!({"url":url,"admin_secret":"fixture-only"}),
+    );
+    assert!(error["message"].to_string().contains("invalid token list"));
+    server.join().unwrap();
+}
+
+#[test]
+fn remote_server_revokes_agent_tokens_only() {
+    let list = r#"[{"id":"device-key","device":"laptop"},{"id":"agent-key","agent":"reader"}]"#;
+    let (url, server) = token_server(vec![
+        ("GET /admin/tokens", 200, list),
+        ("GET /admin/tokens", 200, list),
+        ("DELETE /admin/tokens/agent-key", 204, ""),
+    ]);
+    let v = vault();
+    let config = format!(
+        "{}\n[sync]\nhub = \"{url}\"\ndevice = \"laptop\"\n",
+        read(&v.cfg)
+    );
+    std::fs::write(&v.cfg, config).unwrap();
+    let args = |id| {
+        json!({
+            "vault": v.root, "url": url, "id": id, "admin_secret": "fixture-only",
+        })
+    };
+    let refused = v.err("host_hub_token_revoke", args("device-key"));
+    assert!(refused["message"]
+        .as_str()
+        .unwrap()
+        .contains("only revoke an agent token"));
+    assert_eq!(
+        v.value("host_hub_token_revoke", args("agent-key")),
+        json!({"revoked": "agent-key"})
+    );
+    server.join().unwrap();
+}
+
+#[test]
+fn uncertain_token_issuance_requires_reconciliation_without_leaking_reply_body() {
+    use shards::sync::client::Client;
+    use std::time::Duration;
+
+    let (url, server) = token_server(vec![
+        (
+            "POST /admin/tokens",
+            201,
+            "malformed fixture-secret response",
+        ),
+        ("POST /admin/tokens", 201, r#"{"id":"agent-key"}"#),
+        ("POST /admin/tokens", 503, r#"{"message":"fixture-secret"}"#),
+        ("POST /admin/tokens", 400, r#"{"message":"fixture-secret"}"#),
+        (
+            "POST /admin/tokens",
+            201,
+            r#"{"id":"agent-key","token":"fixture-secret"}"#,
+        ),
+    ]);
+    let client = Client::new(&url, "fixture-admin", Duration::from_secs(5));
+    let request = json!({"agent": "reader"});
+    for expected in [
+        "outcome_unknown",
+        "outcome_unknown",
+        "outcome_unknown",
+        "hub_error",
+    ] {
+        let err = client.create_token(&request).unwrap_err();
+        assert_eq!(err.kind(), expected);
+        assert_eq!(
+            err.code(),
+            if expected == "outcome_unknown" { 1 } else { 2 }
+        );
+        assert!(!err.to_string().contains("fixture-secret"));
+        assert!(!err.to_string().contains("fixture-admin"));
+    }
+    assert_eq!(
+        client.create_token(&request).unwrap()["token"],
+        "fixture-secret"
+    );
+    server.join().unwrap();
+}
+
+#[test]
+fn an_ambiguous_revocation_requires_reconciliation() {
+    use shards::sync::client::Client;
+    use std::time::Duration;
+
+    let (url, server) = token_server(vec![
+        ("DELETE /admin/tokens/agent-key", 502, "fixture-secret"),
+        (
+            "GET /admin/tokens",
+            200,
+            r#"[{"id":"agent-key","agent":"reader","revoked":123}]"#,
+        ),
+    ]);
+    let client = Client::new(&url, "fixture-admin", Duration::from_secs(5));
+    let error = client.revoke_token("agent-key").unwrap_err();
+    assert_eq!((error.kind(), error.code()), ("outcome_unknown", 1));
+    assert!(!error.to_string().contains("fixture-secret"));
+    assert_eq!(client.list_tokens().unwrap()[0]["revoked"], 123);
+    server.join().unwrap();
+}
+
+#[test]
+fn an_ambiguous_todoist_credential_save_requires_reconciliation() {
+    use shards::sync::client::Client;
+    use std::time::Duration;
+
+    let (url, server) = token_server(vec![
+        (
+            "PUT /admin/todoist/credential",
+            200,
+            "malformed fixture-secret response",
+        ),
+        (
+            "PUT /admin/todoist/credential",
+            503,
+            r#"{"message":"fixture-secret"}"#,
+        ),
+        (
+            "PUT /admin/todoist/credential",
+            422,
+            r#"{"message":"fixture-secret"}"#,
+        ),
+        (
+            "GET /admin/todoist/credential",
+            200,
+            r#"{"present":true,"source":"managed","writable":true}"#,
+        ),
+    ]);
+    let client = Client::new(&url, "fixture-admin", Duration::from_secs(5));
+    for (kind, code) in [
+        ("outcome_unknown", 1),
+        ("outcome_unknown", 1),
+        ("hub_error", 2),
+    ] {
+        let error = client
+            .set_todoist_credential("fixture-secret", false)
+            .err()
+            .unwrap();
+        assert_eq!((error.kind(), error.code()), (kind, code));
+        assert!(!error.to_string().contains("fixture-secret"));
+    }
+    assert!(client.todoist_credential().unwrap().present);
+    server.join().unwrap();
 }
 
 #[test]

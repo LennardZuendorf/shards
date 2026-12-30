@@ -8,13 +8,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
-use serde_json::json;
+use serde_json::{json, Value as Json};
 
-use super::client::{Client, SyncRequest, DEFAULT_TIMEOUT};
+use super::client::{unknown_token_outcome, Client, SyncRequest, DEFAULT_TIMEOUT};
 use super::pass::{self, not_linked, Options, Report};
 use super::record::{self, Key};
 use super::state;
-use crate::cli::admin::{remove_config_table, write_config_setting};
+use crate::cli::admin::{config_edit_conflict, edit_config, update_roster};
 use crate::config::{hub_url, Config, SyncConfig};
 use crate::domain::{tasks, FromMeta};
 use crate::error::{Result, ShardsError};
@@ -25,7 +25,7 @@ use crate::storage::{atomic_write, safe_resolve};
 use crate::text::slugify;
 use crate::timefmt::{now_utc, Zone};
 use crate::todoist::secret::SecretStore;
-use crate::todoist::status::SyncLock;
+use crate::todoist::status::{self as todoist_status, SyncLock};
 
 /// Overrides the stored device token.
 pub const TOKEN_ENV: &str = "SHARDS_SYNC_TOKEN";
@@ -61,6 +61,71 @@ pub fn client(cfg: &Config) -> Result<Client> {
 pub fn admin_client(cfg: &Config, secret: &str) -> Result<Client> {
     let hub = cfg.sync.hub.as_deref().ok_or_else(not_linked)?;
     Ok(Client::new(hub, secret, DEFAULT_TIMEOUT))
+}
+
+/// Tie a local config write to the vault and settings that authorized remote work.
+pub struct ConfigEdit<'a> {
+    path: &'a Path,
+    revision: String,
+}
+
+impl<'a> ConfigEdit<'a> {
+    pub fn capture(path: &'a Path, cfg: &Config, vault_override: Option<&Path>) -> Result<Self> {
+        let text = std::fs::read_to_string(path)?;
+        let table = text
+            .parse::<toml::Table>()
+            .map_err(|_| ShardsError::validation("The configuration file is invalid"))?;
+        let current = crate::config::from_table(&table, vault_override)?;
+        if current.vault() != cfg.vault()
+            || current.sync != cfg.sync
+            || current.todoist != cfg.todoist
+            || current.core.me != cfg.core.me
+        {
+            return Err(config_edit_conflict());
+        }
+        Ok(Self {
+            path,
+            revision: crate::ids::sha256_hex(text.as_bytes()),
+        })
+    }
+
+    fn apply(&self, edit: impl FnOnce(&mut toml_edit::DocumentMut) -> Result<()>) -> Result<()> {
+        edit_config(self.path, &self.revision, edit)
+    }
+}
+
+/// The issued token must still be shown if the local roster update fails.
+pub struct IssuedAgentToken {
+    pub metadata: Json,
+    pub token: String,
+    pub roster: Result<(bool, bool)>,
+}
+
+pub fn issue_agent_token(
+    config: &ConfigEdit<'_>,
+    admin: &Client,
+    agent: &str,
+    request: &Json,
+) -> Result<IssuedAgentToken> {
+    let mut metadata = admin.create_token(request)?;
+    let token = metadata
+        .as_object_mut()
+        .and_then(|object| object.remove("token"))
+        .and_then(|secret| secret.as_str().map(str::to_owned))
+        .filter(|secret| !secret.is_empty())
+        .ok_or_else(unknown_token_outcome)?;
+    let mut changed = false;
+    let roster = config
+        .apply(|doc| {
+            changed = !update_roster(doc, &[agent]).is_empty();
+            Ok(())
+        })
+        .map(|()| (changed, changed));
+    Ok(IssuedAgentToken {
+        metadata,
+        token,
+        roster,
+    })
 }
 
 /// `[core].timezone`, else the system's IANA zone. The hub has no local time of its own.
@@ -256,7 +321,7 @@ fn all_on_the_hub(report: &Report) -> Result<()> {
 /// Link this vault to `hub` and upload it.
 pub fn setup(
     cfg: &Config,
-    config_path: &Path,
+    config: &ConfigEdit<'_>,
     hub: &str,
     admin_secret: &str,
     device: &str,
@@ -281,12 +346,7 @@ pub fn setup(
     if !works {
         refuse_taken_name(cfg, &hub, &admin, device)?;
     }
-    // A hub that was never set up holds nothing, whatever the bases say.
     let stored = admin.get_vault()?;
-    if stored.is_null() {
-        state::reset(vault)?;
-        state::reset_memories(vault)?;
-    }
     // The hub replaces its list, so another laptop's names are sent back with this one's. It
     // refuses two spellings of one name, so this laptop's spelling replaces a stored one.
     let mut members: Vec<String> = stored["members"]
@@ -356,16 +416,46 @@ pub fn setup(
         })?),
         None => None,
     };
-    for (key, value) in [("sync.device", device), ("sync.hub", hub.as_str())] {
-        write_config_setting(config_path, key, value, None, Some(vault))?;
+    let new_link = cfg.sync.hub.is_none();
+    let reset_lock = if stored.is_null() || new_link {
+        Some(state::pass_lock(vault)?.ok_or_else(|| {
+            ShardsError::Lock("sync setup: a task sync is running; try again".to_string())
+        })?)
+    } else {
+        None
+    };
+    config.apply(|doc| {
+        let target = doc
+            .entry("sync")
+            .or_insert_with(|| toml_edit::Item::Table(toml_edit::Table::new()))
+            .as_table_like_mut()
+            .ok_or_else(|| ShardsError::validation("[sync] must be a table"))?;
+        target.insert("device", toml_edit::value(device));
+        target.insert("hub", toml_edit::value(hub.as_str()));
+        for (setting, enabled) in [
+            ("memories", cfg.sync.memories),
+            ("forwarding", cfg.sync.forwarding),
+        ] {
+            if enabled {
+                target.insert(setting, toml_edit::value(true));
+            }
+        }
+        Ok(())
+    })?;
+    // A hub that was never set up holds nothing, whatever the bases say.
+    if stored.is_null() {
+        state::reset(vault)?;
+        state::reset_memories(vault)?;
     }
+    if new_link {
+        state::save_status(vault, &state::Status::default())?;
+    }
+    if stored.is_null() || (new_link && !state::cursor(vault).is_ok_and(|cursor| cursor.hub == hub))
+    {
+        todoist_status::clear_mirrored(vault)?;
+    }
+    drop(reset_lock);
 
-    if cfg.sync.memories {
-        write_config_setting(config_path, "sync.memories", "true", None, Some(vault))?;
-    }
-    if cfg.sync.forwarding {
-        write_config_setting(config_path, "sync.forwarding", "true", None, Some(vault))?;
-    }
     let client = client(&linked)?;
     let mut report = pass::run(&linked, &client, Options::default())?;
     for _ in 1..MAX_SETUP_PASSES {
@@ -433,24 +523,32 @@ pub struct Unlinked {
 /// Stop the hub's Todoist sync, take its last records, then remove `[sync]`. The laptop then
 /// syncs with Todoist again from the mirrored bases. A hub whose Todoist another laptop turned
 /// on keeps running it, so this laptop's background sync is switched off.
-pub fn unlink(cfg: &Config, config_path: &Path, force: bool) -> Result<Unlinked> {
+pub fn unlink(cfg: &Config, config: &ConfigEdit<'_>, force: bool) -> Result<Unlinked> {
     let hub = cfg.sync.hub.as_deref().ok_or_else(not_linked)?;
     if force {
-        return forget(cfg, config_path, hub);
+        return forget(cfg, config, hub);
     }
-    hand_back(cfg, config_path).map_err(|error| {
+    hand_back(cfg, config).map_err(|error| {
         error.partial("`shards sync unlink --force` removes the link without the hub")
     })
 }
 
-fn todoist_background_off(cfg: &Config, config_path: &Path) -> Result<()> {
-    let off = ("todoist.background", "false");
-    write_config_setting(config_path, off.0, off.1, None, Some(cfg.vault()))?;
-    Ok(())
+fn remove_link(config: &ConfigEdit<'_>, disable_todoist: bool) -> Result<()> {
+    config.apply(|doc| {
+        if disable_todoist {
+            let todoist = doc
+                .get_mut("todoist")
+                .and_then(toml_edit::Item::as_table_like_mut)
+                .ok_or_else(|| ShardsError::validation("[todoist] must be a table"))?;
+            todoist.insert("background", toml_edit::value(false));
+        }
+        doc.remove("sync");
+        Ok(())
+    })
 }
 
 /// Remove `[sync]` without the hub: it is gone or cannot be reached. Local files stay as they are.
-fn forget(cfg: &Config, config_path: &Path, hub: &str) -> Result<Unlinked> {
+fn forget(cfg: &Config, config: &ConfigEdit<'_>, hub: &str) -> Result<Unlinked> {
     let unsynced = pass::unsynced(cfg)?;
     let mut notice = format!(
         "the hub at {hub} was not contacted. It keeps the tasks it has, and {unsynced} local \
@@ -459,14 +557,13 @@ fn forget(cfg: &Config, config_path: &Path, hub: &str) -> Result<Unlinked> {
          `DELETE {hub}/admin/tokens/ID`"
     );
     if cfg.todoist.is_some() {
-        todoist_background_off(cfg, config_path)?;
         notice.push_str(
             ". The hub may still sync with Todoist, so Todoist background sync is now off here. \
              Only once the hub no longer syncs with Todoist, set `background = true` under \
              [todoist]; two syncs would duplicate tasks",
         );
     }
-    remove_config_table(config_path, "sync")?;
+    remove_link(config, cfg.todoist.is_some())?;
     Ok(Unlinked {
         pass: Report {
             unsynced,
@@ -476,7 +573,7 @@ fn forget(cfg: &Config, config_path: &Path, hub: &str) -> Result<Unlinked> {
     })
 }
 
-fn hand_back(cfg: &Config, config_path: &Path) -> Result<Unlinked> {
+fn hand_back(cfg: &Config, config: &ConfigEdit<'_>) -> Result<Unlinked> {
     let client = client(cfg)?;
     let handed_back = match &cfg.todoist {
         Some(todoist) => client.put_todoist(false, &todoist.projects, todoist.interval_secs)?,
@@ -486,7 +583,6 @@ fn hand_back(cfg: &Config, config_path: &Path) -> Result<Unlinked> {
     let notice = if handed_back {
         None
     } else {
-        todoist_background_off(cfg, config_path)?;
         Some(
             "the hub keeps syncing with Todoist, because another laptop turned it on. Todoist \
              background sync is now off here. Once that laptop has run `shards sync unlink`, set \
@@ -494,7 +590,7 @@ fn hand_back(cfg: &Config, config_path: &Path) -> Result<Unlinked> {
                 .to_string(),
         )
     };
-    remove_config_table(config_path, "sync")?;
+    remove_link(config, !handed_back)?;
     Ok(Unlinked {
         pass: report,
         notice,

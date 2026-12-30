@@ -4,6 +4,7 @@
 //! A step is on the volume before its request is sent. A stop is final: every later request is
 //! refused, and what was not committed is restored.
 
+mod credential;
 mod routes;
 mod schedule;
 
@@ -21,6 +22,7 @@ use shards::todoist::{sync_with, Exchange, ExchangeReply, SyncOptions, SyncOutco
 
 use crate::hub::{Hub, SharedVault, Vault, WriteError};
 
+pub(crate) use credential::route as credential;
 pub(crate) use routes::routes;
 pub(crate) use schedule::schedule;
 
@@ -69,10 +71,18 @@ pub fn run(hub: &Hub, next_due: Option<DateTime<Utc>>) -> bool {
         Ok(false) => return true,
         Err(error) => return cannot_run(&error),
     }
-    let Some(token) = hub.env().todoist_token.clone() else {
-        let missing = "Todoist: set TODOIST_TOKEN on the hub".to_string();
-        record(&mut vault, Some(Outcome::failed(missing)), next_due);
-        return true;
+    let token = match credential::token(hub, &vault) {
+        Ok(Some(token)) => token,
+        Ok(None) => {
+            let missing = "Todoist: set TODOIST_TOKEN or save a credential on the hub".into();
+            record(&mut vault, Some(Outcome::failed(missing)), next_due);
+            return true;
+        }
+        Err(()) => {
+            let unavailable = "Todoist: the hub cannot read its managed credential".into();
+            record(&mut vault, Some(Outcome::failed(unavailable)), next_due);
+            return true;
+        }
     };
     let config = match vault.begin() {
         Ok(config) => config,

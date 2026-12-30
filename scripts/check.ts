@@ -212,6 +212,8 @@ function e2e() {
       pnpm(APP, 'build');
       run('node', ['scripts/bundle-size.ts']);
       pnpm(APP, 'e2e');
+      run('cargo', ['build', '--release', '--locked', '-p', 'shards-server']);
+      run('pnpm', ['-C', APP, 'e2e:daemon'], { SHARDS_E2E_BIN_DIR: resolve('target/release') });
       run('node', ['apps/desktop/a11y/run.mjs']);
     }
   }
@@ -222,7 +224,7 @@ function e2e() {
     run('cargo', ['test', '--release', '--locked', '-p', 'shards-host', '--test', 'timing', '--', '--nocapture']);
     run('cargo', ['test', '--release', '--locked', '-p', 'shards-server', '--test', 'timing', '--', '--nocapture']);
     // Built apart from the CLI, so that the server's features never reach the core's release binaries.
-    run('cargo', ['build', '--release', '--locked', '-p', 'shards-server']);
+    if (!desktop) run('cargo', ['build', '--release', '--locked', '-p', 'shards-server']);
     hubE2e({ SHARDS_HUB_BIN: resolve('target/release/shards-server'), SHARDS_HUB_IMAGE: '' });
   }
   if (has('image')) imageE2e();
