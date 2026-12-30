@@ -683,18 +683,46 @@ impl Setup {
 async fn a_bad_todoist_body_is_refused_and_stores_nothing() {
     let s = setup(Vec::new()).await;
     let (_, key) = s.device("laptop").await;
-    for body in [
-        "[]",
-        r#"{"enabled": true, "projects": []}"#,
-        r#"{"enabled": "yes", "projects": [], "interval_secs": 0}"#,
-        r#"{"enabled": true, "projects": [1], "interval_secs": 0}"#,
-        r#"{"enabled": true, "projects": [], "interval_secs": -1}"#,
-        r#"{"enabled": true, "projects": [], "interval_secs": 1.5}"#,
+    let shape = "the body must be {enabled, projects, interval_secs}";
+    let interval = "interval_secs must be 0 or more";
+    for (body, message) in [
+        ("[true, [], 0]", shape),
+        (r#"{"enabled": true, "projects": []}"#, shape),
+        (
+            r#"{"enabled": true, "enabled": false, "projects": [], "interval_secs": 0}"#,
+            shape,
+        ),
+        (
+            r#"{"enabled": "yes", "projects": [], "interval_secs": 0}"#,
+            "enabled must be true or false",
+        ),
+        (
+            r#"{"enabled": true, "projects": [1], "interval_secs": 0}"#,
+            "projects must be a list of names",
+        ),
+        (
+            r#"{"enabled": true, "projects": [], "interval_secs": -1}"#,
+            interval,
+        ),
+        (
+            r#"{"enabled": true, "projects": [], "interval_secs": 1.5}"#,
+            interval,
+        ),
+        (
+            r#"{"enabled": true, "projects": [], "interval_secs": 9007199254740992}"#,
+            interval,
+        ),
     ] {
         let (status, reply) = s.send("PUT", "/sync/todoist", &key, body).await;
         assert_eq!(status, 400, "{body}: {reply}");
+        assert_eq!(reply["error"], message, "{body}: {reply}");
     }
     assert_eq!(s.next(), None);
+
+    let body = r#"{"enabled": false, "projects": [], "interval_secs": 60.0, "extension": {"field": true}}"#;
+    let (status, reply) = s.send("PUT", "/sync/todoist", &key, body).await;
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(reply["interval_secs"], 60);
 }
 
 #[tokio::test(flavor = "multi_thread")]

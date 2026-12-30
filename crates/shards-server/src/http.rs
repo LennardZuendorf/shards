@@ -19,6 +19,7 @@ use http_body_util::{BodyExt, LengthLimitError, Limited};
 use hyper::server::conn::http1;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::service::TowerToHyperService;
+use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
@@ -36,6 +37,19 @@ const MAX_BODY: usize = 4 * 1024 * 1024;
 /// A byte limit is not a memory limit: a parsed value costs far more than its bytes.
 /// Object keys count too: they take memory as values do.
 const MAX_VALUES: usize = 100_000;
+
+/// Decode a JSON object after the HTTP layer has bounded its bytes and values.
+/// Serde also accepts positional arrays for structs; these endpoints require named fields.
+pub(crate) fn json_object<'a, T: Deserialize<'a>>(body: &'a [u8]) -> Option<T> {
+    let input = std::str::from_utf8(body).ok()?;
+    if !input.trim_start().starts_with('{') {
+        return None;
+    }
+    let mut decoder = serde_json::Deserializer::from_str(input);
+    let value = T::deserialize(&mut decoder).ok()?;
+    decoder.end().ok()?;
+    Some(value)
+}
 
 /// The server's timeouts and bounds. Tests shorten them.
 #[derive(Clone, Copy)]
