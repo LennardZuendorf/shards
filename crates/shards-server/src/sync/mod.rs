@@ -17,8 +17,7 @@ use serde_json::json;
 use shards::sync::{hub::apply, record::Key, Change, Outcome, Verdict};
 use tower_http::compression::CompressionLayer;
 
-use crate::http::bearer;
-use crate::hub::{refused, Grant, Hub, Kind, Slot, Vault, WriteError};
+use crate::hub::{bearer, refused, Grant, Hub, Kind, Slot, Vault, WriteError};
 
 const MAX_SYNC_BYTES: usize = 2 * 1024 * 1024;
 const MAX_RESTORE_BYTES: usize = 64 * 1024;
