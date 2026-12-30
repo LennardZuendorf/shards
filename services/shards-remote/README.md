@@ -30,7 +30,7 @@ reachable.
 
 ## Develop
 
-Use Node 24.24.0 and pnpm 12.6.0:
+Use Node 24.24.0 and pnpm 12.10.0:
 
 ```sh
 pnpm -C services/shards-remote install --frozen-lockfile --ignore-scripts
