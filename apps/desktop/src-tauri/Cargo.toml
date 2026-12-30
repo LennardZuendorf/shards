@@ -10,15 +10,15 @@ name = "shards_desktop_lib"
 crate-type = ["rlib"]
 
 [build-dependencies]
-tauri-build = { version = "~2.7", features = [] }
+tauri-build = { version = "~2.8", features = [] }
 
 [dependencies]
 shards-host = { path = "../../../crates/shards-host" }
 # Pin the 2.x line explicitly: `cargo add tauri` resolves to 3.0.0-alpha.
-tauri = { version = "~2.12", features = [] }
+tauri = { version = "~2.13", features = [] }
 # Plugins: 2.x only (a caret on 2.y never resolves to the 3.0.0-alpha line).
 tauri-plugin-window-state = "2.5"
-tauri-plugin-dialog = "2.8"
+tauri-plugin-dialog = "2.9"
 tauri-plugin-opener = "2.7"
 serde_json = { workspace = true }
 
