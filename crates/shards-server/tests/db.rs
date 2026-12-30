@@ -307,7 +307,7 @@ fn a_new_database_is_one_durable_file_with_an_epoch_set_once() {
     );
     assert_eq!(
         tables,
-        "forward_verdicts,journal,memory_replacements,records,requests,settings,tokens"
+        "adoption_progress,forward_verdicts,journal,memory_replacements,records,requests,settings,tokens"
     );
     drop(db);
     let db = Db::open(&dir.path().join("hub.sqlite")).unwrap();

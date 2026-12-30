@@ -882,3 +882,263 @@ async fn memory_replacement_records_both_phases_and_never_recreates_on_retry() {
     );
     assert_eq!(prior["superseded_by"], new["id"]);
 }
+
+#[tokio::test]
+async fn memory_replacement_recovers_the_created_id_after_either_commit() {
+    for (interrupt_after, expected) in [(1, "created"), (2, "completed")] {
+        let remaining = Arc::new(AtomicU8::new(0));
+        let commits = remaining.clone();
+        let hub = start_with(Arc::new(move |point| {
+            if matches!(point, Point::AfterCommit)
+                && commits.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                    == Ok(1)
+            {
+                panic!("interrupted memory replacement");
+            }
+            Ok(())
+        }))
+        .await;
+        let issued = admin(
+            &hub,
+            "POST",
+            "tokens",
+            json!({"agent":"bot","spaces":["memories"],"allow":["memories:supersede"],"profile":"compact"}),
+            "",
+        ).await;
+        let issued = parsed(&issued);
+        let token = issued["token"].as_str().unwrap();
+        let old = succeeded(
+            call(
+                &hub,
+                token,
+                "shards_memory_write",
+                json!({"op":"create","title":"Old process"}),
+            )
+            .await,
+        );
+        let mut params = json!({
+            "name":"shards_memory_write",
+            "arguments":{"op":"create","title":"New process","supersedes":old["id"]},
+            "_meta":{"shards/requestId":"0123456789abcdef0123456789abcdef"}
+        });
+        remaining.store(interrupt_after, Ordering::SeqCst);
+        let response = exchange(
+            &hub,
+            &request(token, "", &rpc("tools/call", params.clone())),
+        )
+        .await;
+        let response = parsed(&response);
+        assert!(
+            response["error"].is_object() || response["result"]["isError"] == true,
+            "{response}"
+        );
+
+        let hub = hub
+            .restart(Options {
+                real_keys: true,
+                ..Options::default()
+            })
+            .await;
+        let duplicate = refused(result(&hub, token, "tools/call", params.clone()).await);
+        assert_eq!(duplicate["kind"], "already_dispatched");
+        params["_meta"]["shards/outcome"] = true.into();
+        let receipt = succeeded(result(&hub, token, "tools/call", params).await);
+        assert_eq!(receipt["outcome"], expected);
+        assert_eq!(receipt["id"], duplicate["id"]);
+        assert_ne!(receipt["id"], old["id"]);
+        let read = |id| {
+            call(
+                &hub,
+                token,
+                "shards_memory_query",
+                json!({"op":"get","target":id}),
+            )
+        };
+        let replacement = succeeded(read(&receipt["id"]).await);
+        assert_eq!(replacement["title"], "New process");
+        let prior = succeeded(read(&old["id"]).await);
+        if expected == "completed" {
+            assert_eq!(prior["superseded_by"], receipt["id"]);
+        } else {
+            assert!(prior["superseded_by"].is_null());
+        }
+        let db = rusqlite::Connection::open(hub.database()).unwrap();
+        let count: i64 = db
+            .query_row("SELECT count(*) FROM records WHERE memory = 1", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(count, 2);
+    }
+}
+
+async fn memory_sync(hub: &TestHub, device: &str, mut body: Value) -> Value {
+    body["epoch"] = Value::Null;
+    if body.get("request").is_none() {
+        body["request"] = Value::Null;
+    }
+    let bytes = message(
+        "POST",
+        "/sync/memories",
+        "hub",
+        device,
+        "content-type: application/json\r\n",
+        body.to_string().as_bytes(),
+    );
+    let reply = exchange(hub, &bytes).await;
+    assert_eq!(reply.status, 200, "{}", text(&reply));
+    parsed(&reply)
+}
+
+#[tokio::test]
+async fn memory_forget_commits_its_receipt_and_tombstone_together() {
+    let switch = Arc::new(AtomicU8::new(0));
+    let phase = switch.clone();
+    let hub = start_with(Arc::new(move |point| {
+        match (phase.load(Ordering::SeqCst), point) {
+            (1, Point::BeforeCommit) => Err(io::Error::other("interrupted before deletion commit")),
+            (2, Point::AfterCommit) => panic!("lost deletion acknowledgment"),
+            _ => Ok(()),
+        }
+    }))
+    .await;
+    let issue = |name| {
+        admin(
+            &hub,
+            "POST",
+            "tokens",
+            json!({"agent":name,"spaces":["memories"],"allow":["memories:forget"],"profile":"compact"}),
+            "",
+        )
+    };
+    let owner = parsed(&issue("bot").await);
+    let other = parsed(&issue("reader").await);
+    let token = owner["token"].as_str().unwrap();
+    let other = other["token"].as_str().unwrap();
+    let device = admin(
+        &hub,
+        "POST",
+        "tokens",
+        json!({"device":"offline","memories":true}),
+        "",
+    )
+    .await;
+    let device = parsed(&device);
+    let device = device["token"].as_str().unwrap();
+    let created = succeeded(
+        call(
+            &hub,
+            token,
+            "shards_memory_write",
+            json!({"op":"create","title":"Old lesson","body":"Body to remove"}),
+        )
+        .await,
+    );
+    let id = &created["id"];
+    let before = memory_sync(&hub, device, json!({"since":0,"changes":[]})).await;
+    let revision = before["rev"].as_u64().unwrap();
+    let doc = before["records"][0]["text"].clone();
+
+    let reference = "0123456789abcdef0123456789abcdef";
+    let params = json!({
+        "name":"shards_memory_forget",
+        "arguments":{"target":id},
+        "_meta":{"shards/requestId":reference}
+    });
+    let mut lookup = params.clone();
+    lookup["_meta"]["shards/outcome"] = true.into();
+
+    refused(result(&hub, other, "tools/call", params.clone()).await);
+    switch.store(1, Ordering::SeqCst);
+    refused(result(&hub, token, "tools/call", params.clone()).await);
+    refused(result(&hub, token, "tools/call", lookup.clone()).await);
+    assert_eq!(
+        memory_sync(&hub, device, json!({"since":0,"changes":[]})).await,
+        before
+    );
+
+    switch.store(2, Ordering::SeqCst);
+    let response = exchange(
+        &hub,
+        &request(token, "", &rpc("tools/call", params.clone())),
+    )
+    .await;
+    assert!(parsed(&response)["error"].is_object());
+    let hub = hub
+        .restart(Options {
+            real_keys: true,
+            ..Options::default()
+        })
+        .await;
+    let duplicate = refused(result(&hub, token, "tools/call", params).await);
+    assert_eq!(duplicate["kind"], "already_dispatched");
+    let receipt = result(&hub, token, "tools/call", lookup.clone()).await;
+    assert_eq!(
+        receipt["structuredContent"],
+        json!({"request_id":reference,"outcome":"completed"})
+    );
+    assert_eq!(
+        succeeded(receipt),
+        json!({"request_id":reference,"outcome":"completed"})
+    );
+    refused(result(&hub, other, "tools/call", lookup).await);
+    let deleted = memory_sync(&hub, device, json!({"since":revision,"changes":[]})).await;
+    assert_eq!(deleted["rev"], revision + 1);
+    assert_eq!(
+        deleted["records"],
+        json!([{"key":id,"text":null,"rev":revision+1}])
+    );
+    let stale = memory_sync(
+        &hub,
+        device,
+        json!({
+            "since":revision,"request":"offline-rejoin",
+            "changes":[{"key":id,"base":doc,"text":doc,"edited":"2026-12-23T10:00:00Z"}]
+        }),
+    )
+    .await;
+    assert_eq!(stale["results"][0]["status"], "merged");
+    assert!(stale["records"][0]["text"].is_null());
+    let gone = refused(
+        call(
+            &hub,
+            token,
+            "shards_memory_query",
+            json!({"op":"get","target":id}),
+        )
+        .await,
+    );
+    assert!(!gone.to_string().contains("Body to remove"));
+
+    let created = succeeded(
+        call(
+            &hub,
+            token,
+            "shards_memory_write",
+            json!({"op":"create","title":"Another lesson"}),
+        )
+        .await,
+    );
+    let forgotten = call(
+        &hub,
+        token,
+        "shards_memory_forget",
+        json!({"target":created["id"]}),
+    )
+    .await;
+    assert_eq!(
+        forgotten["structuredContent"],
+        json!({"id":created["id"],"deleted":true})
+    );
+    assert_eq!(
+        forgotten["_meta"]["shards/requestId"]
+            .as_str()
+            .unwrap()
+            .len(),
+        32
+    );
+    assert_eq!(
+        succeeded(forgotten),
+        json!({"id":created["id"],"deleted":true})
+    );
+}

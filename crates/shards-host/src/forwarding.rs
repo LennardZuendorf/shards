@@ -2,17 +2,17 @@
 
 use std::fs;
 use std::io;
-use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
 use shards::config::Config;
-use shards::domain::assets;
+use shards::domain::{assets, notes};
 use shards::ids::sha256_hex;
 use shards::mcp::errors;
-use shards::mcp::remote::Principal;
+use shards::mcp::remote::{graph, Principal};
 use shards::spaces::Space;
 use shards::storage::{atomic_write, hold, realpath};
 use shards::sync::client::{Client, DEFAULT_TIMEOUT};
@@ -50,6 +50,10 @@ struct Ticket {
     principal: String,
     #[serde(default)]
     adopt: bool,
+    #[serde(default)]
+    operation_id: String,
+    #[serde(default)]
+    reconcile: bool,
 }
 
 pub(super) async fn run(host: Host) {
@@ -98,7 +102,7 @@ fn poll(host: &Host, active: Option<Link>) -> Result<Option<Link>> {
     };
     let reply = link
         .client
-        .forward(&json!({ "op": "poll", "lease": link.lease }))?;
+        .forward(&json!({ "op": "poll", "lease": link.lease, "receipts": true }))?;
     if reply.as_object().is_some_and(serde_json::Map::is_empty) {
         return Ok(Some(link));
     }
@@ -120,6 +124,7 @@ fn poll(host: &Host, active: Option<Link>) -> Result<Option<Link>> {
 fn permit(tool: &str, args: &Json, adopt: bool) -> bool {
     match tool {
         ASSET_RESERVE | ASSET_FINALIZE => asset_operation_id(args).is_some(),
+        graph::SNAPSHOT_TOOL => args.as_object().is_some_and(serde_json::Map::is_empty),
         "shards_note_adopt" => adopt,
         "shards_note_get"
         | "shards_note_list"
@@ -197,30 +202,228 @@ fn execute(host: &Host, link: &Link, ticket: &Ticket) -> Result<()> {
     // after that acknowledgement as well, because the binding or opt-in may have just changed.
     let reply = match admit(host, link, &principal).filter(|_| started.elapsed() < START_WINDOW) {
         Some(config) => with_heartbeat(host, link, || {
+            if ticket.tool == graph::SNAPSHOT_TOOL {
+                return Ok(
+                    graph::linked_snapshot(&config, &principal).unwrap_or_else(|_| unavailable())
+                );
+            }
+            if ticket.tool == "shards_note_adopt" {
+                return adopt(host, link, ticket, config, principal);
+            }
+            if ticket.tool == "shards_asset_attach" && !ticket.operation_id.is_empty() {
+                if let Err(error) = note_attachment(host, &config, &principal, ticket) {
+                    return Ok(errors::failure(&error));
+                }
+            }
             if matches!(ticket.tool.as_str(), ASSET_RESERVE | ASSET_FINALIZE) {
-                return match asset_operation(&config, &principal, &ticket.tool, &ticket.arguments) {
-                    Ok(value) => errors::success(&value, false),
-                    Err(error) => errors::failure(&error),
-                };
+                return Ok(
+                    match asset_operation(&config, &principal, &ticket.tool, &ticket.arguments) {
+                        Ok(value) => errors::success(&value, false),
+                        Err(error) => errors::failure(&error),
+                    },
+                );
             }
-            match host.call_principal(config, &ticket.tool, &ticket.arguments, principal) {
-                Ok(value) => errors::success(
-                    value.get("value").unwrap_or(&Json::Null),
-                    value.get("list").and_then(Json::as_bool) == Some(true),
-                ),
-                Err(CallError::Domain { message }) => match serde_json::from_str(&message) {
-                    Ok(envelope) => errors::failure_envelope(&envelope),
-                    Err(_) => {
-                        errors::failure(&ShardsError::validation("forwarded operation failed"))
-                    }
-                },
-                Err(_) => errors::failure(&ShardsError::validation("forwarded operation failed")),
-            }
-        }),
+            Ok(call_reply(host.call_principal(
+                config,
+                &ticket.tool,
+                &ticket.arguments,
+                principal,
+            )))
+        })?,
         None => unavailable(),
     };
     host.observe_created_roots();
     complete(link, &ticket.id, reply)
+}
+
+fn call_reply(result: std::result::Result<Json, CallError>) -> Json {
+    match result {
+        Ok(value) => errors::success(
+            value.get("value").unwrap_or(&Json::Null),
+            value.get("list").and_then(Json::as_bool) == Some(true),
+        ),
+        Err(CallError::Domain { message }) => match serde_json::from_str(&message) {
+            Ok(envelope) => errors::failure_envelope(&envelope),
+            Err(_) => errors::failure(&ShardsError::validation("forwarded operation failed")),
+        },
+        Err(_) => errors::failure(&ShardsError::validation("forwarded operation failed")),
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+struct AdoptionReceipt {
+    operation_id: String,
+    actor: String,
+    arguments: String,
+    committed: Vec<String>,
+    pending: Option<String>,
+}
+
+impl AdoptionReceipt {
+    fn new(ticket: &Ticket, principal: &Principal) -> Self {
+        Self {
+            operation_id: ticket.operation_id.clone(),
+            actor: principal.actor().into(),
+            arguments: sha256_hex(ticket.arguments.to_string().as_bytes()),
+            committed: Vec::new(),
+            pending: None,
+        }
+    }
+
+    fn confirms(&self, expected: &Self) -> bool {
+        self.operation_id == expected.operation_id
+            && self.actor == expected.actor
+            && self.arguments == expected.arguments
+    }
+
+    fn save(&self, path: &Path) -> Result<()> {
+        state_path(path)?;
+        let text = serde_json::to_string(self).map_err(|_| adoption_unavailable())?;
+        atomic_write(path, &text)
+    }
+}
+
+fn adoption_unavailable() -> ShardsError {
+    ShardsError::validation("linked adoption progress is unavailable")
+}
+
+fn verified_adoptions(
+    config: &Config,
+    principal: &Principal,
+    paths: &[&str],
+    receipt: &AdoptionReceipt,
+) -> Vec<Json> {
+    let ids = receipt.committed.iter().chain(receipt.pending.iter());
+    paths
+        .iter()
+        .zip(ids)
+        .take_while(|(path, id)| {
+            notes::observe_linked_adoption(config, principal, Path::new(path), id).is_ok()
+        })
+        .map(|(path, id)| json!({"id": id, "path": path}))
+        .collect()
+}
+
+fn adoption_receipt(
+    cfg: &Config,
+    ticket: &Ticket,
+    principal: &Principal,
+) -> Result<(std::path::PathBuf, AdoptionReceipt)> {
+    if !valid_operation_id(&ticket.operation_id) || !principal.permitted("shards_note_adopt") {
+        return Err(adoption_unavailable());
+    }
+    let dir = cfg.vault().join(".shards").join("forward-adoptions");
+    state_path(&dir)?;
+    if !ticket.reconcile {
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .recursive(true)
+            .create(&dir)?;
+    }
+    if fs::metadata(&dir)?.permissions().mode() & 0o077 != 0 {
+        return Err(adoption_unavailable());
+    }
+    let path = dir.join(format!(
+        "{}.json",
+        sha256_hex(ticket.operation_id.as_bytes())
+    ));
+    state_path(&path)?;
+    Ok((path, AdoptionReceipt::new(ticket, principal)))
+}
+
+fn adopt(
+    host: &Host,
+    link: &Link,
+    ticket: &Ticket,
+    config: Config,
+    principal: Principal,
+) -> Result<Json> {
+    let paths = ticket.arguments["paths"]
+        .as_array()
+        .and_then(|values| values.iter().map(Json::as_str).collect::<Option<Vec<_>>>());
+    let owner = ticket.arguments["owner"].as_str();
+    let Some(paths) = paths.filter(|paths| {
+        !paths.is_empty() && (owner.is_some() || ticket.arguments["owner"].is_null())
+    }) else {
+        if ticket.reconcile {
+            return Ok(errors::failure(&adoption_unavailable()));
+        }
+        // The canonical dispatcher rejects the invalid field before it can touch a note.
+        return Ok(call_reply(host.call_principal(
+            config,
+            &ticket.tool,
+            &ticket.arguments,
+            principal,
+        )));
+    };
+    let (path, mut receipt) = match adoption_receipt(&config, ticket, &principal) {
+        Ok(receipt) => receipt,
+        Err(_) => return Ok(errors::failure(&adoption_unavailable())),
+    };
+    if ticket.reconcile {
+        let saved: Option<AdoptionReceipt> = fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+        let Some(saved) = saved.filter(|saved| saved.confirms(&receipt)) else {
+            return Ok(errors::failure(&adoption_unavailable()));
+        };
+        let committed = verified_adoptions(&config, &principal, &paths, &saved);
+        return Ok(errors::success(
+            &json!({
+                "committed_count": committed.len(), "partial": committed.len() != paths.len(), "committed": committed
+            }),
+            false,
+        ));
+    }
+    let lock = path.with_extension("lock");
+    state_path(&lock)?;
+    let _guard = hold(&lock)?;
+    if path.try_exists()? {
+        return Ok(errors::failure(&adoption_unavailable()));
+    }
+    receipt.save(&path)?;
+
+    let mut committed = Vec::new();
+    for (offset, target) in paths.into_iter().enumerate() {
+        let config = admit(host, link, &principal).ok_or_else(adoption_unavailable)?;
+        let ack = link.client.forward(&json!({
+            "op": "admit_item", "lease": link.lease, "id": ticket.id, "index": offset + 1
+        }))?;
+        if ack["ok"] != true {
+            return Err(adoption_unavailable());
+        }
+        let target_path = Path::new(target);
+        let adopted = notes::adopt_linked(&config, &principal, target_path, owner, |id| {
+            receipt.pending = Some(id.to_owned());
+            receipt.save(&path)
+        });
+        let adopted = match adopted {
+            Ok(adopted) => adopted,
+            Err(error) if receipt.pending.is_some() => return Err(error),
+            Err(error) if committed.is_empty() => return Ok(errors::failure(&error)),
+            Err(_) => {
+                return Ok(errors::success(
+                    &json!({
+                        "partial": true, "failed_index": committed.len(), "committed": committed
+                    }),
+                    false,
+                ));
+            }
+        };
+        notes::observe_linked_adoption(&config, &principal, target_path, &adopted.id)
+            .map_err(|_| adoption_unavailable())?;
+        receipt.pending = None;
+        receipt.committed.push(adopted.id.clone());
+        receipt.save(&path)?;
+        committed.push(json!({"id": adopted.id, "path": target}));
+        let ack = link.client.forward(&json!({
+            "op": "adopted", "lease": link.lease, "id": ticket.id, "committed_count": committed.len()
+        }))?;
+        if ack["ok"] != true {
+            return Err(adoption_unavailable());
+        }
+    }
+    Ok(errors::success(&json!(committed), true))
 }
 
 #[derive(Serialize, Deserialize)]
@@ -236,7 +439,11 @@ struct AssetPhase {
 fn asset_operation_id(args: &Json) -> Option<&str> {
     args.get("operation_id")
         .and_then(Json::as_str)
-        .filter(|id| id.len() == 32 && id.bytes().all(|c| c.is_ascii_hexdigit()))
+        .filter(|id| valid_operation_id(id))
+}
+
+fn valid_operation_id(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|c| c.is_ascii_hexdigit())
 }
 
 fn asset_unavailable() -> ShardsError {
@@ -245,6 +452,57 @@ fn asset_unavailable() -> ShardsError {
 
 fn state_path(path: &Path) -> Result<()> {
     if realpath(path) != path || fs::symlink_metadata(path).is_ok_and(|meta| meta.is_symlink()) {
+        return Err(asset_unavailable());
+    }
+    Ok(())
+}
+
+// A repair on another device, or after the user removed the embed, must not
+// recreate a note edit. The normal attach path checks ownership again under lock.
+fn note_attachment(
+    host: &Host,
+    cfg: &Config,
+    principal: &Principal,
+    ticket: &Ticket,
+) -> Result<()> {
+    let dir = cfg.vault().join(".shards").join("forward-note-assets");
+    state_path(&dir)?;
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .recursive(true)
+        .create(&dir)?;
+    let key = sha256_hex(ticket.operation_id.as_bytes());
+    let path = dir.join(format!("{key}.json"));
+    state_path(&path)?;
+    let reservation = assets::reserve_link(cfg, principal, &ticket.arguments)?;
+    let blob = reservation["blob"].as_str().ok_or_else(asset_unavailable)?;
+    let binding = sha256_hex(
+        json!([principal.actor(), ticket.arguments, blob])
+            .to_string()
+            .as_bytes(),
+    );
+    if !ticket.reconcile {
+        return atomic_write(&path, &json!({"binding":binding}).to_string());
+    }
+    let saved: Json =
+        serde_json::from_str(&fs::read_to_string(path).map_err(|_| asset_unavailable())?)
+            .map_err(|_| asset_unavailable())?;
+    if saved["binding"] != binding {
+        return Err(asset_unavailable());
+    }
+    let note = host
+        .call_principal(
+            cfg.clone(),
+            "shards_note_get",
+            &json!({"id":ticket.arguments["target"]}),
+            principal.clone(),
+        )
+        .map_err(|_| asset_unavailable())?;
+    if note["value"]["id"] != ticket.arguments["target"]
+        || !note["value"]["body"]
+            .as_str()
+            .is_some_and(|body| body.contains(&format!("![[{blob}]]")))
+    {
         return Err(asset_unavailable());
     }
     Ok(())
@@ -290,7 +548,15 @@ fn asset_operation(cfg: &Config, principal: &Principal, tool: &str, args: &Json)
     if tool == ASSET_RESERVE {
         let reservation = assets::reserve_link(cfg, principal, args)?;
         if let Some(phase) = saved {
+            if phase.finalize_request.is_none() && phase.reservation != reservation {
+                return Err(asset_unavailable());
+            }
             return Ok(phase.reservation);
+        }
+        // An explicit repair must find the original device's receipt. Another device can
+        // hold the same content-addressed asset without being the writer for this operation.
+        if args["reconcile"] == true {
+            return Err(asset_unavailable());
         }
         let phase = AssetPhase {
             operation_id: id.to_string(),
@@ -321,9 +587,10 @@ fn asset_operation(cfg: &Config, principal: &Principal, tool: &str, args: &Json)
         phase.finalize_request = Some(args.clone());
         save_phase(&receipt, &phase)?;
     }
-    if let Some(result) = phase.finalized {
-        assets::reserve_link(cfg, principal, args)?;
-        return Ok(result);
+    if phase.finalized.is_some() {
+        let mut verify = args.clone();
+        verify["verify_only"] = true.into();
+        return assets::finalize_link(cfg, principal, &verify);
     }
     let result = assets::finalize_link(cfg, principal, args)?;
     phase.finalized = Some(result.clone());
@@ -356,7 +623,8 @@ fn with_heartbeat<T>(host: &Host, link: &Link, work: impl FnOnce() -> T) -> T {
                 }
                 let client = Client::new(&authority.hub, &token, HEARTBEAT_TIMEOUT);
                 // Ignore tickets here. The regular poller is the only one that executes them.
-                let _ = client.forward(&json!({ "op": "poll", "lease": link.lease }));
+                let _ =
+                    client.forward(&json!({ "op": "poll", "lease": link.lease, "receipts": true }));
             }
         });
         let result = work();
@@ -376,8 +644,180 @@ fn complete(link: &Link, id: &str, result: Json) -> Result<()> {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use shards::mcp::remote::RemoteMember;
+
+    fn asset_config(path: &Path) -> Config {
+        let table = toml::from_str("[tasks]\ncollections = ['me', 'bot']\n").unwrap();
+        shards::config::from_table(&table, Some(path)).unwrap()
+    }
+
+    fn asset_actor() -> Principal {
+        Principal::new(
+            "bot",
+            &["assets:write".into()],
+            &[RemoteMember {
+                id: "bot".into(),
+                kind: "agent".into(),
+                sponsor: None,
+            }],
+        )
+        .unwrap()
+    }
+
+    fn adoption_actor(actor: &str) -> Principal {
+        let members = ["me", "bot"].map(|id| RemoteMember {
+            id: id.into(),
+            kind: "agent".into(),
+            sponsor: None,
+        });
+        Principal::new_hub(
+            actor,
+            &["notes:write".into(), "notes:adopt".into()],
+            &members,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn adoption_receipt_recovers_only_a_verified_prefix() {
+        let vault = tempfile::tempdir().unwrap();
+        let cfg = asset_config(vault.path());
+        let notes_root = cfg.root(Space::Notes).unwrap();
+        fs::create_dir_all(notes_root).unwrap();
+        let first = notes_root.join("first.md");
+        let second = notes_root.join("second.md");
+        fs::write(&first, "# First\n").unwrap();
+        fs::write(&second, "# Second\n").unwrap();
+        let p = adoption_actor("bot");
+        let mut ticket = Ticket {
+            id: "ticket".into(),
+            tool: "shards_note_adopt".into(),
+            arguments: json!({"paths":["first.md","second.md"], "owner":"bot"}),
+            principal: p.to_wire(),
+            adopt: true,
+            operation_id: "a".repeat(32),
+            reconcile: true,
+        };
+        assert!(adoption_receipt(&cfg, &ticket, &p).is_err());
+        ticket.reconcile = false;
+        let (receipt_path, mut receipt) = adoption_receipt(&cfg, &ticket, &p).unwrap();
+        notes::adopt_linked(&cfg, &p, Path::new("first.md"), Some("bot"), |id| {
+            let original = fs::read_to_string(&first).unwrap();
+            assert_eq!(original, "# First\n");
+            receipt.pending = Some(id.to_owned());
+            receipt.save(&receipt_path)
+        })
+        .unwrap();
+        // The note committed, but the daemon has not promoted its durable intent to a receipt.
+        let saved: AdoptionReceipt =
+            serde_json::from_slice(&fs::read(&receipt_path).unwrap()).unwrap();
+        assert!(saved.confirms(&AdoptionReceipt::new(&ticket, &p)));
+        assert!(!saved.confirms(&AdoptionReceipt::new(&ticket, &adoption_actor("me"))));
+        ticket.arguments["owner"] = "me".into();
+        assert!(!saved.confirms(&AdoptionReceipt::new(&ticket, &p)));
+        let paths = ["first.md", "second.md"];
+        let first_bytes = fs::read(&first).unwrap();
+        let rows = verified_adoptions(&cfg, &p, &paths, &saved);
+        assert_eq!(rows, [json!({"id": saved.pending, "path":"first.md"})]);
+        assert_eq!(fs::read(&first).unwrap(), first_bytes);
+        assert_eq!(fs::read_to_string(&second).unwrap(), "# Second\n");
+        assert!(verified_adoptions(&cfg, &adoption_actor("me"), &paths, &saved).is_empty());
+        let changed = String::from_utf8(first_bytes)
+            .unwrap()
+            .replace(saved.pending.as_deref().unwrap(), "n-replacement");
+        fs::write(first, changed).unwrap();
+        assert!(verified_adoptions(&cfg, &p, &paths, &saved).is_empty());
+    }
+
+    #[test]
+    fn asset_receipt_recovers_local_commit_and_fences_another_vault() {
+        let local = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let cfg = asset_config(local.path());
+        let other_cfg = asset_config(other.path());
+        let source = local.path().join("evidence.txt");
+        fs::write(&source, "evidence").unwrap();
+        let asset = assets::add(&cfg, &source, assets::NewAsset::default())
+            .unwrap()
+            .asset;
+        let copy = assets::add(&other_cfg, &source, assets::NewAsset::default())
+            .unwrap()
+            .asset;
+        assert_eq!(copy.id, asset.id);
+
+        let p = asset_actor();
+        let operation = "a".repeat(32);
+        let mut reserve = json!({"operation_id": operation, "asset_id": asset.id});
+        let reservation = asset_operation(&cfg, &p, ASSET_RESERVE, &reserve).unwrap();
+        let receipt = cfg
+            .vault()
+            .join(".shards/forward-assets")
+            .join(format!("{}.json", sha256_hex(operation.as_bytes())));
+        let mut phase: AssetPhase = serde_json::from_slice(&fs::read(&receipt).unwrap()).unwrap();
+
+        // The hub reconnects after the local reservation was saved.
+        reserve["reconcile"] = true.into();
+        assert_eq!(
+            asset_operation(&asset_config(local.path()), &p, ASSET_RESERVE, &reserve).unwrap(),
+            reservation
+        );
+        assert!(asset_operation(&other_cfg, &p, ASSET_RESERVE, &reserve).is_err());
+        assert!(assets::get(&other_cfg, &asset.id)
+            .unwrap()
+            .item
+            .related
+            .is_empty());
+
+        let sidecar = assets::resolve(&cfg, &asset.id).unwrap();
+        let reserved = fs::read_to_string(&sidecar).unwrap();
+        fs::write(&sidecar, format!("{reserved}\nLocal edit\n")).unwrap();
+        assert!(asset_operation(&cfg, &p, ASSET_RESERVE, &reserve).is_err());
+        fs::write(&sidecar, reserved).unwrap();
+
+        // The daemon dies after replacing the sidecar and before saving the completion receipt.
+        let target = "t-parent";
+        let finalize = json!({
+            "operation_id": operation,
+            "asset_id": asset.id,
+            "target": target,
+            "revision": reservation["revision"],
+            "blob": reservation["blob"],
+        });
+        phase.finalize_request = Some(finalize.clone());
+        save_phase(&receipt, &phase).unwrap();
+        assets::finalize_link(&cfg, &p, &finalize).unwrap();
+        let before = fs::read_to_string(&sidecar).unwrap();
+
+        let restarted = asset_config(local.path());
+        assert_eq!(
+            asset_operation(&restarted, &p, ASSET_RESERVE, &reserve).unwrap(),
+            reservation
+        );
+        let result = asset_operation(&restarted, &p, ASSET_FINALIZE, &finalize).unwrap();
+        assert_eq!(result, json!({"asset_id": asset.id, "linked": true}));
+        assert_eq!(fs::read_to_string(&sidecar).unwrap(), before);
+        assert_eq!(
+            assets::get(&restarted, &asset.id).unwrap().item.related,
+            [target]
+        );
+        let phase: AssetPhase = serde_json::from_slice(&fs::read(&receipt).unwrap()).unwrap();
+        assert_eq!(phase.finalized, Some(result.clone()));
+
+        let mut changed_args = finalize.clone();
+        changed_args["target"] = "t-changed".into();
+        assert!(asset_operation(&restarted, &p, ASSET_FINALIZE, &changed_args).is_err());
+        assert_eq!(
+            asset_operation(&restarted, &p, ASSET_FINALIZE, &finalize).unwrap(),
+            result
+        );
+        let edited = before.replace(target, "t-changed");
+        fs::write(&sidecar, &edited).unwrap();
+        assert!(asset_operation(&restarted, &p, ASSET_FINALIZE, &finalize).is_err());
+        assert_eq!(fs::read_to_string(&sidecar).unwrap(), edited);
+    }
 
     #[test]
     fn only_local_canonical_operations_are_forwardable() {

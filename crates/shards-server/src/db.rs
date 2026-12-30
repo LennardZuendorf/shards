@@ -27,6 +27,10 @@ CREATE TABLE IF NOT EXISTS memory_replacements (
  agent TEXT NOT NULL, actor TEXT NOT NULL, reference TEXT NOT NULL, created TEXT NOT NULL,
  PRIMARY KEY(agent,actor,reference)
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS adoption_progress (
+ agent TEXT NOT NULL, actor TEXT NOT NULL, reference TEXT NOT NULL, committed INTEGER NOT NULL,
+ PRIMARY KEY(agent,actor,reference)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS forward_verdicts (
  agent TEXT NOT NULL, actor TEXT NOT NULL, reference TEXT NOT NULL, digest TEXT NOT NULL,
  status TEXT NOT NULL, PRIMARY KEY(agent,actor,reference)

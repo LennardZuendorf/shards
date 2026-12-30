@@ -17,6 +17,7 @@ pub(crate) use crate::bridge;
 pub(crate) use crate::http::bearer;
 pub(crate) use crate::http::problem as refused;
 pub use crate::keys::principal;
+pub(crate) use crate::vault::Record;
 pub use crate::vault::{SharedVault, TodoistSettings, Vault, WriteError};
 
 /// How many calls may wait for the vault.
@@ -147,6 +148,10 @@ impl Hub {
     pub(crate) async fn close_streams(&self) {
         self.stopping.store(true, Ordering::SeqCst);
         self.closing.send_replace(true);
+        {
+            let _vault = self.vault.lock().await;
+            self.bridge.close();
+        }
         self.closing.closed().await;
     }
 

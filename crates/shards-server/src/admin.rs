@@ -33,7 +33,10 @@ pub(crate) async fn serve(
             let response = route(vault, &method, &path, &body).unwrap_or_else(refusal);
             // The one DELETE revokes a key. Said here, it is said also when the caller left.
             if method == Method::DELETE && response.status() == StatusCode::NO_CONTENT {
-                streams.revoked();
+                if let Some(id) = path.strip_prefix("/admin/tokens/") {
+                    streams.bridge.revoke(id);
+                    streams.revoked();
+                }
             }
             response
         })

@@ -308,6 +308,33 @@ pub struct Records<'tx> {
 }
 
 impl Records<'_> {
+    pub(crate) fn record_mcp_write(
+        &self,
+        agent: &crate::hub::Grant,
+        mutation: &crate::bridge::Mutation,
+    ) -> rusqlite::Result<()> {
+        self.tx.execute(
+            "INSERT INTO forward_verdicts(agent,actor,reference,digest,status)
+             VALUES (?1,?2,?3,?4,'completed')",
+            (
+                &agent.id,
+                &agent.name,
+                &mutation.reference,
+                &mutation.digest,
+            ),
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn record_forward_phase(
+        &self,
+        mutation: &crate::bridge::Mutation,
+        agent: &crate::hub::Grant,
+        phase: &str,
+    ) -> rusqlite::Result<()> {
+        mutation.set_status(self.tx, agent, phase)
+    }
+
     pub(crate) fn record_replacement(
         &self,
         agent: &crate::hub::Grant,

@@ -1,6 +1,7 @@
 //! `/mcp`: the task tools over Streamable HTTP, stateless and answered with JSON. The core
 //! decides what a key may see and do; this module carries the call there and back.
 
+mod graph;
 #[path = "surfaces.rs"]
 mod hub_surfaces;
 mod replacement;
@@ -25,13 +26,13 @@ use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use shards::ctx::CallCtx;
 use shards::mcp::remote::Principal;
-use shards::mcp::tools::Server;
+use shards::mcp::tools::{GraphQuery, Server};
 use shards::mcp::{catalog, errors, surfaces, ToolProfile};
 use shards::ShardsError;
 use tower_http::compression::CompressionLayer;
 
 use crate::hub::bearer;
-use crate::hub::{principal, Grant, Hub, Kind, Slot, Vault, WriteError};
+use crate::hub::{principal, Grant, Hub, Kind, Record, Slot, Vault, WriteError};
 
 /// How an agent works with tasks, for clients that have the connection but not the plugin.
 const WORKFLOW: &str = "Shards is the shared task list for this person and all of their agents. \
@@ -93,6 +94,16 @@ async fn guard(mut request: Request, next: Next) -> Response {
 
 struct Mcp {
     hub: Arc<Hub>,
+}
+
+enum CallOutcome {
+    Standard(
+        Option<Value>,
+        Option<Result<crate::hub::bridge::Ticket, Value>>,
+        Vec<&'static str>,
+        usize,
+    ),
+    Graph(Box<graph::Pending>),
 }
 
 impl Mcp {
@@ -282,6 +293,62 @@ impl ServerHandler for Mcp {
                 .unwrap_or(if agent.profile.compact() { 6000 } else { 0 }) as usize
         });
         let bridge = self.hub.clone();
+        // Resolve a project against the authority that can see the note. Never trust a
+        // caller-supplied "resolved" id or hold the vault lock across a device wait.
+        let seed = match name.as_str() {
+            "shards_project" => arguments["project_id"].as_str(),
+            "shards_search" | "shards_memory_recall" => arguments["project"].as_str(),
+            _ => None,
+        };
+        let project = if let Some(seed) = seed {
+            let raw = seed.to_owned();
+            let auth = (agent.clone(), token.clone());
+            let hub = self.hub.clone();
+            let tool = name.clone();
+            let args = arguments.clone();
+            let admitted = self
+                .run(&context, move |_, principal, profile| {
+                    if !principal.permitted(&tool) || !principal.permitted("shards_project") {
+                        return Err(ShardsError::validation("remote access denied").into());
+                    }
+                    if profile != ToolProfile::All {
+                        catalog::resolve(
+                            profile,
+                            &hub_surfaces::tools(&principal),
+                            true,
+                            &tool,
+                            &args,
+                        )?;
+                    }
+                    Ok(hub.bridge.enqueue(
+                        auth.0,
+                        auth.1,
+                        &principal,
+                        "shards_project",
+                        &json!({"project_id":raw}),
+                    ))
+                })
+                .await?;
+            let reply = match admitted {
+                Ok(Ok(ticket)) => self.hub.bridge.wait(ticket).await,
+                Ok(Err(error)) => error,
+                Err(error) => failure(error, false, max_bytes),
+            };
+            if reply["isError"] == true {
+                return Ok(typed::<CallToolResult>(reply)?.into());
+            }
+            // Re-enter the normal admission path for the hub sections with a fresh grant check.
+            let place = parts
+                .extensions
+                .get::<Place>()
+                .ok_or_else(|| internal("missing queue"))?;
+            let slot = self.hub.reserve().map_err(|_| internal("hub busy"))?;
+            *place.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(slot);
+            Some((seed.to_owned(), reply["structuredContent"].clone()))
+        } else {
+            None
+        };
+        let response_auth = (agent.clone(), token.clone());
         let outcome = self.run(&context, move |vault, principal, profile| {
             let (name, arguments) = if profile == ToolProfile::All {
                 (name.as_str(), arguments)
@@ -309,7 +376,7 @@ impl ServerHandler for Mcp {
                     arguments,
                     &meta,
                 )?;
-                return Ok((Some(result), None, vec![], 0));
+                return Ok(CallOutcome::Standard(Some(result), None, vec![], 0));
             }
             let mut arguments = arguments;
             let direct = name.starts_with("shards_note_")
@@ -333,28 +400,79 @@ impl ServerHandler for Mcp {
                     return Err(ShardsError::validation("remote access denied").into());
                 }
             }
-            let mutation = if direct
-                && shards::mcp::schema::find(name)
-                    .is_some_and(|tool| tool.ann != shards::mcp::schema::Ann::ReadOnly)
+            let mutation = if shards::mcp::schema::find(name)
+                .is_some_and(|tool| tool.ann != shards::mcp::schema::Ann::ReadOnly)
+                && (name != "shards_task_next" || arguments["claim"] == true)
             {
                 let mutation = crate::hub::bridge::Mutation::parse(&meta, name, &arguments)?;
                 if let Some(result) = mutation.known(vault, &agent)? {
-                    return Ok((Some(result), None, vec![], 0));
+                    return Ok(CallOutcome::Standard(Some(result), None, vec![], 0));
                 }
                 Some(mutation)
             } else {
                 if meta.get("shards/outcome").is_some() || meta.get("shards/requestId").is_some() {
                     return Err(ShardsError::validation(
-                        "outcome metadata is for linked mutations only",
+                        "this operation does not accept outcome metadata",
                     )
                     .into());
                 }
                 None
             };
+            let hub_principal = if let Some((raw, mut view)) = project {
+                let id = view["project"]["id"].as_str().ok_or_else(graph::refused)?;
+                let scoped = principal.for_linked_project(&raw, id)?;
+                if name == "shards_project" {
+                    let sections = vault.write(|cfg| scoped.project_sections(cfg, &raw), None)?;
+                    for key in ["tasks", "memories"] {
+                        if let Some(map) = view.as_object_mut() {
+                            map.remove(key);
+                            if let Some(rows) = sections.get(key) {
+                                map.insert(key.into(), rows.clone());
+                            }
+                        }
+                    }
+                    return Ok(CallOutcome::Standard(
+                        Some(errors::success(&view, false)),
+                        None,
+                        vec![],
+                        0,
+                    ));
+                }
+                scoped
+            } else {
+                principal.hub_only()
+            };
             let search = name == "shards_search";
             let activity = name == "shards_recent_activity";
             let session = name == "shards_session_start";
-            let graph = matches!(name, "shards_build_context" | "shards_graph");
+            if matches!(name, "shards_build_context" | "shards_graph") {
+                let query = GraphQuery::parse(&arguments, name == "shards_graph")?;
+                let seed_space = graph::seed_space(&query.seed_id);
+                if seed_space == Space::Assets || !principal.allows(seed_space, false) {
+                    return Err(graph::refused().into());
+                }
+                let synced: Vec<_> = [Space::Tasks, Space::Memories]
+                    .into_iter()
+                    .filter(|space| principal.allows(*space, false))
+                    .collect();
+                if query.depth > 0 && principal.allows(Space::Notes, false) && !synced.is_empty() {
+                    return Ok(CallOutcome::Graph(Box::new(graph::Pending::start(
+                        vault,
+                        &bridge,
+                        (agent, token),
+                        &principal,
+                        query,
+                        name == "shards_build_context",
+                        synced,
+                    ))));
+                }
+                if seed_space == Space::Notes {
+                    let ticket = bridge
+                        .bridge
+                        .enqueue(agent, token, &principal, name, &arguments);
+                    return Ok(CallOutcome::Standard(None, Some(ticket), vec![], 0));
+                }
+            }
             let requested = arguments["spaces"].as_array();
             let eligible = |space: Space| {
                 principal.allows(space, false)
@@ -383,27 +501,24 @@ impl ServerHandler for Mcp {
             }
             let mut live = None;
             let limit = arguments["limit"]
-                .as_u64()
-                .unwrap_or(if activity { 20 } else { 10 }) as usize;
-            if direct || ((search || activity || session || graph) && !local.is_empty()) {
+                .as_i64()
+                .unwrap_or(if activity { 20 } else { 10 })
+                .max(0) as usize;
+            if direct || ((search || activity || session) && !local.is_empty()) {
                 let mut args = arguments.clone();
                 if search {
                     args["spaces"] = json!(local);
                     arguments["spaces"] = json!(synced);
                 }
-                let linked_seed = graph
-                    && arguments["seed_id"]
-                        .as_str()
-                        .is_some_and(|id| id.starts_with("n-"));
-                if direct || synced.is_empty() || linked_seed {
-                    return Ok((
+                if direct || synced.is_empty() {
+                    return Ok(CallOutcome::Standard(
                         None,
                         Some(
                             bridge
                                 .bridge
                                 .submit(agent, token, &principal, name, &args, mutation),
                         ),
-                        if graph || name == "shards_project" {
+                        if name == "shards_project" {
                             synced
                         } else {
                             vec![]
@@ -411,9 +526,16 @@ impl ServerHandler for Mcp {
                         limit,
                     ));
                 }
-                if !graph {
-                    live = Some(bridge.bridge.enqueue(agent, token, &principal, name, &args));
+                // Only budget a merged warm start, after establishing section order.
+                if session {
+                    args["budget"] = 0.into();
+                    arguments["budget"] = 0.into();
                 }
+                live = Some(
+                    bridge
+                        .bridge
+                        .enqueue(agent.clone(), token, &principal, name, &args),
+                );
             }
             let guide_tools = if name == "shards_guide" {
                 Some(catalog::project(
@@ -424,7 +546,11 @@ impl ServerHandler for Mcp {
             } else {
                 None
             };
-            let principal = principal.hub_only();
+            let principal = hub_principal;
+            let record = mutation.as_ref().map(|mutation| -> Record<'_, _> {
+                let agent = &agent;
+                Box::new(move |records, _| records.record_mcp_write(agent, mutation))
+            });
             // A read goes the same way as a write: it changes no file, so nothing commits.
             let written = vault.write(
                 |config| {
@@ -439,16 +565,20 @@ impl ServerHandler for Mcp {
                     let server = Server::for_daemon_request(config.clone(), ToolProfile::All, None);
                     server.call_in(&ctx, name, &arguments)
                 },
-                None,
+                record,
             );
             // Asked here: the next call on the vault clears it.
-            Ok((
-                Some(match written {
-                    Ok(outcome) => errors::success(&outcome.value, outcome.list),
-                    Err(error) => failure(error, vault.unknown(), max_bytes),
-                }),
+            let mut answer = match written {
+                Ok(outcome) => errors::success(&outcome.value, outcome.list),
+                Err(error) => failure(error, vault.unknown(), max_bytes),
+            };
+            if let Some(mutation) = mutation {
+                answer["_meta"] = json!({"shards/requestId":mutation.reference});
+            }
+            Ok(CallOutcome::Standard(
+                Some(answer),
                 live,
-                if graph || search || session || activity {
+                if search || session || activity {
                     local
                 } else {
                     vec![]
@@ -457,13 +587,30 @@ impl ServerHandler for Mcp {
             ))
         });
         let result = match outcome.await? {
-            Ok((hub, live, spaces, limit)) => {
+            Ok(CallOutcome::Graph(pending)) => pending.answer(&self.hub).await,
+            Ok(CallOutcome::Standard(hub, live, spaces, limit)) => {
                 let result = match live {
                     Some(Ok(ticket)) => Some(self.hub.bridge.wait(ticket).await),
                     Some(Err(error)) => Some(error),
                     None => None,
                 };
-                combine(hub, result, spaces, limit, session_budget)
+                // A failed device call can still leave a successful hub snapshot. Never
+                // return that snapshot under a grant revoked during the device wait.
+                if hub.is_some()
+                    && result.is_some()
+                    && !self
+                        .hub
+                        .lookup(Kind::Agent, &response_auth.1)
+                        .await
+                        .is_ok_and(|grant| grant.as_ref() == Some(&response_auth.0))
+                {
+                    errors::failure(&ShardsError::kinded(
+                        "grant_changed",
+                        "the key changed while this call was running",
+                    ))
+                } else {
+                    combine(hub, result, spaces, limit, session_budget)
+                }
             }
             Err(error) => failure(error, false, max_bytes),
         };
@@ -497,6 +644,12 @@ fn combine(
         return answer;
     }
     if other["isError"] == true {
+        if let (Some(budget), Some(rows)) = (
+            session_budget,
+            answer["structuredContent"]["result"].as_array_mut(),
+        ) {
+            shards::domain::lenses::bound_session(rows, budget);
+        }
         return incomplete(answer);
     }
     if let (Some(rows), Some(extra)) = (
@@ -505,10 +658,26 @@ fn combine(
     ) {
         rows.extend(extra.iter().cloned());
         let score = |r: &Value| r["score"].as_f64().unwrap_or_default();
+        let mtime = |r: &Value| r["mtime"].as_f64().unwrap_or_default();
+        let section = |r: &Value| match r["reason"].as_str() {
+            Some("task") => 0,
+            Some("mention") => 1,
+            Some("memory") => 2,
+            _ => 3,
+        };
         rows.sort_by(|a, b| {
+            let updated = || b["updated"].as_str().cmp(&a["updated"].as_str());
+            if session_budget.is_some() {
+                // Keep the task queue and ranked memories in their source order.
+                return section(a).cmp(&section(b)).then_with(|| match section(a) {
+                    1 | 3 => updated().then_with(|| mtime(b).total_cmp(&mtime(a))),
+                    _ => std::cmp::Ordering::Equal,
+                });
+            }
             score(b)
                 .total_cmp(&score(a))
-                .then_with(|| b["updated"].as_str().cmp(&a["updated"].as_str()))
+                .then_with(|| mtime(b).total_cmp(&mtime(a)))
+                .then_with(updated)
                 .then_with(|| a["id"].as_str().cmp(&b["id"].as_str()))
         });
         let mut seen = std::collections::HashSet::new();
@@ -523,4 +692,38 @@ fn combine(
         return errors::success(&json!(rows), true);
     }
     answer
+}
+
+#[cfg(test)]
+mod merge_tests {
+    use super::*;
+
+    #[test]
+    fn activity_uses_mtime_before_the_global_limit() {
+        let hub = errors::success(&json!([{"id":"t-A","mtime":1}]), true);
+        let live = errors::success(&json!([{"id":"n-Z","mtime":9}]), true);
+        let result = combine(Some(hub), Some(live), vec![], 1, None);
+        assert_eq!(
+            result["structuredContent"]["result"],
+            json!([{"id":"n-Z","mtime":9}])
+        );
+    }
+
+    #[test]
+    fn warm_start_keeps_work_before_more_recent_activity() {
+        let hub = errors::success(
+            &json!([{"id":"t-Z","reason":"task"},{"id":"m-A","reason":"memory"}]),
+            true,
+        );
+        let live = errors::success(
+            &json!([{"id":"n-A","reason":"activity","mtime":50},{"id":"n-B","reason":"mention"}]),
+            true,
+        );
+        let result = combine(Some(hub), Some(live), vec![], 0, Some(6000));
+        let rows = &result["structuredContent"]["result"];
+        assert_eq!(rows[0]["reason"], "task");
+        assert_eq!(rows[1]["reason"], "mention");
+        assert_eq!(rows[2]["reason"], "memory");
+        assert_eq!(rows[3]["reason"], "activity");
+    }
 }

@@ -19,6 +19,7 @@ use crate::model::asset::{
     ASSET_TYPE,
 };
 use crate::model::common::{meta_str, meta_strings, optional_str, ts_value};
+use crate::model::note::{Note, NOTE_FIELDS};
 use crate::model::{ordered, ASSET_FIELDS};
 use crate::spaces::Space;
 use crate::storage::lock::{create_lock, entity_lock, hold};
@@ -373,7 +374,7 @@ fn target_path(cfg: &Config, space: Space, target: &str) -> Result<PathBuf> {
     }
 }
 
-/// Append the embed block to a target's body through that space's ordinary append verb.
+/// Append the embed block through the ordinary task or memory append verb.
 fn append_embed(
     cfg: &Config,
     space: Space,
@@ -382,7 +383,6 @@ fn append_embed(
     o: AppendOpts,
 ) -> Result<()> {
     match space {
-        Space::Notes => notes::append(cfg, target, block, o).map(|_| ()),
         Space::Tasks => tasks::append(cfg, target, block, o).map(|_| ()),
         _ => memories::append(cfg, target, block, o).map(|_| ()),
     }
@@ -448,48 +448,100 @@ fn amend_sidecar_related(cfg: &Config, id: &str, value: &str, add: bool) -> Resu
     Ok(asset)
 }
 
+/// Commit the note's embed and outgoing edge as one edit under the canonical note lock.
+fn attach_note(
+    cfg: &Config,
+    asset_id: &str,
+    target: &str,
+    block: &str,
+    section: Option<&str>,
+) -> Result<String> {
+    let note_id = notes::get(cfg, target)?.item.id;
+    let _guard = hold(&entity_lock(cfg.root(Space::Notes)?, &note_id)?)?;
+    let path = notes::resolve(cfg, &note_id)?;
+    let not_found = || ShardsError::NoteNotFound(target.to_string());
+    let mut doc = crate::mcp::remote::read_doc(cfg, &path).ok_or_else(not_found)?;
+    if meta_str(&doc.meta, "id") != Some(note_id.as_str()) {
+        return Err(not_found());
+    }
+    if let Some(principal) = cfg.spaces.principal() {
+        principal.check_write(&cfg.spaces, &path, &doc.meta)?;
+    }
+    let add_embed = !doc.body.contains(block);
+    if add_embed {
+        doc.body = match section {
+            Some(heading) => crate::text::append_under_section(&doc.body, block, heading),
+            None => crate::text::append_to_end(&doc.body, block),
+        };
+        let related = resolve_wikilinks(cfg, &doc.body);
+        doc.meta.insert("related".into(), Value::strings(related));
+        doc.meta.insert("updated".into(), ts_value(&now_utc()));
+    }
+    let add_related = edit_related(&mut doc.meta, asset_id, true);
+    Note::from_meta(&doc.meta).ok_or_else(not_found)?;
+    if add_embed || add_related {
+        let saved = crate::fm::replace_doc(
+            &cfg.spaces,
+            &path,
+            &ordered(&NOTE_FIELDS, &doc),
+            doc.origin.as_deref(),
+        )?;
+        if !saved {
+            return Err(ShardsError::validation(
+                "the note changed during attachment",
+            ));
+        }
+    }
+    Ok(note_id)
+}
+
 /// Attach an asset to a note, task or memory.
 ///
-/// The embed `![[<blob>]]` goes into the target's body through the ordinary append path, then
-/// both `related` lists learn about each other — the target's, so `graph --direction out`
-/// finds the asset, and the sidecar's, so `--direction in` finds the referrer.
+/// The embed `![[<blob>]]` goes into the target's body and both `related` lists learn about
+/// each other. A note saves the embed and outgoing link together; the asset sidecar follows.
 pub fn attach(cfg: &Config, id: &str, target: &str, section: Option<&str>) -> Result<AssetSidecar> {
     let view = get(cfg, id)?;
     let space = target_space(target)?;
-    let path = target_path(cfg, space, target)?;
     let block = format!("![[{}]]", view.item.blob);
-
-    // Attaching twice must not duplicate the embed: the body is the agent's, not ours.
-    let body = crate::mcp::remote::read_doc(cfg, &path)
-        .map(|d| d.body)
-        .unwrap_or_default();
-    let mut wrote_embed = false;
-    if !body.contains(&block) {
-        append_embed(
-            cfg,
-            space,
-            target,
-            &block,
-            AppendOpts {
-                section: section.map(str::to_string),
-                ..AppendOpts::default()
-            },
-        )?;
-        wrote_embed = true;
-    }
-    // Three separate transactions. A failure in a later one leaves an asymmetric edge that
-    // nothing detects, and the bare error reads as "nothing happened" — so each failure
-    // names what already committed and the repair. `attach` is idempotent, so re-running it
-    // heals every partial state below.
-    amend_target_related(cfg, space, target, id, true).map_err(|e| {
+    let target = if space == Space::Notes {
+        if let Some(principal) = cfg.spaces.principal() {
+            principal.check_write(&cfg.spaces, &view.path, &view.item.meta)?;
+        }
+        attach_note(cfg, id, target, &block, section)?
+    } else {
+        let path = target_path(cfg, space, target)?;
+        let body = crate::mcp::remote::read_doc(cfg, &path)
+            .map(|d| d.body)
+            .unwrap_or_default();
+        let wrote_embed = !body.contains(&block);
+        if wrote_embed {
+            append_embed(
+                cfg,
+                space,
+                target,
+                &block,
+                AppendOpts {
+                    section: section.map(str::to_string),
+                    ..AppendOpts::default()
+                },
+            )?;
+        }
+        amend_target_related(cfg, space, target, id, true).map_err(|e| {
+            e.partial(link_repair(
+                wrote_embed.then_some("the embed is in the body"),
+                id,
+                target,
+            ))
+        })?;
+        target.to_owned()
+    };
+    amend_sidecar_related(cfg, id, &target, true).map_err(|e| {
         e.partial(link_repair(
-            wrote_embed.then_some("the embed is in the body"),
+            Some("the target already links it"),
             id,
-            target,
+            &target,
         ))
-    })?;
-    amend_sidecar_related(cfg, id, target, true)
-        .map_err(|e| e.partial(link_repair(Some("the target already links it"), id, target)))
+    })
 }
 
 fn link_denied() -> ShardsError {
@@ -653,6 +705,9 @@ pub fn finalize_link(
         return Err(link_denied());
     }
     if !item.related.iter().any(|key| key == target) {
+        if args["verify_only"] == true {
+            return Err(link_denied());
+        }
         let origin = doc.origin.clone().ok_or_else(link_denied)?;
         if sha256_hex(origin.as_bytes()) != revision {
             return Err(link_denied());
@@ -1168,6 +1223,113 @@ mod tests {
         attach(&v.cfg, &asset.id, &note.id, None).unwrap();
         assert_eq!(std::fs::read(&note_path).unwrap(), before.0);
         assert_eq!(std::fs::read(&sidecar).unwrap(), before.1);
+    }
+
+    fn note_attachment_config(vault: &Path) -> Config {
+        let mut cfg = config_for(vault);
+        let principal = crate::mcp::remote::Principal::new(
+            "alice",
+            &["notes:write".into(), "assets:write".into()],
+            alice().members(),
+        )
+        .unwrap();
+        cfg.spaces.set_principal(Some(principal));
+        cfg
+    }
+
+    #[test]
+    fn repairs_a_legacy_embed_without_adding_it_again() {
+        let v = vault();
+        let note = notes::create(&v.cfg, "Alpha", NewNote::default()).unwrap();
+        let asset = add_file(&v, "photo.png", b"bytes");
+        let note_path = notes::resolve(&v.cfg, &note.id).unwrap();
+        let sidecar = resolve(&v.cfg, &asset.id).unwrap();
+        let mut partial = crate::fm::read_doc(&note_path).unwrap();
+        let embed = format!("![[{}]]", asset.blob);
+        partial.body = format!("## Evidence\n\n{embed}\n\n## Next\n\nKeep this.");
+        write_doc(&v.cfg.spaces, &note_path, &partial).unwrap();
+        assert!(notes::get(&v.cfg, &note.id)
+            .unwrap()
+            .item
+            .related
+            .is_empty());
+
+        let cfg = note_attachment_config(v.cfg.vault());
+        let attached = attach(&cfg, &asset.id, &note.id, Some("Evidence")).unwrap();
+        let view = notes::get(&cfg, &note.id).unwrap();
+        assert_eq!(view.body, partial.body);
+        assert_eq!(view.item.related, [asset.id.as_str()]);
+        assert_eq!(attached.related, [note.id.as_str()]);
+        let before = (
+            std::fs::read(&note_path).unwrap(),
+            std::fs::read(&sidecar).unwrap(),
+        );
+        attach(&cfg, &asset.id, &note.id, Some("Evidence")).unwrap();
+        assert_eq!(std::fs::read(&note_path).unwrap(), before.0);
+        assert_eq!(std::fs::read(&sidecar).unwrap(), before.1);
+    }
+
+    #[test]
+    fn a_sidecar_failure_preserves_the_note_and_can_be_reconciled_after_reopening() {
+        let v = vault();
+        let note = notes::create(&v.cfg, "Alpha", NewNote::default()).unwrap();
+        let asset = add_file(&v, "photo.png", b"bytes");
+        let note_path = notes::resolve(&v.cfg, &note.id).unwrap();
+        let sidecar = resolve(&v.cfg, &asset.id).unwrap();
+        let original_sidecar = std::fs::read(&sidecar).unwrap();
+        let lock_dir = assets_root(&v).join(".locks");
+        std::fs::remove_dir(&lock_dir).unwrap();
+        std::fs::write(&lock_dir, "unwritable lock location").unwrap();
+
+        let cfg = note_attachment_config(v.cfg.vault());
+        let failed = attach(&cfg, &asset.id, &note.id, Some("Evidence")).unwrap_err();
+        assert!(matches!(failed, ShardsError::Partial { .. }), "{failed}");
+        let saved = notes::get(&cfg, &note.id).unwrap();
+        assert_eq!(saved.body, format!("## Evidence\n\n![[{}]]", asset.blob));
+        assert_eq!(saved.item.related, [asset.id.as_str()]);
+        assert_eq!(std::fs::read(&sidecar).unwrap(), original_sidecar);
+        let original_note = std::fs::read(&note_path).unwrap();
+        std::fs::remove_file(&lock_dir).unwrap();
+
+        let reopened = note_attachment_config(v.cfg.vault());
+        let attached = attach(&reopened, &asset.id, &note.id, Some("Evidence")).unwrap();
+        assert_eq!(attached.related, [note.id.as_str()]);
+        let repaired_sidecar = std::fs::read(&sidecar).unwrap();
+        attach(&reopened, &asset.id, &note.id, Some("Evidence")).unwrap();
+        assert_eq!(std::fs::read(&note_path).unwrap(), original_note);
+        assert_eq!(std::fs::read(&sidecar).unwrap(), repaired_sidecar);
+    }
+
+    #[test]
+    fn concurrent_note_attachments_make_one_embed_and_one_link_at_each_end() {
+        let v = vault();
+        let alias = "n-evidence";
+        let note = notes::create(&v.cfg, alias, NewNote::default()).unwrap();
+        let asset = add_file(&v, "photo.png", b"bytes");
+        let cfg = note_attachment_config(v.cfg.vault());
+        let lock = hold(&entity_lock(cfg.root(Space::Notes).unwrap(), &note.id).unwrap()).unwrap();
+        let ready = std::sync::Barrier::new(3);
+        let id = note.id.as_str();
+        std::thread::scope(|threads| {
+            let attempt = |target| {
+                ready.wait();
+                attach(&cfg, &asset.id, target, Some("Evidence")).unwrap()
+            };
+            let left = threads.spawn(move || attempt(id));
+            let right = threads.spawn(move || attempt(alias));
+            ready.wait();
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            drop(lock);
+            assert_eq!(left.join().unwrap().related, [id]);
+            assert_eq!(right.join().unwrap().related, [id]);
+        });
+        let view = notes::get(&cfg, &note.id).unwrap();
+        assert_eq!(view.body, format!("## Evidence\n\n![[{}]]", asset.blob));
+        assert_eq!(view.item.related, [asset.id.as_str()]);
+        assert_eq!(
+            get(&cfg, &asset.id).unwrap().item.related,
+            [note.id.as_str()]
+        );
     }
 
     #[test]

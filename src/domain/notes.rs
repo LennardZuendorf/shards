@@ -348,7 +348,7 @@ pub fn adopt(cfg: &Config, targets: &[PathBuf], owner: Option<&str>) -> Result<V
     let root = cfg.root(Space::Notes)?.to_path_buf();
     let mut adopted = Vec::new();
     for target in targets {
-        match adopt_one(cfg, &root, target, owner) {
+        match adopt_one(cfg, &root, target, owner, |_| Ok(())) {
             Ok(one) => adopted.push(one),
             Err(e) => {
                 if adopted.is_empty() {
@@ -382,7 +382,7 @@ pub(crate) fn adopt_remote(
     let root = cfg.root(Space::Notes)?;
     let mut adopted = Vec::new();
     for target in targets {
-        match adopt_one(cfg, root, target, owner) {
+        match adopt_one(cfg, root, target, owner, |_| Ok(())) {
             Ok(one) => adopted.push(one),
             Err(error) if adopted.is_empty() => return Err(error),
             Err(_) => return Ok((adopted, true)),
@@ -395,11 +395,45 @@ fn adopt_denied() -> ShardsError {
     ShardsError::validation("remote access denied")
 }
 
-/// Adopt one file. Sandbox first, then mint and write under the create lock with the file
-/// re-read inside it: a racing adopt of the same file is either already done (a no-op
-/// holding the same lock) or serialized behind this one.
-fn adopt_one(cfg: &Config, root: &Path, target: &Path, owner: Option<&str>) -> Result<Adopted> {
-    let missing = || note_not_found(&target.display().to_string());
+/// Adopt one linked note, recording its expected identity under the same create lock
+/// before any write. The caller must acknowledge durable intent in `before`.
+pub fn adopt_linked(
+    cfg: &Config,
+    principal: &crate::mcp::remote::Principal,
+    target: &Path,
+    owner: Option<&str>,
+    before: impl FnOnce(&str) -> Result<()>,
+) -> Result<Adopted> {
+    principal.validate_config(cfg)?;
+    let owner = owner.filter(|owner| !is_blank(owner));
+    principal.check_adoption_owner(owner)?;
+    validate_owner(cfg, owner)?;
+    let mut cfg = cfg.clone();
+    cfg.spaces.set_principal(Some(principal.clone()));
+    adopt_one(&cfg, cfg.root(Space::Notes)?, target, owner, before)
+        .map_err(crate::mcp::remote::safe_error)
+}
+
+/// Verify that the currently authorized note at this path carries the expected ID.
+pub fn observe_linked_adoption(
+    cfg: &Config,
+    principal: &crate::mcp::remote::Principal,
+    target: &Path,
+    expected: &str,
+) -> Result<()> {
+    principal.validate_config(cfg)?;
+    let mut cfg = cfg.clone();
+    cfg.spaces.set_principal(Some(principal.clone()));
+    let path = adopt_path(&cfg, cfg.root(Space::Notes)?, target, None)?;
+    let meta = crate::mcp::remote::read_meta(&cfg, &path).ok_or_else(adopt_denied)?;
+    check_adopt_meta(&cfg, &path, &meta)?;
+    if Note::from_meta(&meta).is_none_or(|note| note.id != expected) {
+        return Err(adopt_denied());
+    }
+    Ok(())
+}
+
+fn adopt_path(cfg: &Config, root: &Path, target: &Path, owner: Option<&str>) -> Result<PathBuf> {
     let principal = cfg.spaces.principal();
     let path = if let Some(principal) = principal {
         principal.check_adoption_owner(owner)?;
@@ -412,7 +446,7 @@ fn adopt_one(cfg: &Config, root: &Path, target: &Path, owner: Option<&str>) -> R
         }
         root.join(target)
     } else {
-        adopt_resolve(cfg, target).ok_or_else(missing)?
+        adopt_resolve(cfg, target).ok_or_else(|| note_not_found(&target.display().to_string()))?
     };
     let resolved = safe_resolve(&cfg.spaces, &path)?;
     if principal.is_some() && resolved != path {
@@ -439,7 +473,31 @@ fn adopt_one(cfg: &Config, root: &Path, target: &Path, owner: Option<&str>) -> R
             target.display()
         )));
     }
+    Ok(resolved)
+}
 
+fn check_adopt_meta(cfg: &Config, path: &Path, meta: &Meta) -> Result<()> {
+    if let Some(principal) = cfg.spaces.principal() {
+        let current_owner = match meta.get("owner") {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(value.as_str().ok_or_else(adopt_denied)?),
+        };
+        principal.check_adoption_owner(current_owner)?;
+        principal.check_write(&cfg.spaces, path, meta)?;
+    }
+    Ok(())
+}
+
+/// Resolve the sandboxed path, then mint or read its identity under the create lock.
+fn adopt_one(
+    cfg: &Config,
+    root: &Path,
+    target: &Path,
+    owner: Option<&str>,
+    before: impl FnOnce(&str) -> Result<()>,
+) -> Result<Adopted> {
+    let missing = || note_not_found(&target.display().to_string());
+    let resolved = adopt_path(cfg, root, target, owner)?;
     let _guard = hold(&create_lock(root))?;
     let text = std::fs::read_to_string(&resolved).map_err(|_| missing())?;
     let (yaml, body) = split_frontmatter(&text);
@@ -447,16 +505,10 @@ fn adopt_one(cfg: &Config, root: &Path, target: &Path, owner: Option<&str>) -> R
         None => Meta::new(),
         Some(block) => parse_meta(block).ok_or_else(missing)?,
     };
-    if let Some(principal) = principal {
-        let current_owner = match meta.get("owner") {
-            None | Some(Value::Null) => None,
-            Some(value) => Some(value.as_str().ok_or_else(adopt_denied)?),
-        };
-        principal.check_adoption_owner(current_owner)?;
-        principal.check_write(&cfg.spaces, &resolved, &meta)?;
-    }
+    check_adopt_meta(cfg, &resolved, &meta)?;
     if let Some(existing) = meta_str(&meta, "id") {
         if existing.starts_with(NOTE_ID_PREFIX) {
+            before(existing)?;
             return Ok(Adopted {
                 id: existing.to_string(),
                 path: resolved,
@@ -509,7 +561,8 @@ fn adopt_one(cfg: &Config, root: &Path, target: &Path, owner: Option<&str>) -> R
     }
     let doc = Doc::new(meta, body);
     let doc = ordered(&NOTE_FIELDS, &doc);
-    if principal.is_some() {
+    before(&id)?;
+    if cfg.spaces.principal().is_some() {
         if !crate::fm::replace_doc(&cfg.spaces, &resolved, &doc, Some(&text))? {
             return Err(adopt_denied());
         }

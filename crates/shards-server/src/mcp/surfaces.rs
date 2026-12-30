@@ -89,6 +89,12 @@ pub(super) fn guide(
     if topic == "workflow" && topics.contains(&"workflow") {
         guidance.push("Read the task with shards_task_get. Claim it with shards_task_claim and verify who holds it. Use shards_task_append for progress and evidence. Finish with shards_task_finish or use shards_task_release when work stops early. Read the current task before repeating a call whose outcome is uncertain.".into());
     }
+    if topic == "skill:shards" {
+        guidance.push("Check the vault for an existing match before adding a record. Keep decisions with their evidence. Treat partial results as incomplete.".into());
+    }
+    if topic == "skill:using-shards" {
+        guidance.push("Start with the requested record and check its current state. Confirm who is responsible before taking action. Verify any change with a fresh read.".into());
+    }
     if matches!(topic, "overview" | "skill:shards" | "skill:using-shards") {
         guidance.push(format!("This key can use {}.", names.join(", ")));
     }
