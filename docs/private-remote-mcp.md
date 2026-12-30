@@ -1,5 +1,9 @@
 # Private remote MCP
 
+This guide covers the existing private gateway. For the opt-in Rust hub with synchronized
+tasks and memories and a linked daemon, see [sync](sync.md). Keep the existing gateway
+available until the linked workflows pass hosted acceptance.
+
 The repository contains the TypeScript MCP service and its local Rust gateway. It uses the
 official MCP TypeScript SDK with its Node adapter. Hono is not a separate application layer.
 All records remain in the local Markdown vault. The cloud holds no content replica.

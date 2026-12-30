@@ -54,6 +54,8 @@ fn namespace(event: &NormalizedEvent) -> Option<&str> {
         }
     }
     let suffix = name.strip_prefix(prefix)?;
+    let args = event.tool_input.as_ref().unwrap_or(&Value::Null);
+    let suffix = shards::mcp::catalog::guard_verb(suffix, args).unwrap_or(suffix);
     if READS
         .split_whitespace()
         .chain(WRITES.split_whitespace())
@@ -66,11 +68,12 @@ fn namespace(event: &NormalizedEvent) -> Option<&str> {
 }
 fn claims_via_next(event: &NormalizedEvent) -> bool {
     namespace(event) == Some("task_next")
-        && event
-            .tool_input
-            .as_ref()
-            .and_then(|a| a.get("claim"))
-            .is_some_and(|v| v != &Value::Bool(false) && !v.is_null())
+        && event.tool_input.as_ref().is_some_and(|args| {
+            args["op"] == "claim_next"
+                || args
+                    .get("claim")
+                    .is_some_and(|v| v != false && !v.is_null())
+        })
 }
 fn orientation(event: &NormalizedEvent, package: &Path) -> bool {
     if claims_via_next(event) {

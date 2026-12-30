@@ -69,18 +69,7 @@ pub fn project_view_in(
         None,
         Some(&envelope.project.path),
     );
-    let tasks: Vec<Json> = envelope
-        .tasks
-        .iter()
-        .map(|view| {
-            render::entry(
-                &view.item.meta,
-                TASK_FIELDS.fields(),
-                None,
-                Some(&view.path),
-            )
-        })
-        .collect();
+    let tasks = task_entries(&envelope.tasks);
     let notes: Vec<Json> = envelope
         .notes
         .iter()
@@ -93,18 +82,7 @@ pub fn project_view_in(
             )
         })
         .collect();
-    let memories: Vec<Json> = envelope
-        .memories
-        .iter()
-        .map(|view| {
-            render::entry(
-                &view.item.meta,
-                MEMORY_FIELDS.fields(),
-                None,
-                Some(&view.path),
-            )
-        })
-        .collect();
+    let memories = memory_entries(&envelope.memories);
     let mut out = Map::new();
     out.insert("project".to_string(), project);
     out.insert("tasks".to_string(), Json::Array(tasks));
@@ -152,19 +130,7 @@ pub fn envelope_in(cfg: &Config, project_id: &str, spaces: &[Space]) -> Result<E
     let project = resolve_project_in(cfg, project_id, spaces)?;
     let resolved = project.item.id.clone();
 
-    let mut tasks: Vec<View<Task>> = Vec::new();
-    // Any *other* listing failure is still an error: `unwrap_or_default` would report it as
-    // "this project has no tasks".
-    if spaces.contains(&Space::Tasks) {
-        let filter = Filter {
-            limit: None,
-            sort: SortKey::Updated,
-            ..Filter::default()
-        }
-        .with_extra("project", Some(project_id));
-        tasks = crate::domain::tasks::list(cfg, &filter, Availability::Any)?;
-    }
-
+    let tasks = project_tasks(cfg, project_id, spaces)?;
     // Notes join by containment of their stored `related` list. The predicate is not
     // expressible as `Filter.extra` (that is scalar equality), so it is applied here, over
     // the same rows every other listing reads. The seed note is skipped: a task is never a
@@ -186,6 +152,32 @@ pub fn envelope_in(cfg: &Config, project_id: &str, spaces: &[Space]) -> Result<E
             .collect();
     }
 
+    let memories = project_memories(cfg, &resolved, spaces)?;
+    Ok(Envelope {
+        project,
+        tasks,
+        notes,
+        memories,
+    })
+}
+
+fn project_tasks(cfg: &Config, project_id: &str, spaces: &[Space]) -> Result<Vec<View<Task>>> {
+    let mut tasks: Vec<View<Task>> = Vec::new();
+    // Any *other* listing failure is still an error: `unwrap_or_default` would report it as
+    // "this project has no tasks".
+    if spaces.contains(&Space::Tasks) {
+        let filter = Filter {
+            limit: None,
+            sort: SortKey::Updated,
+            ..Filter::default()
+        }
+        .with_extra("project", Some(project_id));
+        tasks = crate::domain::tasks::list(cfg, &filter, Availability::Any)?;
+    }
+
+    Ok(tasks)
+}
+fn project_memories(cfg: &Config, resolved: &str, spaces: &[Space]) -> Result<Vec<View<Memory>>> {
     // Memories join by `project` equality. The listing defaults apply (live, un-superseded,
     // visible to the effective agent) — the lens reads the same rows every other memory
     // listing reads, and invents no membership policy of its own.
@@ -200,16 +192,76 @@ pub fn envelope_in(cfg: &Config, project_id: &str, spaces: &[Space]) -> Result<E
         let opts = crate::domain::memories::ListMemoryOpts::default();
         memories = crate::domain::memories::list(cfg, &filter, &opts)?
             .into_iter()
-            .filter(|tagged| tagged.item.project.as_deref() == Some(resolved.as_str()))
+            .filter(|tagged| tagged.item.project.as_deref() == Some(resolved))
             .collect();
     }
 
-    Ok(Envelope {
-        project,
-        tasks,
-        notes,
-        memories,
-    })
+    Ok(memories)
+}
+
+fn task_entries(rows: &[View<Task>]) -> Vec<Json> {
+    rows.iter()
+        .map(|view| {
+            render::entry(
+                &view.item.meta,
+                TASK_FIELDS.fields(),
+                None,
+                Some(&view.path),
+            )
+        })
+        .collect()
+}
+fn memory_entries(rows: &[View<Memory>]) -> Vec<Json> {
+    rows.iter()
+        .map(|view| {
+            render::entry(
+                &view.item.meta,
+                MEMORY_FIELDS.fields(),
+                None,
+                Some(&view.path),
+            )
+        })
+        .collect()
+}
+
+/// Render hub sections only after the linked authority resolves the visible project note.
+pub(crate) fn project_sections(
+    cfg: &Config,
+    raw: &str,
+    resolved: &str,
+    spaces: &[Space],
+) -> Result<Json> {
+    let mut sections = Map::new();
+    if spaces.contains(&Space::Tasks) {
+        sections.insert(
+            "tasks".into(),
+            Json::Array(task_entries(&project_tasks(cfg, raw, spaces)?)),
+        );
+    }
+    if spaces.contains(&Space::Memories) {
+        sections.insert(
+            "memories".into(),
+            Json::Array(memory_entries(&project_memories(cfg, resolved, spaces)?)),
+        );
+    }
+    Ok(Json::Object(sections))
+}
+
+pub(crate) fn linked_members(
+    cfg: &Config,
+    raw: &str,
+    resolved: &str,
+    spaces: &[Space],
+) -> Result<HashSet<String>> {
+    Ok(project_tasks(cfg, raw, spaces)?
+        .into_iter()
+        .map(|v| v.item.id)
+        .chain(
+            project_memories(cfg, resolved, spaces)?
+                .into_iter()
+                .map(|v| v.item.id),
+        )
+        .collect())
 }
 
 /// The project seed, resolved the one way every lens resolves it: an id or title slug point
@@ -235,6 +287,13 @@ fn resolve_project_in(cfg: &Config, project_id: &str, spaces: &[Space]) -> Resul
 /// directly rather than collecting member lists it would discard. One resolution, one owner:
 /// a miss is `ProjectNotFound` with candidates, a foreign file is `SeedForeign`.
 pub fn resolve_project(cfg: &Config, project_id: &str) -> Result<String> {
+    if let Some(id) = cfg
+        .spaces
+        .principal()
+        .and_then(|p| p.project_id(project_id))
+    {
+        return Ok(id.to_owned());
+    }
     Ok(resolve_project_in(cfg, project_id, &PROJECT_SPACES)?
         .item
         .id
@@ -421,7 +480,8 @@ pub fn session_start_entries(
     let mut seen: HashSet<String> = HashSet::new();
 
     for view in tasks {
-        let current = if cfg.spaces.principal().is_some() && !meta_only {
+        let restricted = cfg.spaces.principal().is_some() || cfg.spaces.profile_restricted();
+        let current = if restricted && !meta_only {
             match crate::domain::tasks::get(cfg, &view.item.id) {
                 Ok(view) => Some(view),
                 Err(_) => continue,
@@ -455,7 +515,7 @@ pub fn session_start_entries(
             if !meta_only {
                 obj.insert(
                     "body".to_string(),
-                    Json::String(if cfg.spaces.principal().is_some() {
+                    Json::String(if restricted {
                         view.body.clone()
                     } else {
                         crate::fm::read_body(&view.path)
@@ -496,11 +556,19 @@ pub fn session_start_entries(
     sort_recent_then_id(&mut remaining);
     out.extend(remaining);
 
-    let dropped = apply_budget(&mut out, budget);
-    if dropped > 0 {
-        out.push(truncated_entry(dropped));
+    if cfg.spaces.profile_restricted() {
+        crate::mcp::remote::redact_session_entries(cfg, &mut out);
     }
+    bound_session(&mut out, budget);
     out
+}
+
+/// Apply the same body and entry limits after a hub combines multiple sources.
+pub fn bound_session(entries: &mut Vec<Json>, budget: usize) {
+    let dropped = apply_budget(entries, budget);
+    if dropped > 0 {
+        entries.push(truncated_entry(dropped));
+    }
 }
 
 // --------------------------------------------------------------------------------------------

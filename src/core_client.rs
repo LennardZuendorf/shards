@@ -40,10 +40,7 @@ pub fn input_capability(tool: &str, key: &str) -> String {
 }
 
 fn profile_header(profile: ToolProfile) -> String {
-    let name = match profile {
-        ToolProfile::All => "all",
-        ToolProfile::Memory => "memory",
-    };
+    let name = profile.name();
     format!("{MCP_PROFILE_HEADER}: {name}\r\n")
 }
 

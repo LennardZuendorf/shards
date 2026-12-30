@@ -455,12 +455,85 @@ pub fn create_with_warnings(
 
 /// Stamp `superseded_by` onto an existing memory, under that memory's own lock.
 pub fn supersede(cfg: &Config, target: &str, by: &str) -> Result<Memory> {
+    if let Some(principal) = cfg.spaces.principal() {
+        return supersede_remote(cfg, principal, target, by);
+    }
     let by = by.to_string();
     amend(cfg, target, move |_, doc| {
         doc.meta
             .insert("superseded_by".to_string(), Value::str(by.as_str()));
         Ok(())
     })
+}
+
+fn supersede_remote(
+    cfg: &Config,
+    principal: &crate::mcp::remote::Principal,
+    target: &str,
+    by: &str,
+) -> Result<Memory> {
+    if !principal.permitted("shards_memory_supersede") {
+        return Err(remote_denied());
+    }
+    let target_id = resolve_id(cfg, target)?;
+    let replacement_id = resolve_id(cfg, by)?;
+    if target_id == replacement_id {
+        return Err(remote_denied());
+    }
+    let root = cfg.root(Space::Memories)?;
+    // Both records stay locked from the visibility check through the update. A total order
+    // also makes two agents naming the same records in opposite order safe.
+    let mut ids = [&target_id, &replacement_id];
+    ids.sort();
+    let [first, second] = ids;
+    let _first = hold(&entity_lock(root, first)?)?;
+    let _second = hold(&entity_lock(root, second)?)?;
+    let (path, mut target) = read_sync_target(cfg, &target_id)?;
+    let (_, replacement) = read_sync_target(cfg, &replacement_id)?;
+    principal.check_write(&cfg.spaces, &path, &target.meta)?;
+    let audience = |doc: &Doc| match meta_str(&doc.meta, "scope").unwrap_or(DEFAULT_SCOPE) {
+        "shared" => Ok(None),
+        "private" => meta_str(&doc.meta, "owner")
+            .filter(|owner| !owner.trim().is_empty())
+            .map(|owner| Some(owner.to_owned()))
+            .ok_or_else(remote_denied),
+        _ => Err(remote_denied()),
+    };
+    let target_owner = audience(&target)?;
+    let replacement_owner = audience(&replacement)?;
+    if replacement_owner.is_some() && target_owner != replacement_owner {
+        return Err(remote_denied());
+    }
+    if meta_str(&target.meta, "superseded_by") != Some(replacement_id.as_str()) {
+        target
+            .meta
+            .insert("superseded_by".into(), Value::str(replacement_id));
+        target.meta.insert("updated".into(), ts_value(&now_utc()));
+        let updated = ordered(&MEMORY_FIELDS, &target);
+        if !crate::fm::replace_doc(&cfg.spaces, &path, &updated, target.origin.as_deref())? {
+            return Err(remote_denied());
+        }
+    }
+    Memory::from_meta(&target.meta).ok_or_else(remote_denied)
+}
+
+fn remote_denied() -> ShardsError {
+    ShardsError::validation("remote access denied")
+}
+
+fn read_sync_target(cfg: &Config, id: &str) -> Result<(PathBuf, Doc)> {
+    let path = resolve(cfg, id)?;
+    if !path.starts_with(cfg.root(Space::Memories)?) {
+        return Err(remote_denied());
+    }
+    let doc = crate::mcp::remote::read_doc(cfg, &path).ok_or_else(remote_denied)?;
+    if meta_str(&doc.meta, "id") != Some(id)
+        || Memory::from_meta(&doc.meta).is_none()
+        || doc.origin.is_none()
+    {
+        return Err(remote_denied());
+    }
+    Ok((path, doc))
 }
 
 // ---------------------------------------------------------------------------------------
@@ -867,6 +940,28 @@ pub fn forget(cfg: &Config, target: &str) -> Result<(String, Placed)> {
     Ok((id, placed))
 }
 
+/// Remove a remote caller's own memory from the hub transaction's staging vault.
+pub(crate) fn forget_remote(cfg: &Config, target: &str) -> Result<String> {
+    let principal = cfg.spaces.principal().ok_or_else(remote_denied)?;
+    if !principal.permitted("shards_memory_forget") {
+        return Err(remote_denied());
+    }
+    let id = resolve_id(cfg, target)?;
+    let root = cfg.root(Space::Memories)?;
+    let _guard = hold(&entity_lock(root, &id)?)?;
+    let (path, doc) = read_sync_target(cfg, &id)?;
+    principal.check_write(&cfg.spaces, &path, &doc.meta)?;
+    if meta_str(&doc.meta, "owner") != Some(principal.actor()) {
+        return Err(remote_denied());
+    }
+    let current = std::fs::read_to_string(&path)?;
+    if Some(current.as_str()) != doc.origin.as_deref() {
+        return Err(remote_denied());
+    }
+    std::fs::remove_file(path)?;
+    Ok(id)
+}
+
 /// Delete a memory and hand back its id, path, exact text and where it went, for a host that
 /// offers undo. Same lock and resolution as [`forget`]; non-UTF-8 content is refused untouched.
 pub fn forget_raw(cfg: &Config, target: &str) -> Result<(String, PathBuf, String, Placed)> {
@@ -1020,6 +1115,63 @@ mod tests {
             ],
         )
         .unwrap()
+    }
+
+    #[test]
+    fn hub_supersession_checks_both_audiences_and_uses_the_replacements_id() {
+        let v = vault();
+        let shared = memory_file("m-shared", "Shared", "").replace("owner: null", "owner: alice");
+        let private = memory_file("m-private", "Private", "")
+            .replace("owner: null", "owner: alice")
+            .replace("scope: shared", "scope: private");
+        write(&v.cfg, "memories/m-shared.md", &shared);
+        write(&v.cfg, "memories/m-private.md", &private);
+        let mut cfg = v.cfg.clone();
+        let grant = |scope: &str| {
+            crate::mcp::remote::Principal::new_hub(
+                "alice",
+                &["memories:write".into(), scope.into()],
+                alice().members(),
+            )
+            .unwrap()
+        };
+        cfg.spaces.set_principal(Some(alice()));
+        assert!(supersede(&cfg, "m-private", "Shared").is_err());
+        cfg.spaces.set_principal(Some(grant("memories:supersede")));
+        assert!(supersede(&cfg, "m-shared", "m-private").is_err());
+        assert_eq!(
+            std::fs::read_to_string(resolve(&cfg, "m-shared").unwrap()).unwrap(),
+            shared
+        );
+        let changed = supersede(&cfg, "m-private", "Shared").unwrap();
+        assert_eq!(changed.superseded_by.as_deref(), Some("m-shared"));
+    }
+
+    #[test]
+    fn hub_forget_requires_its_grant_and_exact_ownership() {
+        let v = vault();
+        let own = memory_file("m-own", "Own", "").replace("owner: null", "owner: alice");
+        let other = memory_file("m-other", "Other", "").replace("owner: null", "owner: bob");
+        write(&v.cfg, "memories/m-own.md", &own);
+        write(&v.cfg, "memories/m-other.md", &other);
+        let mut cfg = v.cfg.clone();
+        cfg.spaces.set_principal(Some(alice()));
+        assert!(forget_remote(&cfg, "m-own").is_err());
+        let principal = crate::mcp::remote::Principal::new_hub(
+            "alice",
+            &["memories:write".into(), "memories:forget".into()],
+            alice().members(),
+        )
+        .unwrap();
+        cfg.spaces.set_principal(Some(principal));
+        assert!(forget_remote(&cfg, "m-other").is_err());
+        assert_eq!(forget_remote(&cfg, "m-own").unwrap(), "m-own");
+        assert!(!v.cfg.vault().join("memories/m-own.md").exists());
+        assert_eq!(
+            std::fs::read_to_string(v.cfg.vault().join("memories/m-other.md")).unwrap(),
+            other
+        );
+        assert!(!v.cfg.vault().join(".shards/trash").exists());
     }
 
     #[test]

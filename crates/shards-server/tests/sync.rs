@@ -3,7 +3,7 @@
 mod support;
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -11,6 +11,7 @@ use std::{fs, io};
 
 use serde_json::{json, Value};
 use shards::sync::client::{Client, SyncRequest};
+use shards::sync::pass::Report;
 use shards::sync::Change;
 use shards_server::vault::{Faults, Point};
 use support::{Options, Reply, TestHub, SECRET};
@@ -1028,4 +1029,707 @@ async fn a_gzipped_reply_round_trips_through_the_real_client() {
     let got = head_of(&seen[1].lock().unwrap());
     assert!(sent.contains("accept-encoding: gzip"), "{sent}");
     assert!(got.contains("content-encoding: gzip"), "{got}");
+}
+
+#[tokio::test]
+async fn memory_sync_is_opt_in_separate_replayable_and_visible_to_authorized_mcp() {
+    let (hub, legacy) = start().await;
+    let token = admin(
+        &hub,
+        "POST",
+        "tokens",
+        json!({"device":"trusted","memories":true}),
+    )
+    .await;
+    let trusted = token["token"].as_str().unwrap();
+    let route = "/sync/memories";
+    for method in ["GET", "POST"] {
+        assert_eq!(
+            exchange(&hub, method, route, &legacy, b"").await.status,
+            403
+        );
+    }
+    assert_eq!(
+        parsed(&exchange(&hub, "GET", route, trusted, b"").await)["memory_sync"],
+        1
+    );
+    let doc = "---\nid: m-alpha\ntype: memory\ntitle: First lesson\nowner: bot\nscope: private\ncreated: 2026-12-01T00:00:00Z\nupdated: 2026-12-01T00:00:00Z\ncustom: retained\n---\n\n  indented\n\nbody  \n";
+    let upload = body(0, &[new("m-alpha", doc)]);
+    assert_eq!(post(&hub, &legacy, &upload).await.status, 400);
+    let raw = upload.to_string();
+    let reply = exchange(&hub, "POST", route, trusted, raw.as_bytes()).await;
+    assert_eq!(reply.status, 200, "{reply:?}");
+    let first = parsed(&reply);
+    assert_eq!(statuses(&first), ["accepted"], "{first}");
+    assert_eq!(text(&first, "m-alpha"), doc);
+    let replay = exchange(&hub, "POST", route, trusted, raw.as_bytes()).await;
+    assert_eq!(parsed(&replay), first);
+    let agent = admin(
+        &hub,
+        "POST",
+        "tokens",
+        json!({"agent":"bot","spaces":["memories"]}),
+    )
+    .await;
+    let agent = agent["token"].as_str().unwrap();
+    let read = call(
+        &hub,
+        agent,
+        "shards_memory_get",
+        json!({"target":"m-alpha"}),
+    )
+    .await;
+    assert!(read.to_string().contains("indented"));
+    call(
+        &hub,
+        agent,
+        "shards_memory_append",
+        json!({"target":"m-alpha","text":"from the hub"}),
+    )
+    .await;
+    let pull = body(rev(&first), &[]).to_string();
+    let second = parsed(&exchange(&hub, "POST", route, trusted, pull.as_bytes()).await);
+    let edited = text(&second, "m-alpha");
+    assert!(edited.contains("from the hub"));
+    let delete = body(rev(&second), &[change("m-alpha", Some(edited), None)]).to_string();
+    let deleted = parsed(&exchange(&hub, "POST", route, trusted, delete.as_bytes()).await);
+    assert_eq!(statuses(&deleted), ["accepted"]);
+    assert!(record(&deleted, "m-alpha")["text"].is_null());
+    let restore = json!({"key":"m-alpha"}).to_string();
+    assert_eq!(
+        exchange(&hub, "POST", "/sync/restore", &legacy, restore.as_bytes())
+            .await
+            .status,
+        403
+    );
+    let tasks = sync(&hub, &legacy, 0, &[]).await;
+    assert_eq!(rev(&tasks), 0);
+    assert!(records(&tasks).is_empty());
+}
+
+#[tokio::test]
+async fn memory_replicas_backfill_edit_and_delete_across_two_linked_devices() {
+    let (hub, _) = start().await;
+    let mut credentials = vec![];
+    for name in ["west", "east"] {
+        let issued = admin(
+            &hub,
+            "POST",
+            "tokens",
+            json!({"device":name,"memories":true}),
+        )
+        .await;
+        credentials.push(issued["token"].as_str().unwrap().to_string());
+    }
+    let url = format!("http://{}", hub.addr);
+    tokio::task::spawn_blocking(move || {
+        let [west, east] = &credentials[..] else {unreachable!()};
+        let replica = |token:&str| {
+            let tmp=tempfile::tempdir().unwrap();
+            let mut cfg=shards::config::from_table(&toml::Table::new(),Some(tmp.path())).unwrap();
+            cfg.sync.hub=Some(url.clone());
+            cfg.sync.memories=true;
+            let client=Client::new(&url,token,Duration::from_secs(8)).with_memories(true);
+            let dir=tmp.path().join("memories");
+            fs::create_dir_all(&dir).unwrap();
+            let run=move || {
+                let report=shards::sync::memory_pass::run(&cfg,&client,Default::default()).unwrap();
+                assert!(report.refused.is_empty(),"{:?}",report.refused);
+            };
+            (tmp,dir.join("m-test.md"),run)
+        };
+        let (_a,path_a,a)=replica(west);
+        let (_b,path_b,b)=replica(east);
+        let doc = "---\nid: m-test\ntype: memory\ntitle: First lesson\nowner: bot\nscope: private\ncreated: 2026-12-01T00:00:00Z\nupdated: 2026-12-01T00:00:00Z\ncustom: retained\n---\n\n  indented\n\nbody  \n";
+        fs::write(&path_a,doc).unwrap();
+        a(); b();
+        assert_eq!(fs::read_to_string(&path_b).unwrap(),doc);
+        let edited = doc.replace("body","body from east");
+        fs::write(&path_b,&edited).unwrap();
+        b(); a();
+        assert_eq!(fs::read_to_string(&path_a).unwrap(),edited);
+        fs::remove_file(&path_a).unwrap();
+        a(); b(); b(); a();
+        assert!(!path_a.exists() && !path_b.exists());
+    }).await.unwrap();
+}
+
+fn memory(id: &str, body: &str) -> String {
+    format!("---\nid: {id}\ntype: memory\ntitle: Lesson\nowner: bot\nscope: private\ncreated: {EDITED}\nupdated: {EDITED}\n---\n\n{body}\n")
+}
+
+async fn memory_device(hub: &TestHub, name: &str) -> String {
+    admin(
+        hub,
+        "POST",
+        "tokens",
+        json!({"device": name, "memories": true}),
+    )
+    .await["token"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+async fn memory_post(hub: &TestHub, token: &str, request: &Value) -> Reply {
+    exchange(
+        hub,
+        "POST",
+        "/sync/memories",
+        token,
+        request.to_string().as_bytes(),
+    )
+    .await
+}
+
+async fn memory_sync(hub: &TestHub, token: &str, since: u64, changes: &[Value]) -> Value {
+    let response = memory_post(hub, token, &body(since, changes)).await;
+    assert_eq!(response.status, 200, "{response:?}");
+    parsed(&response)
+}
+
+async fn replica_pass(hub: &TestHub, token: &str, root: &Path) -> shards::error::Result<Report> {
+    let url = format!("http://{}", hub.addr);
+    let token = token.to_string();
+    let root = root.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        let mut cfg = shards::config::from_table(&toml::Table::new(), Some(&root))?;
+        cfg.sync.hub = Some(url.clone());
+        cfg.sync.memories = true;
+        let client = Client::new(&url, &token, Duration::from_secs(8)).with_memories(true);
+        shards::sync::memory_pass::run(&cfg, &client, Default::default())
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn memory_replica_keeps_its_request_across_an_interruption_and_lost_acknowledgment() {
+    let (faults, switch) = switched(|on, point| match (on, point) {
+        (1, Point::BeforeCommit) | (2, Point::AfterCommit) => panic!("interrupted sync"),
+        _ => Ok(()),
+    });
+    let (hub, _) = start_with(options(faults)).await;
+    let token = memory_device(&hub, "replica").await;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let folder = root.join("memories");
+    fs::create_dir(&folder).unwrap();
+    replica_pass(&hub, &token, root).await.unwrap();
+    let state = root.join(".shards/sync/memories");
+    let pending = state.join("request.json");
+    let local = folder.join("m-pending.md");
+    let first = memory("m-pending", "First edit");
+    fs::write(&local, &first).unwrap();
+
+    switch.store(1, Ordering::SeqCst);
+    assert!(replica_pass(&hub, &token, root).await.is_err());
+    let saved = fs::read(&pending).unwrap();
+    let request: SyncRequest = serde_json::from_slice(&saved).unwrap();
+    assert!(request.request.is_some());
+    assert_eq!(request.changes[0].text.as_deref(), Some(first.as_str()));
+    assert_eq!(rev(&memory_sync(&hub, &token, 0, &[]).await), 0);
+
+    switch.store(2, Ordering::SeqCst);
+    assert!(replica_pass(&hub, &token, root).await.is_err());
+    assert_eq!(fs::read(&pending).unwrap(), saved);
+    let db = rusqlite::Connection::open(hub.database()).unwrap();
+    let stored: String = db
+        .query_row("SELECT id FROM requests", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(Some(stored), request.request);
+    assert_eq!(shards_server::db::memory_head(&db).unwrap(), 1);
+
+    switch.store(0, Ordering::SeqCst);
+    let latest = memory("m-pending", "A local edit after the reply was lost");
+    fs::write(&local, &latest).unwrap();
+    let report = replica_pass(&hub, &token, root).await.unwrap();
+    assert_eq!(report.sent, 2);
+    assert_eq!(report.conflicts, 0);
+    assert!(!pending.exists());
+    assert_eq!(fs::read_to_string(&local).unwrap(), latest);
+    let pulled = memory_sync(&hub, &token, 0, &[]).await;
+    assert_eq!(rev(&pulled), 2);
+    assert_eq!(text(&pulled, "m-pending"), latest);
+}
+
+#[tokio::test]
+async fn memory_replica_recovers_between_file_base_and_cursor_writes() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let folder = root.join("memories");
+    fs::create_dir(&folder).unwrap();
+    let state = root.join(".shards/sync/memories");
+    let base = state.join("base/m-target.json");
+    let cursor = state.join("cursor.json");
+    let switch = Arc::new(AtomicU8::new(0));
+    let faults: Faults = {
+        let (switch, base, cursor) = (switch.clone(), base.clone(), cursor.clone());
+        Arc::new(move |point| {
+            if matches!(point, Point::AfterCommit) {
+                let path = match switch.swap(0, Ordering::SeqCst) {
+                    1 => &base,
+                    2 => &cursor,
+                    _ => return Ok(()),
+                };
+                fs::rename(path, path.with_extension("backup"))?;
+                fs::create_dir(path)?;
+            }
+            Ok(())
+        })
+    };
+    let (hub, _) = start_with(options(faults)).await;
+    let token = memory_device(&hub, "replica").await;
+    let writer = memory_device(&hub, "writer").await;
+    let first = memory("m-target", "First body");
+    let second = memory("m-target", "Second body");
+    let third = memory("m-target", "Third body");
+    let fourth = memory("m-target", "Fourth body");
+    let key = "m-target";
+    let local = folder.join("m-target.md");
+    memory_sync(&hub, &writer, 0, &[new(key, &first)]).await;
+    replica_pass(&hub, &token, root).await.unwrap();
+    let initial_cursor = fs::read(&cursor).unwrap();
+    let initial_base = fs::read(&base).unwrap();
+
+    memory_sync(
+        &hub,
+        &writer,
+        0,
+        &[change(key, Some(&first), Some(&second))],
+    )
+    .await;
+    // The local upload commits after the scan but before the pulled revision is applied.
+    fs::write(folder.join("m-local.md"), memory("m-local", "Local memory")).unwrap();
+    switch.store(1, Ordering::SeqCst);
+    assert!(replica_pass(&hub, &token, root).await.is_err());
+    assert_eq!(fs::read_to_string(&local).unwrap(), second);
+    assert_eq!(fs::read(&cursor).unwrap(), initial_cursor);
+    assert_eq!(
+        fs::read(base.with_extension("backup")).unwrap(),
+        initial_base
+    );
+    assert!(state.join("applying.json").is_file());
+    fs::remove_dir(&base).unwrap();
+    fs::rename(base.with_extension("backup"), &base).unwrap();
+
+    let advanced = memory_sync(
+        &hub,
+        &writer,
+        0,
+        &[change(key, Some(&second), Some(&third))],
+    )
+    .await;
+    let report = replica_pass(&hub, &token, root).await.unwrap();
+    assert_eq!(report.sent, 0);
+    assert_eq!(report.conflicts, 0);
+    assert_eq!(fs::read_to_string(&local).unwrap(), third);
+    assert_eq!(
+        rev(&memory_sync(&hub, &writer, 0, &[]).await),
+        rev(&advanced)
+    );
+
+    memory_sync(
+        &hub,
+        &writer,
+        0,
+        &[change(key, Some(&third), Some(&fourth))],
+    )
+    .await;
+    fs::write(
+        folder.join("m-local.md"),
+        memory("m-local", "Another local edit"),
+    )
+    .unwrap();
+    switch.store(2, Ordering::SeqCst);
+    assert!(replica_pass(&hub, &token, root).await.is_err());
+    assert_eq!(fs::read_to_string(&local).unwrap(), fourth);
+    let fourth_base: Value = serde_json::from_slice(&fs::read(&base).unwrap()).unwrap();
+    assert_eq!(fourth_base["text"], fourth);
+    assert!(!state.join("applying.json").exists());
+    fs::remove_dir(&cursor).unwrap();
+    fs::rename(cursor.with_extension("backup"), &cursor).unwrap();
+    let report = replica_pass(&hub, &token, root).await.unwrap();
+    assert_eq!((report.sent, report.written, report.unsynced), (0, 0, 0));
+    let reached: Value = serde_json::from_slice(&fs::read(&cursor).unwrap()).unwrap();
+    assert_eq!(
+        reached["rev"],
+        rev(&memory_sync(&hub, &writer, 0, &[]).await)
+    );
+}
+#[tokio::test]
+async fn memory_journal_restarts_at_each_volume_boundary_with_its_original_verdict() {
+    for boundary in 1..=3 {
+        let (faults, switch) = switched(|on, point| match (on, point) {
+            (1, Point::AfterCommit) | (2, Point::Apply(1)) | (3, Point::BeforeClear) => {
+                panic!("interrupted journal")
+            }
+            _ => Ok(()),
+        });
+        let (hub, _) = start_with(options(faults)).await;
+        let token = memory_device(&hub, "replica").await;
+        let original = memory("m-old", "Keep this body only for the restore window");
+        let saved = memory("m-new", "New memory");
+        let first = memory_sync(&hub, &token, 0, &[new("m-old", &original)]).await;
+        let request = body(
+            rev(&first),
+            &[new("m-new", &saved), change("m-old", Some(&original), None)],
+        );
+        switch.store(boundary, Ordering::SeqCst);
+        failed(&memory_post(&hub, &token, &request).await, 500, None);
+
+        let db_path = hub.database();
+        let folder = db_path.parent().unwrap().join("vault/memories");
+        let journal_count = || {
+            let db = rusqlite::Connection::open(&db_path).unwrap();
+            db.query_row("SELECT count(*) FROM journal", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap()
+        };
+        assert_eq!(journal_count(), 2);
+        let volume_changes = usize::from(folder.join("m-new.md").is_file())
+            + usize::from(!folder.join("m-old.md").exists());
+        assert_eq!(volume_changes, usize::from(boundary - 1));
+
+        let hub = hub.restart(options(Arc::new(|_| Ok(())))).await;
+        assert_eq!(journal_count(), 0);
+        assert_eq!(fs::read_to_string(folder.join("m-new.md")).unwrap(), saved);
+        assert!(!folder.join("m-old.md").exists());
+        let replay = memory_post(&hub, &token, &request).await;
+        assert_eq!(replay.status, 200, "{replay:?}");
+        let replay = parsed(&replay);
+        assert_eq!(statuses(&replay), ["accepted", "accepted"]);
+        assert_eq!(rev(&replay), rev(&first) + 2);
+        assert_eq!(text(&replay, "m-new"), saved);
+        assert!(record(&replay, "m-old")["text"].is_null());
+    }
+}
+
+#[tokio::test]
+async fn memory_tombstone_survives_restore_expiry_and_offline_rejoin() {
+    let (hub, task_only) = start().await;
+    let online = memory_device(&hub, "online").await;
+    let offline = memory_device(&hub, "offline").await;
+    let key = "m-gone";
+    let original = memory(key, "Private text that expires");
+    let created = memory_sync(&hub, &online, 0, &[new(key, &original)]).await;
+    let deletion = change(key, Some(&original), None);
+    let deleted = memory_sync(
+        &hub,
+        &online,
+        rev(&created),
+        std::slice::from_ref(&deletion),
+    )
+    .await;
+    assert!(record(&deleted, key)["text"].is_null());
+
+    let restore_request = r#"{"key":"m-gone"}"#;
+    assert_eq!(restore(&hub, &task_only, restore_request).await.status, 403);
+    assert_eq!(restore(&hub, &online, restore_request).await.status, 200);
+    let restored = memory_sync(&hub, &online, rev(&deleted), &[]).await;
+    assert_eq!(text(&restored, key), original);
+    let deleted = memory_sync(
+        &hub,
+        &online,
+        rev(&restored),
+        std::slice::from_ref(&deletion),
+    )
+    .await;
+    assert!(record(&deleted, key)["text"].is_null());
+    sql(
+        &hub,
+        "UPDATE records SET deleted_at = 0 WHERE key = 'm-gone'",
+    );
+    let hub = hub.restart(options(Arc::new(|_| Ok(())))).await;
+    assert_eq!(restore(&hub, &online, restore_request).await.status, 404);
+
+    let stale = change(key, Some(&original), Some(&original));
+    let stale = memory_sync(&hub, &offline, rev(&created), &[stale]).await;
+    assert_eq!(statuses(&stale), ["merged"]);
+    assert!(record(&stale, key)["text"].is_null());
+    let db = rusqlite::Connection::open(hub.database()).unwrap();
+    let bytes: Option<Vec<u8>> = db
+        .query_row("SELECT last FROM records WHERE key = ?1", [key], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert!(bytes.is_none());
+    let changed = memory(key, "Edited offline after the delete");
+    let edited = memory_sync(
+        &hub,
+        &offline,
+        rev(&created),
+        &[change(key, Some(&original), Some(&changed))],
+    )
+    .await;
+    assert_eq!(statuses(&edited), ["conflict"]);
+    assert!(record(&edited, key)["text"].is_null());
+    let copy = records(&edited)
+        .iter()
+        .find(|row| {
+            row["key"]
+                .as_str()
+                .unwrap()
+                .starts_with("memory-conflict/m-gone.")
+        })
+        .unwrap();
+    assert_eq!(copy["text"], changed);
+    let repeated = memory_sync(&hub, &offline, rev(&edited), &[deletion]).await;
+    assert_eq!(rev(&repeated), rev(&edited));
+    assert!(records(&repeated).is_empty());
+    assert!(records(&sync(&hub, &task_only, 0, &[]).await).is_empty());
+}
+
+#[tokio::test]
+async fn compact_live_link_is_exclusive_and_never_forwards_a_bearer() {
+    let (hub, ordinary) = start().await;
+    let device = admin(
+        &hub,
+        "POST",
+        "tokens",
+        json!({"device":"live","days":1,"forwarding":true}),
+    )
+    .await;
+    let device = device["token"].as_str().unwrap();
+    let key=admin(&hub,"POST","tokens",json!({"agent":"bot","spaces":["tasks","notes"],"access":"write","days":1,"profile":"compact"})).await;
+    let key = key["token"].as_str().unwrap();
+    let lease = "a".repeat(32);
+    let path = "/sync/forward";
+    let poll = json!({"op":"poll","lease":lease}).to_string();
+    assert_eq!(
+        exchange(&hub, "POST", path, &ordinary, poll.as_bytes())
+            .await
+            .status,
+        403
+    );
+    let rpc = json!({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"shards_note_query","arguments":{"op":"list"}}});
+    let offline = exchange(&hub, "POST", "/mcp", key, rpc.to_string().as_bytes()).await;
+    assert!(offline.body.contains("vault_unavailable"), "{offline:?}");
+    assert!(offline.body.contains("not_started"));
+    let partial = call(&hub, key, "shards_search", json!({"query":"test"})).await;
+    assert_eq!(partial["missing_spaces"], json!(["notes"]));
+    let ready = exchange(&hub, "POST", path, device, poll.as_bytes()).await;
+    assert_eq!(ready.status, 200, "{ready:?}");
+    assert_eq!(
+        exchange(
+            &hub,
+            "POST",
+            path,
+            device,
+            poll.replace(&lease, &"b".repeat(32)).as_bytes()
+        )
+        .await
+        .status,
+        409
+    );
+    let emulate = async {
+        for _ in 0..50 {
+            tokio::time::sleep(Duration::from_millis(15)).await;
+            let response = exchange(&hub, "POST", path, device, poll.as_bytes()).await;
+            let job = parsed(&response);
+            if job["id"].is_null() {
+                continue;
+            }
+            assert_eq!(job["tool"], "shards_note_new");
+            assert!(!response.body.contains(key));
+            for op in ["start", "complete"] {
+                let body = json!({"op":op,"lease":lease,"id":job["id"],"result":shards::mcp::errors::success(&json!([{"id":"n-linked"}]),true)});
+                let reply = exchange(&hub, "POST", path, device, body.to_string().as_bytes()).await;
+                assert_eq!(parsed(&reply)["ok"], true, "{reply:?}");
+            }
+            return;
+        }
+        panic!("no forwarded request")
+    };
+    let mut write = json!({"jsonrpc":"2.0","id":10,"method":"tools/call","params":{
+        "name":"shards_note_write","arguments":{"op":"create","title":"Test","note_type":"note","body":"body"},
+        "_meta":{"shards/requestId":"1234567890abcdef1234567890abcdef"}
+    }});
+    let body = write.to_string();
+    let (result, ()) = tokio::join!(
+        exchange(&hub, "POST", "/mcp", key, body.as_bytes()),
+        emulate
+    );
+    assert!(result.body.contains("n-linked"), "{result:?}");
+    let duplicate = exchange(&hub, "POST", "/mcp", key, body.as_bytes()).await;
+    assert!(
+        duplicate.body.contains("already_dispatched"),
+        "{duplicate:?}"
+    );
+    write["params"]["_meta"]["shards/outcome"] = true.into();
+    let body = write.to_string();
+    let lookup = exchange(&hub, "POST", "/mcp", key, body.as_bytes()).await;
+    assert_eq!(
+        parsed(&lookup)["result"]["structuredContent"]["outcome"],
+        "completed",
+        "{lookup:?}"
+    );
+    let second = admin(
+        &hub,
+        "POST",
+        "tokens",
+        json!({"agent":"other","spaces":["notes"],"profile":"compact"}),
+    )
+    .await;
+    let denied = exchange(
+        &hub,
+        "POST",
+        "/mcp",
+        second["token"].as_str().unwrap(),
+        body.as_bytes(),
+    )
+    .await;
+    assert!(!denied.body.contains("completed"));
+    assert_eq!(parsed(&denied)["result"]["isError"], true);
+    write["params"]["arguments"]["title"] = "Changed".into();
+    let changed = exchange(&hub, "POST", "/mcp", key, write.to_string().as_bytes()).await;
+    assert_eq!(parsed(&changed)["result"]["isError"], true);
+    assert!(!changed.body.contains("completed"));
+}
+
+#[tokio::test]
+async fn incomplete_attachment_recovers_after_restart_without_rewriting_the_parent() {
+    let (mut hub, _) = start().await;
+    let token = admin(
+        &hub,
+        "POST",
+        "tokens",
+        json!({"device":"live","forwarding":true}),
+    )
+    .await;
+    let device = token["token"].as_str().unwrap();
+    let grant = admin(
+        &hub,
+        "POST",
+        "tokens",
+        json!({"agent":"bot","spaces":["tasks","assets"],"profile":"compact"}),
+    )
+    .await;
+    let key = grant["token"].as_str().unwrap();
+    let task = call(
+        &hub,
+        key,
+        "shards_task_create",
+        json!({"title":"Attach once"}),
+    )
+    .await;
+    let mut rpc = json!({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{
+        "name":"shards_asset_attach","arguments":{"asset_id":"a-123456","target":task["id"]},
+        "_meta":{"shards/requestId":"1234567890abcdef1234567890abcdef"}
+    }});
+    let lease = "c".repeat(32);
+    let path = "/sync/forward";
+    let poll = json!({"op":"poll","lease":lease}).to_string();
+    for recover in [false, true] {
+        if recover {
+            hub = hub.restart(options(Arc::new(|_| Ok(())))).await;
+            rpc["params"]["_meta"]["shards/reconcile"] = true.into();
+        }
+        let ready = exchange(&hub, "POST", path, device, poll.as_bytes()).await;
+        assert_eq!(ready.status, 200);
+        let emulate = async {
+            for phase in [
+                "shards_internal_asset_reserve",
+                "shards_internal_asset_finalize",
+            ] {
+                let mut job = Value::Null;
+                for _ in 0..50 {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                    job = parsed(&exchange(&hub, "POST", path, device, poll.as_bytes()).await);
+                    if !job["id"].is_null() {
+                        break;
+                    }
+                }
+                assert_eq!(job["tool"], phase, "{job}");
+                let result = if phase.ends_with("reserve") {
+                    shards::mcp::errors::success(
+                        &json!({"asset_id":"a-123456","blob":"a-123456.txt","revision":"a".repeat(64)}),
+                        false,
+                    )
+                } else if recover {
+                    shards::mcp::errors::success(
+                        &json!({"asset_id":"a-123456","linked":true}),
+                        false,
+                    )
+                } else {
+                    shards::mcp::errors::failure_envelope(&json!({"kind":"unavailable"}))
+                };
+                for op in ["start", "complete"] {
+                    let body = json!({"op":op,"lease":lease,"id":job["id"],"result":result});
+                    let reply =
+                        exchange(&hub, "POST", path, device, body.to_string().as_bytes()).await;
+                    assert_eq!(reply.status, 200, "{reply:?}");
+                }
+            }
+        };
+        let request = rpc.to_string();
+        let (reply, ()) = tokio::join!(
+            exchange(&hub, "POST", "/mcp", key, request.as_bytes()),
+            emulate
+        );
+        if recover {
+            assert_eq!(
+                parsed(&reply)["result"]["structuredContent"]["linked"],
+                true,
+                "{reply:?}"
+            );
+        } else {
+            assert!(reply.body.contains("partial_attachment"), "{reply:?}");
+        }
+        let parent = call(
+            &hub,
+            key,
+            "shards_task_query",
+            json!({"op":"get","id":task["id"]}),
+        )
+        .await;
+        assert_eq!(
+            parent["body"]
+                .as_str()
+                .unwrap()
+                .matches("![[a-123456.txt]]")
+                .count(),
+            1
+        );
+    }
+}
+
+#[tokio::test]
+async fn both_streams_reject_ambiguous_envelopes_and_changes_before_writing() {
+    let (hub, _) = start().await;
+    let device = memory_device(&hub, "typed").await;
+    for (route, key, text) in [
+        ("/sync", "t-a", open("t-a")),
+        ("/sync/memories", "m-a", memory("m-a", "A memory")),
+    ] {
+        let item = new(key, &text).to_string();
+        let body = format!(r#"{{"since":0,"epoch":null,"request":"test","changes":[{item}]}}"#);
+        for invalid in [
+            body.replacen("\"since\":0", "\"since\":1,\"since\":0", 1),
+            body.replacen("\"key\":", "\"key\":null,\"key\":", 1),
+            format!(r#"[0,null,"test",[{item}]]"#),
+            body.replace(&item, &format!(r#"["{key}",null,null,"{EDITED}"]"#)),
+            format!("{body} null"),
+        ] {
+            let response = exchange(&hub, "POST", route, &device, invalid.as_bytes()).await;
+            assert_eq!(response.status, 400, "{route} {response:?}");
+        }
+        let empty = exchange(
+            &hub,
+            "POST",
+            route,
+            &device,
+            br#"{"since":0,"epoch":null,"request":null,"changes":[]}"#,
+        )
+        .await;
+        assert_eq!(empty.status, 200);
+        assert!(records(&parsed(&empty)).is_empty());
+        assert_eq!(
+            exchange(&hub, "POST", route, &device, body.as_bytes())
+                .await
+                .status,
+            200
+        );
+    }
 }

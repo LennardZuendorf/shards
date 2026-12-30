@@ -251,11 +251,14 @@ fn neighbour_candidates(
 /// whole vault, and a body can name tens of thousands of those.
 pub(crate) fn known_ids(cfg: &Config) -> HashSet<String> {
     let mut known = HashSet::new();
-    for root in Space::ALL
-        .into_iter()
-        .filter_map(|s| cfg.spaces.root(s).ok())
-    {
-        for path in iter_md(root, true, &[]) {
+    for space in Space::ALL {
+        let Ok(root) = cfg.root(space) else {
+            continue;
+        };
+        for path in iter_md(root, true, cfg.spaces.exclusions_for(space)) {
+            if cfg.spaces.profile_restricted() && !crate::mcp::remote::visible_path(cfg, &path) {
+                continue;
+            }
             known.extend(
                 path.file_stem()
                     .and_then(|s| s.to_str())
@@ -303,6 +306,32 @@ fn bfs(
         None
     };
 
+    let known = OnceCell::new();
+    Ok(walk(
+        seed,
+        seed_id,
+        depth,
+        direction,
+        inbound.as_ref(),
+        |key| {
+            if is_id_form(key) && !known.get_or_init(|| known_ids(cfg)).contains(key) {
+                return None;
+            }
+            resolve_entry(cfg, key, spaces)
+        },
+    ))
+}
+
+/// Walk authorized snapshots through a caller-supplied lookup. The edges record first
+/// discovery in link direction, while the tree keeps traversal direction for display.
+pub fn walk(
+    seed: Json,
+    seed_id: &str,
+    depth: i64,
+    direction: &str,
+    inbound: Option<&HashMap<String, Vec<String>>>,
+    mut resolve: impl FnMut(&str) -> Option<Json>,
+) -> GraphResult {
     let resolved_seed = node_id(&seed);
     let mut result = GraphResult {
         seed: resolved_seed.clone(),
@@ -314,8 +343,6 @@ fn bfs(
     seen.insert(resolved_seed);
     seen.insert(seed_id.to_string());
 
-    let known = OnceCell::new();
-
     let mut queue: VecDeque<(Json, i64)> = VecDeque::new();
     queue.push_back((seed, 0));
     while let Some((entry, hop)) = queue.pop_front() {
@@ -324,21 +351,20 @@ fn bfs(
             result.entries.push(entry);
             continue;
         }
-        let candidates = neighbour_candidates(&entry, direction, inbound.as_ref());
+        let candidates = neighbour_candidates(&entry, direction, inbound);
         result.entries.push(entry);
         for (key, reversed) in candidates {
             // Marked seen BEFORE resolution, so a dangling id is attempted exactly once.
             if !seen.insert(key.clone()) {
                 continue;
             }
-            if is_id_form(&key) && !known.get_or_init(|| known_ids(cfg)).contains(&key) {
-                continue;
-            }
-            let Some(neighbour) = resolve_entry(cfg, &key, spaces) else {
+            let Some(neighbour) = resolve(&key) else {
                 continue;
             };
             let neighbour_id = node_id(&neighbour);
-            seen.insert(neighbour_id.clone());
+            if neighbour_id != key && !seen.insert(neighbour_id.clone()) {
+                continue;
+            }
             // `edges` are link-direction; `tree_edges` are traversal-direction.
             if reversed {
                 result.edges.push((neighbour_id.clone(), entry_id.clone()));
@@ -349,7 +375,7 @@ fn bfs(
             queue.push_back((neighbour, hop + 1));
         }
     }
-    Ok(result)
+    result
 }
 
 /// `build-context` over the default corpus.

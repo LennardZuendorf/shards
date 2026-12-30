@@ -156,6 +156,9 @@ impl Default for TodoistConfig {
 /// `[sync]`: the hub this vault's tasks sync with. The device token is never stored here.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SyncConfig {
+    /// Explicitly replicate shared and private memory Markdown to the linked hub.
+    pub memories: bool,
+    pub forwarding: bool,
     /// `https://…`, or `http://` to a loopback host. Set means the vault is linked.
     pub hub: Option<String>,
     /// This laptop's id. New task ids include it, so two offline laptops do not collide.
@@ -363,7 +366,7 @@ pub fn value_kind(key: &str) -> Option<ValueKind> {
         "agents.dir" => ValueKind::SpacePath,
         "core.vault_path" | "core.me" | "core.agent" | "core.timezone" | "search.collection"
         | "search.engine" | "sync.hub" | "sync.device" => ValueKind::Str,
-        "search.hybrid" | "tasks.strict" => ValueKind::Bool,
+        "sync.forwarding" | "sync.memories" | "search.hybrid" | "tasks.strict" => ValueKind::Bool,
         "search.threshold" => ValueKind::Float,
         "search.spaces" | "tasks.collections" | "todoist.projects" => ValueKind::Strings,
         "todoist.token_env" | "todoist.base_url" => ValueKind::Str,
@@ -700,6 +703,14 @@ pub fn from_table(table: &toml::Table, vault_flag: Option<&Path>) -> Result<Conf
     let sync = SyncConfig {
         hub: sync_text("hub").map(|url| hub_url(&url)).transpose()?,
         device: sync_text("device"),
+        forwarding: sync_raw
+            .get("forwarding")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+        memories: sync_raw
+            .get("memories")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
     };
 
     let mut settings: Vec<(Space, SpaceSetting)> = Vec::new();

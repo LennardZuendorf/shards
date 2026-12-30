@@ -1600,7 +1600,7 @@ fn an_unknown_profile_is_a_usage_error_on_both_entry_points() {
     let f = VaultFixture::new();
     let out = f
         .cmd()
-        .args(["mcp", "--tools", "tasks"])
+        .args(["mcp", "--tools", "invalid"])
         .write_stdin(String::new())
         .output()
         .expect("run the mcp server");
@@ -1616,14 +1616,14 @@ fn an_unknown_profile_is_a_usage_error_on_both_entry_points() {
         .env_remove("SHARDS_VAULT")
         .env_remove("SHARDS_INDEXED_BIN")
         .env("SHARDS_CONFIG_PATH", &f.config)
-        .env("SHARDS_MCP_TOOLS", "tasks")
+        .env("SHARDS_MCP_TOOLS", "invalid")
         .write_stdin(String::new())
         .output()
         .expect("run the shim");
     assert_eq!(out.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("unknown tool profile `tasks`"),
+        stderr.contains("unknown tool profile `invalid`"),
         "stderr was: {stderr}"
     );
 }
@@ -2693,4 +2693,131 @@ fn tool_names_include_guide_and_count_is_43() {
         .filter_map(|t| t["name"].as_str())
         .collect();
     assert!(!memory.contains(&"shards_guide"));
+}
+
+#[test]
+fn compact_catalog_is_filtered_and_dispatches_only_the_selected_branch() {
+    let f = VaultFixture::new();
+    let task = seed_task(&f, "Review compact profiles");
+    for (profile, count) in [
+        ("compact", 25),
+        ("agent", 13),
+        ("tasks", 10),
+        ("knowledge", 9),
+        ("readonly", 11),
+        ("memory_compact", 5),
+    ] {
+        let out = profile_session(
+            &f,
+            profile,
+            &[
+                initialize(),
+                json!({"jsonrpc":"2.0","method":"notifications/initialized"}).to_string(),
+                request(2, "tools/list", json!({})),
+            ],
+        );
+        let catalog = out[1]["result"]["tools"].as_array().expect("catalog");
+        assert_eq!(catalog.len(), count, "{profile}");
+        let bytes = serde_json::to_vec(catalog).unwrap().len();
+        assert!(
+            bytes <= if profile == "agent" { 22000 } else { 40000 },
+            "{profile} {bytes} bytes"
+        );
+        eprintln!(
+            "{profile}: {} bytes",
+            serde_json::to_vec(catalog).unwrap().len()
+        );
+        if profile == "readonly" {
+            assert!(catalog
+                .iter()
+                .all(|t| t["annotations"]["readOnlyHint"] == true));
+        }
+    }
+    let out = profile_session(
+        &f,
+        "agent",
+        &[
+            initialize(),
+            json!({"jsonrpc":"2.0","method":"notifications/initialized"}).to_string(),
+            call(2, "shards_task_query", json!({"op":"get","id":task})),
+            call(
+                3,
+                "shards_task_update",
+                json!({"op":"patch","task_id":task,"outcome":"invalid"}),
+            ),
+            call(4, "shards_task_finish", json!({"task_id":task})),
+            call(5, "shards_task_query", json!({"op":"next","claim":true})),
+            call(6, "shards_task_cancel", json!({"task_id":task})),
+            request(
+                7,
+                "resources/read",
+                json!({"uri":format!("shards://task/{task}")}),
+            ),
+            request(8, "prompts/list", json!({})),
+            call(
+                9,
+                "shards_task_update",
+                json!({"op":"finish","task_id":task,"outcome":"Reviewed"}),
+            ),
+        ],
+    );
+    assert_eq!(structured(&out[1]["result"])["id"], task);
+    for frame in &out[2..6] {
+        assert_eq!(frame["result"]["isError"], true, "{frame}");
+    }
+    assert!(
+        out[6]["result"]["contents"]
+            .to_string()
+            .contains("Review compact profiles"),
+        "{}",
+        out[6]
+    );
+    assert!(out[7]["result"]["prompts"].as_array().unwrap().len() >= 2);
+    assert_ne!(out[8]["result"]["isError"], true, "{}", out[8]);
+}
+
+#[test]
+fn malformed_or_notification_calls_do_not_create_tasks() {
+    let f = VaultFixture::new();
+    let mut frame = json!({"jsonrpc":"2.0","method":"tools/call","params":{"name":"shards_task_new","arguments":{"title":"Never created"}}});
+    let notification = frame.to_string();
+    frame["id"] = json!(true);
+    let invalid = frame.to_string();
+    frame["id"] = json!(1);
+    frame["jsonrpc"] = json!("1.0");
+    let out = session(
+        &f,
+        &[
+            notification,
+            invalid,
+            frame.to_string(),
+            call(2, "shards_task_list", json!({})),
+        ],
+    );
+    assert_eq!(out.len(), 3);
+    assert_eq!(out[0]["error"]["code"], -32600);
+    assert_eq!(out[1]["error"]["code"], -32600);
+    assert!(list(&out[2]["result"]).is_empty());
+}
+
+#[test]
+fn compact_calls_wait_for_initialization() {
+    let f = VaultFixture::new();
+    let write = call(3, "shards_task_create", json!({"title":"premature"}));
+    let ready = json!({"jsonrpc":"2.0","method":"notifications/initialized"}).to_string();
+    let out = profile_session(
+        &f,
+        "compact",
+        &[
+            ready.clone(),
+            write.clone(),
+            initialize(),
+            write,
+            ready,
+            call(5, "shards_task_query", json!({"op":"list"})),
+        ],
+    );
+    assert_eq!(out[0]["error"]["code"], -32002);
+    assert_eq!(out[2]["error"]["code"], -32002);
+    assert_eq!(structured(&out[3]["result"])["result"], json!([]));
 }

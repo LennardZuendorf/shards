@@ -324,14 +324,14 @@ Syncs your tasks with a [hub](../crates/shards-server/README.md) that you deploy
 other laptops see them.
 
 ```bash
-shards sync setup --hub URL [--device NAME]   # link this vault and upload its tasks
+shards sync setup --hub URL [--device NAME] [--memories] [--forwarding]
 shards sync status                            # the link, and what is not synced yet
 shards sync --once [--allow-deletes]          # run one sync pass now
 shards sync conflicts                         # versions a merge kept aside
 shards sync resolve NAME --keep current|other
 shards sync restore ID                        # bring back a task the hub deleted
 shards sync unlink [--force]                  # stop syncing
-shards sync token create AGENT [--spaces CSV] [--read-only] [--days N]
+shards sync token create AGENT [--spaces CSV] [--profile NAME] [--allow CSV] [--read-only] [--days N]
 shards sync token list
 shards sync token revoke ID
 ```
@@ -340,7 +340,7 @@ shards sync token revoke ID
 `SHARDS_HUB_ADMIN_SECRET`.
 
 - The daemon of a linked vault syncs on its own, and does not exit when idle.
-- An agent token reaches tasks only, so `--spaces` accepts only `tasks`, which is the default.
+- An agent token defaults to tasks. See [extended links](sync.md#extend-a-trusted-link) before enabling memory replication or access to local spaces.
 - `task claim` asks the hub at once. If someone else got there first, it exits with 4. If the hub does not
   answer within 3 seconds, the claim stands for now and is checked at the next sync.
 - Deletes that look like an accident, such as many tasks missing at once, are held. `status` lists them, and

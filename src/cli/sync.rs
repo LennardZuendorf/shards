@@ -145,10 +145,14 @@ fn subcommand(ctx: &mut Ctx, sub: SyncSub) -> Result<i32> {
         SyncSub::Setup {
             hub,
             device,
+            memories,
+            forwarding,
             admin_secret,
             out: flags,
         } => {
-            let (path, cfg) = load(ctx, &flags)?;
+            let (path, mut cfg) = load(ctx, &flags)?;
+            cfg.sync.memories |= memories;
+            cfg.sync.forwarding |= forwarding;
             let secret = given_or_read(admin_secret)?;
             let device = device.unwrap_or_else(|| link::default_device(&cfg));
             let done = link::setup(&cfg, &path, &hub, &secret, &device)?;
@@ -261,6 +265,8 @@ fn token(ctx: &mut Ctx, sub: SyncTokenSub) -> Result<i32> {
         SyncTokenSub::Create {
             agent,
             spaces,
+            profile,
+            allow,
             read_only,
             days,
             admin_secret,
@@ -272,6 +278,12 @@ fn token(ctx: &mut Ctx, sub: SyncTokenSub) -> Result<i32> {
             if let Some(map) = request.as_object_mut() {
                 if let Some(spaces) = spaces {
                     map.insert("spaces".into(), json!(parse_csv(&spaces)));
+                }
+                if let Some(profile) = profile {
+                    map.insert("profile".into(), json!(profile));
+                }
+                if let Some(allow) = allow {
+                    map.insert("allow".into(), json!(parse_csv(&allow)));
                 }
                 if read_only {
                     map.insert("access".into(), json!("read"));

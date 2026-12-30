@@ -2,7 +2,7 @@
 
 The Shards MCP server gives agents typed tools for the whole vault. It runs on your machine over stdio and
 works with any MCP client that can start a local server. For agents in the cloud, a
-[hub](../crates/shards-server/README.md#connect-claude-code) serves MCP over HTTP, for tasks only. Back to the [README](../README.md).
+[hub](../crates/shards-server/README.md#connect-claude-code) serves MCP over HTTP with [scoped keys](sync.md#extend-a-trusted-link). Back to the [README](../README.md).
 
 ## Connect
 
@@ -23,6 +23,38 @@ works with any MCP client that can start a local server. For agents in the cloud
 When a client connects, the server tells the agent its name, the vault path, which search is active and how
 to claim work. If the config is missing or broken, the server still starts and each tool call explains the
 problem.
+
+### Choose a profile
+
+Use `shards mcp --tools agent` for local work or set `SHARDS_MCP_TOOLS=agent` for
+`shards-mcp`. On the hub, issue a key with `shards sync token create worker --profile agent`.
+Reconnect after switching keys or profiles. A key can only expose operations granted by the
+operator. Space permissions and the profile both apply. Local profiles help select tools and
+do not isolate an agent that also has shell access.
+
+| Profile | Maximum tools | Use |
+|---|---:|---|
+| `all` (default) | 43 | Original tool names |
+| `memory` | 8 | Original memory tools |
+| `compact` | 25 | Full operation set under grouped names |
+| `agent` | 13 | Task workflow, recall, memory creation and append, scratch get and set |
+| `tasks` | 10 | Task work and task-scoped context |
+| `knowledge` | 9 | Notes, projects and assets |
+| `readonly` | 11 | Reads including a non-claiming next preview when permitted |
+| `memory_compact` | 5 | Grouped memory tools |
+
+Grouped tools take an explicit `op`. Choose a branch from the current `tools/list` schema.
+For example, use `shards_task_query` with `{"op":"list"}` or `{"op":"get","id":"t-example"}`.
+Use `shards_task_update` with `{"op":"patch","task_id":"t-example","priority":"high"}`
+or `{"op":"finish","task_id":"t-example","outcome":"Tests passed"}`. Preview with
+`shards_task_query` and `{"op":"next"}`. Reserve work with `shards_task_assignment`
+and `{"op":"claim_next"}`. Verify the returned holder. The owner is accountable for the task
+and may differ from the agent doing the work.
+
+Compact clients can discover Markdown templates such as `shards://task/{id}`,
+`shards://memory/{id}` and `shards://note/{id}` when the corresponding get branch is available.
+The guide uses `shards://guide`. The pickup and resume prompts describe the claim workflow.
+Fetching a prompt changes no records. Tool-only clients can use the same query and context operations.
 
 ### Memory only
 

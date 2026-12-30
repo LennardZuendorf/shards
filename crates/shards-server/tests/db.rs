@@ -300,12 +300,15 @@ fn a_new_database_is_one_durable_file_with_an_epoch_set_once() {
     assert!(epoch.bytes().all(|b| b"0123456789abcdef".contains(&b)));
     assert_eq!(column::<String>(&db.conn, "PRAGMA journal_mode"), "delete");
     assert_eq!(column::<i64>(&db.conn, "PRAGMA synchronous"), 3);
-    assert_eq!(column::<i64>(&db.conn, "PRAGMA user_version"), 1);
+    assert_eq!(column::<i64>(&db.conn, "PRAGMA user_version"), 2);
     let tables: String = column(
         &db.conn,
         "SELECT group_concat(name) FROM (SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name)",
     );
-    assert_eq!(tables, "journal,records,requests,settings,tokens");
+    assert_eq!(
+        tables,
+        "adoption_progress,forward_verdicts,journal,memory_replacements,records,requests,settings,tokens"
+    );
     drop(db);
     let db = Db::open(&dir.path().join("hub.sqlite")).unwrap();
     assert_eq!(
@@ -325,8 +328,45 @@ fn a_new_database_is_one_durable_file_with_an_epoch_set_once() {
 #[test]
 fn a_database_from_a_newer_version_does_not_open() {
     let (dir, db) = open();
-    db.conn.pragma_update(None, "user_version", 2).unwrap();
+    db.conn.pragma_update(None, "user_version", 3).unwrap();
     drop(db);
     let error = Db::open(&dir.path().join("hub.sqlite")).err().unwrap();
-    assert!(matches!(error, DbError::Newer(2)), "{error}");
+    assert!(matches!(error, DbError::Newer(3)), "{error}");
+}
+
+#[test]
+fn v1_task_cursors_and_memory_cursors_have_independent_revisions() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("hub.sqlite");
+    let old = Connection::open(&path).unwrap();
+    old.execute_batch(
+        "CREATE TABLE records (key TEXT PRIMARY KEY, rev INTEGER NOT NULL, path TEXT NOT NULL,
+         hash TEXT, last BLOB, deleted_at INTEGER) WITHOUT ROWID;
+         CREATE INDEX records_rev ON records (rev);
+         INSERT INTO records (key, rev, path) VALUES ('t-old', 41, 'tasks/open/t-old.md');
+         PRAGMA user_version = 1;",
+    )
+    .unwrap();
+    drop(old);
+
+    let mut db = Db::open(&path).unwrap();
+    let mut files = Files::default();
+    files.commit(&mut db, &[write("memories/m-1.md", "secret")], 0);
+    assert_eq!(db::head(&db.conn).unwrap(), 41);
+    assert_eq!(files.page(&db, 41).rev, 41);
+    assert_eq!(db::memory_head(&db.conn).unwrap(), 1);
+    assert_eq!(
+        keys(&db::memory_page(&db.conn, 0, &|_| Some("secret".into())).unwrap()),
+        ["m-1"]
+    );
+
+    files.commit(&mut db, &[delete("memories/m-1.md")], 1);
+    files.commit(&mut db, &[write("tasks/open/t-2.md", "task")], 31 * DAY);
+    assert_eq!(files.page(&db, 41).rev, 42);
+    assert_eq!(db::tombstone(&db.conn, "m-1", 31 * DAY).unwrap(), None);
+    assert!(db::deleted(&db.conn, "m-1").unwrap());
+    let memory = db::memory_page(&db.conn, 0, &|_| Some("unexpected live text".into())).unwrap();
+    assert_eq!(memory.rev, 2);
+    assert_eq!(keys(&memory), ["m-1"]);
+    assert_eq!(memory.records[0].text, None);
 }

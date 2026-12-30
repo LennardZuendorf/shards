@@ -108,6 +108,19 @@ impl Session {
     }
 
     pub fn tools(&mut self) -> Result<Json> {
+        let tools = self.canonical_tools()?;
+        if self.profile.compact() {
+            Ok(Json::Array(super::catalog::project(
+                self.profile,
+                tools.as_array().map_or(&[], Vec::as_slice),
+                false,
+            )))
+        } else {
+            Ok(tools)
+        }
+    }
+
+    fn canonical_tools(&mut self) -> Result<Json> {
         if matches!(self.ctx.cfg(), Err(ShardsError::ConfigMissing { .. })) {
             return Ok(Json::Array(
                 schema::find("shards_guide")
@@ -128,6 +141,21 @@ impl Session {
     }
 
     pub fn call(&mut self, name: &str, arguments: &Json) -> Result<tools::Outcome> {
+        let resolved;
+        let (name, arguments) = if self.profile.compact() {
+            let canonical = self.canonical_tools()?;
+            let public = canonical.as_array().map_or(&[][..], Vec::as_slice);
+            resolved = super::catalog::resolve(self.profile, public, false, name, arguments)?;
+            if resolved.0 == "shards_guide" {
+                return super::surfaces::guide(
+                    &super::catalog::project(self.profile, public, false),
+                    &resolved.1,
+                );
+            }
+            (resolved.0, &resolved.1)
+        } else {
+            (name, arguments)
+        };
         let tool = schema::find(name)
             .filter(|tool| self.profile.mounts(tool.name))
             .ok_or_else(|| errors::unknown_tool(name))?;

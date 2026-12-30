@@ -97,6 +97,34 @@ struct Args<'a> {
     raw: &'a Json,
 }
 
+/// Canonical graph arguments shared by the local dispatcher and the unified hub.
+pub struct GraphQuery {
+    pub seed_id: String,
+    pub depth: i64,
+    pub direction: String,
+}
+
+impl GraphQuery {
+    pub fn parse(arguments: &Json, graph: bool) -> Result<Self> {
+        let args = Args::new(arguments);
+        let direction = if graph {
+            args.str_or("direction", "out")?
+        } else {
+            "out".into()
+        };
+        if !DIRECTIONS.contains(&direction.as_str()) {
+            return Err(ShardsError::Validation(format!(
+                "invalid direction: '{direction}' (use out, in, both)"
+            )));
+        }
+        Ok(Self {
+            seed_id: args.req_str("seed_id")?,
+            depth: args.int_or("depth", 1)?,
+            direction,
+        })
+    }
+}
+
 /// The MCP boundary's copy of `GlobalOpts::normalize`'s rule: a blank `owner` is absent.
 ///
 /// The CLI drops a blank `--owner` where the flags enter, so `--owner ""` and
@@ -399,7 +427,19 @@ impl Server {
         if schema::find(name).is_none() || !self.profile.mounts(name) {
             return Err(errors::unknown_tool(name));
         }
+        if (self.profile == ToolProfile::Readonly
+            && name == "shards_task_next"
+            && arguments.get("claim").is_some_and(|v| v != false))
+            || (self.profile == ToolProfile::Agent
+                && name == "shards_memory_new"
+                && arguments.get("supersedes").is_some())
+        {
+            return Err(errors::unknown_tool(name));
+        }
         let mut cfg = (*ctx.cfg).clone();
+        if let Some(spaces) = profile_spaces(self.profile) {
+            cfg.spaces.restrict_profile(spaces);
+        }
         cfg.spaces.set_principal(ctx.principal.clone());
         let mut arguments = identity_normalized(arguments);
         if let Some(principal) = &ctx.principal {
@@ -432,7 +472,7 @@ impl Server {
             }),
         };
         let result = bound.dispatch(name, &arguments);
-        if ctx.principal.is_none() {
+        if ctx.principal.is_none() && !cfg.spaces.profile_restricted() {
             return result;
         }
         result
@@ -440,7 +480,13 @@ impl Server {
                 super::remote::redact(&cfg, name, &mut result.value);
                 result
             })
-            .map_err(super::remote::safe_error)
+            .map_err(|error| {
+                if ctx.principal.is_some() {
+                    super::remote::safe_error(error)
+                } else {
+                    error
+                }
+            })
     }
 
     fn dispatch(&self, name: &str, arguments: &Json) -> Result<Outcome> {
@@ -596,6 +642,26 @@ impl Server {
             .into_iter()
             .map(PathBuf::from)
             .collect();
+        if cfg.spaces.principal().is_some() {
+            let (adopted, partial) = notes::adopt_remote(cfg, &targets, owner.as_deref())?;
+            let root = cfg.root(Space::Notes)?;
+            let entries: Vec<_> = adopted
+                .iter()
+                .map(|one| {
+                    let path = one.path.strip_prefix(root).unwrap_or(Path::new(""));
+                    serde_json::json!({"id": one.id, "path": path})
+                })
+                .collect();
+            return if partial {
+                Ok(object(serde_json::json!({
+                    "partial": true,
+                    "failed_index": entries.len(),
+                    "committed": entries
+                })))
+            } else {
+                Ok(rows(entries))
+            };
+        }
         let adopted = notes::adopt(cfg, &targets, owner.as_deref())?;
         Ok(rows(
             adopted
@@ -1119,7 +1185,13 @@ impl Server {
 
     fn memory_forget(&self, a: &Args) -> Result<Outcome> {
         let ctx = self.ctx(None)?;
-        let (removed, placed) = memories::forget(ctx.cfg()?, &a.req_str("target")?)?;
+        let cfg = ctx.cfg()?;
+        let target = a.req_str("target")?;
+        if cfg.spaces.principal().is_some() {
+            let id = memories::forget_remote(cfg, &target)?;
+            return Ok(object(serde_json::json!({"id": id, "deleted": true})));
+        }
+        let (removed, placed) = memories::forget(cfg, &target)?;
         // One delete payload for the CLI and MCP both: `{id, deleted, trash}`.
         Ok(object(crate::render::deleted_payload(&removed, &placed)))
     }
@@ -1355,7 +1427,14 @@ impl Server {
         };
         let requested = a.list("spaces")?;
         let csv = requested.as_ref().map(|s| s.join(","));
-        let spaces = search::resolve_spaces(cfg, csv.as_deref())?;
+        let spaces = match (csv.as_deref(), profile_spaces(self.profile)) {
+            (None, Some(spaces)) => spaces
+                .iter()
+                .copied()
+                .filter(|space| cfg.spaces.enabled(*space))
+                .collect(),
+            _ => search::resolve_spaces(cfg, csv.as_deref())?,
+        };
         let meta_only = a.flag("meta_only")?;
         let full = a.flag("full")?;
         let filter = SearchFilter {
@@ -1388,7 +1467,11 @@ impl Server {
                 (hits, Some(mode))
             }
         };
-        if full && !meta_only && cfg.spaces.principal().is_none() {
+        if full
+            && !meta_only
+            && cfg.spaces.principal().is_none()
+            && !cfg.spaces.profile_restricted()
+        {
             search::fill_full_bodies(&mut hits);
         }
         let space_key = search::emit_space_key(cfg, &spaces, requested.is_some());
@@ -1420,48 +1503,55 @@ impl Server {
 
     fn recent_activity(&self, a: &Args) -> Result<Outcome> {
         let ctx = self.ctx(None)?;
-        let values = activity::recent_activity(
+        let values = activity::recent_activity_in(
             ctx.cfg()?,
             a.str("since")?.as_deref(),
             a.str("owner")?.as_deref(),
             a.flag("mine")?,
             a.int_or("limit", SESSION_ACTIVITY_LIMIT)?,
+            profile_spaces(self.profile).unwrap_or(&activity::DEFAULT_SPACES),
         )?;
         Ok(rows(values))
     }
 
     fn build_context(&self, a: &Args) -> Result<Outcome> {
         let ctx = self.ctx(None)?;
-        let values =
-            context::build_context(ctx.cfg()?, &a.req_str("seed_id")?, a.int_or("depth", 1)?)?;
+        let query = GraphQuery::parse(a.raw, false)?;
+        let values = context::build_context_in(
+            ctx.cfg()?,
+            &query.seed_id,
+            query.depth,
+            profile_spaces(self.profile).unwrap_or(&context::DEFAULT_SPACES),
+        )?;
         Ok(rows(values))
     }
 
     fn graph(&self, a: &Args) -> Result<Outcome> {
         let ctx = self.ctx(None)?;
-        // The direction is validated before the seed resolves: a bad direction on a missing
-        // seed is a validation failure, not a not-found.
-        let direction = a.str_or("direction", "out")?;
-        if !DIRECTIONS.contains(&direction.as_str()) {
-            return Err(ShardsError::Validation(format!(
-                "invalid direction: '{direction}' (use out, in, both)"
-            )));
-        }
-        let result = context::graph_query(
+        let query = GraphQuery::parse(a.raw, true)?;
+        let result = context::graph_query_in(
             ctx.cfg()?,
-            &a.req_str("seed_id")?,
-            a.int_or("depth", 1)?,
-            &direction,
+            &query.seed_id,
+            query.depth,
+            &query.direction,
+            profile_spaces(self.profile).unwrap_or(&context::DEFAULT_SPACES),
         )?;
         Ok(object(result.to_json()))
     }
 
     fn project(&self, a: &Args) -> Result<Outcome> {
         let ctx = self.ctx(None)?;
-        Ok(object(lenses::project_view(
-            ctx.cfg()?,
-            &a.req_str("project_id")?,
-        )?))
+        let cfg = ctx.cfg()?;
+        let project_id = a.req_str("project_id")?;
+        if self.profile == ToolProfile::Knowledge {
+            let mut view = lenses::project_view_in(cfg, &project_id, &[Space::Notes])?;
+            if let Some(fields) = view.as_object_mut() {
+                fields.remove("tasks");
+                fields.remove("memories");
+            }
+            return Ok(object(view));
+        }
+        Ok(object(lenses::project_view(cfg, &project_id)?))
     }
 
     fn session_start(&self, a: &Args) -> Result<Outcome> {
@@ -1479,10 +1569,20 @@ impl Server {
             limit: None,
             ..Filter::default()
         };
-        let task_views = tasks::list(&cfg, &task_filter, Availability::Any)?;
+        let available = |space| {
+            cfg.spaces.enabled(space)
+                && cfg
+                    .spaces
+                    .principal()
+                    .is_none_or(|principal| principal.allows(space, false))
+        };
+        let task_views = if available(Space::Tasks) {
+            tasks::list(&cfg, &task_filter, Availability::Any)?
+        } else {
+            Vec::new()
+        };
         let note_views = match &me {
-            None => Vec::new(),
-            Some(agent) => notes::list(
+            Some(agent) if available(Space::Notes) => notes::list(
                 &cfg,
                 &Filter {
                     owner: Some(agent.clone()),
@@ -1492,6 +1592,7 @@ impl Server {
                 },
                 false,
             )?,
+            _ => Vec::new(),
         };
         let mentions = lenses::session_mentions(
             &cfg,
@@ -1500,7 +1601,7 @@ impl Server {
             me.as_deref(),
             lenses::SESSION_SINCE,
         );
-        let memories = if a.flag("no_memories")? {
+        let memories = if a.flag("no_memories")? || !available(Space::Memories) {
             Vec::new()
         } else {
             memories::session_picks(&cfg, me.as_deref(), SESSION_MEMORY_CAP)
@@ -1528,6 +1629,14 @@ impl Server {
 // ---------------------------------------------------------------------------------------
 // shared helpers
 // ---------------------------------------------------------------------------------------
+
+fn profile_spaces(profile: ToolProfile) -> Option<&'static [Space]> {
+    match profile {
+        ToolProfile::Tasks => Some(&[Space::Tasks]),
+        ToolProfile::Knowledge => Some(&[Space::Notes, Space::Assets]),
+        _ => None,
+    }
+}
 
 fn cutoff(a: &Args, key: &str) -> Result<Option<chrono::DateTime<chrono::Utc>>> {
     match a.str(key)? {
@@ -1588,6 +1697,98 @@ fn with_warnings(payload: Json, warnings: Vec<String>) -> Json {
 )]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scoped_profiles_filter_search_context_session_and_project_data() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = crate::config::test_support::config_for(tmp.path());
+        let write = |path: &str, text: &str| {
+            let path = tmp.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write("evidence.txt", "evidence");
+        let asset = assets::add(&cfg, &tmp.path().join("evidence.txt"), Default::default())
+            .unwrap()
+            .asset;
+        let project_links = format!("related: [t-only, {}]\n", asset.id);
+        let records = [
+            (
+                "tasks/open/t-only.md",
+                "t-only",
+                "task",
+                "project: n-project\nrelated: [n-project]\n",
+            ),
+            (
+                "notes/n-project.md",
+                "n-project",
+                "project",
+                project_links.as_str(),
+            ),
+            (
+                "notes/n-member.md",
+                "n-member",
+                "note",
+                "related: [n-project]\n",
+            ),
+        ];
+        for (file, id, kind, extra) in records {
+            write(file, &format!("---\nid: {id}\ntype: {kind}\ntitle: {id}\nowner: test-agent\ncreated: 2026-01-02\nupdated: 2026-01-02\n{extra}---\n\nbody\n"));
+        }
+
+        let tasks = Server::for_daemon_request(cfg.clone(), ToolProfile::Tasks, None);
+        let task_search = tasks
+            .call("shards_search", &serde_json::json!({"full": true}))
+            .unwrap()
+            .value;
+        assert!(task_search.to_string().contains("t-only"));
+        assert!(!task_search.to_string().contains("n-project"));
+        assert!(tasks
+            .call("shards_search", &serde_json::json!({"spaces": ["notes"]}))
+            .is_err());
+        let warm_start = tasks
+            .call("shards_session_start", &serde_json::json!({}))
+            .unwrap()
+            .value;
+        assert!(warm_start.to_string().contains("t-only"));
+        assert!(!warm_start.to_string().contains("n-project"));
+        assert!(tasks
+            .call("shards_graph", &serde_json::json!({"seed_id": "n-project"}))
+            .is_err());
+
+        let knowledge = Server::for_daemon_request(cfg, ToolProfile::Knowledge, None);
+        let note_search = knowledge
+            .call("shards_search", &serde_json::json!({}))
+            .unwrap()
+            .value;
+        assert!(note_search.to_string().contains("n-project"));
+        assert!(!note_search.to_string().contains("t-only"));
+        let project = knowledge
+            .call(
+                "shards_project",
+                &serde_json::json!({"project_id": "n-project"}),
+            )
+            .unwrap()
+            .value;
+        assert!(project.to_string().contains("n-member"));
+        assert!(!project.to_string().contains("t-only"));
+        let graph = knowledge
+            .call(
+                "shards_graph",
+                &serde_json::json!({"seed_id":"n-project", "direction":"both"}),
+            )
+            .unwrap()
+            .value;
+        assert!(graph.to_string().contains("n-member"));
+        assert!(graph.to_string().contains(&asset.id));
+        assert!(!graph.to_string().contains("t-only"));
+        let activity = knowledge
+            .call("shards_recent_activity", &serde_json::json!({}))
+            .unwrap()
+            .value;
+        assert!(activity.to_string().contains(&asset.id));
+        assert!(!activity.to_string().contains("t-only"));
+    }
 
     fn args(value: Json) -> Json {
         value

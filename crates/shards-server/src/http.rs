@@ -301,7 +301,7 @@ async fn outer(State(outer): State<Outer>, mut request: Request, next: Next) -> 
     if declared.is_some_and(|length| length > MAX_BODY as u64) {
         return too_large();
     }
-    let bearer = bearer(&request).map(String::from);
+    let bearer = bearer(request.headers()).map(String::from);
     let route = route(request.uri().path());
     if matches!(route, Some(Route::Key(_)))
         && !bearer.as_deref().is_some_and(|b| b.starts_with("shards_"))
@@ -396,12 +396,8 @@ fn too_many_values(body: &[u8]) -> bool {
 }
 
 /// `Authorization: Bearer <token>`: 1 to 512 bytes without spaces.
-fn bearer(request: &Request) -> Option<&str> {
-    let value = request
-        .headers()
-        .get(header::AUTHORIZATION)?
-        .to_str()
-        .ok()?;
+pub(crate) fn bearer(headers: &axum::http::HeaderMap) -> Option<&str> {
+    let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
     let (scheme, token) = value.split_once(' ')?;
     let fits = (1..=512).contains(&token.len()) && !token.contains(char::is_whitespace);
     (scheme.eq_ignore_ascii_case("bearer") && fits).then_some(token)

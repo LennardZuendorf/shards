@@ -8,6 +8,8 @@ pub(crate) mod claim;
 pub mod client;
 pub mod hub;
 pub mod link;
+pub mod memory;
+pub mod memory_pass;
 pub mod merge;
 pub mod pass;
 pub mod record;

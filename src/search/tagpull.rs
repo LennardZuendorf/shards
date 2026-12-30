@@ -55,14 +55,15 @@ pub fn tag_pull(cfg: &Config, f: &SearchFilter) -> Result<Vec<Hit>> {
 }
 
 pub(crate) fn tag_pull_with_bodies(cfg: &Config, f: &SearchFilter, full: bool) -> Result<Vec<Hit>> {
-    // A full remote tag pull selects metadata and bodies from one authorized read, before
+    // A scoped tag pull selects metadata and bodies from one authorized read, before
     // the shared select applies its limit. Never re-open selected paths after that limit.
-    let docs = if full && cfg.spaces.principal().is_some() {
+    let read_bodies = full && (cfg.spaces.principal().is_some() || cfg.spaces.profile_restricted());
+    let docs = if read_bodies {
         crate::search::corpus::docs(cfg, &f.spaces)
     } else {
         Vec::new()
     };
-    let scanned = if full && cfg.spaces.principal().is_some() {
+    let scanned = if read_bodies {
         docs.iter()
             .map(|doc| {
                 (
@@ -90,7 +91,7 @@ pub(crate) fn tag_pull_with_bodies(cfg: &Config, f: &SearchFilter, full: bool) -
         .map(|view| {
             let space = spaces.get(&view.path).copied().unwrap_or(fallback);
             let mut hit = hit_from(&view.item.meta, view.path, space);
-            if full && cfg.spaces.principal().is_some() {
+            if read_bodies {
                 hit.snippet = docs
                     .iter()
                     .find(|doc| doc.path == hit.path)

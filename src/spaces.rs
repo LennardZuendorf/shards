@@ -91,6 +91,7 @@ pub struct Spaces {
     sandbox: Vec<PathBuf>,
     notes_exclusions: Vec<PathBuf>,
     principal: Option<crate::mcp::remote::Principal>,
+    profile_spaces: Option<&'static [Space]>,
 }
 
 impl Spaces {
@@ -99,6 +100,33 @@ impl Spaces {
     }
     pub(crate) fn set_principal(&mut self, principal: Option<crate::mcp::remote::Principal>) {
         self.principal = principal;
+    }
+
+    pub(crate) fn restrict_profile(&mut self, allowed: &'static [Space]) {
+        self.profile_spaces = Some(allowed);
+        self.sandbox = allowed
+            .iter()
+            .filter_map(|space| self.root(*space).ok())
+            .map(Path::to_path_buf)
+            .collect();
+    }
+
+    pub(crate) fn profile_restricted(&self) -> bool {
+        self.profile_spaces.is_some()
+    }
+
+    pub(crate) fn profile_allows_path(&self, path: &Path) -> bool {
+        self.profile_spaces.is_none_or(|allowed| {
+            Space::ALL
+                .into_iter()
+                .filter_map(|space| {
+                    let root = self.roots.get(space.index())?.as_deref()?;
+                    path.starts_with(root)
+                        .then_some((root.components().count(), space))
+                })
+                .max_by_key(|(depth, _)| *depth)
+                .is_some_and(|(_, space)| allowed.contains(&space))
+        })
     }
 
     /// Resolve every space against `vault`, then run the three load-time validations.
@@ -166,11 +194,18 @@ impl Spaces {
             sandbox,
             notes_exclusions,
             principal: None,
+            profile_spaces: None,
         })
     }
 
     /// The resolved root of an enabled space.
     pub fn root(&self, space: Space) -> Result<&Path> {
+        if self
+            .profile_spaces
+            .is_some_and(|allowed| !allowed.contains(&space))
+        {
+            return Err(space.disabled_error());
+        }
         match self.roots.get(space.index()).and_then(Option::as_ref) {
             Some(p) => Ok(p.as_path()),
             None => Err(space.disabled_error()),
@@ -179,7 +214,9 @@ impl Spaces {
 
     /// Whether a space is enabled.
     pub fn enabled(&self, space: Space) -> bool {
-        self.roots.get(space.index()).is_some_and(Option::is_some)
+        self.profile_spaces
+            .is_none_or(|allowed| allowed.contains(&space))
+            && self.roots.get(space.index()).is_some_and(Option::is_some)
     }
 
     /// Every enabled root; a path is inside the sandbox iff it is at or under one of these.
@@ -250,6 +287,21 @@ pub fn expand_user(text: &str) -> PathBuf {
 )]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_profile_cannot_reach_a_disallowed_nested_space_through_its_parent() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut spaces = Spaces::resolve(
+            temp.path(),
+            &[(Space::Notes, SpaceSetting::Path(".".into()))],
+        )
+        .unwrap();
+        let tasks = spaces.root(Space::Tasks).unwrap().to_path_buf();
+        spaces.restrict_profile(&[Space::Notes, Space::Assets]);
+        assert!(spaces.root(Space::Tasks).is_err());
+        assert!(crate::storage::safe_resolve(&spaces, &tasks.join("open/t-1.md")).is_err());
+        assert!(crate::storage::safe_resolve(&spaces, &spaces.vault().join("n-1.md")).is_ok());
+    }
 
     fn vault() -> tempfile::TempDir {
         tempfile::tempdir().unwrap()

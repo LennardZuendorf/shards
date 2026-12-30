@@ -33,7 +33,10 @@ pub(crate) async fn serve(
             let response = route(vault, &method, &path, &body).unwrap_or_else(refusal);
             // The one DELETE revokes a key. Said here, it is said also when the caller left.
             if method == Method::DELETE && response.status() == StatusCode::NO_CONTENT {
-                streams.revoked();
+                if let Some(id) = path.strip_prefix("/admin/tokens/") {
+                    streams.bridge.revoke(id);
+                    streams.revoked();
+                }
             }
             response
         })
@@ -178,7 +181,7 @@ fn configure(vault: &mut Vault, body: &Value) -> Result<Response, Refusal> {
 
 fn list(vault: &mut Vault) -> Result<Response, Refusal> {
     let mut query = vault.conn()?.prepare(
-        "SELECT id, kind, agent, scopes, created, expires, revoked FROM tokens ORDER BY created",
+        "SELECT id, kind, agent, scopes, created, expires, revoked, profile FROM tokens ORDER BY created",
     )?;
     let tokens = query
         .query_map([], |row| {
@@ -191,6 +194,9 @@ fn list(vault: &mut Vault) -> Result<Response, Refusal> {
             token.insert("created".into(), row.get::<_, i64>(4)?.into());
             token.insert("expires".into(), row.get::<_, Option<i64>>(5)?.into());
             token.insert("revoked".into(), row.get::<_, Option<i64>>(6)?.into());
+            if let Some(profile) = row.get::<_, Option<String>>(7)? {
+                token.insert("profile".into(), profile.into());
+            }
             Ok(Value::Object(token))
         })?
         .collect::<rusqlite::Result<Vec<Value>>>()?;
@@ -224,8 +230,8 @@ fn issue(vault: &mut Vault, body: &Value) -> Result<Response, Refusal> {
     let id = keys::hex(&keys::random::<16>());
     let secret = keys::new_secret();
     vault.conn()?.execute(
-        "INSERT INTO tokens (id, hash, kind, agent, scopes, created, expires) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        "INSERT INTO tokens (id, hash, kind, agent, scopes, created, expires, profile) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![
             id,
             keys::hash(&secret),
@@ -234,6 +240,7 @@ fn issue(vault: &mut Vault, body: &Value) -> Result<Response, Refusal> {
             json!(token.scopes).to_string(),
             now,
             token.expires,
+            token.profile.map(shards::mcp::ToolProfile::name),
         ],
     )?;
     let mut reply = Map::new();
@@ -241,6 +248,9 @@ fn issue(vault: &mut Vault, body: &Value) -> Result<Response, Refusal> {
     reply.insert(token.kind.name().into(), token.name.into());
     reply.insert("scopes".into(), token.scopes.into());
     reply.insert("expires".into(), token.expires.into());
+    if let Some(profile) = token.profile {
+        reply.insert("profile".into(), profile.name().into());
+    }
     reply.insert("token".into(), secret.into());
     let no_store = [(header::CACHE_CONTROL, "no-store")];
     Ok((StatusCode::CREATED, no_store, Json(reply)).into_response())

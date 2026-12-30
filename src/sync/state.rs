@@ -3,12 +3,14 @@
 //! the difference between files and bases, so there is no queue to lose.
 
 use std::collections::BTreeMap;
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
 use super::client::SyncRequest;
 use super::record::Key;
+use super::Record;
 use crate::error::{Result, ShardsError};
 use crate::storage::atomic::atomic_write;
 use crate::storage::lock::{self, LockGuard};
@@ -120,7 +122,7 @@ fn base_path(vault: &Path, key: &Key) -> Option<PathBuf> {
     let (kind, name) = match key {
         Key::Task(id) => ("task", id),
         Key::Conflict(name) => ("conflict", name),
-        Key::Todoist(_) => return None,
+        _ => return None,
     };
     Some(
         dir(vault)
@@ -218,6 +220,126 @@ pub fn reset(vault: &Path) -> Result<()> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e.into()),
     }
+}
+
+/// Memory replica state is private and independent of the task stream's epoch and cursor.
+pub(super) struct MemoryState(PathBuf);
+
+impl MemoryState {
+    pub fn open(vault: &Path) -> Result<Self> {
+        let task_state = dir(vault);
+        let root = task_state.join("memories");
+        for path in [vault.join(".shards"), task_state, root.clone()] {
+            no_symlink(&path)?;
+        }
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .recursive(true)
+            .create(&root)?;
+        no_symlink(&root.join("base"))?;
+        Ok(Self(root))
+    }
+
+    fn base_path(&self, key: &str) -> Option<PathBuf> {
+        let (prefix, name) = match Key::parse(key)? {
+            Key::Memory(id) => ("", id),
+            Key::MemoryConflict(name) => ("copy-", name),
+            _ => return None,
+        };
+        Some(self.0.join("base").join(format!("{prefix}{name}.json")))
+    }
+
+    pub fn bases(&self) -> Result<BTreeMap<String, Base>> {
+        let mut out = BTreeMap::new();
+        let entries = match std::fs::read_dir(self.0.join("base")) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(out),
+            Err(e) => return Err(e.into()),
+        };
+        for entry in entries {
+            let name = entry?.file_name();
+            let Some(name) = name.to_str().and_then(|name| name.strip_suffix(".json")) else {
+                continue;
+            };
+            let key = match name.strip_prefix("copy-") {
+                Some(name) => format!("memory-conflict/{name}"),
+                None => name.to_string(),
+            };
+            if let Some(path) = self.base_path(&key) {
+                if let Some(base) = load(&path)? {
+                    out.insert(key, base);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn save_base(&self, key: &str, base: &Base) -> Result<()> {
+        if let Some(path) = self.base_path(key) {
+            save(&path, base)?;
+        }
+        Ok(())
+    }
+
+    pub fn remove_base(&self, key: &str) -> Result<()> {
+        if let Some(path) = self.base_path(key) {
+            remove_if_present(&path)?;
+        }
+        Ok(())
+    }
+
+    pub fn cursor(&self) -> Result<Cursor> {
+        Ok(load(&self.0.join("cursor.json"))?.unwrap_or_default())
+    }
+
+    pub fn save_cursor(&self, cursor: &Cursor) -> Result<()> {
+        save(&self.0.join("cursor.json"), cursor)
+    }
+
+    pub fn request(&self) -> Result<Option<SyncRequest>> {
+        load(&self.0.join("request.json"))
+    }
+
+    pub fn save_request(&self, request: &SyncRequest) -> Result<()> {
+        save(&self.0.join("request.json"), request)
+    }
+
+    pub fn remove_request(&self) -> Result<()> {
+        remove_if_present(&self.0.join("request.json"))
+    }
+
+    pub fn applying(&self) -> Result<Option<Record>> {
+        load(&self.0.join("applying.json"))
+    }
+
+    pub fn save_applying(&self, record: &Record) -> Result<()> {
+        save(&self.0.join("applying.json"), record)
+    }
+
+    pub fn remove_applying(&self) -> Result<()> {
+        remove_if_present(&self.0.join("applying.json"))
+    }
+
+    pub fn reset(&self) -> Result<()> {
+        self.remove_request()?;
+        self.remove_applying()?;
+        remove_if_present(&self.0.join("cursor.json"))?;
+        match std::fs::remove_dir_all(self.0.join("base")) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e.into()),
+        }
+    }
+}
+
+/// Explicit relinking may discard both streams' state. Task-only resets leave this untouched.
+pub fn reset_memories(vault: &Path) -> Result<()> {
+    let task_state = dir(vault);
+    let root = task_state.join("memories");
+    for path in [vault.join(".shards"), task_state, root.clone()] {
+        no_symlink(&path)?;
+    }
+    MemoryState(root).reset()
 }
 
 /// One pass at a time. `None` means another process is in one.

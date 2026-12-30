@@ -1399,3 +1399,29 @@ fn task_release_session_args_must_match_hook_when_supplied() {
         "allow"
     );
 }
+
+#[test]
+fn compact_next_respects_the_host_session_boundary() {
+    let f = Fixture::new();
+    let run = |tool: &str, args: Value| f.run("PreToolUse", tool, args, "compact");
+    assert_eq!(
+        run("mcp__shards__shards_task_query", json!({"op":"next"})).action,
+        "allow"
+    );
+    assert_eq!(
+        run(
+            "mcp__shards__shards_task_assignment",
+            json!({"op":"claim_next"})
+        )
+        .action,
+        "deny"
+    );
+    assert_eq!(
+        run(
+            "mcp__shards__shards_task_assignment",
+            json!({"op":"claim_next","harness":"codex","session":"s"})
+        )
+        .action,
+        "allow"
+    );
+}

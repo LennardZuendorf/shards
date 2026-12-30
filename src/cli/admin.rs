@@ -574,6 +574,12 @@ pub fn effective_config(cfg: &Config, cfg_path: &Path) -> Json {
         let mut table = Map::new();
         table.insert("hub".to_string(), Json::from(cfg.sync.hub.clone()));
         table.insert("device".to_string(), Json::from(cfg.sync.device.clone()));
+        if cfg.sync.forwarding {
+            table.insert("forwarding".to_string(), Json::Bool(true));
+        }
+        if cfg.sync.memories {
+            table.insert("memories".to_string(), Json::Bool(true));
+        }
         root.insert("sync".to_string(), Json::Object(table));
     }
 

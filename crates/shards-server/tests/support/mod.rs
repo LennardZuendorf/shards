@@ -60,6 +60,7 @@ fn lookup() -> Lookup {
             id: "k1".into(),
             name: "tester".into(),
             scopes: vec!["tasks:write".into()],
+            profile: shards::mcp::ToolProfile::All,
         }))
     })
 }

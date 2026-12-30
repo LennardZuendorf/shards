@@ -6,6 +6,7 @@
 //! table through a [`ToolProfile`] (`shards mcp --tools memory`), so one server can be handed to
 //! a session that is only allowed to remember.
 
+pub mod catalog;
 pub mod errors;
 pub mod guide;
 pub mod instructions;
@@ -14,6 +15,7 @@ pub mod remote;
 pub mod schema;
 mod session;
 mod stdio;
+pub mod surfaces;
 pub mod tools;
 
 use crate::config::Config;
@@ -91,26 +93,54 @@ pub const MEMORY_TOOLS: [&str; 8] = [
 pub const ENV_TOOLS: &str = "SHARDS_MCP_TOOLS";
 
 /// The subset of the table one client mounts.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
+#[value(rename_all = "snake_case")]
 pub enum ToolProfile {
     /// Every registered tool. The default.
     #[default]
     All,
     /// The eight memory tools and nothing else — a session that may remember, not act.
     Memory,
+    Compact,
+    Agent,
+    Tasks,
+    Knowledge,
+    Readonly,
+    MemoryCompact,
 }
 
 impl ToolProfile {
     /// Every profile name, in the order help lists them.
-    pub const NAMES: [&'static str; 2] = ["all", "memory"];
+    pub const NAMES: [&'static str; 8] = [
+        "all",
+        "memory",
+        "compact",
+        "agent",
+        "tasks",
+        "knowledge",
+        "readonly",
+        "memory_compact",
+    ];
 
-    /// Parse a profile name from `--tools` or `$SHARDS_MCP_TOOLS`; `None` is an unknown name.
-    pub fn parse(name: &str) -> Option<ToolProfile> {
-        match name.trim().to_ascii_lowercase().as_str() {
-            "all" => Some(ToolProfile::All),
-            "memory" => Some(ToolProfile::Memory),
-            _ => None,
+    pub fn parse(name: &str) -> Option<Self> {
+        <Self as clap::ValueEnum>::from_str(name.trim(), true).ok()
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Memory => "memory",
+            Self::Compact => "compact",
+            Self::Agent => "agent",
+            Self::Tasks => "tasks",
+            Self::Knowledge => "knowledge",
+            Self::Readonly => "readonly",
+            Self::MemoryCompact => "memory_compact",
         }
+    }
+
+    pub fn compact(self) -> bool {
+        !matches!(self, Self::All | Self::Memory)
     }
 
     /// Whether this profile mounts `tool`. A tool outside the profile is unknown to the client,
@@ -119,6 +149,7 @@ impl ToolProfile {
         match self {
             ToolProfile::All => true,
             ToolProfile::Memory => MEMORY_TOOLS.contains(&tool),
+            profile => catalog::mounts(profile, tool),
         }
     }
 }
@@ -195,7 +226,7 @@ mod tests {
     fn profile_names_parse_and_round_trip() {
         assert_eq!(ToolProfile::parse("all"), Some(ToolProfile::All));
         assert_eq!(ToolProfile::parse(" Memory "), Some(ToolProfile::Memory));
-        assert_eq!(ToolProfile::parse("tasks"), None);
+        assert_eq!(ToolProfile::parse("invalid"), None);
         assert_eq!(ToolProfile::default(), ToolProfile::All);
         for name in ToolProfile::NAMES {
             assert!(ToolProfile::parse(name).is_some(), "{name}");

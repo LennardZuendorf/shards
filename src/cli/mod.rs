@@ -1853,6 +1853,18 @@ pub enum SyncSub {
             help = "This laptop's name (default: the host name)."
         )]
         device: Option<String>,
+        #[arg(
+            long,
+            help = "Sync complete shared and private memories to this trusted hub and its enabled devices."
+        )]
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        memories: bool,
+        #[arg(
+            long,
+            help = "Allow scoped remote agents on this trusted hub to use linked local spaces."
+        )]
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        forwarding: bool,
         #[arg(skip)]
         admin_secret: Option<String>,
         #[command(flatten)]
@@ -1916,9 +1928,19 @@ pub enum SyncTokenSub {
         #[arg(
             long,
             value_name = "CSV",
-            help = "Spaces the agent may use: only tasks, the default."
+            help = "Allowed spaces (default tasks). Choose tasks, memories, notes, scratch or assets."
         )]
         spaces: Option<String>,
+        #[arg(long,value_parser=crate::mcp::ToolProfile::NAMES,help="Tool profile for this key. Defaults to all permitted legacy tools.")]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        profile: Option<String>,
+        #[arg(
+            long,
+            value_name = "CSV",
+            help = "Additional permissions from guide:read, notes:adopt, memories:supersede and memories:forget."
+        )]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        allow: Option<String>,
         #[arg(long, help = "Allow reading only.")]
         read_only: bool,
         #[arg(long, help = "Days until the token expires (default: 90).")]
@@ -2039,29 +2061,9 @@ pub struct McpArgs {
         long = "tools",
         value_enum,
         default_value = "all",
-        help = "Tool profile to mount: 'all' or 'memory' (the eight memory tools only)."
+        help = "Tool profile to mount. Existing clients default to all."
     )]
-    pub tools: ToolsArg,
-}
-
-/// The `--tools` vocabulary. It maps onto [`crate::mcp::ToolProfile`] rather than defining a
-/// second copy of the profile names.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
-pub enum ToolsArg {
-    /// Every registered tool.
-    All,
-    /// The eight memory tools and nothing else.
-    Memory,
-}
-
-impl ToolsArg {
-    /// The profile this flag selects.
-    pub fn profile(self) -> crate::mcp::ToolProfile {
-        match self {
-            ToolsArg::All => crate::mcp::ToolProfile::All,
-            ToolsArg::Memory => crate::mcp::ToolProfile::Memory,
-        }
-    }
+    pub tools: crate::mcp::ToolProfile,
 }
 
 /// `shards daemon` — local daemon management.
@@ -2358,7 +2360,7 @@ pub fn dispatch(ctx: &mut Ctx, command: Command) -> Result<i32> {
             ctx.g.config.clone(),
             ctx.g.vault.clone(),
             ctx.g.owner.clone(),
-            args.tools.profile(),
+            args.tools,
         )),
         Command::Daemon(args) => match args.sub {
             None => bare_group(ctx, "daemon"),
