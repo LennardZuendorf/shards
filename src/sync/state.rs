@@ -10,6 +10,7 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
 use super::client::SyncRequest;
 use super::record::Key;
+use super::Record;
 use crate::error::{Result, ShardsError};
 use crate::storage::atomic::atomic_write;
 use crate::storage::lock::{self, LockGuard};
@@ -307,8 +308,21 @@ impl MemoryState {
         remove_if_present(&self.0.join("request.json"))
     }
 
+    pub fn applying(&self) -> Result<Option<Record>> {
+        load(&self.0.join("applying.json"))
+    }
+
+    pub fn save_applying(&self, record: &Record) -> Result<()> {
+        save(&self.0.join("applying.json"), record)
+    }
+
+    pub fn remove_applying(&self) -> Result<()> {
+        remove_if_present(&self.0.join("applying.json"))
+    }
+
     pub fn reset(&self) -> Result<()> {
         self.remove_request()?;
+        self.remove_applying()?;
         remove_if_present(&self.0.join("cursor.json"))?;
         match std::fs::remove_dir_all(self.0.join("base")) {
             Ok(()) => Ok(()),

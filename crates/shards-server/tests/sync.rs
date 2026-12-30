@@ -3,7 +3,7 @@
 mod support;
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -11,6 +11,7 @@ use std::{fs, io};
 
 use serde_json::{json, Value};
 use shards::sync::client::{Client, SyncRequest};
+use shards::sync::pass::Report;
 use shards::sync::Change;
 use shards_server::vault::{Faults, Point};
 use support::{Options, Reply, TestHub, SECRET};
@@ -1152,6 +1153,334 @@ async fn memory_replicas_backfill_edit_and_delete_across_two_linked_devices() {
         assert!(!path_a.exists() && !path_b.exists());
     }).await.unwrap();
 }
+
+fn memory(id: &str, body: &str) -> String {
+    format!("---\nid: {id}\ntype: memory\ntitle: Lesson\nowner: bot\nscope: private\ncreated: {EDITED}\nupdated: {EDITED}\n---\n\n{body}\n")
+}
+
+async fn memory_device(hub: &TestHub, name: &str) -> String {
+    admin(
+        hub,
+        "POST",
+        "tokens",
+        json!({"device": name, "memories": true}),
+    )
+    .await["token"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+async fn memory_post(hub: &TestHub, token: &str, request: &Value) -> Reply {
+    exchange(
+        hub,
+        "POST",
+        "/sync/memories",
+        token,
+        request.to_string().as_bytes(),
+    )
+    .await
+}
+
+async fn memory_sync(hub: &TestHub, token: &str, since: u64, changes: &[Value]) -> Value {
+    let response = memory_post(hub, token, &body(since, changes)).await;
+    assert_eq!(response.status, 200, "{response:?}");
+    parsed(&response)
+}
+
+async fn replica_pass(hub: &TestHub, token: &str, root: &Path) -> shards::error::Result<Report> {
+    let url = format!("http://{}", hub.addr);
+    let token = token.to_string();
+    let root = root.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        let mut cfg = shards::config::from_table(&toml::Table::new(), Some(&root))?;
+        cfg.sync.hub = Some(url.clone());
+        cfg.sync.memories = true;
+        let client = Client::new(&url, &token, Duration::from_secs(8)).with_memories(true);
+        shards::sync::memory_pass::run(&cfg, &client, Default::default())
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn memory_replica_keeps_its_request_across_an_interruption_and_lost_acknowledgment() {
+    let (faults, switch) = switched(|on, point| match (on, point) {
+        (1, Point::BeforeCommit) | (2, Point::AfterCommit) => panic!("interrupted sync"),
+        _ => Ok(()),
+    });
+    let (hub, _) = start_with(options(faults)).await;
+    let token = memory_device(&hub, "replica").await;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let folder = root.join("memories");
+    fs::create_dir(&folder).unwrap();
+    replica_pass(&hub, &token, root).await.unwrap();
+    let state = root.join(".shards/sync/memories");
+    let pending = state.join("request.json");
+    let local = folder.join("m-pending.md");
+    let first = memory("m-pending", "First edit");
+    fs::write(&local, &first).unwrap();
+
+    switch.store(1, Ordering::SeqCst);
+    assert!(replica_pass(&hub, &token, root).await.is_err());
+    let saved = fs::read(&pending).unwrap();
+    let request: SyncRequest = serde_json::from_slice(&saved).unwrap();
+    assert!(request.request.is_some());
+    assert_eq!(request.changes[0].text.as_deref(), Some(first.as_str()));
+    assert_eq!(rev(&memory_sync(&hub, &token, 0, &[]).await), 0);
+
+    switch.store(2, Ordering::SeqCst);
+    assert!(replica_pass(&hub, &token, root).await.is_err());
+    assert_eq!(fs::read(&pending).unwrap(), saved);
+    let db = rusqlite::Connection::open(hub.database()).unwrap();
+    let stored: String = db
+        .query_row("SELECT id FROM requests", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(Some(stored), request.request);
+    assert_eq!(shards_server::db::memory_head(&db).unwrap(), 1);
+
+    switch.store(0, Ordering::SeqCst);
+    let latest = memory("m-pending", "A local edit after the reply was lost");
+    fs::write(&local, &latest).unwrap();
+    let report = replica_pass(&hub, &token, root).await.unwrap();
+    assert_eq!(report.sent, 2);
+    assert_eq!(report.conflicts, 0);
+    assert!(!pending.exists());
+    assert_eq!(fs::read_to_string(&local).unwrap(), latest);
+    let pulled = memory_sync(&hub, &token, 0, &[]).await;
+    assert_eq!(rev(&pulled), 2);
+    assert_eq!(text(&pulled, "m-pending"), latest);
+}
+
+#[tokio::test]
+async fn memory_replica_recovers_between_file_base_and_cursor_writes() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let folder = root.join("memories");
+    fs::create_dir(&folder).unwrap();
+    let state = root.join(".shards/sync/memories");
+    let base = state.join("base/m-target.json");
+    let cursor = state.join("cursor.json");
+    let switch = Arc::new(AtomicU8::new(0));
+    let faults: Faults = {
+        let (switch, base, cursor) = (switch.clone(), base.clone(), cursor.clone());
+        Arc::new(move |point| {
+            if matches!(point, Point::AfterCommit) {
+                let path = match switch.swap(0, Ordering::SeqCst) {
+                    1 => &base,
+                    2 => &cursor,
+                    _ => return Ok(()),
+                };
+                fs::rename(path, path.with_extension("backup"))?;
+                fs::create_dir(path)?;
+            }
+            Ok(())
+        })
+    };
+    let (hub, _) = start_with(options(faults)).await;
+    let token = memory_device(&hub, "replica").await;
+    let writer = memory_device(&hub, "writer").await;
+    let first = memory("m-target", "First body");
+    let second = memory("m-target", "Second body");
+    let third = memory("m-target", "Third body");
+    let fourth = memory("m-target", "Fourth body");
+    let key = "m-target";
+    let local = folder.join("m-target.md");
+    memory_sync(&hub, &writer, 0, &[new(key, &first)]).await;
+    replica_pass(&hub, &token, root).await.unwrap();
+    let initial_cursor = fs::read(&cursor).unwrap();
+    let initial_base = fs::read(&base).unwrap();
+
+    memory_sync(
+        &hub,
+        &writer,
+        0,
+        &[change(key, Some(&first), Some(&second))],
+    )
+    .await;
+    // The local upload commits after the scan but before the pulled revision is applied.
+    fs::write(folder.join("m-local.md"), memory("m-local", "Local memory")).unwrap();
+    switch.store(1, Ordering::SeqCst);
+    assert!(replica_pass(&hub, &token, root).await.is_err());
+    assert_eq!(fs::read_to_string(&local).unwrap(), second);
+    assert_eq!(fs::read(&cursor).unwrap(), initial_cursor);
+    assert_eq!(
+        fs::read(base.with_extension("backup")).unwrap(),
+        initial_base
+    );
+    assert!(state.join("applying.json").is_file());
+    fs::remove_dir(&base).unwrap();
+    fs::rename(base.with_extension("backup"), &base).unwrap();
+
+    let advanced = memory_sync(
+        &hub,
+        &writer,
+        0,
+        &[change(key, Some(&second), Some(&third))],
+    )
+    .await;
+    let report = replica_pass(&hub, &token, root).await.unwrap();
+    assert_eq!(report.sent, 0);
+    assert_eq!(report.conflicts, 0);
+    assert_eq!(fs::read_to_string(&local).unwrap(), third);
+    assert_eq!(
+        rev(&memory_sync(&hub, &writer, 0, &[]).await),
+        rev(&advanced)
+    );
+
+    memory_sync(
+        &hub,
+        &writer,
+        0,
+        &[change(key, Some(&third), Some(&fourth))],
+    )
+    .await;
+    fs::write(
+        folder.join("m-local.md"),
+        memory("m-local", "Another local edit"),
+    )
+    .unwrap();
+    switch.store(2, Ordering::SeqCst);
+    assert!(replica_pass(&hub, &token, root).await.is_err());
+    assert_eq!(fs::read_to_string(&local).unwrap(), fourth);
+    let fourth_base: Value = serde_json::from_slice(&fs::read(&base).unwrap()).unwrap();
+    assert_eq!(fourth_base["text"], fourth);
+    assert!(!state.join("applying.json").exists());
+    fs::remove_dir(&cursor).unwrap();
+    fs::rename(cursor.with_extension("backup"), &cursor).unwrap();
+    let report = replica_pass(&hub, &token, root).await.unwrap();
+    assert_eq!((report.sent, report.written, report.unsynced), (0, 0, 0));
+    let reached: Value = serde_json::from_slice(&fs::read(&cursor).unwrap()).unwrap();
+    assert_eq!(
+        reached["rev"],
+        rev(&memory_sync(&hub, &writer, 0, &[]).await)
+    );
+}
+#[tokio::test]
+async fn memory_journal_restarts_at_each_volume_boundary_with_its_original_verdict() {
+    for boundary in 1..=3 {
+        let (faults, switch) = switched(|on, point| match (on, point) {
+            (1, Point::AfterCommit) | (2, Point::Apply(1)) | (3, Point::BeforeClear) => {
+                panic!("interrupted journal")
+            }
+            _ => Ok(()),
+        });
+        let (hub, _) = start_with(options(faults)).await;
+        let token = memory_device(&hub, "replica").await;
+        let original = memory("m-old", "Keep this body only for the restore window");
+        let saved = memory("m-new", "New memory");
+        let first = memory_sync(&hub, &token, 0, &[new("m-old", &original)]).await;
+        let request = body(
+            rev(&first),
+            &[new("m-new", &saved), change("m-old", Some(&original), None)],
+        );
+        switch.store(boundary, Ordering::SeqCst);
+        failed(&memory_post(&hub, &token, &request).await, 500, None);
+
+        let db_path = hub.database();
+        let folder = db_path.parent().unwrap().join("vault/memories");
+        let journal_count = || {
+            let db = rusqlite::Connection::open(&db_path).unwrap();
+            db.query_row("SELECT count(*) FROM journal", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap()
+        };
+        assert_eq!(journal_count(), 2);
+        let volume_changes = usize::from(folder.join("m-new.md").is_file())
+            + usize::from(!folder.join("m-old.md").exists());
+        assert_eq!(volume_changes, usize::from(boundary - 1));
+
+        let hub = hub.restart(options(Arc::new(|_| Ok(())))).await;
+        assert_eq!(journal_count(), 0);
+        assert_eq!(fs::read_to_string(folder.join("m-new.md")).unwrap(), saved);
+        assert!(!folder.join("m-old.md").exists());
+        let replay = memory_post(&hub, &token, &request).await;
+        assert_eq!(replay.status, 200, "{replay:?}");
+        let replay = parsed(&replay);
+        assert_eq!(statuses(&replay), ["accepted", "accepted"]);
+        assert_eq!(rev(&replay), rev(&first) + 2);
+        assert_eq!(text(&replay, "m-new"), saved);
+        assert!(record(&replay, "m-old")["text"].is_null());
+    }
+}
+
+#[tokio::test]
+async fn memory_tombstone_survives_restore_expiry_and_offline_rejoin() {
+    let (hub, task_only) = start().await;
+    let online = memory_device(&hub, "online").await;
+    let offline = memory_device(&hub, "offline").await;
+    let key = "m-gone";
+    let original = memory(key, "Private text that expires");
+    let created = memory_sync(&hub, &online, 0, &[new(key, &original)]).await;
+    let deletion = change(key, Some(&original), None);
+    let deleted = memory_sync(
+        &hub,
+        &online,
+        rev(&created),
+        std::slice::from_ref(&deletion),
+    )
+    .await;
+    assert!(record(&deleted, key)["text"].is_null());
+
+    let restore_request = r#"{"key":"m-gone"}"#;
+    assert_eq!(restore(&hub, &task_only, restore_request).await.status, 403);
+    assert_eq!(restore(&hub, &online, restore_request).await.status, 200);
+    let restored = memory_sync(&hub, &online, rev(&deleted), &[]).await;
+    assert_eq!(text(&restored, key), original);
+    let deleted = memory_sync(
+        &hub,
+        &online,
+        rev(&restored),
+        std::slice::from_ref(&deletion),
+    )
+    .await;
+    assert!(record(&deleted, key)["text"].is_null());
+    sql(
+        &hub,
+        "UPDATE records SET deleted_at = 0 WHERE key = 'm-gone'",
+    );
+    let hub = hub.restart(options(Arc::new(|_| Ok(())))).await;
+    assert_eq!(restore(&hub, &online, restore_request).await.status, 404);
+
+    let stale = change(key, Some(&original), Some(&original));
+    let stale = memory_sync(&hub, &offline, rev(&created), &[stale]).await;
+    assert_eq!(statuses(&stale), ["merged"]);
+    assert!(record(&stale, key)["text"].is_null());
+    let db = rusqlite::Connection::open(hub.database()).unwrap();
+    let bytes: Option<Vec<u8>> = db
+        .query_row("SELECT last FROM records WHERE key = ?1", [key], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert!(bytes.is_none());
+    let changed = memory(key, "Edited offline after the delete");
+    let edited = memory_sync(
+        &hub,
+        &offline,
+        rev(&created),
+        &[change(key, Some(&original), Some(&changed))],
+    )
+    .await;
+    assert_eq!(statuses(&edited), ["conflict"]);
+    assert!(record(&edited, key)["text"].is_null());
+    let copy = records(&edited)
+        .iter()
+        .find(|row| {
+            row["key"]
+                .as_str()
+                .unwrap()
+                .starts_with("memory-conflict/m-gone.")
+        })
+        .unwrap();
+    assert_eq!(copy["text"], changed);
+    let repeated = memory_sync(&hub, &offline, rev(&edited), &[deletion]).await;
+    assert_eq!(rev(&repeated), rev(&edited));
+    assert!(records(&repeated).is_empty());
+    assert!(records(&sync(&hub, &task_only, 0, &[]).await).is_empty());
+}
+
 #[tokio::test]
 async fn compact_live_link_is_exclusive_and_never_forwards_a_bearer() {
     let (hub, ordinary) = start().await;

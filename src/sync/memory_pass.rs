@@ -423,6 +423,35 @@ impl Replica<'_> {
         Ok(())
     }
 
+    /// Recover a local write that may have landed before its base. The cursor
+    /// stays put so the next pull still visits this revision and any newer ones.
+    fn recover_apply(&mut self, cursor: &Cursor) -> Result<()> {
+        let Some(record) = self.state.applying()? else {
+            return Ok(());
+        };
+        let key = &record.key;
+        if record.rev > cursor.rev && !self.scan.blocked.contains(key) {
+            match (record.text, self.scan.files.get(key)) {
+                (Some(text), Some(file)) if text == file.text => {
+                    self.agreed(key, text, record.rev)?;
+                }
+                (None, None) if self.scan.root_present && self.scan.unknown.is_empty() => {
+                    if let Some(base) = self.bases.get(key) {
+                        if let Some(path) =
+                            remembered_path(self.root, base).or_else(|| destination(self.root, key))
+                        {
+                            if !occupied(&path)? {
+                                self.forget(key)?;
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.state.remove_applying()
+    }
+
     fn settle(&mut self, sent: &[Change], reply: &SyncReply) -> Result<()> {
         let results: BTreeMap<_, _> = reply
             .results
@@ -550,8 +579,12 @@ impl Replica<'_> {
                 .push(skipped(key, "memory changed while syncing"));
             return Ok(false);
         }
+        let changing = now != record.text;
+        if changing {
+            self.state.save_applying(record)?;
+        }
         if let Some(text) = &record.text {
-            if now.as_deref() != Some(text) {
+            if changing {
                 let written = if now.is_some() {
                     replace_unchanged(&path, text, expected)?
                 } else {
@@ -566,6 +599,7 @@ impl Replica<'_> {
                     create_new(&path, text)?
                 };
                 if !written {
+                    self.state.remove_applying()?;
                     return Ok(false);
                 }
                 self.report.written += 1;
@@ -582,6 +616,7 @@ impl Replica<'_> {
         } else {
             if let Some(now) = &now {
                 if current(&path)?.as_ref() != Some(now) {
+                    self.state.remove_applying()?;
                     return Ok(false);
                 }
                 self.cfg.trash_file(&path)?;
@@ -589,6 +624,9 @@ impl Replica<'_> {
             }
             self.scan.files.remove(key);
             self.forget(key)?;
+        }
+        if changing {
+            self.state.remove_applying()?;
         }
         Ok(true)
     }
@@ -649,6 +687,7 @@ fn exchange(
         bases,
         report: Report::default(),
     };
+    replica.recover_apply(&cursor)?;
     if let Some(saved) = saved {
         touch(lock_file);
         match ask(state, client, &saved) {

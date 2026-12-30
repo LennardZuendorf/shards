@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::{Extension, State};
-use axum::http::StatusCode;
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
@@ -17,7 +17,8 @@ use serde_json::json;
 use shards::sync::{hub::apply, record::Key, Change, Outcome, Verdict};
 use tower_http::compression::CompressionLayer;
 
-use crate::hub::{refused, Grant, Hub, Slot, Vault, WriteError};
+use crate::http::bearer;
+use crate::hub::{refused, Grant, Hub, Kind, Slot, Vault, WriteError};
 
 const MAX_SYNC_BYTES: usize = 2 * 1024 * 1024;
 const MAX_RESTORE_BYTES: usize = 64 * 1024;
@@ -101,6 +102,37 @@ async fn run(
     done.unwrap_or_else(|_| refused(StatusCode::INTERNAL_SERVER_ERROR, "the hub failed"))
 }
 
+/// A device can be revoked while the middleware reads the body or the call waits its turn.
+async fn run_granted(
+    hub: &Arc<Hub>,
+    slot: Slot,
+    grant: Grant,
+    headers: &HeaderMap,
+    work: impl FnOnce(&mut Vault, Grant) -> Response + Send + 'static,
+) -> Response {
+    let token = bearer(headers).map(str::to_owned);
+    let authority = hub.clone();
+    run(hub, slot, move |vault| {
+        let current = token.as_deref().map_or(Ok(false), |token| {
+            authority.confirms(vault, Kind::Device, token, &grant)
+        });
+        match current {
+            Ok(true) => work(vault, grant),
+            Ok(false) => (
+                StatusCode::UNAUTHORIZED,
+                [(header::WWW_AUTHENTICATE, r#"Bearer realm="shards""#)],
+                "Unauthorized",
+            )
+                .into_response(),
+            Err(error) => {
+                log("cannot confirm a sync grant", &error.into());
+                refused(StatusCode::SERVICE_UNAVAILABLE, "unavailable")
+            }
+        }
+    })
+    .await
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Stream {
     Tasks,
@@ -130,6 +162,7 @@ async fn sync(
     State(hub): State<Arc<Hub>>,
     Extension(grant): Extension<Grant>,
     Extension(slot): Extension<Slot>,
+    headers: HeaderMap,
     raw: Bytes,
 ) -> Response {
     if stream == Stream::Memories && !trusted(&grant) {
@@ -155,7 +188,7 @@ async fn sync(
         );
     }
     let max = hub.env().max_vault_bytes;
-    run(&hub, slot, move |vault| {
+    run_granted(&hub, slot, grant, &headers, move |vault, grant| {
         let device = if memories {
             format!("memories:{}", grant.name)
         } else {
@@ -281,6 +314,7 @@ async fn restore(
     Extension(grant): Extension<Grant>,
     State(hub): State<Arc<Hub>>,
     Extension(slot): Extension<Slot>,
+    headers: HeaderMap,
     raw: Bytes,
 ) -> Response {
     if raw.len() > MAX_RESTORE_BYTES {
@@ -294,7 +328,7 @@ async fn restore(
         return refused(StatusCode::FORBIDDEN, "memory replication is disabled");
     }
     let max = hub.env().max_vault_bytes;
-    run(&hub, slot, move |vault| {
+    run_granted(&hub, slot, grant, &headers, move |vault, _| {
         let (path, last) = match vault.tombstone(&key) {
             Ok(Some(kept)) => kept,
             Ok(None) => {
