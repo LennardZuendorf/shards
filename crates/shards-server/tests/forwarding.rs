@@ -659,3 +659,41 @@ async fn revocation_during_split_search_withholds_the_hub_snapshot() {
     assert_eq!(result["kind"], "grant_changed", "{result}");
     assert!(!result.to_string().contains("Zanzibar"));
 }
+
+#[tokio::test]
+async fn note_attachment_negotiates_finalization_before_admission() {
+    let f = Fixture::start(support::no_faults()).await;
+    let call = rpc(
+        "shards_asset_attach",
+        json!({"asset_id":"a-123456789abc","target":"n-project"}),
+        true,
+    );
+    assert_eq!(f.poll(LEASE).await, json!({}));
+    let pending = f.begin(&call).await;
+    let modern = frame(
+        "POST",
+        "/sync/forward",
+        f.device["token"].as_str().unwrap(),
+        &json!({"op":"poll","lease":LEASE,"note_finalize":true}),
+    );
+    let mut ticket = Value::Null;
+    for _ in 0..100 {
+        ticket = parsed(&exchange(&f.hub, &modern).await);
+        if ticket["id"].is_string() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(ticket["tool"], "shards_asset_attach");
+    assert_eq!(f.poll(LEASE).await, json!({}));
+    let ack = f.forward(LEASE, "start", &ticket, Value::Null).await;
+    assert_eq!(parsed(&ack)["note_finalize"], true);
+    f.revoke(&f.agent).await;
+    assert_eq!(
+        f.forward(LEASE, "note_finalize", &ticket, Value::Null)
+            .await
+            .status,
+        409
+    );
+    assert_eq!(pending_payload(pending).await["kind"], "outcome_unknown");
+}

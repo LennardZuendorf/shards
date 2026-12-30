@@ -100,9 +100,9 @@ fn poll(host: &Host, active: Option<Link>) -> Result<Option<Link>> {
             lease: ui_session::secret()?.chars().take(32).collect(),
         },
     };
-    let reply = link
-        .client
-        .forward(&json!({ "op": "poll", "lease": link.lease, "receipts": true }))?;
+    let reply = link.client.forward(
+        &json!({ "op": "poll", "lease": link.lease, "receipts": true, "note_finalize": true }),
+    )?;
     if reply.as_object().is_some_and(serde_json::Map::is_empty) {
         return Ok(Some(link));
     }
@@ -210,10 +210,17 @@ fn execute(host: &Host, link: &Link, ticket: &Ticket) -> Result<()> {
             if ticket.tool == "shards_note_adopt" {
                 return adopt(host, link, ticket, config, principal);
             }
-            if ticket.tool == "shards_asset_attach" && !ticket.operation_id.is_empty() {
+            if ticket.tool == "shards_asset_attach" {
+                if ack["note_finalize"] != true || !valid_operation_id(&ticket.operation_id) {
+                    return Ok(unavailable());
+                }
                 return Ok(
                     match note_attachment(host, link, &config, &principal, ticket) {
                         Ok(value) => errors::success(&value, false),
+                        Err(ShardsError::Partial { .. }) => errors::failure(&ShardsError::kinded(
+                            "partial_attachment",
+                            "The note was saved. Check the asset sidecar and reconcile using the same request ID.",
+                        )),
                         Err(_) => errors::failure(&asset_unavailable()),
                     },
                 );
@@ -629,7 +636,7 @@ fn with_heartbeat<T>(host: &Host, link: &Link, work: impl FnOnce() -> T) -> T {
                 let client = Client::new(&authority.hub, &token, HEARTBEAT_TIMEOUT);
                 // Ignore tickets here. The regular poller is the only one that executes them.
                 let _ =
-                    client.forward(&json!({ "op": "poll", "lease": link.lease, "receipts": true }));
+                    client.forward(&json!({ "op": "poll", "lease": link.lease, "receipts": true, "note_finalize": true }));
             }
         });
         let result = work();

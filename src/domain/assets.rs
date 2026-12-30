@@ -714,24 +714,28 @@ pub fn attach_linked_note(
     principal.authorize(&cfg, "shards_asset_attach", args)?;
     let block = format!("![[{blob}]]");
     let note = attach_note(&cfg, id, target, &block, section, repair_only)?;
-    let _guard = hold(&entity_lock(root(&cfg)?, id)?)?;
-    let (path, mut doc, item) = link_sidecar(&cfg, id)?;
-    if item.blob != blob
-        || sha256_hex(doc.origin.as_deref().ok_or_else(link_denied)?.as_bytes()) != revision
-    {
-        return Err(link_denied());
-    }
-    confirm()?;
-    if edit_related(&mut doc.meta, &note, true)
-        && !crate::fm::replace_doc(
-            &cfg.spaces,
-            &path,
-            &ordered(&ASSET_FIELDS, &doc),
-            doc.origin.as_deref(),
-        )?
-    {
-        return Err(link_denied());
-    }
+    let doc = (|| -> Result<Doc> {
+        let _guard = hold(&entity_lock(root(&cfg)?, id)?)?;
+        let (path, mut doc, item) = link_sidecar(&cfg, id)?;
+        if item.blob != blob
+            || sha256_hex(doc.origin.as_deref().ok_or_else(link_denied)?.as_bytes()) != revision
+        {
+            return Err(link_denied());
+        }
+        confirm()?;
+        if edit_related(&mut doc.meta, &note, true)
+            && !crate::fm::replace_doc(
+                &cfg.spaces,
+                &path,
+                &ordered(&ASSET_FIELDS, &doc),
+                doc.origin.as_deref(),
+            )?
+        {
+            return Err(link_denied());
+        }
+        Ok(doc)
+    })()
+    .map_err(|error| error.partial("the note was saved before asset finalization"))?;
     let mut answer = crate::render::entry(&doc.meta, ASSET_FIELDS.fields(), None, None);
     crate::mcp::remote::redact(&cfg, "shards_asset_attach", &mut answer);
     Ok(answer)

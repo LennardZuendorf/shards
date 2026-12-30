@@ -263,7 +263,10 @@ impl Bridge {
         if poll {
             // Older devices might treat a read-only reconciliation as a fresh write.
             return Ok(
-                if j.started || (j.payload["reconcile"] == true && v["receipts"] != true) {
+                if j.started
+                    || (j.payload["reconcile"] == true && v["receipts"] != true)
+                    || (j.payload["tool"] == "shards_asset_attach" && v["note_finalize"] != true)
+                {
                     json!({})
                 } else {
                     j.payload.clone()
@@ -275,6 +278,9 @@ impl Bridge {
         }
         if v["op"] == "start" && !j.started {
             j.start(vault)?;
+            if j.payload["tool"] == "shards_asset_attach" {
+                return Ok(json!({"ok":true,"note_finalize":true}));
+            }
         } else if v["op"] == "note_finalize"
             && j.started
             && j.payload["tool"] == "shards_asset_attach"
