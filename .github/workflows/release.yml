@@ -198,7 +198,7 @@ jobs:
   notify-tap:
     needs: publish
     if: ${{ !cancelled() && needs.publish.result == 'success' && !contains(github.ref_name, '-') }}
-    uses: LennardZuendorf/homebrew-tap/.github/workflows/notify.yml@main
+    uses: LennardZuendorf/homebrew-tap/.github/workflows/notify.yml@22c3de9e2cbe0274e880b5cdaf01a24afbd58651
     secrets:
       token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
 
