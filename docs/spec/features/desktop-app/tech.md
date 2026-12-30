@@ -646,7 +646,7 @@ delivery; release-mode timing budgets; a ≥ 60-phrase quick-add corpus with a 9
 | Risk | Mitigation |
 |---|---|
 | O(n²) readiness on `ready`/`blocked` lists at 5k tasks | The app never requests those filters; detail uses one `task_get`. The index-once fix sits in the core's task paths (task-model-v2/5) |
-| `cargo add tauri` pulls the 3.0 alpha | `~2.12` pin; plugins pinned `2.x`; JS `@tauri-apps/api ~2.12.4` |
+| `cargo add tauri` pulls the 3.0 alpha | `~2.13` pin; plugins pinned `2.x`; JS `@tauri-apps/api ~2.13.0` |
 | Dropped FSEvents on iCloud or Dropbox vaults | SSE reconnect invalidates everything. Gap: `refetchOnWindowFocus` is off |
 | Human and agent edit the same body | Task bodies: `expect_sha256` refusal, the `conflict` kind and the kept draft (landed 2026-11-23). Note and memory bodies take the same baseline (2026-12-27) |
 | Undo overwrites a write made since | Gap: undo is not hash-guarded; delete undo is create-only, so it cannot clobber |
