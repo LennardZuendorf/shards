@@ -66,6 +66,9 @@ pub fn serve_as(
 ) -> i32 {
     let mut server = session::Session::new(config, vault, owner, profile);
     const FRAME_BYTES: u64 = 8 * 1024 * 1024;
+    // Keep the original raw-frame behavior for existing legacy clients.
+    let mut negotiated = false;
+    let mut ready = !profile.compact();
     let mut line = Vec::new();
     loop {
         line.clear();
@@ -100,7 +103,32 @@ pub fn serve_as(
         };
         let response = match parsed {
             proto::Parsed::Error(frame) => Some(frame),
-            proto::Parsed::Request(request) => handle(&mut server, &request),
+            proto::Parsed::Request(request) => {
+                if request.is_notification()
+                    && request.method == "notifications/initialized"
+                    && negotiated
+                {
+                    ready = true;
+                }
+                if !ready
+                    && !request.is_notification()
+                    && !matches!(request.method.as_str(), "initialize" | "ping")
+                {
+                    Some(proto::failure(
+                        &request.reply_id(),
+                        -32002,
+                        "initialize the MCP session first",
+                    ))
+                } else {
+                    let reply = handle(&mut server, &request);
+                    if request.method == "initialize"
+                        && reply.as_ref().is_some_and(|r| r.get("result").is_some())
+                    {
+                        negotiated = true;
+                    }
+                    reply
+                }
+            }
         };
         if let Some(frame) = response {
             if output.write_all(proto::frame(&frame).as_bytes()).is_err() {

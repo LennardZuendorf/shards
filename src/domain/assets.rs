@@ -1255,6 +1255,18 @@ mod tests {
             .is_empty());
 
         let cfg = note_attachment_config(v.cfg.vault());
+        let mut read_only = cfg.clone();
+        let principal = crate::mcp::remote::Principal::new(
+            "alice",
+            &["notes:read".into(), "assets:write".into()],
+            alice().members(),
+        )
+        .unwrap();
+        read_only.spaces.set_principal(Some(principal));
+        assert!(attach(&read_only, &asset.id, &note.id, Some("Evidence")).is_err());
+        assert!(notes::get(&cfg, &note.id).unwrap().item.related.is_empty());
+        assert!(get(&cfg, &asset.id).unwrap().item.related.is_empty());
+
         let attached = attach(&cfg, &asset.id, &note.id, Some("Evidence")).unwrap();
         let view = notes::get(&cfg, &note.id).unwrap();
         assert_eq!(view.body, partial.body);

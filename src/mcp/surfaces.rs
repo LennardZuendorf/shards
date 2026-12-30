@@ -161,13 +161,14 @@ fn recipe(tools: &[Json], id: Option<&str>, pickup: bool) -> String {
 }
 
 fn guide_topics(tools: &[Json]) -> Vec<&'static str> {
-    if pickup_available(tools) {
-        vec!["overview", "workflow", "claim", "pickup", "resume"]
-    } else if resume_available(tools) {
-        vec!["overview", "workflow", "claim", "resume"]
-    } else {
-        vec!["overview"]
+    let mut topics = vec!["overview", "skill:shards", "skill:using-shards"];
+    if resume_available(tools) {
+        topics.extend(["workflow", "claim", "resume"]);
     }
+    if pickup_available(tools) {
+        topics.push("pickup");
+    }
+    topics
 }
 
 /// Compact form of shards_context (op=guide), with only workflows supported by this catalog.
@@ -183,6 +184,9 @@ pub fn guide(tools: &[Json], args: &Json) -> Result<Outcome> {
         _ => return Err(super::errors::wrong_type("topic", "a string")),
     };
     let text = match name {
+        "skill:shards" => format!("Use the vault as a shared record. Check for an existing match first. Keep each decision with its evidence and verify the current record before acting. Partial results may omit an offline source.\n\n{}",instructions(tools)),
+        "skill:using-shards" if resume_available(tools) => recipe(tools,None,pickup_available(tools)),
+        "skill:using-shards" => format!("Start with the user's requested record. Follow only visible links. Report missing access or unavailable sources before making a decision.\n\n{}",instructions(tools)),
         "overview" if resume_available(tools) => {
             let mut text = instructions(tools);
             text.push_str("\n\n");

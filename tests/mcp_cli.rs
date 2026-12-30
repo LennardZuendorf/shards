@@ -2710,7 +2710,11 @@ fn compact_catalog_is_filtered_and_dispatches_only_the_selected_branch() {
         let out = profile_session(
             &f,
             profile,
-            &[initialize(), request(2, "tools/list", json!({}))],
+            &[
+                initialize(),
+                json!({"jsonrpc":"2.0","method":"notifications/initialized"}).to_string(),
+                request(2, "tools/list", json!({})),
+            ],
         );
         let catalog = out[1]["result"]["tools"].as_array().expect("catalog");
         assert_eq!(catalog.len(), count, "{profile}");
@@ -2734,6 +2738,7 @@ fn compact_catalog_is_filtered_and_dispatches_only_the_selected_branch() {
         "agent",
         &[
             initialize(),
+            json!({"jsonrpc":"2.0","method":"notifications/initialized"}).to_string(),
             call(2, "shards_task_query", json!({"op":"get","id":task})),
             call(
                 3,
@@ -2793,4 +2798,26 @@ fn malformed_or_notification_calls_do_not_create_tasks() {
     assert_eq!(out[0]["error"]["code"], -32600);
     assert_eq!(out[1]["error"]["code"], -32600);
     assert!(list(&out[2]["result"]).is_empty());
+}
+
+#[test]
+fn compact_calls_wait_for_initialization() {
+    let f = VaultFixture::new();
+    let write = call(3, "shards_task_create", json!({"title":"premature"}));
+    let ready = json!({"jsonrpc":"2.0","method":"notifications/initialized"}).to_string();
+    let out = profile_session(
+        &f,
+        "compact",
+        &[
+            ready.clone(),
+            write.clone(),
+            initialize(),
+            write,
+            ready,
+            call(5, "shards_task_query", json!({"op":"list"})),
+        ],
+    );
+    assert_eq!(out[0]["error"]["code"], -32002);
+    assert_eq!(out[2]["error"]["code"], -32002);
+    assert_eq!(structured(&out[3]["result"])["result"], json!([]));
 }
