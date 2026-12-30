@@ -10,7 +10,8 @@ COPY src ./src
 RUN pnpm build
 RUN rm -rf node_modules && pnpm install --prod --frozen-lockfile --ignore-scripts --offline
 
-FROM node:24.24.0-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
+# Production dependencies are JavaScript and the Tailscale binaries are statically linked.
+FROM node:24.24.0-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f
 WORKDIR /app
 # The supervisor runs directly with Node. npm and npx are build tools.
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
