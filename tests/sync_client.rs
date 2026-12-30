@@ -505,6 +505,42 @@ fn retitle(path: &std::path::Path, from: &str, to: &str) {
 }
 
 #[test]
+fn a_failed_initial_pass_does_not_report_success_from_the_previous_server() {
+    let laptop = Laptop::new();
+    assert!(laptop.json(&["sync", "status"])["last_success"].is_string());
+    laptop.hub.state().put(
+        "todoist/status",
+        Some(
+            json!({
+                "source": "hub", "state": "idle", "last_ok": "2026-11-29T10:00:00Z",
+            })
+            .to_string(),
+        ),
+    );
+    laptop.once();
+    let todoist = || shards::todoist::status::read(&laptop.f.vault).expect("Todoist status");
+    assert!(todoist().last_ok.is_some());
+    laptop.json(&["sync", "unlink"]);
+    laptop.setup();
+    assert!(
+        todoist().last_ok.is_some(),
+        "an unchanged report survives relinking to the same server"
+    );
+    laptop.json(&["sync", "unlink"]);
+
+    let other = FakeHub::new();
+    other.state().crash = true;
+    let url = other.url();
+    let setup = laptop.run(&["sync", "setup", "--hub", &url, "--device", "air"]);
+    assert_ne!(setup.code, 0, "{}", setup.stdout);
+    let status = laptop.json(&["sync", "status"]);
+    assert_eq!(status["hub"], url);
+    assert!(status["last_success"].is_null(), "{status}");
+    assert!(status["last_error"].is_string(), "{status}");
+    assert!(todoist().last_ok.is_none());
+}
+
+#[test]
 fn setup_links_uploads_and_running_it_again_creates_no_second_token() {
     let laptop = Laptop::unlinked(CONFIG);
     let before = laptop.new_task("Made before linking");

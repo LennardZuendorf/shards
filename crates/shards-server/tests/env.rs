@@ -133,3 +133,18 @@ fn an_unusable_admin_secret_is_flagged_and_dropped() {
         assert!(!read(usable).unwrap().admin_secret_unusable);
     }
 }
+
+#[test]
+fn credential_key_requires_32_hex_encoded_bytes_without_echoing_input() {
+    let variable = "SHARDS_TODOIST_CREDENTIAL_KEY";
+    let valid = "aB".repeat(32);
+    assert_eq!(
+        read(&[(variable, &valid)]).unwrap().todoist_credential_key,
+        Some([0xab; 32])
+    );
+    for bad in ["invalid-key-with-private-text".to_string(), "xy".repeat(32)] {
+        let error = read(&[(variable, &bad)]).err().unwrap();
+        assert!(error.contains(variable));
+        assert!(!error.contains(&bad));
+    }
+}

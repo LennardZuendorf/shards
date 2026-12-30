@@ -11,7 +11,7 @@ use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::process::{Command, Output, Stdio};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -23,6 +23,7 @@ struct Hub {
     rev: u64,
     records: BTreeMap<String, (u64, String)>,
     vault: Option<Value>,
+    requests: usize,
     /// Requests fail and sockets close.
     down: bool,
     /// `/sync` answers only after this long.
@@ -41,6 +42,8 @@ struct Hub {
     unwanted: Option<(&'static str, Rejection)>,
     /// `/sync` requests that carried such a change.
     unwanted_seen: usize,
+    /// Pause a vault setup after the local config revision has been captured.
+    pause_vault_put: Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
 }
 
 #[derive(Clone, Copy)]
@@ -64,7 +67,9 @@ impl Hub {
     }
 
     fn respond(&mut self, method: &str, path: &str, body: &Value) -> (u16, Value) {
+        self.requests += 1;
         match (method, path) {
+            ("GET", "/health") => (200, json!({})),
             ("GET", "/admin/vault") => (200, self.vault.clone().unwrap_or(Value::Null)),
             ("PUT", "/admin/vault") => {
                 self.vault = Some(body.clone());
@@ -73,6 +78,13 @@ impl Hub {
             ("GET", "/admin/tokens") => (200, json!([])),
             ("POST", "/admin/tokens") => (201, json!({ "id": "1", "token": "device-secret" })),
             ("PUT", "/sync/todoist") => (200, json!({})),
+            ("PUT", "/admin/todoist/credential") => {
+                assert_eq!(body["token"], "fixture-todoist-secret");
+                (
+                    200,
+                    json!({"present":true,"source":"managed","writable":true}),
+                )
+            }
             ("POST", "/sync/todoist/run") => {
                 self.todoist_runs += 1;
                 (202, json!({}))
@@ -201,6 +213,13 @@ fn serve(stream: TcpStream, state: &Mutex<Hub>) {
         std::thread::sleep(stall);
     }
     let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    if method == "PUT" && path == "/admin/vault" {
+        let pause = lock().pause_vault_put.take();
+        if let Some((started, resume)) = pause {
+            started.send(()).unwrap();
+            resume.recv_timeout(DEADLINE).unwrap();
+        }
+    }
     let (status, reply) = lock().respond(&method, &path, &body);
     let text = reply.to_string();
     let mut stream = stream;
@@ -614,16 +633,13 @@ fn a_claim_with_no_hub_to_reach_is_tentative() {
     assert!(laptop.file(&id).contains("claimed_by: tester"));
 }
 
-#[test]
-fn the_desktop_todoist_tools_ask_the_hub() {
-    use shards_host::ui_session::{BOOTSTRAP_FILE, BOOTSTRAP_HEADER, SESSION_HEADER};
-    let laptop = Laptop::new();
-    let ep = endpoint(&read_manifest(&laptop.env).unwrap());
+fn admit_desktop(laptop: &Laptop, ep: &Endpoint) -> String {
+    use shards_host::ui_session::{BOOTSTRAP_FILE, BOOTSTRAP_HEADER};
     let bootstrap = std::fs::read_to_string(state_dir(&laptop.env).join(BOOTSTRAP_FILE)).unwrap();
     let protocol = shards::core_client::PROTOCOL.to_string();
     let version = ("x-shards-version", env!("CARGO_PKG_VERSION"));
     let (_, reply) = http(
-        &ep,
+        ep,
         "POST",
         "/api/ui/session",
         &[
@@ -633,24 +649,152 @@ fn the_desktop_todoist_tools_ask_the_hub() {
         ],
         "{}",
     );
-    let session = reply["session"].as_str().unwrap().to_string();
-    let call = |tool: &str| {
+    reply["session"].as_str().unwrap().to_string()
+}
+
+#[test]
+fn admitted_desktop_settings_and_cli_share_the_remote_server_link() {
+    use shards_host::ui_session::SESSION_HEADER;
+    let laptop = Laptop::unlinked(&[]);
+    let ep = endpoint(&read_manifest(&laptop.env).unwrap());
+    let session = admit_desktop(&laptop, &ep);
+    let call = |tool: &str, body: Value| {
         let (status, reply) = http(
             &ep,
             "POST",
             &format!("/api/call/{tool}"),
             &[("x-shards-client", "1"), (SESSION_HEADER, &session)],
-            "{}",
+            &body.to_string(),
         );
         assert_eq!(status, 200, "{reply}");
         reply["value"].clone()
     };
-    assert_eq!(call("host_todoist_status")["source"], "hub");
+    let url = &laptop.hub.url;
+    let vault = &laptop.env.vault;
     assert_eq!(
-        call("host_todoist_sync"),
+        call("host_hub_check", json!({"url":url})),
+        json!({"health":"healthy","authorization":"unknown"})
+    );
+    assert_eq!(
+        call(
+            "host_hub_link",
+            json!({
+                "url": url, "vault": vault, "device": "air", "expected_owner": "tester",
+                "admin_secret": "admin", "todoist_configured": false,
+            })
+        )["device"],
+        "air"
+    );
+    let cli: Value = serde_json::from_str(&laptop.ok(&["sync", "status", "--json"])).unwrap();
+    let desktop = call("host_hub_status", json!({}));
+    for key in ["linked", "hub", "device", "unsynced"] {
+        assert_eq!(desktop[key], cli[key], "{key}");
+    }
+    assert_eq!(
+        call("host_hub_check", json!({})),
+        json!({"health":"healthy","authorization":"authorized"})
+    );
+    assert_eq!(
+        call("host_hub_sync_now", json!({"url":url,"vault":vault}))["unsynced"],
+        0
+    );
+    assert_eq!(
+        call(
+            "host_hub_todoist_set_credential",
+            json!({
+                "url":url,"vault":vault,"admin_secret":"admin","token":"fixture-todoist-secret",
+            })
+        ),
+        json!({"present":true,"source":"managed","writable":true})
+    );
+    assert_eq!(call("host_todoist_status", json!({}))["source"], "hub");
+    assert_eq!(
+        call("host_todoist_sync", json!({})),
         json!({ "busy": false, "report": null })
     );
     assert_eq!(laptop.hub.state().todoist_runs, 1);
+}
+
+#[test]
+fn desktop_link_rejects_an_owner_changed_since_review_without_contacting_the_hub() {
+    use shards_host::ui_session::SESSION_HEADER;
+    let laptop = Laptop::unlinked(&[]);
+    let ep = endpoint(&read_manifest(&laptop.env).unwrap());
+    let session = admit_desktop(&laptop, &ep);
+    let headers = [("x-shards-client", "1"), (SESSION_HEADER, session.as_str())];
+    let (status, reviewed) = http(&ep, "POST", "/api/call/host_hub_status", &headers, "{}");
+    assert_eq!(status, 200, "{reviewed}");
+    assert_eq!(reviewed["value"]["owner"], "tester");
+    let config = std::fs::read_to_string(&laptop.env.config).unwrap();
+    let replacement = config.replace("me = \"tester\"", "me = \"other\"");
+    shards::storage::atomic_write(&laptop.env.config, &replacement).unwrap();
+    let body = json!({
+        "url": laptop.hub.url, "vault": laptop.env.vault, "device": "air",
+        "expected_owner": reviewed["value"]["owner"],
+        "admin_secret": "admin", "todoist_configured": false,
+    });
+    let (status, reply) = http(
+        &ep,
+        "POST",
+        "/api/call/host_hub_link",
+        &headers,
+        &body.to_string(),
+    );
+    assert_ne!(status, 200, "{reply}");
+    assert!(reply.to_string().contains("hub_owner_changed"), "{reply}");
+    let (status, current) = http(&ep, "POST", "/api/call/host_hub_status", &headers, "{}");
+    assert_eq!(status, 200, "{current}");
+    assert_eq!(current["value"]["owner"], "other");
+    assert_eq!(current["value"]["linked"], false);
+    assert_eq!(laptop.hub.state().requests, 0);
+    assert_eq!(
+        std::fs::read_to_string(&laptop.env.config).unwrap(),
+        replacement
+    );
+}
+
+#[test]
+fn an_in_flight_desktop_link_cannot_write_into_a_new_vaults_config() {
+    use shards_host::ui_session::SESSION_HEADER;
+    let laptop = Laptop::unlinked(&[]);
+    let ep = endpoint(&read_manifest(&laptop.env).unwrap());
+    let session = admit_desktop(&laptop, &ep);
+    let (started, waiting) = mpsc::channel();
+    let (resume, paused) = mpsc::channel();
+    laptop.hub.state().pause_vault_put = Some((started, paused));
+    let body = json!({
+        "url":laptop.hub.url,"vault":laptop.env.vault,"device":"air","expected_owner":"tester",
+        "admin_secret":"admin","todoist_configured":false,
+    });
+    let link = std::thread::spawn(move || {
+        http(
+            &ep,
+            "POST",
+            "/api/call/host_hub_link",
+            &[("x-shards-client", "1"), (SESSION_HEADER, &session)],
+            &body.to_string(),
+        )
+    });
+    waiting.recv_timeout(DEADLINE).unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let previous = std::fs::read_to_string(&laptop.env.config).unwrap();
+    let replacement = previous.replace(
+        laptop.env.vault.to_str().unwrap(),
+        other.path().to_str().unwrap(),
+    );
+    shards::storage::atomic_write(&laptop.env.config, &replacement).unwrap();
+    resume.send(()).unwrap();
+    let (status, reply) = link.join().unwrap();
+    assert_ne!(status, 200, "{reply}");
+    assert!(
+        reply.to_string().contains("configuration changed"),
+        "{reply}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&laptop.env.config).unwrap(),
+        replacement
+    );
+    assert!(laptop.hub.state().records.is_empty());
 }
 
 /// Otherwise the daemon of a deleted vault would run until the machine restarts.

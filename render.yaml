@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: shards-server
+    runtime: docker
+    plan: 1c-2g
+    region: frankfurt
+    numInstances: 1
+    dockerfilePath: ./crates/shards-server/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeployTrigger: "off"
+    disk:
+      name: shards-data
+      mountPath: /data
+      sizeGB: 2
+    envVars:
+      - key: PORT
+        value: "8080"
+      - key: ADMIN_SECRET
+        sync: false
+      - key: SHARDS_TODOIST_CREDENTIAL_KEY
+        sync: false

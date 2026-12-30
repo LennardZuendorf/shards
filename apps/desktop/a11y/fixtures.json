@@ -2,6 +2,7 @@
   "discovery": {
     "capabilities": [
       "host_dashboard",
+      "host_hub_status",
       "host_members",
       "host_memory_set_body", "host_memory_set_body.input.expect_sha256",
       "host_note_read",
@@ -31,6 +32,7 @@
     ],
     "required_inputs": {
       "host_dashboard": [],
+      "host_hub_status": [],
       "host_members": [],
       "host_memory_set_body": ["id", "body"],
       "host_note_read": ["path"],
@@ -58,7 +60,7 @@
       "shards_task_list": [],
       "shards_task_update": ["task_id"]
     },
-    "read_only": ["host_dashboard", "host_members", "host_note_read", "host_notes_browse", "host_projects", "host_status", "host_todoist_status", "shards_graph", "shards_memory_get", "shards_memory_list", "shards_note_list", "shards_recent_activity", "shards_scratch_get", "shards_scratch_list", "shards_search", "shards_task_get", "shards_task_list"]
+    "read_only": ["host_dashboard", "host_hub_status", "host_members", "host_note_read", "host_notes_browse", "host_projects", "host_status", "host_todoist_status", "shards_graph", "shards_memory_get", "shards_memory_list", "shards_note_list", "shards_recent_activity", "shards_scratch_get", "shards_scratch_list", "shards_search", "shards_task_get", "shards_task_list"]
   },
   "tasks": [
     { "id": "t-a11y1", "type": "task", "title": "Review accessibility evidence", "tags": ["a11y"], "owner": "codex", "created": "2026-10-18T10:00:00Z", "updated": "2026-10-19T09:00:00Z", "status": "open", "priority": "urgent", "claimed_by": "codex", "project": "n-project1", "blocks": [], "blocked_by": [], "due": "2026-10-19", "section": "In progress", "order": 1, "ready": true },

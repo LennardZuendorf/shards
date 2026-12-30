@@ -182,6 +182,12 @@ const installFixtures = async (page, { data = fixtures, calls = [] } = {}) => pa
     value = fixtures.notes.find((note) => note.path === path) ?? fixtures.notes[0];
   }
   else if (tool === "host_status") value = { vault: "/fixture", config_path: null, me: fixtures.me ?? "codex", version: "test", spaces: {}, counts: {} };
+  else if (tool === "host_hub_status") value = {
+    vault: "/fixture", hub: "https://shards.example.com", linked: true, device: "workstation",
+    default_device: "workstation", owner: "codex", todoist_configured: true, unsynced: 0,
+    last_success: "2026-10-19T09:00:00Z", last_error: null, conflicts: 0, skipped: [], refused: [],
+    held_deletes: [], lost_claims: [],
+  };
   else if (tool === "host_dashboard") value = {};
   await intercept.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ value, list: Array.isArray(value) }) });
 });
@@ -236,6 +242,21 @@ const overlays = [
   { name: "memory-detail", hash: "#/memories/m-a11y1", ready: (page) => page.getByRole("button", { name: "Supersede" }) },
   { name: "recall-playground", hash: "#/memories?tab=recall", ready: (page) => page.getByPlaceholder("What would an agent recall for…") },
   { name: "add-memory", hash: "#/memories", open: (page) => page.getByRole("button", { name: /Add memory/ }).first().click(), ready: (page) => page.getByRole("dialog", { name: "Add memory" }) },
+  {
+    name: "remote-server-token",
+    hash: "#/settings",
+    open: (page) => page.getByRole("button", { name: "Create token" }).click(),
+    ready: (page) => page.getByRole("dialog", { name: "Create agent token" }),
+    check: async (page) => {
+      const dialog = page.getByRole("dialog", { name: "Create agent token" });
+      const secret = dialog.getByLabel("Server admin secret");
+      if (await secret.getAttribute("type") !== "password") return ["Admin secret is not masked"];
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({ state: "hidden" });
+      return await page.getByRole("button", { name: "Create token" }).evaluate((el) => document.activeElement === el)
+        ? [] : ["Focus did not return to Create token"];
+    },
+  },
   {
     name: "shortcuts",
     open: (page) => page.keyboard.press("Shift+?"),

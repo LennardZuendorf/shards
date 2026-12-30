@@ -15,6 +15,7 @@ pub mod core_service;
 pub mod desktop_bridge;
 pub mod members;
 pub mod network;
+mod remote_server;
 mod schedule;
 pub mod sync_loop;
 mod tools;
@@ -120,6 +121,10 @@ pub fn tool_mutates(tool: &str) -> bool {
             | "host_projects"
             | "host_dashboard"
             | "host_todoist_status"
+            | "host_hub_status"
+            | "host_hub_check"
+            | "host_hub_token_list"
+            | "host_hub_todoist_credential_status"
     )
 }
 
@@ -138,6 +143,32 @@ pub fn ui_inputs(tool: &str) -> Option<(&'static [&'static str], &'static [&'sta
             ],
         ),
         "host_todoist_token_set" | "host_todoist_connect" => (&["token"], &[]),
+        "host_hub_check" => (&[], &["url"]),
+        "host_hub_link" => (
+            &[
+                "vault",
+                "url",
+                "device",
+                "expected_owner",
+                "admin_secret",
+                "todoist_configured",
+            ],
+            &[],
+        ),
+        "host_hub_sync_now" => (&["vault", "url"], &[]),
+        "host_hub_unlink" => (&["vault", "url"], &["force"]),
+        "host_hub_token_list" | "host_hub_todoist_credential_status" => {
+            (&["url", "admin_secret"], &["vault"])
+        }
+        "host_hub_token_create" => (
+            &["vault", "url", "admin_secret", "agent", "days", "read_only"],
+            &[],
+        ),
+        "host_hub_token_revoke" => (&["vault", "url", "admin_secret", "id"], &[]),
+        "host_hub_todoist_set_credential" => (
+            &["vault", "url", "admin_secret", "token"],
+            &["override_deployment"],
+        ),
         "host_note_read" => (&["path"], &[]),
         "host_task_delete" | "host_note_delete" | "host_memory_forget" => (&["id"], &[]),
         "host_scratch_clear" => (&["name"], &["agent"]),

@@ -132,6 +132,7 @@ describe("TodoistSettings states", () => {
     await mount({ state: "off", config: { configured: true, interval_secs: 0, background: true, allow_list: [] } });
     expect(text()).toContain("Sync off");
     expect(text()).toContain("Off (interval 0)");
+    expect(text()).toContain("Background sync is off on this device.");
     expect(text()).not.toContain("shards config");
   });
 
@@ -312,7 +313,7 @@ describe("TodoistSettings on a linked vault", () => {
   it("without a [todoist] section: says Todoist is managed on the hub, and nothing else", async () => {
     await mount(linked);
     expect(text()).toContain("Managed on the hub");
-    expect(text()).toContain("This vault syncs through the hub, and Todoist is managed there.");
+    expect(text()).toContain("Runs on the remote server.");
     for (const words of LOCAL) expect(text()).not.toContain(words);
     expect(text()).not.toContain("syncs with Todoist");
     expect(byLabel("Todoist API token")).toBeNull();
@@ -321,16 +322,28 @@ describe("TodoistSettings on a linked vault", () => {
 
   it("with a [todoist] section but no run from the hub: does not claim the hub syncs", async () => {
     await mount({ ...linked, config: { configured: true, interval_secs: 300, background: true, allow_list: ["Work"] } });
-    expect(text()).toContain("This vault syncs through the hub. Todoist is managed there.");
+    expect(text()).toContain("The remote server manages the Todoist token.");
     expect(text()).not.toContain("syncs with Todoist");
     for (const words of LOCAL) expect(text()).not.toContain(words);
+  });
+
+  it.each(["idle", "running", "error"] as const)("keeps a previous local %s run out of Hub status", async (state) => {
+    await mount({
+      ...linked, hub_reported: false, state, last_ok: "2026-11-30T11:58:00Z",
+      last_error: "Previous local run failed",
+      config: { configured: true, interval_secs: 300, background: true, allow_list: [] },
+    });
+    expect(text()).toContain("Not synced yet");
+    for (const local of ["Previous local run failed", "Synced 2 min ago", "Sync failed", "Syncing…"]) {
+      expect(text()).not.toContain(local);
+    }
   });
 
   it("once the hub has run it: Status and Token rows both show that, and Sync now asks the hub", async () => {
     wire.state.replies.host_todoist_sync = () => Promise.resolve({ busy: false, report: null });
     await mount({ ...linked, hub_reported: true, last_ok: "2026-11-30T11:58:00Z" });
     expect(text()).toContain("Synced 2 min ago");
-    expect(text()).toContain("The linked hub holds the token and syncs with Todoist.");
+    expect(text()).toContain("The remote server manages the Todoist token.");
     for (const words of LOCAL) expect(text()).not.toContain(words);
     await act(async () => btn("Sync now")?.click());
     await settle();
@@ -340,14 +353,20 @@ describe("TodoistSettings on a linked vault", () => {
   it("when the hub reports no token: both rows say so", async () => {
     await mount({ ...linked, hub_reported: true, state: "no_token" });
     expect(text()).toContain("No token");
-    expect(text()).toContain("The linked hub reports that it has no Todoist token.");
+    expect(text()).toContain("Todoist sync paused · the remote server needs a token.");
     expect(text()).not.toContain("holds the token");
+  });
+
+  it("recognizes the current server's missing credential error as paused", async () => {
+    await mount({ ...linked, hub_reported: true, state: "error", last_error: "Todoist: set TODOIST_TOKEN or save a credential on the hub" });
+    expect(text()).toContain("No token");
+    expect(text()).toContain("Todoist sync paused · the remote server needs a token.");
   });
 
   it("when Todoist is switched off on the hub: no row claims that it syncs", async () => {
     await mount({ ...linked, hub_reported: true, state: "off" });
     expect(text()).toContain("Sync off");
-    expect(text()).toContain("Todoist sync is switched off on the linked hub.");
+    expect(text()).toContain("Todoist sync is switched off on the remote server.");
     expect(text()).not.toContain("syncs with Todoist");
   });
 });

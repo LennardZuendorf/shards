@@ -37,6 +37,17 @@ fn desktop_admission_requires_the_bootstrap_and_ends_on_close() {
         http(&ep, "POST", "/api/call/host_members", &forged, "{}").0,
         403
     );
+    assert_eq!(
+        http(
+            &ep,
+            "POST",
+            "/api/call/host_hub_token_create",
+            &forged,
+            "{}"
+        )
+        .0,
+        403
+    );
     assert_eq!(http(&ep, "GET", "/api/events", &forged, "").0, 403);
     let path = state_dir(&env).join("core.ui-bootstrap");
     assert_eq!(mode(&path), 0o600);
@@ -55,6 +66,10 @@ fn desktop_admission_requires_the_bootstrap_and_ends_on_close() {
     assert_eq!(
         http(&ep, "POST", "/api/call/host_members", &ui, "{}").0,
         200
+    );
+    assert_eq!(
+        http(&ep, "POST", "/api/call/host_hub_status", &ui, "{}").1["value"]["linked"],
+        false
     );
     assert_eq!(http(&ep, "DELETE", "/api/ui/session", &ui, "").0, 200);
     assert_eq!(

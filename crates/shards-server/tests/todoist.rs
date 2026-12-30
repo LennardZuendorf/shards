@@ -536,7 +536,10 @@ async fn a_missing_token_is_recorded_and_nothing_is_sent() {
     assert!(setup.fake.log().is_empty());
     assert_eq!(setup.content(), before);
     let error = setup.status()["last_error"].clone();
-    assert_eq!(error, "Todoist: set TODOIST_TOKEN on the hub");
+    assert_eq!(
+        error,
+        "Todoist: set TODOIST_TOKEN or save a credential on the hub"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -930,4 +933,189 @@ async fn a_run_that_cannot_read_the_vault_keeps_its_time() {
     timezone("Europe/Berlin");
     let s = s.restarted(due).await;
     until("the kept run does not start", || s.runs() > runs).await;
+}
+
+const CREDENTIAL: &str = "/admin/todoist/credential";
+const MANAGED: &str = "test-new-managed-credential";
+const WRONG: &str = "test-invalid-credential";
+const ENCRYPTION_KEY: [u8; 32] = [41; 32];
+
+async fn credential_call(hub: &TestHub, method: &str, key: &str, body: Value) -> (u16, Value) {
+    let body = body.to_string();
+    let bytes = message(method, CREDENTIAL, "hub", key, "", body.as_bytes());
+    let reply = exchange(hub, &bytes).await;
+    assert!(!text(&reply).contains(MANAGED));
+    assert!(!text(&reply).contains(WRONG));
+    (reply.reply.status, parsed(&reply))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn credential_settings_require_admin_and_explicit_deployment_override() {
+    let setup = setup_with(
+        vec![],
+        Options {
+            todoist_credential_key: Some(ENCRYPTION_KEY),
+            ..options()
+        },
+    )
+    .await;
+    let (_, device) = setup.device("laptop").await;
+    for key in ["wrong-admin-key", &setup.key, &device] {
+        assert_eq!(
+            credential_call(&setup.hub, "GET", key, Value::Null).await.0,
+            401
+        );
+        let body = json!({"token": MANAGED, "override_deployment": true});
+        assert_eq!(credential_call(&setup.hub, "PUT", key, body).await.0, 401);
+    }
+    let (status, state) = credential_call(&setup.hub, "GET", SECRET, Value::Null).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        state,
+        json!({"present": true, "source": "deployment", "writable": true})
+    );
+    let refused = credential_call(&setup.hub, "PUT", SECRET, json!({"token": MANAGED})).await;
+    assert_eq!(refused.0, 409);
+    assert!(setup.fake.log().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn managed_credential_wakes_an_enabled_run_and_survives_restart() {
+    let setup = setup_with(
+        three(),
+        Options {
+            todoist_credential_key: Some(ENCRYPTION_KEY),
+            ..options()
+        },
+    )
+    .await;
+    let (status, state) = credential_call(
+        &setup.hub,
+        "PUT",
+        SECRET,
+        json!({"token": MANAGED, "override_deployment": true}),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        state,
+        json!({"present": true, "source": "managed", "writable": true})
+    );
+    setup.ran("idle").await;
+    setup.task("Alpha");
+
+    setup.fake.fault(|_| Some(Fault::Status(401, vec![])));
+    let denied = credential_call(&setup.hub, "PUT", SECRET, json!({"token": WRONG})).await;
+    assert_eq!(denied.0, 422);
+    setup.fake.heal();
+    let count = setup.fake.log().len();
+    let database = fs::read(setup.hub.database()).unwrap();
+    assert!(!database
+        .windows(MANAGED.len())
+        .any(|part| part == MANAGED.as_bytes()));
+
+    let Setup { hub, fake, key } = setup;
+    let hub = hub
+        .restart(Options {
+            todoist: (Some(fake.url.clone()), Some(TOKEN)),
+            real_keys: true,
+            todoist_credential_key: Some(ENCRYPTION_KEY),
+            ..Options::default()
+        })
+        .await;
+    let setup = Setup { hub, fake, key };
+    assert_eq!(
+        credential_call(&setup.hub, "GET", SECRET, Value::Null).await,
+        (200, state)
+    );
+    setup.run().await;
+    let log = setup.fake.log();
+    assert!(log.len() > count);
+    assert!(log
+        .iter()
+        .skip(count)
+        .all(|request| request.authorization == format!("Bearer {MANAGED}")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn saving_a_credential_does_not_enable_todoist_or_follow_redirects() {
+    let fake = FakeTodoist::start(vec![]);
+    let destination = FakeTodoist::start(vec![]);
+    let hub = TestHub::start_with(Options {
+        todoist: (Some(fake.url.clone()), None),
+        todoist_credential_key: Some(ENCRYPTION_KEY),
+        ..Options::default()
+    })
+    .await;
+    let url = format!("{}/api/v1/projects", destination.url);
+    fake.fault(move |_| Some(Fault::Status(302, vec![("Location", url.clone())])));
+    let put = || credential_call(&hub, "PUT", SECRET, json!({"token": MANAGED}));
+    assert_eq!(put().await.0, 502);
+    assert!(destination.log().is_empty());
+    assert_eq!(
+        credential_call(&hub, "GET", SECRET, Value::Null).await,
+        (
+            200,
+            json!({"present": false, "source": "none", "writable": true})
+        )
+    );
+    fake.heal();
+    fake.clear();
+
+    assert_eq!(put().await.0, 200);
+    let scheduled = rusqlite::Connection::open(hub.database()).unwrap();
+    let count: i64 = scheduled
+        .query_row(
+            "SELECT count(*) FROM settings WHERE name IN ('todoist', 'todoist_next')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 0);
+    assert_eq!(fake.lines(), ["GET /api/v1/projects"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_missing_encryption_key_does_not_fall_back_to_the_deployment_token() {
+    let setup = setup_with(
+        vec![],
+        Options {
+            todoist_credential_key: Some(ENCRYPTION_KEY),
+            ..options()
+        },
+    )
+    .await;
+    let put = json!({"token": MANAGED, "override_deployment": true});
+    assert_eq!(
+        credential_call(&setup.hub, "PUT", SECRET, put.clone())
+            .await
+            .0,
+        200
+    );
+    setup.ran("idle").await;
+
+    let Setup { hub, fake, key } = setup;
+    let hub = hub
+        .restart(Options {
+            todoist: (Some(fake.url.clone()), Some(TOKEN)),
+            real_keys: true,
+            ..Options::default()
+        })
+        .await;
+    let setup = Setup { hub, fake, key };
+    assert_eq!(
+        credential_call(&setup.hub, "GET", SECRET, Value::Null).await,
+        (
+            200,
+            json!({"present": true, "source": "managed", "writable": false})
+        )
+    );
+    assert_eq!(credential_call(&setup.hub, "PUT", SECRET, put).await.0, 409);
+    setup.fake.clear();
+    setup.run().await;
+    assert!(setup.fake.log().is_empty());
+    assert_eq!(
+        setup.status()["last_error"],
+        "Todoist: the hub cannot read its managed credential"
+    );
 }

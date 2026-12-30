@@ -46,7 +46,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::extract::{Extension, Path, Request, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
@@ -1079,7 +1079,14 @@ async fn call(
     } else {
         let long = matches!(
             tool.as_str(),
-            "shards_search" | "shards_memory_recall" | "host_todoist_sync" | "host_todoist_connect"
+            "shards_search"
+                | "shards_memory_recall"
+                | "host_todoist_sync"
+                | "host_todoist_connect"
+                | "host_hub_link"
+                | "host_hub_sync_now"
+                | "host_hub_unlink"
+                | "host_hub_todoist_set_credential"
         );
         (long, shards_host::tool_mutates(&tool))
     };
@@ -1114,6 +1121,7 @@ async fn call(
     };
     let core = st.core.clone();
     let job_id = id.clone();
+    let issues_agent_token = tool == "host_hub_token_create";
     let work = tokio::task::spawn_blocking(move || {
         let _slot = permit;
         in_flight.announce();
@@ -1184,7 +1192,7 @@ async fn call(
         };
     }
     let deadline = if spec.1 { 60 } else { 10 };
-    match tokio::time::timeout(Duration::from_secs(deadline), work).await {
+    let mut response = match tokio::time::timeout(Duration::from_secs(deadline), work).await {
         Ok(Ok((status, value))) => (status, Json(value)).into_response(),
         Ok(Err(_)) => envelope(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -1204,7 +1212,13 @@ async fn call(
             1,
             "operation timed out".into(),
         ),
+    };
+    if issues_agent_token {
+        response
+            .headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     }
+    response
 }
 
 async fn job_status(

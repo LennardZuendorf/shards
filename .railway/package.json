@@ -1,0 +1,9 @@
+{
+  "name": "@shards/railway-deployment",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "railway": "3.22.0",
+    "typescript": "7.0.2"
+  }
+}

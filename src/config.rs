@@ -123,7 +123,7 @@ pub struct TasksConfig {
 /// pushed back; an empty list means nothing is pushed. The token
 /// is never stored here, only the name of the variable that holds it (environment first, then
 /// a `.env` beside the config, then one in the vault root).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TodoistConfig {
     pub token_env: String,
     pub projects: Vec<String>,

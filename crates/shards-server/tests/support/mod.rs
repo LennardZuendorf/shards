@@ -39,6 +39,7 @@ pub struct Options {
     pub max_vault_bytes: Option<u64>,
     /// `TODOIST_URL` and `TODOIST_TOKEN`.
     pub todoist: (Option<String>, Option<&'static str>),
+    pub todoist_credential_key: Option<[u8; 32]>,
 }
 
 impl Default for Options {
@@ -50,6 +51,7 @@ impl Default for Options {
             real_keys: false,
             max_vault_bytes: None,
             todoist: (None, None),
+            todoist_credential_key: None,
         }
     }
 }
@@ -97,6 +99,7 @@ impl TestHub {
         let (url, token) = options.todoist;
         env.todoist_url = url.unwrap_or(env.todoist_url);
         env.todoist_token = token.map(String::from);
+        env.todoist_credential_key = options.todoist_credential_key;
         let hub = if options.real_keys {
             Hub::open(env, options.faults)
         } else {

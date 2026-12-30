@@ -429,6 +429,7 @@ pub fn run(cfg: &Config, client: &Client, options: Options) -> Result<Report> {
         .is_err_and(|error| error.kind() == KIND_RESET)
     {
         state::reset(vault)?;
+        crate::todoist::status::clear_mirrored(vault)?;
         report = Report::default();
         result = exchange(cfg, client, options, &hub, guard.path(), &mut report);
     }

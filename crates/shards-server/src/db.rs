@@ -14,7 +14,7 @@ use shards::sync::Record;
 pub const KEPT_MS: i64 = 30 * 86_400_000;
 const PAGE_RECORDS: usize = 500;
 const PAGE_BYTES: usize = 2 * 1024 * 1024;
-const VERSION: i64 = 2;
+const VERSION: i64 = 3;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
@@ -39,6 +39,9 @@ CREATE INDEX IF NOT EXISTS requests_at ON requests (at);
 CREATE TABLE IF NOT EXISTS records (key TEXT PRIMARY KEY, rev INTEGER NOT NULL, path TEXT NOT NULL, hash TEXT, last BLOB, deleted_at INTEGER) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS records_kept ON records (deleted_at) WHERE last IS NOT NULL;
 CREATE TABLE IF NOT EXISTS journal (seq INTEGER PRIMARY KEY, path TEXT NOT NULL, body BLOB);
+CREATE TABLE IF NOT EXISTS todoist_credential (
+  id INTEGER PRIMARY KEY CHECK (id = 1), sealed BLOB NOT NULL
+);
 INSERT OR IGNORE INTO settings (name, value) VALUES ('epoch', lower(hex(randomblob(16))));
 ";
 
@@ -88,7 +91,14 @@ impl Db {
         conn.pragma_update(None, "synchronous", "EXTRA")?;
         let tx = conn.transaction()?;
         tx.execute_batch(SCHEMA)?;
-        if version < 2 {
+        // Both the unified MCP schema and the Todoist credential branch used version 2.
+        // The MCP columns and index were added in a single transaction.
+        let has_memory_column: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('records') WHERE name = 'memory')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !has_memory_column {
             tx.execute_batch(
                 "ALTER TABLE records ADD COLUMN memory INTEGER NOT NULL DEFAULT 0;
                  ALTER TABLE records ADD COLUMN quarantined INTEGER NOT NULL DEFAULT 0;

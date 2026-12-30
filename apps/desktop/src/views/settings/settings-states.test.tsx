@@ -11,6 +11,10 @@ window.matchMedia = () => ({ matches: true, addEventListener() {}, removeEventLi
 const refetch = vi.fn();
 const fail = new CallError("internal", "simulated failure: vault read failed");
 const s = vi.hoisted(() => ({ status: {}, members: {} }) as Record<string, unknown>);
+vi.mock("@/lib/api/hub", async (orig) => ({
+  ...(await orig<object>()),
+  hostHubStatus: () => Promise.reject(new Error("unknown tool: host_hub_status")),
+}));
 
 vi.mock("@/lib/hooks", async (orig) => ({
   ...(await orig<object>()),
@@ -24,7 +28,10 @@ vi.mock("@/lib/hooks", async (orig) => ({
 }));
 vi.mock("@/components/memory/hooks", async (orig) => ({ ...(await orig<object>()), useAllMemories: () => ({ data: undefined }) }));
 vi.mock("@/components/scratch/hooks", async (orig) => ({ ...(await orig<object>()), useScratchList: () => ({ data: undefined }) }));
-vi.mock("./TodoistSettings", () => ({ TodoistSettings: () => null }));
+vi.mock("./TodoistSettings", () => ({
+  TodoistSettings: ({ onRemoteToken }: { onRemoteToken?: () => void }) =>
+    onRemoteToken ? <button onClick={onRemoteToken}>Open remote credential editor</button> : null,
+}));
 vi.mock("@/app/theme", () => ({ useTheme: () => ({ theme: "system", setTheme: () => {} }) }));
 
 import { SettingsView } from "./SettingsView";
@@ -81,6 +88,16 @@ describe("settings load states", () => {
     expect(vault.textContent).not.toMatch(/Not reported|host_status not available/);
     await act(async () => [...vault.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Retry")!.click());
     expect(refetch).toHaveBeenCalled();
+  });
+
+  it("shows the daemon upgrade message and withholds the remote credential shortcut", async () => {
+    s.status = { data: { vault: "/fixture", spaces: {}, counts: {} }, isLoading: false, refetch };
+    s.members = { data: [], isPending: false, isLoading: false, isError: false, refetch };
+    await mount();
+    await act(async () => vi.waitFor(() => {
+      expect(host.textContent).toContain("Remote server settings need a newer Shards daemon.");
+    }));
+    expect(host.textContent).not.toContain("Open remote credential editor");
   });
 });
 

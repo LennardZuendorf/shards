@@ -195,10 +195,10 @@ say how they treat MCP servers, and it was not tried here.
 ### Cloud agents
 
 An agent that runs in the cloud cannot reach a vault on your machine. It needs your own
-[hub](sync.md#your-own-hub) and a token for the agent, connected as in the
-[hub guide](../crates/shards-server/README.md#connect-claude-code). Then schedule it with the provider, for
+[remote server](sync.md#remote-server) and a token for the agent, connected as in the
+[remote server guide](../crates/shards-server/README.md#connect-claude-code). Then schedule it with the provider, for
 example as a Claude Code [cloud scheduled task](https://code.claude.com/docs/en/routines) using the prompt
-above. No hub is deployed yet, so none of this has been run.
+above. The Fly.io deployment has passed a fresh Codex MCP connection check. Claude Code scheduling still needs its own acceptance check.
 
 ## When the agent needs you
 

@@ -928,6 +928,24 @@ impl Vault {
         Ok(())
     }
 
+    /// Replace the sealed credential and queue a run only if the handoff enabled Todoist.
+    pub(crate) fn store_todoist_credential(&mut self, sealed: &[u8]) -> Result<bool, WriteError> {
+        let enabled = self
+            .todoist_settings()?
+            .is_some_and(|settings| settings.enabled);
+        let next = enabled.then(|| self.asked_at(now_ms())).transpose()?;
+        let tx = self.conn()?.unchecked_transaction()?;
+        tx.execute(
+            "INSERT OR REPLACE INTO todoist_credential (id, sealed) VALUES (1, ?1)",
+            [sealed],
+        )?;
+        if let Some(at) = next {
+            tx.execute(SET_SETTING, ["todoist_next", &at.to_string()])?;
+        }
+        tx.commit()?;
+        Ok(enabled)
+    }
+
     /// When the next Todoist run is due, in milliseconds since 1970.
     pub fn todoist_next(&self) -> Result<Option<i64>, WriteError> {
         self.readable()?;

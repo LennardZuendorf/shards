@@ -300,14 +300,14 @@ fn a_new_database_is_one_durable_file_with_an_epoch_set_once() {
     assert!(epoch.bytes().all(|b| b"0123456789abcdef".contains(&b)));
     assert_eq!(column::<String>(&db.conn, "PRAGMA journal_mode"), "delete");
     assert_eq!(column::<i64>(&db.conn, "PRAGMA synchronous"), 3);
-    assert_eq!(column::<i64>(&db.conn, "PRAGMA user_version"), 2);
+    assert_eq!(column::<i64>(&db.conn, "PRAGMA user_version"), 3);
     let tables: String = column(
         &db.conn,
         "SELECT group_concat(name) FROM (SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name)",
     );
     assert_eq!(
         tables,
-        "adoption_progress,forward_verdicts,journal,memory_replacements,records,requests,settings,tokens"
+        "adoption_progress,forward_verdicts,journal,memory_replacements,records,requests,settings,todoist_credential,tokens"
     );
     drop(db);
     let db = Db::open(&dir.path().join("hub.sqlite")).unwrap();
@@ -328,10 +328,10 @@ fn a_new_database_is_one_durable_file_with_an_epoch_set_once() {
 #[test]
 fn a_database_from_a_newer_version_does_not_open() {
     let (dir, db) = open();
-    db.conn.pragma_update(None, "user_version", 3).unwrap();
+    db.conn.pragma_update(None, "user_version", 4).unwrap();
     drop(db);
     let error = Db::open(&dir.path().join("hub.sqlite")).err().unwrap();
-    assert!(matches!(error, DbError::Newer(3)), "{error}");
+    assert!(matches!(error, DbError::Newer(4)), "{error}");
 }
 
 #[test]
@@ -369,4 +369,53 @@ fn v1_task_cursors_and_memory_cursors_have_independent_revisions() {
     assert_eq!(memory.rev, 2);
     assert_eq!(keys(&memory), ["m-1"]);
     assert_eq!(memory.records[0].text, None);
+}
+
+#[test]
+fn both_v2_schemas_upgrade_without_losing_records_or_credentials() {
+    for unified_mcp in [false, true] {
+        let (dir, mut db) = open();
+        let path = dir.path().join("hub.sqlite");
+        let epoch: String = column(&db.conn, "SELECT value FROM settings WHERE name = 'epoch'");
+        let mut files = Files::default();
+        files.commit(&mut db, &[write("tasks/open/t-1.md", "task")], 0);
+        if unified_mcp {
+            db.conn
+                .execute_batch("DROP TABLE todoist_credential;")
+                .unwrap();
+            files.commit(&mut db, &[write("memories/m-1.md", "memory")], 0);
+        } else {
+            db.conn
+                .execute_batch(
+                    "DROP INDEX records_stream_rev;
+                     ALTER TABLE records DROP COLUMN memory;
+                     ALTER TABLE records DROP COLUMN quarantined;
+                     ALTER TABLE tokens DROP COLUMN profile;
+                     CREATE INDEX records_rev ON records (rev);
+                     INSERT INTO todoist_credential (id, sealed) VALUES (1, X'112233');",
+                )
+                .unwrap();
+        }
+        db.conn.pragma_update(None, "user_version", 2).unwrap();
+        drop(db);
+
+        let db = Db::open(&path).unwrap();
+        assert_eq!(column::<i64>(&db.conn, "PRAGMA user_version"), 3);
+        assert_eq!(
+            column::<String>(&db.conn, "SELECT value FROM settings WHERE name = 'epoch'"),
+            epoch
+        );
+        assert_eq!(db::head(&db.conn).unwrap(), 1);
+        assert_eq!(db::memory_head(&db.conn).unwrap(), u64::from(unified_mcp));
+        assert_eq!(
+            column::<i64>(&db.conn, "SELECT count(*) FROM todoist_credential"),
+            i64::from(!unified_mcp)
+        );
+        if !unified_mcp {
+            assert_eq!(
+                column::<Vec<u8>>(&db.conn, "SELECT sealed FROM todoist_credential"),
+                [0x11, 0x22, 0x33]
+            );
+        }
+    }
 }

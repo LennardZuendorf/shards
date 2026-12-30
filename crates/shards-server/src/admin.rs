@@ -25,6 +25,9 @@ pub(crate) async fn serve(
     body: Bytes,
 ) -> Response {
     let path = uri.path().to_string();
+    if path == "/admin/todoist/credential" {
+        return crate::todoist::credential(hub, slot, method, body).await;
+    }
     // A body that is not JSON is refused by the route, as a missing one is.
     let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
     let streams = hub.clone();
@@ -247,6 +250,7 @@ fn issue(vault: &mut Vault, body: &Value) -> Result<Response, Refusal> {
     reply.insert("id".into(), id.into());
     reply.insert(token.kind.name().into(), token.name.into());
     reply.insert("scopes".into(), token.scopes.into());
+    reply.insert("created".into(), now.into());
     reply.insert("expires".into(), token.expires.into());
     if let Some(profile) = token.profile {
         reply.insert("profile".into(), profile.name().into());
