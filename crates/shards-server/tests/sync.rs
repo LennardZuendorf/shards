@@ -398,7 +398,14 @@ async fn a_deleted_task_stays_as_a_tombstone_and_can_be_restored_for_30_days() {
         let reply = restore(&hub, &device, body).await;
         assert_eq!(failed(&reply, 404, None), no_record);
     }
-    let shapes = ["{}", "null", "not json", r#"{"key":1}"#];
+    let shapes = [
+        "{}",
+        "null",
+        "not json",
+        r#"["t-gone"]"#,
+        r#"{"key":1}"#,
+        r#"{"key":"t-gone","key":"t-never"}"#,
+    ];
     for body in shapes.into_iter().chain([r#"{"key":"t-gone","extra":1}"#]) {
         let reply = restore(&hub, &device, body).await;
         assert_eq!(failed(&reply, 400, None), "the body must be {key}");
@@ -467,6 +474,7 @@ async fn conflict_copies_and_todoist_files_are_records_and_uploads_stop_once_tod
     let plain = "a file stem must be a plain file name";
     for (body, message) in [
         (json!({}), shape),
+        (json!([[{}]]), shape),
         (json!({"files": []}), shape),
         (json!({"files": {}, "more": 1}), shape),
         (json!({"files": {"../x": ""}}), plain),
@@ -476,10 +484,17 @@ async fn conflict_copies_and_todoist_files_are_records_and_uploads_stop_once_tod
         (json!({"files": {"": ""}}), plain),
         (json!({"files": {"good": "", "bad stem": ""}}), plain),
         (json!({"files": {"ok": 1}}), "a file must be text"),
+        (
+            json!({"files": {"ok": {"body": "text"}}}),
+            "a file must be text",
+        ),
     ] {
         let reply = upload(&hub, &device, &body).await;
         assert_eq!(failed(&reply, 400, None), message, "{body}");
     }
+    let duplicate = br#"{"files": {"would-write": "{}"}, "files": {}}"#;
+    let reply = exchange(&hub, "PUT", "/sync/todoist/files", &device, duplicate).await;
+    assert_eq!(failed(&reply, 400, None), shape);
     assert_eq!(rev(&sync(&hub, &device, 0, &[]).await), rev(&all));
 
     sql(

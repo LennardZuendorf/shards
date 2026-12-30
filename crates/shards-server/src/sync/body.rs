@@ -5,9 +5,11 @@ use std::collections::BTreeMap;
 use chrono::DateTime;
 use serde::de::{Error, SeqAccess, Visitor};
 use serde::Deserialize;
-use serde_json::{value::RawValue, Map, Value};
+use serde_json::value::RawValue;
 use shards::sync::record::Key;
 use shards::sync::Change;
+
+use crate::hub::json_object;
 
 const MAX_CHANGES: usize = 200;
 /// The largest revision a JSON number carries exactly.
@@ -20,12 +22,6 @@ pub(super) struct Request {
     /// Set exactly when there are changes.
     pub request: Option<String>,
     pub changes: Vec<Change>,
-}
-
-fn exactly<'a>(value: &'a Value, names: &[&str]) -> Option<&'a Map<String, Value>> {
-    let object = value.as_object()?;
-    (object.len() == names.len() && names.iter().all(|name| object.contains_key(*name)))
-        .then_some(object)
 }
 
 // Borrow field spans so the envelope has a fixed schema and each field can
@@ -54,17 +50,6 @@ struct Item<'a> {
     text: &'a RawValue,
     #[serde(borrow)]
     edited: &'a RawValue,
-}
-
-// Serde also accepts positional arrays for structs. Sync requires named fields.
-fn object<'a, T: Deserialize<'a>>(input: &'a str) -> Option<T> {
-    if !input.trim_start().starts_with('{') {
-        return None;
-    }
-    let mut decoder = serde_json::Deserializer::from_str(input);
-    let value = T::deserialize(&mut decoder).ok()?;
-    decoder.end().ok()?;
-    Some(value)
 }
 
 struct Batch;
@@ -101,7 +86,8 @@ fn rfc3339(text: &str) -> bool {
 }
 
 fn change(value: &RawValue) -> Result<Change, &'static str> {
-    let item: Item = object(value.get()).ok_or("a change must be {key, base, text, edited}")?;
+    let item: Item =
+        json_object(value.get().as_bytes()).ok_or("a change must be {key, base, text, edited}")?;
     let invalid = "key must be text, base and text must be text or null";
     let key = serde_json::from_str::<String>(item.key.get()).map_err(|_| invalid)?;
     let base = serde_json::from_str::<Option<String>>(item.base.get()).map_err(|_| invalid)?;
@@ -121,10 +107,8 @@ fn change(value: &RawValue) -> Result<Change, &'static str> {
 
 pub(super) fn request(body: &[u8]) -> Result<Request, &'static str> {
     use serde::Deserializer;
-    let fields: Envelope = std::str::from_utf8(body)
-        .ok()
-        .and_then(object)
-        .ok_or("the body must be {since, epoch, request, changes}")?;
+    let fields: Envelope =
+        json_object(body).ok_or("the body must be {since, epoch, request, changes}")?;
     let invalid = "epoch and request must be text or null";
     let epoch = serde_json::from_str::<Option<String>>(fields.epoch.get()).map_err(|_| invalid)?;
     let request =
@@ -154,9 +138,14 @@ pub(super) fn request(body: &[u8]) -> Result<Request, &'static str> {
 
 /// The key of `{key}`.
 pub(super) fn key(body: &[u8]) -> Option<String> {
-    let body: Value = serde_json::from_slice(body).ok()?;
-    exactly(&body, &["key"])?;
-    Some(body.get("key")?.as_str()?.to_string())
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct KeyBody {
+        key: String,
+    }
+
+    let body: KeyBody = json_object(body)?;
+    Some(body.key)
 }
 
 /// A file stem under `.shards/todoist/`, which may name the `deleted` folder.
@@ -169,18 +158,23 @@ fn stem(stem: &str) -> bool {
 
 /// The files of `{files: {stem: text}}`, all checked before any is written.
 pub(super) fn files(body: &[u8]) -> Result<BTreeMap<String, String>, &'static str> {
-    let body: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
-    let files = exactly(&body, &["files"])
-        .and_then(|fields| fields.get("files")?.as_object())
-        .ok_or("the body must be {files: {stem: text}}")?;
-    files
-        .iter()
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct FilesBody<'a> {
+        #[serde(borrow)]
+        files: BTreeMap<String, &'a RawValue>,
+    }
+
+    let body: FilesBody = json_object(body).ok_or("the body must be {files: {stem: text}}")?;
+    body.files
+        .into_iter()
         .map(|(name, text)| {
-            if !stem(name) {
+            if !stem(&name) {
                 return Err("a file stem must be a plain file name");
             }
-            let text = text.as_str().ok_or("a file must be text")?;
-            Ok((name.clone(), text.to_string()))
+            let text =
+                serde_json::from_str::<String>(text.get()).map_err(|_| "a file must be text")?;
+            Ok((name, text))
         })
         .collect()
 }

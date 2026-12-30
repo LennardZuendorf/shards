@@ -469,7 +469,10 @@ impl Laptop {
         self.f
             .files()
             .into_iter()
-            .filter(|p| p.starts_with("tasks/open/") || p.starts_with("tasks/done/"))
+            // The resident daemon can have a temporary file open during an atomic write.
+            .filter(|p| {
+                p.ends_with(".md") && (p.starts_with("tasks/open/") || p.starts_with("tasks/done/"))
+            })
             .collect()
     }
 }

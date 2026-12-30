@@ -57,7 +57,7 @@ jobs:
           persist-credentials: false
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
         with:
-          version: 12.6.0
+          version: 12.10.0
           package_json_file: apps/desktop/package.json
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
@@ -198,7 +198,7 @@ jobs:
   notify-tap:
     needs: publish
     if: ${{ !cancelled() && needs.publish.result == 'success' && !contains(github.ref_name, '-') }}
-    uses: LennardZuendorf/homebrew-tap/.github/workflows/notify.yml@main
+    uses: LennardZuendorf/homebrew-tap/.github/workflows/notify.yml@22c3de9e2cbe0274e880b5cdaf01a24afbd58651
     secrets:
       token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
 

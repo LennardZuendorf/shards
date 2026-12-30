@@ -9,10 +9,11 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{post, put};
 use axum::{Json, Router};
 use chrono::Utc;
-use serde_json::{json, Value};
+use serde::Deserialize;
+use serde_json::{json, value::RawValue, Number};
 
 use super::{cause, enabled, record};
-use crate::hub::{refused, Grant, Hub, Slot, TodoistSettings, Vault, WriteError};
+use crate::hub::{json_object, refused, Grant, Hub, Slot, TodoistSettings, Vault, WriteError};
 
 /// The largest integer a JSON number holds exactly.
 const MAX_INTERVAL_SECS: f64 = 9_007_199_254_740_991.0;
@@ -43,24 +44,26 @@ struct Wanted {
 }
 
 fn parse(raw: &[u8]) -> Result<Wanted, &'static str> {
-    let body: Value = serde_json::from_slice(raw).unwrap_or(Value::Null);
-    let (Some(enabled), Some(projects), Some(interval)) = (
-        body.get("enabled"),
-        body.get("projects"),
-        body.get("interval_secs"),
-    ) else {
-        return Err("the body must be {enabled, projects, interval_secs}");
-    };
-    let enabled = enabled.as_bool().ok_or("enabled must be true or false")?;
-    let projects = projects
-        .as_array()
-        .and_then(|names| {
-            let names = names.iter().map(|name| name.as_str().map(String::from));
-            names.collect::<Option<Vec<_>>>()
-        })
-        .ok_or("projects must be a list of names")?;
-    let interval = interval
-        .as_f64()
+    // Keep the existing field errors and ignore extensions from newer clients.
+    #[derive(Deserialize)]
+    struct SettingsBody<'a> {
+        #[serde(borrow)]
+        enabled: &'a RawValue,
+        #[serde(borrow)]
+        projects: &'a RawValue,
+        #[serde(borrow)]
+        interval_secs: &'a RawValue,
+    }
+
+    let body: SettingsBody =
+        json_object(raw).ok_or("the body must be {enabled, projects, interval_secs}")?;
+    let enabled = serde_json::from_str::<bool>(body.enabled.get())
+        .map_err(|_| "enabled must be true or false")?;
+    let projects = serde_json::from_str::<Vec<String>>(body.projects.get())
+        .map_err(|_| "projects must be a list of names")?;
+    let interval = serde_json::from_str::<Number>(body.interval_secs.get())
+        .ok()
+        .and_then(|number| number.as_f64())
         .filter(|n| n.fract() == 0.0 && (0.0..=MAX_INTERVAL_SECS).contains(n))
         .ok_or("interval_secs must be 0 or more")?;
     Ok(Wanted {

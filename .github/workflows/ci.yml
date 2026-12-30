@@ -25,7 +25,7 @@ env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
   NODE_VERSION: 24.15.0
-  PNPM_VERSION: 12.6.0
+  PNPM_VERSION: 12.10.0
 
 jobs:
   changes:

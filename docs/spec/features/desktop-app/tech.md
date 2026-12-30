@@ -3,7 +3,7 @@ type: feature-tech
 feature: desktop-app
 sibling: product.md
 parent: ../../tech/architecture/README.md
-updated: 2026-12-28
+updated: 2026-12-30
 ---
 
 # Feature: Desktop App — Architecture
@@ -15,7 +15,7 @@ Three new pieces over the synchronous core. **`crates/shards-host`** is a librar
 (`shards::mcp::tools::Server`) and adds 13 UI-only `host_*` tools (plus one alias) and a passive
 vault watcher; its binary `shards-host` serves the same calls over axum on 127.0.0.1
 (`POST /api/call/{tool}`, `GET /api/events` SSE) for browser mode, behind a Host/Origin/token
-guard. **`apps/desktop/src-tauri`** (package `shards-desktop`) is a thin Tauri 2.12 shell exposing
+guard. **`apps/desktop/src-tauri`** (package `shards-desktop`) is a thin Tauri 2.13 shell exposing
 one async command `shards_call` and forwarding watcher events as `vault://changed`.
 **`apps/desktop/src`** is the React 19 app; it talks to whichever transport is present
 (`isTauri()`), keeps server state in TanStack Query, and invalidates by space on change events.
@@ -646,7 +646,7 @@ delivery; release-mode timing budgets; a ≥ 60-phrase quick-add corpus with a 9
 | Risk | Mitigation |
 |---|---|
 | O(n²) readiness on `ready`/`blocked` lists at 5k tasks | The app never requests those filters; detail uses one `task_get`. The index-once fix sits in the core's task paths (task-model-v2/5) |
-| `cargo add tauri` pulls the 3.0 alpha | `~2.12` pin; plugins pinned `2.x`; JS `@tauri-apps/api ~2.12.4` |
+| `cargo add tauri` pulls the 3.0 alpha | `~2.13` pin; plugins pinned `2.x`; JS `@tauri-apps/api ~2.13.0` |
 | Dropped FSEvents on iCloud or Dropbox vaults | SSE reconnect invalidates everything. Gap: `refetchOnWindowFocus` is off |
 | Human and agent edit the same body | Task bodies: `expect_sha256` refusal, the `conflict` kind and the kept draft (landed 2026-11-23). Note and memory bodies take the same baseline (2026-12-27) |
 | Undo overwrites a write made since | Gap: undo is not hash-guarded; delete undo is create-only, so it cannot clobber |

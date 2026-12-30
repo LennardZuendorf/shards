@@ -14,8 +14,8 @@ use crate::keys;
 use crate::vault::{now_ms, Faults, StartError};
 
 pub(crate) use crate::bridge;
-pub(crate) use crate::http::bearer;
 pub(crate) use crate::http::problem as refused;
+pub(crate) use crate::http::{bearer, json_object};
 pub use crate::keys::principal;
 pub(crate) use crate::vault::Record;
 pub use crate::vault::{SharedVault, TodoistSettings, Vault, WriteError};
