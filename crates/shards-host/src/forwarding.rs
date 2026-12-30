@@ -211,9 +211,12 @@ fn execute(host: &Host, link: &Link, ticket: &Ticket) -> Result<()> {
                 return adopt(host, link, ticket, config, principal);
             }
             if ticket.tool == "shards_asset_attach" && !ticket.operation_id.is_empty() {
-                if let Err(error) = note_attachment(host, &config, &principal, ticket) {
-                    return Ok(errors::failure(&error));
-                }
+                return Ok(
+                    match note_attachment(host, link, &config, &principal, ticket) {
+                        Ok(value) => errors::success(&value, false),
+                        Err(_) => errors::failure(&asset_unavailable()),
+                    },
+                );
             }
             if matches!(ticket.tool.as_str(), ASSET_RESERVE | ASSET_FINALIZE) {
                 return Ok(
@@ -461,10 +464,11 @@ fn state_path(path: &Path) -> Result<()> {
 // recreate a note edit. The normal attach path checks ownership again under lock.
 fn note_attachment(
     host: &Host,
+    link: &Link,
     cfg: &Config,
     principal: &Principal,
     ticket: &Ticket,
-) -> Result<()> {
+) -> Result<Json> {
     let dir = cfg.vault().join(".shards").join("forward-note-assets");
     state_path(&dir)?;
     fs::DirBuilder::new()
@@ -482,30 +486,31 @@ fn note_attachment(
             .as_bytes(),
     );
     if !ticket.reconcile {
-        return atomic_write(&path, &json!({"binding":binding}).to_string());
+        atomic_write(&path, &json!({"binding":binding}).to_string())?;
+    } else {
+        let saved: Json =
+            serde_json::from_str(&fs::read_to_string(path).map_err(|_| asset_unavailable())?)
+                .map_err(|_| asset_unavailable())?;
+        if saved["binding"] != binding {
+            return Err(asset_unavailable());
+        }
     }
-    let saved: Json =
-        serde_json::from_str(&fs::read_to_string(path).map_err(|_| asset_unavailable())?)
-            .map_err(|_| asset_unavailable())?;
-    if saved["binding"] != binding {
-        return Err(asset_unavailable());
-    }
-    let note = host
-        .call_principal(
-            cfg.clone(),
-            "shards_note_get",
-            &json!({"id":ticket.arguments["target"]}),
-            principal.clone(),
-        )
-        .map_err(|_| asset_unavailable())?;
-    if note["value"]["id"] != ticket.arguments["target"]
-        || !note["value"]["body"]
-            .as_str()
-            .is_some_and(|body| body.contains(&format!("![[{blob}]]")))
-    {
-        return Err(asset_unavailable());
-    }
-    Ok(())
+    assets::attach_linked_note(
+        cfg,
+        principal,
+        &ticket.arguments,
+        &reservation,
+        ticket.reconcile,
+        || {
+            let ack = link
+                .client
+                .forward(&json!({"op":"note_finalize","lease":link.lease,"id":ticket.id}))?;
+            if ack["ok"] != true || admit(host, link, principal).is_none() {
+                return Err(asset_unavailable());
+            }
+            Ok(())
+        },
+    )
 }
 
 fn save_phase(path: &Path, phase: &AssetPhase) -> Result<()> {

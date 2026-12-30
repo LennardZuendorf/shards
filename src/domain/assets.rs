@@ -455,6 +455,7 @@ fn attach_note(
     target: &str,
     block: &str,
     section: Option<&str>,
+    repair_only: bool,
 ) -> Result<String> {
     let note_id = notes::get(cfg, target)?.item.id;
     let _guard = hold(&entity_lock(cfg.root(Space::Notes)?, &note_id)?)?;
@@ -468,6 +469,10 @@ fn attach_note(
         principal.check_write(&cfg.spaces, &path, &doc.meta)?;
     }
     let add_embed = !doc.body.contains(block);
+    // A repair may finish the edges but cannot undo an intentional local removal.
+    if repair_only && (add_embed || note_id != target) {
+        return Err(link_denied());
+    }
     if add_embed {
         doc.body = match section {
             Some(heading) => crate::text::append_under_section(&doc.body, block, heading),
@@ -507,7 +512,7 @@ pub fn attach(cfg: &Config, id: &str, target: &str, section: Option<&str>) -> Re
         if let Some(principal) = cfg.spaces.principal() {
             principal.check_write(&cfg.spaces, &view.path, &view.item.meta)?;
         }
-        attach_note(cfg, id, target, &block, section)?
+        attach_note(cfg, id, target, &block, section, false)?
     } else {
         let path = target_path(cfg, space, target)?;
         let body = crate::mcp::remote::read_doc(cfg, &path)
@@ -682,6 +687,54 @@ pub fn attach_parent(
         }
     }
     Ok(serde_json::json!({"linked": true}))
+}
+
+/// A device owns both records for note attachments. Recheck the live grant after
+/// the note commit and before finalizing the reserved sidecar.
+pub fn attach_linked_note(
+    cfg: &Config,
+    principal: &crate::mcp::remote::Principal,
+    args: &serde_json::Value,
+    reservation: &serde_json::Value,
+    repair_only: bool,
+    confirm: impl FnOnce() -> Result<()>,
+) -> Result<serde_json::Value> {
+    let (id, blob, revision) = link_version(reservation)?;
+    let target = link_arg(args, "target")?;
+    if !target.starts_with("n-") || link_arg(args, "asset_id")? != id {
+        return Err(link_denied());
+    }
+    let section = match &args["section"] {
+        serde_json::Value::Null => None,
+        serde_json::Value::String(value) => Some(value.as_str()),
+        _ => return Err(link_denied()),
+    };
+    let mut cfg = cfg.clone();
+    cfg.spaces.set_principal(Some(principal.clone()));
+    principal.authorize(&cfg, "shards_asset_attach", args)?;
+    let block = format!("![[{blob}]]");
+    let note = attach_note(&cfg, id, target, &block, section, repair_only)?;
+    let _guard = hold(&entity_lock(root(&cfg)?, id)?)?;
+    let (path, mut doc, item) = link_sidecar(&cfg, id)?;
+    if item.blob != blob
+        || sha256_hex(doc.origin.as_deref().ok_or_else(link_denied)?.as_bytes()) != revision
+    {
+        return Err(link_denied());
+    }
+    confirm()?;
+    if edit_related(&mut doc.meta, &note, true)
+        && !crate::fm::replace_doc(
+            &cfg.spaces,
+            &path,
+            &ordered(&ASSET_FIELDS, &doc),
+            doc.origin.as_deref(),
+        )?
+    {
+        return Err(link_denied());
+    }
+    let mut answer = crate::render::entry(&doc.meta, ASSET_FIELDS.fields(), None, None);
+    crate::mcp::remote::redact(&cfg, "shards_asset_attach", &mut answer);
+    Ok(answer)
 }
 
 /// Commit the linked sidecar after checking the reserved revision. A replay of an already
@@ -1235,6 +1288,31 @@ mod tests {
         .unwrap();
         cfg.spaces.set_principal(Some(principal));
         cfg
+    }
+
+    #[test]
+    fn linked_note_repair_respects_revocation_and_removed_embeds() {
+        let v = vault();
+        let note = notes::create(&v.cfg, "Alpha", NewNote::default()).unwrap();
+        let asset = add_file(&v, "photo.png", b"bytes");
+        let cfg = note_attachment_config(v.cfg.vault());
+        let p = cfg.spaces.principal().unwrap();
+        let args = serde_json::json!({"asset_id":asset.id,"target":note.id});
+        let reservation = reserve_link(&cfg, p, &args).unwrap();
+        let path = notes::resolve(&cfg, &note.id).unwrap();
+        let original = std::fs::read(&path).unwrap();
+        assert!(
+            attach_linked_note(&cfg, p, &args, &reservation, false, || Err(link_denied())).is_err()
+        );
+        assert!(get(&cfg, &asset.id).unwrap().item.related.is_empty());
+        assert!(notes::get(&cfg, &note.id)
+            .unwrap()
+            .body
+            .contains(&asset.blob));
+        std::fs::write(&path, &original).unwrap();
+        assert!(attach_linked_note(&cfg, p, &args, &reservation, true, || Ok(())).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        assert!(get(&cfg, &asset.id).unwrap().item.related.is_empty());
     }
 
     #[test]

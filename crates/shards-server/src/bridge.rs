@@ -275,6 +275,13 @@ impl Bridge {
         }
         if v["op"] == "start" && !j.started {
             j.start(vault)?;
+        } else if v["op"] == "note_finalize"
+            && j.started
+            && j.payload["tool"] == "shards_asset_attach"
+            && !j.reply.is_closed()
+        {
+            // Device lease and both grants were just confirmed under the vault lock.
+            return Ok(json!({"ok":true}));
         } else if v["op"] == "admit_item"
             && j.started
             && j.payload["tool"] == "shards_note_adopt"
