@@ -57,7 +57,7 @@ vi.mock("@/lib/hooks", () => ({
 vi.mock("@/lib/query", () => ({ useConnection: () => "live" }));
 vi.mock("@/components/ui/tooltip", () => ({
   Tooltip: ({ children }: { children?: unknown }) => <>{children}</>,
-  TooltipTrigger: ({ children }: { children?: unknown }) => <>{children}</>,
+  TooltipTrigger: ({ render }: { render?: unknown }) => <>{render}</>,
   TooltipContent: () => null,
 }));
 vi.mock("@/app/routes", () => ({

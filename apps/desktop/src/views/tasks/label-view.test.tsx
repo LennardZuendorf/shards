@@ -79,7 +79,7 @@ vi.mock("@/components/task/FilterChips", () => ({ FilterChips: () => null }));
 vi.mock("@/components/task/LabelMenu", () => ({ LabelMenuItems: () => null, LabelDialogs: () => null }));
 vi.mock("@/components/ui/dropdown-menu", () => ({
   DropdownMenu: ({ children }: { children: unknown }) => <>{children}</>,
-  DropdownMenuTrigger: ({ children }: { children: unknown }) => <>{children}</>,
+  DropdownMenuTrigger: ({ render }: { render: unknown }) => <>{render}</>,
   DropdownMenuContent: ({ children }: { children: unknown }) => <>{children}</>,
 }));
 

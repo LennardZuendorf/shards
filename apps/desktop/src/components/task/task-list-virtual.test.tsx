@@ -53,6 +53,7 @@ beforeEach(() => {
   root = createRoot(main);
 });
 afterEach(async () => {
+  vi.restoreAllMocks();
   await act(async () => root.unmount());
   document.body.innerHTML = "";
 });
@@ -111,6 +112,8 @@ describe("a long table", () => {
   };
   let restore: (() => void)[] = [];
   beforeEach(() => {
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600);
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(800);
     restore = [sized("offsetHeight", 36), sized("offsetWidth", 800)];
   });
   afterEach(() => restore.forEach((undo) => undo()));

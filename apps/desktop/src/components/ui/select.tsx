@@ -9,7 +9,17 @@ import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react"
 function Select({ onValueChange, ...props }: Omit<SelectPrimitive.Root.Props<string>, "onValueChange"> & {
   onValueChange: (value: string) => void
 }) {
-  return <SelectPrimitive.Root {...props} onValueChange={value => { if (value !== null) onValueChange(value) }} />
+  // Keep the option labels (including project names and avatars) in a closed trigger.
+  const items = Object.create(null) as Record<string, React.ReactNode>
+  React.Children.forEach(props.children, content => {
+    if (!React.isValidElement<{ children: React.ReactNode }>(content) || content.type !== SelectContent) return
+    React.Children.forEach(content.props.children, item => {
+      if (React.isValidElement<{ value: string; children: React.ReactNode }>(item) && item.type === SelectItem) {
+        items[item.props.value] = item.props.children
+      }
+    })
+  })
+  return <SelectPrimitive.Root items={items} {...props} onValueChange={value => { if (value !== null) onValueChange(value) }} />
 }
 
 function SelectGroup({ className, ...props }: SelectPrimitive.Group.Props) {
@@ -51,13 +61,9 @@ function SelectTrigger({
       {...props}
     >
       {children}
-      <SelectPrimitive.Icon
-        render={
-          <ChevronDownIcon
-            className="text-muted-foreground size-4 pointer-events-none"
-          />
-        }
-      />
+      <SelectPrimitive.Icon>
+        <ChevronDownIcon className="text-muted-foreground size-4 pointer-events-none" />
+      </SelectPrimitive.Icon>
     </SelectPrimitive.Trigger>
   )
 }

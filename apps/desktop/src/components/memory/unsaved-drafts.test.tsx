@@ -46,7 +46,7 @@ const type = (el: HTMLInputElement, value: string) => act(async () => {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(el, value);
   el.dispatchEvent(new Event("input", { bubbles: true }));
 });
-const press = (el: Element, key: string) => act(async () => void el.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })));
+const activate = (el: HTMLElement) => act(async () => void el.click());
 
 describe("unsaved drafts", () => {
   it("clears the custom expiry flag once it is saved and the input is gone", async () => {
@@ -54,7 +54,7 @@ describe("unsaved drafts", () => {
     await draw(detail());
     const change = () => [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Change");
     await vi.waitFor(() => expect(change()).toBeDefined());
-    await press(change()!, "Enter");
+    await activate(change()!);
     const custom = [...document.querySelectorAll('[role="menuitem"]')].find((i) => i.textContent === "Custom…") as HTMLElement;
     await act(async () => custom.click());
     const input = document.querySelector<HTMLInputElement>('input[placeholder="7d, 2w, 2026-12-01"]')!;
@@ -78,9 +78,9 @@ describe("unsaved drafts", () => {
     await draw(<MemoryDialog open onOpenChange={() => {}} />);
     if (selector.includes("2w")) {
       const trigger = [...document.querySelectorAll<HTMLElement>('[role="combobox"]')].find((t) => t.textContent?.includes("Never"))!;
-      await press(trigger, "Enter");
+      await activate(trigger);
       const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((o) => /custom/i.test(o.textContent ?? ""))!;
-      await press(option, "Enter");
+      await activate(option);
     }
     expect(hasUnsaved()).toBe(false);
     await type(document.querySelector<HTMLInputElement>(selector)!, "x");

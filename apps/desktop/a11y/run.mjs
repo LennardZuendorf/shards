@@ -41,7 +41,7 @@ const ELISION_ALLOWLIST_LINE_CLAMP = '[class*="line-clamp-"]';
 // Tailwind sr-only content is intentionally clipped visually and remains available to assistive technology.
 const ELISION_ALLOWLIST_SCREEN_READER = '[class~="sr-only"]';
 const normalizeTarget = (target) => target
-  .map((part) => part.replace(/#radix-[^ ]+/g, "#radix-id").replace(/\[aria-controls="[^"]+"\]/g, '[aria-controls="radix-id"]'))
+  .map((part) => part.replace(/#base-ui-[^ ]+/g, "#base-ui-id").replace(/\[aria-controls="[^"]+"\]/g, '[aria-controls="base-ui-id"]'))
   .join(" ");
 const pressMod = async (page, key) => page.keyboard.press(`${await page.evaluate(() => /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent) ? "Meta" : "Control")}+${key}`);
 

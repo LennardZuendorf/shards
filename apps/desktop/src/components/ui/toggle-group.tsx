@@ -10,7 +10,6 @@ import { toggleVariants } from "@/components/ui/toggle"
 
 const ToggleGroupContext = React.createContext<
   VariantProps<typeof toggleVariants> & {
-    highlightClassName?: string
     spacing?: number
     orientation?: "horizontal" | "vertical"
   }
@@ -30,12 +29,10 @@ function ToggleGroup({
   children,
   value,
   onValueChange,
-  highlightClassName,
   ...props
 }: Omit<ToggleGroupPrimitive.Props, "value" | "onValueChange"> & {
   value: string
   onValueChange: (value: string) => void
-  highlightClassName?: string
 } &
   VariantProps<typeof toggleVariants> & {
     spacing?: number
@@ -49,7 +46,7 @@ function ToggleGroup({
       data-variant={variant}
       data-size={size}
       data-spacing={spacing}
-      data-orientation={orientation}
+      orientation={orientation}
       style={{ "--gap": spacing } as React.CSSProperties}
       className={cn(
         "rounded-lg data-[size=sm]:rounded-[min(var(--radius-md),10px)] group/toggle-group flex w-fit flex-row items-center gap-[--spacing(var(--gap))] data-vertical:flex-col data-vertical:items-stretch",
@@ -58,7 +55,7 @@ function ToggleGroup({
       {...props}
     >
       <ToggleGroupContext.Provider
-        value={{ variant, size, spacing, orientation, highlightClassName }}
+        value={{ variant, size, spacing, orientation }}
       >
         {children}
       </ToggleGroupContext.Provider>
@@ -87,7 +84,6 @@ function ToggleGroupItem({
           variant: context.variant || variant,
           size: context.size || size,
         }),
-        context.highlightClassName && "data-pressed:bg-(--sh-selection)",
         className
       )}
       {...props}

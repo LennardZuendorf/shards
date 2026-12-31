@@ -52,7 +52,11 @@ afterEach(() => {
 const dialogButtons = () => [...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')];
 
 describe("scratch conflict dialog", () => {
-  beforeEach(async () => { await act(async () => store.write("scratch-conflict", pad)); });
+  beforeEach(async () => {
+    await act(async () => store.write("scratch-conflict", pad));
+    // Base UI schedules initial focus after mounting the portal.
+    await vi.waitFor(() => expect(document.activeElement).toBe(dialogButtons()[0]));
+  });
 
   it("offers three separate choices with Keep editing focused", () => {
     expect(dialogButtons().map((b) => b.textContent)).toEqual(["Keep editing", "Discard & reload", "Overwrite anyway"]);

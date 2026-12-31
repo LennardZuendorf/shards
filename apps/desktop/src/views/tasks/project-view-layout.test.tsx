@@ -78,7 +78,7 @@ vi.mock("@/components/task/section-store", () => ({
 }));
 vi.mock("@/components/ui/dropdown-menu", () => ({
   DropdownMenu: ({ children }: { children: unknown }) => <>{children}</>,
-  DropdownMenuTrigger: ({ children }: { children: unknown }) => <>{children}</>,
+  DropdownMenuTrigger: ({ render }: { render: unknown }) => <>{render}</>,
   DropdownMenuContent: ({ children }: { children: unknown }) => <>{children}</>,
   DropdownMenuSeparator: () => null,
   DropdownMenuCheckboxItem: ({ children, checked, onCheckedChange, ...props }: { children: React.ReactNode; checked: boolean; onCheckedChange: (value: boolean) => void; "aria-label": string }) => <button role="menuitemcheckbox" aria-checked={checked} onClick={() => onCheckedChange(!checked)} {...props}>{children}</button>,

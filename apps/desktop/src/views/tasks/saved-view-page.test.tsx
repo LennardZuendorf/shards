@@ -88,7 +88,7 @@ vi.mock("@/components/task/DisplayMenu", () => ({
 vi.mock("@/components/views/ViewMenu", () => ({ ViewMenuItems: () => null, ViewDialogs: () => null }));
 vi.mock("@/components/ui/dropdown-menu", () => ({
   DropdownMenu: ({ children }: { children?: ReactNode }) => <>{children}</>,
-  DropdownMenuTrigger: ({ children }: { children?: ReactNode }) => <>{children}</>,
+  DropdownMenuTrigger: ({ render }: { render?: ReactNode }) => <>{render}</>,
   DropdownMenuContent: () => null,
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
