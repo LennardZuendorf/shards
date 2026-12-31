@@ -24,7 +24,7 @@ import { SyncBadge } from "@/components/todoist/SyncBadge";
 import { PriorityCheckbox } from "@/components/shared/PriorityCheckbox";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { openTask, useDetail } from "@/app/detail";
 import { guessMemberKind } from "@/lib/api/host";
@@ -157,10 +157,10 @@ function InlineTitle({ task, actions, onDone }: { task: Task; actions: TaskActio
   );
 }
 
-function HoverAction({ label, children }: { label: string; children: ReactNode }) {
+function HoverAction({ label, children }: { label: string; children: React.ReactElement }) {
   return (
     <Tooltip>
-      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipTrigger render={children} />
       <TooltipContent side="top" className="text-xs">
         {label}
       </TooltipContent>
@@ -169,7 +169,7 @@ function HoverAction({ label, children }: { label: string; children: ReactNode }
 }
 
 const iconBtn =
-  "inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-foreground/[0.06] data-[state=open]:text-foreground";
+  "inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-popup-open:bg-foreground/[0.06] data-popup-open:text-foreground";
 
 function TaskRowImpl({
   task,
@@ -509,7 +509,7 @@ function TaskRowImpl({
   if (drag?.isOverlay) return body;
   return (
     <ContextMenu>
-      <ContextMenuTrigger asChild>{body}</ContextMenuTrigger>
+      <ContextMenuTrigger render={body} />
       <ContextMenuContent className="w-60">
         <TaskMenuItems task={task} actions={actions} kind="context" />
       </ContextMenuContent>
@@ -521,23 +521,23 @@ export const TaskRow = memo(TaskRowImpl);
 
 /** The picker the keyboard opened on this row (`v` project, `s` date, `l` labels, `a` assign). */
 export function RowPickerPopover({ task, actions, anchor = "right-24 bottom-0 h-px w-px", align = "end" }: { task: Task; actions: TaskActions; anchor?: string; align?: "start" | "end" }) {
+  const pickerAnchor = useRef<HTMLSpanElement>(null);
   const kind = useRowPicker(task.id);
   const close = () => openRowPicker(null);
   if (!kind) return null;
   return (
     <Popover open onOpenChange={(o) => !o && close()}>
-      <PopoverAnchor asChild>
-        <span aria-hidden data-picker-anchor="" className={cn("pointer-events-none absolute", anchor)} />
-      </PopoverAnchor>
+        <span ref={pickerAnchor} aria-hidden data-picker-anchor="" className={cn("pointer-events-none absolute", anchor)} />
       <PopoverContent
+        anchor={pickerAnchor}
         align={align}
-        className="max-h-(--radix-popover-content-available-height) w-auto overflow-y-auto p-0"
+        className="max-h-(--available-height) w-auto overflow-y-auto p-0"
         onClick={(e) => e.stopPropagation()}
         onDoubleClick={(e) => e.stopPropagation()}
-        onCloseAutoFocus={(e) => {
+        finalFocus={() => {
           // Back to the row, so j/k and the next shortcut keep working.
-          e.preventDefault();
           select(task.id, { focus: true });
+          return false;
         }}
       >
         {kind === "project" && (

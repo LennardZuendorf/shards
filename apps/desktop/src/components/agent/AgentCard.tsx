@@ -62,7 +62,7 @@ function ReassignMenu({ task }: { task: Task }) {
         {members
           .filter((m) => m.id !== task.owner)
           .map((m) => (
-            <DropdownMenuItem key={m.id} onSelect={() => void reassign(m.id)}>
+            <DropdownMenuItem key={m.id} onClick={() => void reassign(m.id)}>
               <Avatar id={m.id} kind={m.kind} name={m.name} color={m.color} avatar={m.avatar} size="xs" /> {m.name}
               {m.kind === "agent" && <span className="ml-auto text-xs text-muted-foreground">agent</span>}
             </DropdownMenuItem>
@@ -101,26 +101,22 @@ export function TaskMini({ task, variant, ready, projectTitle }: { task: Task; v
       <span className="hidden shrink-0 items-center gap-0.5 group-hover/task:flex group-focus-within/task:flex">
         {task.status === "claimed" && task.claimed_by && (
           <Tooltip>
-            <TooltipTrigger asChild>
-              <Button variant="ghost" size="icon-xs" aria-label="Release claim" onClick={() => claim.mutate({ task, claimer: task.claimed_by ?? undefined, release: true })}>
+            <TooltipTrigger render={<Button variant="ghost" size="icon-xs" aria-label="Release claim" onClick={() => claim.mutate({ task, claimer: task.claimed_by ?? undefined, release: true })}>
                 <ShardsGlyph.release />
-              </Button>
-            </TooltipTrigger>
+              </Button>} />
             <TooltipContent>Release — back to the queue</TooltipContent>
           </Tooltip>
         )}
         <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon-xs" aria-label="Task actions">
+          <DropdownMenuTrigger render={<Button variant="ghost" size="icon-xs" aria-label="Task actions">
               <MoreHorizontalIcon />
-            </Button>
-          </DropdownMenuTrigger>
+            </Button>} />
           <DropdownMenuContent align="end" className="w-48">
-            <DropdownMenuItem onSelect={() => openTask(task.id)}>
+            <DropdownMenuItem onClick={() => openTask(task.id)}>
               <ShardsGlyph.note /> Open task
             </DropdownMenuItem>
             {task.status === "claimed" && task.claimed_by && (
-              <DropdownMenuItem onSelect={() => claim.mutate({ task, claimer: task.claimed_by ?? undefined, release: true })}>
+              <DropdownMenuItem onClick={() => claim.mutate({ task, claimer: task.claimed_by ?? undefined, release: true })}>
                 <ShardsGlyph.release /> Release claim
               </DropdownMenuItem>
             )}
@@ -233,24 +229,22 @@ export function AgentCard({ card, now, readyIds, projectTitle, expanded, isMe, u
         <div className="flex items-center gap-1">
           {agent && <StatusBadge {...stateBadge(card)} />}
           <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon-sm" aria-label={`${m.name} actions`}>
+            <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={`${m.name} actions`}>
                 <MoreHorizontalIcon />
-              </Button>
-            </DropdownMenuTrigger>
+              </Button>} />
             <DropdownMenuContent align="end" className="w-56">
               <DropdownMenuLabel className="text-xs text-muted-foreground">{m.name}</DropdownMenuLabel>
-              <DropdownMenuItem onSelect={() => onAssign(m)}>
+              <DropdownMenuItem onClick={() => onAssign(m)}>
                 <UserPlusIcon /> Assign existing task…
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => openQuickAdd({ owner: m.id })}>
+              <DropdownMenuItem onClick={() => openQuickAdd({ owner: m.id })}>
                 <ShardsGlyph.add /> New task for {m.name}…
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => navigate(`${paths.memories()}?owner=${encodeURIComponent(m.id)}`)}>
+              <DropdownMenuItem onClick={() => navigate(`${paths.memories()}?owner=${encodeURIComponent(m.id)}`)}>
                 <ShardsGlyph.memory /> Memories ({unread?.has("memories") ? "—" : card.memories})
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => navigate(paths.scratch(m.id))}>
+              <DropdownMenuItem onClick={() => navigate(paths.scratch(m.id))}>
                 <ShardsGlyph.scratch /> Scratchpads ({unread?.has("scratch") ? "—" : card.scratch})
               </DropdownMenuItem>
             </DropdownMenuContent>

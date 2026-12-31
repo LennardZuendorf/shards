@@ -98,8 +98,7 @@ export function ScopeBadge({ scope, showShared = false, className }: { scope: st
   const Icon = priv ? LockIcon : UsersIcon;
   return (
     <Tooltip>
-      <TooltipTrigger asChild>
-        <span
+      <TooltipTrigger render={<span
           className={cn(
             "inline-flex h-5 items-center gap-1 rounded-md px-1.5 text-xs font-medium",
             priv ? "bg-muted text-foreground" : "bg-muted text-muted-foreground",
@@ -108,8 +107,7 @@ export function ScopeBadge({ scope, showShared = false, className }: { scope: st
         >
           <Icon className="size-3" />
           {priv ? "Private" : scope === "shared" ? "Shared" : scope}
-        </span>
-      </TooltipTrigger>
+        </span>} />
       <TooltipContent className="max-w-64 text-xs">
         {priv
           ? "Hidden from other agents’ lists and recall. Not a permission: anyone with the vault can read the file."

@@ -198,7 +198,7 @@ export function NotesView() {
             <div className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
               {!treeDocked && all.length > 0 && (
                 <Popover open={treePopoverOpen} onOpenChange={setTreePopoverOpen}>
-                  <PopoverTrigger asChild><Button variant="ghost" size="sm">Folders &amp; tags</Button></PopoverTrigger>
+                  <PopoverTrigger render={<Button variant="ghost" size="sm">Folders &amp; tags</Button>} />
                   <PopoverContent align="start" className="h-80 w-64 p-0">
                     <NotesTree folders={folderTree} tags={tagTree} expanded={expanded} onExpandedChange={setExpanded} selection={{ folder, tag }} onSelect={(selection) => { setSelection(selection); setTreePopoverOpen(false); }} mode={prefs.mode} onModeChange={mode => setPrefs(p => ({ ...DEFAULT_PREFS, ...p, mode }))} />
                   </PopoverContent>
@@ -240,9 +240,7 @@ export function NotesView() {
                 title="No Markdown files in notes"
                 description="Notes you write in any editor appear here."
                 action={
-                  <Button asChild variant="outline" size="sm">
-                    <a href={`#${paths.settings()}`}>Open Settings</a>
-                  </Button>
+                  <Button  variant="outline" size="sm" nativeButton={false} render={<a href={`#${paths.settings()}`}>Open Settings</a>} />
                 }
               />
             ) : unsearched ? (

@@ -14,12 +14,10 @@ function Pop({ icon, label, children }: { icon: ReactNode; label: string; childr
   const [open, setOpen] = useState(false);
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button variant="ghost" size="sm" className="gap-1.5" aria-label={label} title={label}>
+      <PopoverTrigger render={<Button variant="ghost" size="sm" className="gap-1.5" aria-label={label} title={label}>
           {icon}
           <span className="hidden @3xl/view:inline">{label}</span>
-        </Button>
-      </PopoverTrigger>
+        </Button>} />
       <PopoverContent side="top" align="center" className="w-auto p-0">
         {children(() => setOpen(false))}
       </PopoverContent>
@@ -108,12 +106,10 @@ export function BulkBar() {
         {(close) => <ScheduleContent due={null} onPick={(d) => (bulk.schedule(d), close())} onDone={close} />}
       </Pop>
       <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="sm" className="gap-1.5" aria-label="Priority" title="Priority">
+        <DropdownMenuTrigger render={<Button variant="ghost" size="sm" className="gap-1.5" aria-label="Priority" title="Priority">
             <FlagIcon />
             <span className="hidden @3xl/view:inline">Priority</span>
-          </Button>
-        </DropdownMenuTrigger>
+          </Button>} />
         <DropdownMenuContent side="top" className="w-44">
           <PriorityItems value={null} onPick={bulk.setPriority} />
         </DropdownMenuContent>

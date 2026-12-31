@@ -184,13 +184,12 @@ function ResponsiveDetailPane() {
           }}
           // Focus the first control (title field, close button …), not the panel itself, so the
           // focus ring lands on something the user can act on.
-          onOpenAutoFocus={(e) => {
-            e.preventDefault();
+          initialFocus={() => {
             if (drafts?.wasEditing()) {
               requestAnimationFrame(() => drafts.restore());
-              return;
+              return false;
             }
-            const root = e.currentTarget as HTMLElement | null;
+            const root = document.querySelector<HTMLElement>("[data-detail-root]");
             // The renderer may still be loading: retry briefly until a control exists.
             let tries = 0;
             const tick = () => {
@@ -201,6 +200,7 @@ function ResponsiveDetailPane() {
               else if (tries++ < 20) window.setTimeout(tick, 50);
             };
             requestAnimationFrame(tick);
+            return false;
           }}
         >
           <SheetTitle className="sr-only">Details</SheetTitle>

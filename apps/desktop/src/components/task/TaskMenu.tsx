@@ -36,7 +36,7 @@ import { startEditing } from "./selection";
 import { openLabel, openTaskWith, useOpenTargets } from "@/components/shared/open-in";
 
 interface Kit {
-  Item: ComponentType<{ onSelect?: (e: Event) => void; className?: string; children?: ReactNode; variant?: "default" | "destructive" }>;
+  Item: ComponentType<{ onClick?: (e: React.MouseEvent) => void; className?: string; children?: ReactNode; variant?: "default" | "destructive" }>;
   Sep: ComponentType;
   Label: ComponentType<{ className?: string; children?: ReactNode }>;
   Sub: ComponentType<{ children?: ReactNode }>;
@@ -74,10 +74,10 @@ export function TaskMenuItems({ task, actions, kind }: { task: Task; actions: Ta
   const { primary: openTarget } = useOpenTargets();
   return (
     <>
-      <K.Item onSelect={() => openTask(task.id)} className="gap-2">
+      <K.Item onClick={() => openTask(task.id)} className="gap-2">
         <PanelRightOpenIcon /> Open details <K.Shortcut>↵</K.Shortcut>
       </K.Item>
-      <K.Item onSelect={() => startEditing(task.id)} className="gap-2">
+      <K.Item onClick={() => startEditing(task.id)} className="gap-2">
         <PencilIcon /> Rename <K.Shortcut>R</K.Shortcut>
       </K.Item>
       <K.Sep />
@@ -86,7 +86,7 @@ export function TaskMenuItems({ task, actions, kind }: { task: Task; actions: Ta
         {quickDates().map((q) => (
           <K.Item
             key={q.label}
-            onSelect={() => actions.schedule(task, q.date ? moveDueToDay(task.due, q.date) : null)}
+            onClick={() => actions.schedule(task, q.date ? moveDueToDay(task.due, q.date) : null)}
             className="size-8 justify-center p-0"
           >
             <span title={q.label} className="contents">
@@ -98,7 +98,7 @@ export function TaskMenuItems({ task, actions, kind }: { task: Task; actions: Ta
       <K.Label className="pb-0 text-xs text-muted-foreground">Priority</K.Label>
       <div className="flex items-center gap-0.5 px-1.5 py-1">
         {(["urgent", "high", "normal", "low"] as const).map((p, i) => (
-          <K.Item key={p} onSelect={() => actions.setPriority(task, p)} className={cn("size-8 justify-center p-0", task.priority === p && "bg-accent")}>
+          <K.Item key={p} onClick={() => actions.setPriority(task, p)} className={cn("size-8 justify-center p-0", task.priority === p && "bg-accent")}>
             <span title={`P${i + 1}`} className="contents">
               <FlagIcon
                 className={cn(
@@ -142,19 +142,19 @@ export function TaskMenuItems({ task, actions, kind }: { task: Task; actions: Ta
       </K.Sub>
       {!done &&
         (task.status === "claimed" ? (
-          <K.Item onSelect={() => actions.release(task)} className="gap-2">
+          <K.Item onClick={() => actions.release(task)} className="gap-2">
             <ShardsGlyph.release /> {claimedByMe ? "Release" : `Release from ${task.claimed_by}`}
           </K.Item>
         ) : (
-          <K.Item onSelect={() => actions.claim(task)} className="gap-2">
+          <K.Item onClick={() => actions.claim(task)} className="gap-2">
             <ShardsGlyph.claim /> Claim as me
           </K.Item>
         ))}
-      <K.Item onSelect={() => void actions.duplicate(task)} className="gap-2">
+      <K.Item onClick={() => void actions.duplicate(task)} className="gap-2">
         <CopyIcon /> Duplicate
       </K.Item>
       <K.Item
-        onSelect={() => {
+        onClick={() => {
           void navigator.clipboard?.writeText(task.id).then(
             () => toast.success(copied("id")),
             () => toast.error("Clipboard unavailable"),
@@ -165,17 +165,17 @@ export function TaskMenuItems({ task, actions, kind }: { task: Task; actions: Ta
         <LinkIcon /> Copy task id
       </K.Item>
       {openTarget && (
-        <K.Item onSelect={() => void openTaskWith(task.id, openTarget)} className="gap-2">
+        <K.Item onClick={() => void openTaskWith(task.id, openTarget)} className="gap-2">
           <ExternalLinkIcon /> {openLabel(openTarget)}
         </K.Item>
       )}
       <K.Sep />
       {!done && (
-        <K.Item onSelect={() => actions.cancel(task)} className="gap-2">
+        <K.Item onClick={() => actions.cancel(task)} className="gap-2">
           <BanIcon /> Cancel task
         </K.Item>
       )}
-      <K.Item variant="destructive" onSelect={() => actions.remove(task)} className="gap-2">
+      <K.Item variant="destructive" onClick={() => actions.remove(task)} className="gap-2">
         <Trash2Icon /> Delete <K.Shortcut>{keys("mod+backspace")}</K.Shortcut>
       </K.Item>
     </>

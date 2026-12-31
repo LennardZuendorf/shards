@@ -22,9 +22,7 @@ export function ReadError({ error, what, onRetry, compact, className }: { error:
       }
       action={
         x.kind === "disabled" ? (
-          <Button asChild variant="outline" size="sm">
-            <a href={`#${paths.settings()}`}>Open Settings</a>
-          </Button>
+          <Button  variant="outline" size="sm" nativeButton={false} render={<a href={`#${paths.settings()}`}>Open Settings</a>} />
         ) : (
           <Button variant="outline" size="sm" onClick={onRetry}>
             <RotateCwIcon /> Retry

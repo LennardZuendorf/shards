@@ -165,23 +165,21 @@ export function SectionedList({ project, tasks, completed, storageKey, options, 
 function SectionMenu({ onRename, onRemove, onMove, count }: { onRename: () => void; onRemove: () => void; onMove: (delta: number) => void; count: number }) {
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon-xs" aria-label="Section actions" className="text-muted-foreground opacity-0 group-hover/gh:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100">
+      <DropdownMenuTrigger render={<Button variant="ghost" size="icon-xs" aria-label="Section actions" className="text-muted-foreground opacity-0 group-hover/gh:opacity-100 focus-visible:opacity-100 data-popup-open:opacity-100">
           <EllipsisIcon />
-        </Button>
-      </DropdownMenuTrigger>
+        </Button>} />
       <DropdownMenuContent align="end" className="w-48">
-        <DropdownMenuItem onSelect={onRename} className="gap-2">
+        <DropdownMenuItem onClick={onRename} className="gap-2">
           <PencilIcon /> Rename section
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => onMove(-1)} className="gap-2">
+        <DropdownMenuItem onClick={() => onMove(-1)} className="gap-2">
           <ArrowUpIcon /> Move up
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => onMove(1)} className="gap-2">
+        <DropdownMenuItem onClick={() => onMove(1)} className="gap-2">
           <ArrowDownIcon /> Move down
         </DropdownMenuItem>
         <DropdownMenuSeparator />
-        <DropdownMenuItem variant="destructive" onSelect={onRemove} className="gap-2">
+        <DropdownMenuItem variant="destructive" onClick={onRemove} className="gap-2">
           <Trash2Icon /> {count ? "Remove section (keep tasks)" : "Remove section"}
         </DropdownMenuItem>
       </DropdownMenuContent>

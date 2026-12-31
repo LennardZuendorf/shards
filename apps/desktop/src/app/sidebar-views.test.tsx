@@ -297,7 +297,7 @@ describe("the sidebar groups", () => {
     render();
     expect(heading("More")).toBeUndefined();
     expect(links()).toEqual(["search", "inbox", "today", "upcoming", "waiting", "completed", "agents", "notes", "memories", "scratch"].map((r) => `#/${r}`));
-    expect(["Projects", "Views", "Labels"].map((n) => heading(n)?.getAttribute("data-state"))).toEqual(["open", "open", "closed"]);
+    expect(["Projects", "Views", "Labels"].map((n) => heading(n)?.getAttribute("aria-expanded"))).toEqual(["true", "true", "false"]);
     expect(byLabel("Views actions")).not.toBeNull();
   });
 

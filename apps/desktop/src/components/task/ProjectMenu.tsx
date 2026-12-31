@@ -40,7 +40,7 @@ import { useUnsaved } from "@/lib/unsaved";
 /* ------------------------------------------------------------------ menus */
 
 interface Kit {
-  Item: ComponentType<{ onSelect?: (e: Event) => void; className?: string; children?: ReactNode; variant?: "default" | "destructive"; disabled?: boolean }>;
+  Item: ComponentType<{ onClick?: (e: React.MouseEvent) => void; className?: string; children?: ReactNode; variant?: "default" | "destructive"; disabled?: boolean }>;
   Sep: ComponentType;
   Sub: ComponentType<{ children?: ReactNode }>;
   SubTrigger: ComponentType<{ className?: string; children?: ReactNode; disabled?: boolean }>;
@@ -78,7 +78,7 @@ export function ProjectMenuItems({
   const current = project.icon ?? null;
   return (
     <>
-      <K.Item className="gap-2" disabled={!supported} onSelect={() => onDialog({ kind: "rename", project })}>
+      <K.Item className="gap-2" disabled={!supported} onClick={() => onDialog({ kind: "rename", project })}>
         <PencilIcon /> Rename
       </K.Item>
       <K.Sub>
@@ -87,7 +87,7 @@ export function ProjectMenuItems({
         </K.SubTrigger>
         <K.SubContent className="w-44">
           {PROJECT_ICONS.map((name) => (
-            <K.Item key={name} className="gap-2 capitalize" onSelect={() => update.mutate({ id: project.id, set: { icon: name } })}>
+            <K.Item key={name} className="gap-2 capitalize" onClick={() => update.mutate({ id: project.id, set: { icon: name } })}>
               <ProjectShardIcon name={name} />
               {name}
               {current === name && <CheckIcon className="ml-auto" />}
@@ -96,19 +96,19 @@ export function ProjectMenuItems({
           {current && (
             <>
               <K.Sep />
-              <K.Item className="gap-2" onSelect={() => update.mutate({ id: project.id, set: { icon: "" } })}>
+              <K.Item className="gap-2" onClick={() => update.mutate({ id: project.id, set: { icon: "" } })}>
                 Default shard
               </K.Item>
             </>
           )}
         </K.SubContent>
       </K.Sub>
-      <K.Item className="gap-2" disabled={!supported} onSelect={() => archive(project, !project.archived)}>
+      <K.Item className="gap-2" disabled={!supported} onClick={() => archive(project, !project.archived)}>
         {project.archived ? <ArchiveRestoreIcon /> : <ArchiveIcon />} {project.archived ? "Unarchive" : "Archive"}
       </K.Item>
       {!supported && <div className="px-2 pb-1 text-xs leading-snug text-muted-foreground">{NEEDS_HOST}</div>}
       <K.Sep />
-      <K.Item variant="destructive" className="gap-2" onSelect={() => onDialog({ kind: "delete", project })}>
+      <K.Item variant="destructive" className="gap-2" onClick={() => onDialog({ kind: "delete", project })}>
         <Trash2Icon /> Delete project…
       </K.Item>
     </>

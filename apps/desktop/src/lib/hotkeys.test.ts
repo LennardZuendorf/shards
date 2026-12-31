@@ -8,7 +8,7 @@ const press = (key: string, init: KeyboardEventInit = {}) => {
   return e;
 };
 const open = (role: string, attrs = "") => {
-  document.body.insertAdjacentHTML("beforeend", `<div role="${role}" data-state="open" ${attrs}></div>`);
+  document.body.insertAdjacentHTML("beforeend", `<div role="${role}" data-open ${attrs}></div>`);
 };
 let off: (() => void)[] = [];
 const bind = (keys: string, modal?: string) => {
@@ -69,8 +69,8 @@ describe("hotkeys while a modal is open", () => {
   it("ignores popovers, non-modal dialogs and closed dialogs", () => {
     const q = bind("q");
     document.body.innerHTML =
-      '<div data-radix-popper-content-wrapper><div role="dialog" data-state="open"></div></div>' +
-      '<div role="dialog" data-state="open" data-nonmodal></div><div role="dialog" data-state="closed"></div>';
+      '<div data-shards-floating><div role="dialog" data-open></div></div>' +
+      '<div role="dialog" data-open data-nonmodal></div><div role="dialog" data-closed></div>';
     press("q");
     expect(q).toHaveBeenCalledTimes(1);
   });

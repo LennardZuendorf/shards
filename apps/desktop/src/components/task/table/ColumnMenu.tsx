@@ -40,7 +40,7 @@ export function ColumnMenu<T>({ table, columns }: ColumnMenuProps<T>) {
       <PopoverTrigger
         aria-label="Columns"
         title="Columns"
-        className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none data-[state=open]:bg-foreground/[0.06] data-[state=open]:text-foreground"
+        className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none data-popup-open:bg-foreground/[0.06] data-popup-open:text-foreground"
       >
         <EyeIcon className="size-4" />
       </PopoverTrigger>

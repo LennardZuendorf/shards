@@ -45,8 +45,8 @@ describe("a dialog opened from a context menu", () => {
     return (
       <>
         <ContextMenu>
-          <ContextMenuTrigger asChild><div tabIndex={0} id="row">row</div></ContextMenuTrigger>
-          <ContextMenuContent><ContextMenuItem onSelect={() => setOpen(true)}>Edit…</ContextMenuItem></ContextMenuContent>
+          <ContextMenuTrigger render={<div tabIndex={0} id="row">row</div>} />
+          <ContextMenuContent><ContextMenuItem onClick={() => setOpen(true)}>Edit…</ContextMenuItem></ContextMenuContent>
         </ContextMenu>
         <Dialog open={open} onOpenChange={setOpen}>
           <DialogContent aria-describedby={undefined}><DialogTitle>Edit</DialogTitle></DialogContent>

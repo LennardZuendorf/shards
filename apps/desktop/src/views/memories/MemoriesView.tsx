@@ -122,7 +122,7 @@ export function MemoriesView() {
   useHotkey(
     "escape",
     () => {
-      if (document.querySelector('[role="dialog"][data-state="open"], [role="menu"][data-state="open"]')) return;
+      if (document.querySelector('[role="dialog"][data-open], [role="menu"][data-open]')) return;
       if (tab === "recall") setRouteQuery({ tab: null });
       else if (id) select(null);
     },
@@ -179,23 +179,19 @@ export function MemoriesView() {
                 <div className="ml-auto flex items-center gap-1">
                   {!railWide && (
                     <Popover>
-                      <PopoverTrigger asChild>
-                        <Button variant="ghost" size="sm" className="text-muted-foreground">
+                      <PopoverTrigger render={<Button variant="ghost" size="sm" className="text-muted-foreground">
                           <FilterIcon /> Filters
                           {activeFilterCount(filters) > 0 && <span className="rounded-full border border-(--sh-line-strong) px-1.5 font-mono text-xs text-foreground">{activeFilterCount(filters)}</span>}
-                        </Button>
-                      </PopoverTrigger>
+                        </Button>} />
                       <PopoverContent align="end" className="max-h-[70vh] w-64 overflow-y-auto p-0">
                         <FilterRail all={all} filters={filters} pending={pending} />
                       </PopoverContent>
                     </Popover>
                   )}
                   <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button variant="ghost" size="sm" aria-label="Sort memories" className="text-muted-foreground">
+                    <DropdownMenuTrigger render={<Button variant="ghost" size="sm" aria-label="Sort memories" className="text-muted-foreground">
                         <ArrowDownWideNarrowIcon /> <span>Sort</span>
-                      </Button>
-                    </DropdownMenuTrigger>
+                      </Button>} />
                     <DropdownMenuContent align="end">
                       <DropdownMenuRadioGroup value={sort} onValueChange={(v) => setRouteQuery({ sort: v === "updated" ? null : v })}>
                         {Object.entries(SORTS).map(([k, label]) => (

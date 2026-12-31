@@ -128,14 +128,12 @@ function NavItem({
   return (
     <HighlightItem asChild value={name}>
       <SidebarMenuItem>
-        <SidebarMenuButton asChild isActive={active} className={ACTIVE_NAV} tooltip={r.title}>
-          <a aria-current={active ? "page" : undefined} href={`#${to}`} onMouseEnter={() => preloadRoute(name)} onFocus={() => preloadRoute(name)}>
+        <SidebarMenuButton  isActive={active} className={ACTIVE_NAV} tooltip={r.title} render={<a aria-current={active ? "page" : undefined} href={`#${to}`} onMouseEnter={() => preloadRoute(name)} onFocus={() => preloadRoute(name)}>
             <r.icon />
             <span>{r.title}</span>
             {extra}
             {name === "search" && r.hotkey ? <Kbd keys={r.hotkey} className="ml-auto opacity-60" /> : null}
-          </a>
-        </SidebarMenuButton>
+          </a>} />
         {badge ? (
           <SidebarMenuBadge className={cn("text-muted-foreground", badgeClass)}>
             <Count n={badge} />
@@ -180,24 +178,18 @@ function Section({
   children: ReactNode;
 }) {
   return (
-    <Collapsible open={open} onOpenChange={onOpenChange} asChild>
-      <SidebarGroup className={cn("p-0", className)}>
+    <Collapsible open={open} onOpenChange={onOpenChange} render={<SidebarGroup className={cn("p-0", className)}>
         <div className="flex items-center gap-1 pr-1">
-          <CollapsibleTrigger asChild>
-            <SidebarGroupLabel asChild className="min-w-0 flex-1 cursor-pointer gap-1 text-[13px] font-normal text-muted-foreground hover:text-foreground">
-              <button type="button">
+          <CollapsibleTrigger render={<SidebarGroupLabel  className="min-w-0 flex-1 cursor-pointer gap-1 text-[13px] font-normal text-muted-foreground hover:text-foreground" render={<button type="button">
                 {title}
                 <ChevronRightIcon className={cn("ml-0.5 size-3! transition-transform duration-150", open && "rotate-90")} />
-              </button>
-            </SidebarGroupLabel>
-          </CollapsibleTrigger>
+              </button>} />} />
           {action}
         </div>
         <CollapsibleContent>
           <SidebarGroupContent>{children}</SidebarGroupContent>
         </CollapsibleContent>
-      </SidebarGroup>
-    </Collapsible>
+      </SidebarGroup>} />
   );
 }
 
@@ -240,8 +232,7 @@ function ProjectRow({
   const { setNodeRef, transform, transition, attributes, listeners } = useProjectSortable(p.id);
   return (
     <ContextMenu>
-      <ContextMenuTrigger asChild>
-        <SidebarMenuItem
+      <ContextMenuTrigger render={<SidebarMenuItem
           ref={setNodeRef}
           data-project-row={p.id}
           style={{ transform: CSS.Translate.toString(transform), transition }}
@@ -263,8 +254,7 @@ function ProjectRow({
             }
           }}
         >
-          <SidebarMenuButton asChild isActive={active} className={ACTIVE} tooltip={p.title}>
-            <a
+          <SidebarMenuButton  isActive={active} className={ACTIVE} tooltip={p.title} render={<a
               aria-current={active ? "page" : undefined}
               href={`#${paths.project(p.id)}`}
               onMouseEnter={() => preloadRoute("project")}
@@ -276,25 +266,21 @@ function ProjectRow({
                 <ProjectDot id={p.id} icon={p.icon ?? null} />
               )}
               <span>{p.title}</span>
-            </a>
-          </SidebarMenuButton>
+            </a>} />
           {active && count > 0 && (
             <SidebarMenuBadge className="text-muted-foreground transition-opacity group-focus-within/menu-item:opacity-0 group-hover/menu-item:opacity-0">
               <Count n={count} />
             </SidebarMenuBadge>
           )}
           <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <SidebarMenuAction showOnHover aria-label={`${p.title} actions`}>
+            <DropdownMenuTrigger render={<SidebarMenuAction showOnHover aria-label={`${p.title} actions`}>
                 <EllipsisIcon />
-              </SidebarMenuAction>
-            </DropdownMenuTrigger>
+              </SidebarMenuAction>} />
             <DropdownMenuContent side="right" align="start" className="w-52">
               <ProjectMenuItems project={p} kind="dropdown" onDialog={onDialog} />
             </DropdownMenuContent>
           </DropdownMenu>
-        </SidebarMenuItem>
-      </ContextMenuTrigger>
+        </SidebarMenuItem>} />
       <ContextMenuContent className="w-52">
         <ProjectMenuItems project={p} kind="context" onDialog={onDialog} />
       </ContextMenuContent>
@@ -306,8 +292,7 @@ function ProjectRow({
 function ViewRow({ view, active, count, modified, onDialog }: { view: SavedView; active: boolean; count: number | null; modified: boolean; onDialog: (d: ViewDialog) => void }) {
   return (
     <SidebarMenuItem data-view-row={view.id}>
-      <SidebarMenuButton asChild isActive={active} className={ACTIVE} tooltip={view.name}>
-        <a href={`#${paths.view(view.id)}`} onMouseEnter={() => preloadRoute("view")} onFocus={() => preloadRoute("view")}>
+      <SidebarMenuButton  isActive={active} className={ACTIVE} tooltip={view.name} render={<a href={`#${paths.view(view.id)}`} onMouseEnter={() => preloadRoute("view")} onFocus={() => preloadRoute("view")}>
           <SavedViewIcon icon={view.icon} className="text-muted-foreground" />
           <span>{view.name}</span>
           {modified && (
@@ -316,19 +301,16 @@ function ViewRow({ view, active, count, modified, onDialog }: { view: SavedView;
               <span className="sr-only">(modified)</span>
             </>
           )}
-        </a>
-      </SidebarMenuButton>
+        </a>} />
       {count ? (
         <SidebarMenuBadge className="text-muted-foreground transition-opacity group-focus-within/menu-item:opacity-0 group-hover/menu-item:opacity-0">
           <Count n={count} />
         </SidebarMenuBadge>
       ) : null}
       <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <SidebarMenuAction showOnHover aria-label={`${view.name} actions`}>
+        <DropdownMenuTrigger render={<SidebarMenuAction showOnHover aria-label={`${view.name} actions`}>
             <EllipsisIcon />
-          </SidebarMenuAction>
-        </DropdownMenuTrigger>
+          </SidebarMenuAction>} />
         <DropdownMenuContent side="right" align="start" className="w-52">
           <ViewMenuItems id={view.id} onDialog={onDialog} />
         </DropdownMenuContent>
@@ -536,17 +518,15 @@ export function AppSidebar() {
             className={tray}
             action={
               <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" size="icon-xs" className="text-muted-foreground" aria-label="Views actions" title="Views actions">
+                <DropdownMenuTrigger render={<Button variant="ghost" size="icon-xs" className="text-muted-foreground" aria-label="Views actions" title="Views actions">
                     <EllipsisIcon />
-                  </Button>
-                </DropdownMenuTrigger>
+                  </Button>} />
                 <DropdownMenuContent side="right" align="start" className="w-48">
-                  <DropdownMenuItem onSelect={() => openNewView()}>
+                  <DropdownMenuItem onClick={() => openNewView()}>
                     <ShardsGlyph.add />
                     New view
                   </DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => openManageViews()}>
+                  <DropdownMenuItem onClick={() => openManageViews()}>
                     <SlidersHorizontalIcon />
                     Manage views
                   </DropdownMenuItem>
@@ -578,21 +558,17 @@ export function AppSidebar() {
                   const active = route.name === "label" && route.params.name === l.name;
                   return (
                     <SidebarMenuItem key={l.name}>
-                      <SidebarMenuButton asChild isActive={active} className={ACTIVE} size="sm">
-                        <a href={`#${paths.label(l.name)}`} onMouseEnter={() => preloadRoute("label")}>
+                      <SidebarMenuButton  isActive={active} className={ACTIVE} size="sm" render={<a href={`#${paths.label(l.name)}`} onMouseEnter={() => preloadRoute("label")}>
                           <ShardsGlyph.label className="text-muted-foreground" />
                           <span>{l.name}</span>
-                        </a>
-                      </SidebarMenuButton>
+                        </a>} />
                       <SidebarMenuBadge className="top-1! text-muted-foreground transition-opacity group-focus-within/menu-item:opacity-0 group-hover/menu-item:opacity-0">
                         <Count n={l.count} />
                       </SidebarMenuBadge>
                       <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <SidebarMenuAction showOnHover aria-label={`@${l.name} actions`} className="top-1!">
+                        <DropdownMenuTrigger render={<SidebarMenuAction showOnHover aria-label={`@${l.name} actions`} className="top-1!">
                             <EllipsisIcon />
-                          </SidebarMenuAction>
-                        </DropdownMenuTrigger>
+                          </SidebarMenuAction>} />
                         <DropdownMenuContent side="right" align="start" className="w-56">
                           <LabelMenuItems name={l.name} onDialog={setLabelDialog} />
                         </DropdownMenuContent>
@@ -642,11 +618,9 @@ export function AppSidebar() {
           </div>
           <ThemeToggle />
           <Tooltip>
-            <TooltipTrigger asChild>
-              <Button variant={is(SIDEBAR_FOOTER[0]) ? "secondary" : "ghost"} size="icon-sm" aria-label="Settings" onClick={() => navigate(paths.settings())}>
+            <TooltipTrigger render={<Button variant={is(SIDEBAR_FOOTER[0]) ? "secondary" : "ghost"} size="icon-sm" aria-label="Settings" onClick={() => navigate(paths.settings())}>
                 <ShardsGlyph.settings />
-              </Button>
-            </TooltipTrigger>
+              </Button>} />
             <TooltipContent side="top">Settings</TooltipContent>
           </Tooltip>
         </div>

@@ -425,7 +425,7 @@ describe("ttv/15 TaskTable rows and selection", () => {
     const all = q(host, '[aria-label="Select all tasks"]');
     click(all);
     expect(multiIds()).toEqual(visibleRowIds());
-    expect(all?.getAttribute("data-state")).toBe("checked");
+    expect(all?.getAttribute("aria-checked")).toBe("true");
     click(all);
     expect(multiIds()).toEqual([]);
   });

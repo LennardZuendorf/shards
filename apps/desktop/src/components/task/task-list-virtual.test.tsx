@@ -47,6 +47,8 @@ beforeEach(() => {
   main.id = "main";
   // jsdom lays nothing out: the virtualizer reads the scroller's size from these.
   Object.defineProperty(main, "offsetHeight", { value: 600 });
+  Object.defineProperty(main, "clientHeight", { value: 600 });
+  Object.defineProperty(main, "clientWidth", { value: 800 });
   Object.defineProperty(main, "offsetWidth", { value: 800 });
   root = createRoot(main);
 });

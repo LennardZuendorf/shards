@@ -188,11 +188,9 @@ export function ManageViewsDialog({ open, onOpenChange }: { open: boolean; onOpe
                   </div>
                   <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{count === null ? "" : `${count} open`}</span>
                   <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button variant="ghost" size="icon-sm" aria-label={`${view.name} actions`} className="text-muted-foreground">
+                    <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={`${view.name} actions`} className="text-muted-foreground">
                         <EllipsisIcon />
-                      </Button>
-                    </DropdownMenuTrigger>
+                      </Button>} />
                     <DropdownMenuContent align="end" className="w-52">
                       <ViewMenuItems id={view.id} onDialog={setDialog} />
                     </DropdownMenuContent>

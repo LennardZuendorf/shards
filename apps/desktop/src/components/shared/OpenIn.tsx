@@ -30,11 +30,9 @@ export function OpenInButton({ absPath, className, compact }: { absPath: string;
         {!compact && (primary ? openLabel(primary) : "Copy path")}
       </Button>
       <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button size="sm" variant="outline" className="rounded-l-none px-1.5" aria-label="More open options">
+        <DropdownMenuTrigger render={<Button size="sm" variant="outline" className="rounded-l-none px-1.5" aria-label="More open options">
             <ChevronDownIcon className="size-3.5" />
-          </Button>
-        </DropdownMenuTrigger>
+          </Button>} />
         <DropdownMenuContent align="end" className="min-w-48">
           <OpenInItems absPath={absPath} available={available} Item={DropdownMenuItem} Sep={DropdownMenuSeparator} />
         </DropdownMenuContent>
@@ -43,7 +41,7 @@ export function OpenInButton({ absPath, className, compact }: { absPath: string;
   );
 }
 
-type ItemKit = ComponentType<{ onSelect?: (e: Event) => void; className?: string; children?: ReactNode }>;
+type ItemKit = ComponentType<{ onClick?: (e: React.MouseEvent) => void; className?: string; children?: ReactNode }>;
 
 function OpenInItems({ absPath, available, Item, Sep }: { absPath: string; available: OpenTarget[]; Item: ItemKit; Sep: ComponentType }) {
   return (
@@ -51,13 +49,13 @@ function OpenInItems({ absPath, available, Item, Sep }: { absPath: string; avail
       {available.map((t) => {
         const Icon = ICON[t];
         return (
-          <Item key={t} onSelect={() => void openWith(absPath, t)} className="gap-2">
+          <Item key={t} onClick={() => void openWith(absPath, t)} className="gap-2">
             <Icon className="size-4" /> {openLabel(t)}
           </Item>
         );
       })}
       {available.length > 0 && <Sep />}
-      <Item onSelect={() => copyPath(absPath)} className="gap-2">
+      <Item onClick={() => copyPath(absPath)} className="gap-2">
         <CopyIcon className="size-4" /> Copy path
       </Item>
     </>

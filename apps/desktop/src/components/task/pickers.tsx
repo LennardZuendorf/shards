@@ -296,7 +296,7 @@ export function PriorityItems({
   return (
     <>
       {PRIORITIES.map((p) => (
-        <Item key={p} onSelect={() => onPick(p)} className="gap-2">
+        <Item key={p} onClick={() => onPick(p)} className="gap-2">
           <PriorityFlag priority={p} hideLow={false} />
           <span>{PRIORITY_META[p].label}</span>
           <span className="ml-auto flex items-center gap-1.5 text-xs text-muted-foreground">

@@ -205,7 +205,7 @@ const main = async () => {
     await page.getByRole("option", { name: new RegExp(`^${title}`) }).click();
     // A closing menu portal lingers a frame and can sit over the list; wait it out so the next
     // click is not intercepted by it.
-    await page.waitForFunction(() => !document.querySelector("[data-radix-popper-content-wrapper]"), null, { timeout: 5_000 }).catch(() => {});
+    await page.waitForFunction(() => !document.querySelector("[data-shards-floating]"), null, { timeout: 5_000 }).catch(() => {});
     return projectId;
   };
 
