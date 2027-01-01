@@ -699,6 +699,22 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
         }), { message: "the rendered active Notes tab uses the slate surface" }).toEqual({
           fill: true, border: true, aligned: true, visible: true, decorative: true,
         });
+        const screenshot = await tab.screenshot({ animations: "disabled" });
+        const pixelColors = await tab.evaluate(async (el, png) => {
+          const image = new Image();
+          image.src = `data:image/png;base64,${png}`;
+          await image.decode();
+          const canvas = document.createElement("canvas");
+          canvas.width = image.width;
+          canvas.height = image.height;
+          const ctx = canvas.getContext("2d", { willReadFrequently: true });
+          ctx.drawImage(image, 0, 0);
+          const actual = [...ctx.getImageData(Math.round(2 * devicePixelRatio), Math.floor(image.height / 2), 1, 1).data];
+          ctx.fillStyle = getComputedStyle(el).getPropertyValue("--sh-selection");
+          ctx.fillRect(0, 0, 1, 1);
+          return { actual, expected: [...ctx.getImageData(0, 0, 1, 1).data] };
+        }, screenshot.toString("base64"));
+        assert.deepEqual(pixelColors.actual, pixelColors.expected, "the slate surface paints behind the active tab");
       } finally { await context.close(); }
     });
   }

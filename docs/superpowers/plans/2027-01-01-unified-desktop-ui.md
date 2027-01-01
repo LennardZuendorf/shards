@@ -23,4 +23,11 @@
 - [x] In `src/components/ui`, integrate compatible adapters and remove competing CSS animations. Share presentation across overlay and menu families. Exercise real open/close, rapid reopen, nested Escape, Select keyboard behavior and reduced motion.
 - [x] Migrate repeated page/pane and action markup to shared compositions. Verify accessible labels, scroll ownership, and responsive draft focus.
 - [x] Configure shadcn MCP from `apps/desktop` using the existing Animate UI registry. Add and use a repo-local Tauri/React skill. Verify MCP initialization and configured registry discovery.
-- [ ] Run desktop build, lint, tests and available Chromium checks. Validate the Vibe spec and Git whitespace.
+- [x] Run desktop build, lint, tests and available Chromium checks. Validate the Vibe spec and Git whitespace.
+
+## Verification
+
+- The production build, lint and Vibe validation completed. The full unit run found four date-fixture failures also present on PR #316 and a Select failure in jsdom. The latter passed with the native fallback, alongside the final Notes and focus tests.
+- Chromium verified normal and reduced motion, rapid reopening, focus return, keyboard Select and the painted Notes indicator in both themes. Axe reported zero violations. After explicitly enabling Notes tab activation on focus, all six Notes keyboard and filter-persistence scenarios passed.
+- The seven real-host workflows passed. Across 20 external writes, live refresh measured 428 ms p95 against the 500 ms budget.
+- The shadcn MCP handshake and project registry discovery passed. Live registry requests are restricted by the Cloud proxy.

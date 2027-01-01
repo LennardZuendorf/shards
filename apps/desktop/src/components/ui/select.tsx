@@ -4,12 +4,18 @@ import * as React from "react"
 import { Select as BaseSelect } from "@base-ui/react/select"
 import { Select as SelectPrimitive } from "@animate-ui/react/primitives/base-ui/select"
 import { cn } from "cn"
-import { menuSurface } from "@/components/ui/overlay-styles"
+import { menuMotion, menuSurface } from "@/components/ui/overlay-styles"
 import { instantPopupOpacity, useUiTransition } from "@/components/ui/ui-motion"
 
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react"
 
-function Select({ onValueChange, ...props }: Omit<SelectPrimitive.Root.Props<string>, "onValueChange"> & {
+// The animated highlight reads the option animations and observes their bounds.
+const canAnimateOptions = typeof Element !== "undefined"
+  && typeof Element.prototype.getAnimations === "function"
+  && typeof ResizeObserver !== "undefined"
+const SelectParts = canAnimateOptions ? SelectPrimitive : BaseSelect
+
+function Select({ onValueChange, ...props }: Omit<BaseSelect.Root.Props<string>, "onValueChange"> & {
   onValueChange: (value: string) => void
 }) {
   // Keep the option labels (including project names and avatars) in a closed trigger.
@@ -22,12 +28,12 @@ function Select({ onValueChange, ...props }: Omit<SelectPrimitive.Root.Props<str
       }
     })
   })
-  return <SelectPrimitive.Root items={items} {...props} onValueChange={value => { if (value !== null) onValueChange(value) }} />
+  return <SelectParts.Root<string> items={items} {...props} onValueChange={value => { if (value !== null) onValueChange(value) }} />
 }
 
 function SelectGroup({ className, ...props }: SelectPrimitive.Group.Props) {
   return (
-    <SelectPrimitive.Group
+    <SelectParts.Group
       data-slot="select-group"
       className={cn("scroll-my-1 p-1", className)}
       {...props}
@@ -37,7 +43,7 @@ function SelectGroup({ className, ...props }: SelectPrimitive.Group.Props) {
 
 function SelectValue({ className, ...props }: SelectPrimitive.Value.Props) {
   return (
-    <SelectPrimitive.Value
+    <SelectParts.Value
       data-slot="select-value"
       className={cn("flex flex-1 text-left", className)}
       {...props}
@@ -54,7 +60,7 @@ function SelectTrigger({
   size?: "sm" | "default"
 }) {
   return (
-    <SelectPrimitive.Trigger
+    <SelectParts.Trigger
       data-slot="select-trigger"
       data-size={size}
       className={cn(
@@ -64,10 +70,10 @@ function SelectTrigger({
       {...props}
     >
       {children}
-      <SelectPrimitive.Icon>
+      <SelectParts.Icon>
         <ChevronDownIcon className="text-muted-foreground size-4 pointer-events-none" />
-      </SelectPrimitive.Icon>
-    </SelectPrimitive.Trigger>
+      </SelectParts.Icon>
+    </SelectParts.Trigger>
   )
 }
 
@@ -87,8 +93,8 @@ function SelectContent({
   >) {
   const transition = useUiTransition()
   return (
-    <SelectPrimitive.Portal>
-      <SelectPrimitive.Positioner
+    <SelectParts.Portal>
+      <SelectParts.Positioner
         side={side}
         sideOffset={sideOffset}
         align={align}
@@ -96,25 +102,24 @@ function SelectContent({
         alignItemWithTrigger={alignItemWithTrigger}
         className="isolate z-50"
       >
-        <SelectPrimitive.Popup
-          transition={transition}
-          exitTransition={transition}
+        <SelectParts.Popup
+          {...(canAnimateOptions ? { transition, exitTransition: transition } : {})}
           data-slot="select-content"
           data-align-trigger={alignItemWithTrigger}
           className={cn(
             menuSurface,
-            instantPopupOpacity,
+            canAnimateOptions ? instantPopupOpacity : menuMotion,
             "min-w-36 isolate w-(--anchor-width)",
             className
           )}
           {...props}
         >
           <SelectScrollUpButton />
-          <SelectPrimitive.List>{children}</SelectPrimitive.List>
+          <SelectParts.List>{children}</SelectParts.List>
           <SelectScrollDownButton />
-        </SelectPrimitive.Popup>
-      </SelectPrimitive.Positioner>
-    </SelectPrimitive.Portal>
+        </SelectParts.Popup>
+      </SelectParts.Positioner>
+    </SelectParts.Portal>
   )
 }
 
@@ -123,7 +128,7 @@ function SelectLabel({
   ...props
 }: SelectPrimitive.GroupLabel.Props) {
   return (
-    <SelectPrimitive.GroupLabel
+    <SelectParts.GroupLabel
       data-slot="select-label"
       className={cn("text-muted-foreground px-1.5 py-1 text-xs", className)}
       {...props}
@@ -137,7 +142,7 @@ function SelectItem({
   ...props
 }: SelectPrimitive.Item.Props) {
   return (
-    <SelectPrimitive.Item
+    <SelectParts.Item
       data-slot="select-item"
       className={cn(
         "focus:bg-accent focus:text-accent-foreground not-data-[variant=destructive]:focus:**:text-accent-foreground gap-1.5 rounded-md py-1 pr-8 pl-1.5 text-sm [&_svg:not([class*='size-'])]:size-4 *:[span]:last:flex *:[span]:last:items-center *:[span]:last:gap-2 relative flex w-full cursor-default items-center outline-hidden select-none data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0",
@@ -145,9 +150,9 @@ function SelectItem({
       )}
       {...props}
     >
-      <SelectPrimitive.ItemText className="flex flex-1 gap-2 shrink-0 whitespace-nowrap">
+      <SelectParts.ItemText className="flex flex-1 gap-2 shrink-0 whitespace-nowrap">
         {children}
-      </SelectPrimitive.ItemText>
+      </SelectParts.ItemText>
       <BaseSelect.ItemIndicator
         render={<span className="pointer-events-none absolute right-2 flex size-4 items-center justify-center" />}
       >
@@ -155,7 +160,7 @@ function SelectItem({
           className=" pointer-events-none"
         />
       </BaseSelect.ItemIndicator>
-    </SelectPrimitive.Item>
+    </SelectParts.Item>
   )
 }
 
@@ -164,7 +169,7 @@ function SelectSeparator({
   ...props
 }: SelectPrimitive.Separator.Props) {
   return (
-    <SelectPrimitive.Separator
+    <SelectParts.Separator
       data-slot="select-separator"
       className={cn("bg-border -mx-1 my-1 h-px pointer-events-none", className)}
       {...props}
@@ -177,14 +182,14 @@ function SelectScrollUpButton({
   ...props
 }: React.ComponentProps<typeof SelectPrimitive.ScrollUpArrow>) {
   return (
-    <SelectPrimitive.ScrollUpArrow
+    <SelectParts.ScrollUpArrow
       data-slot="select-scroll-up-button"
       className={cn("bg-popover z-10 flex cursor-default items-center justify-center py-1 [&_svg:not([class*='size-'])]:size-4 top-0 w-full", className)}
       {...props}
     >
       <ChevronUpIcon
       />
-    </SelectPrimitive.ScrollUpArrow>
+    </SelectParts.ScrollUpArrow>
   )
 }
 
@@ -193,14 +198,14 @@ function SelectScrollDownButton({
   ...props
 }: React.ComponentProps<typeof SelectPrimitive.ScrollDownArrow>) {
   return (
-    <SelectPrimitive.ScrollDownArrow
+    <SelectParts.ScrollDownArrow
       data-slot="select-scroll-down-button"
       className={cn("bg-popover z-10 flex cursor-default items-center justify-center py-1 [&_svg:not([class*='size-'])]:size-4 bottom-0 w-full", className)}
       {...props}
     >
       <ChevronDownIcon
       />
-    </SelectPrimitive.ScrollDownArrow>
+    </SelectParts.ScrollDownArrow>
   )
 }
 
