@@ -20,6 +20,14 @@ const MARKERS: [&str; 2] = ["AGENTS.md", "CLAUDE.md"];
 const ROUTINES: &str = "ROUTINES.md";
 const SKILLS: &str = "skills";
 
+// Lookup of known names only needs search permission on the parent directory.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const SEARCH_DIRECTORY: OFlags = OFlags::PATH;
+#[cfg(target_vendor = "apple")]
+const SEARCH_DIRECTORY: OFlags = OFlags::from_bits_retain(libc::O_SEARCH as u32);
+#[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
+const SEARCH_DIRECTORY: OFlags = OFlags::RDONLY;
+
 /// One `## ` section of `ROUTINES.md`. Shards shows routines and never runs them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Routine {
@@ -127,10 +135,9 @@ pub fn skills(folder: &Path) -> Vec<String> {
     for root in [SKILLS, ".agents/skills", ".claude/skills"] {
         // Open each component relative to its parent without following links.
         let dir = match root.split_once('/') {
-            Some((parent, name)) => {
-                open_skill_dir(&role, parent).and_then(|parent| open_skill_dir(&parent, name))
-            }
-            None => open_skill_dir(&role, root),
+            Some((parent, name)) => open_skill_dir(&role, parent, SEARCH_DIRECTORY)
+                .and_then(|parent| open_skill_dir(&parent, name, OFlags::RDONLY)),
+            None => open_skill_dir(&role, root, OFlags::RDONLY),
         };
         let Ok(dir) = dir else { continue };
         let Ok(entries) = Dir::read_from(&dir) else {
@@ -143,7 +150,7 @@ pub fn skills(folder: &Path) -> Vec<String> {
             if !is_name(name) {
                 continue;
             }
-            let Ok(skill) = open_skill_dir(&dir, name) else {
+            let Ok(skill) = open_skill_dir(&dir, name, SEARCH_DIRECTORY) else {
                 continue;
             };
             let manifest = statat(&skill, "SKILL.md", AtFlags::SYMLINK_NOFOLLOW);
@@ -158,18 +165,22 @@ pub fn skills(folder: &Path) -> Vec<String> {
 
 fn open_role_for_skills(folder: &Path) -> Option<OwnedFd> {
     let relative = folder.strip_prefix("/").ok()?;
-    let mut directory = open_skill_dir(CWD, "/").ok()?;
+    let mut directory = open_skill_dir(CWD, "/", SEARCH_DIRECTORY).ok()?;
     for component in relative.components() {
         let Component::Normal(name) = component else {
             return None;
         };
-        directory = open_skill_dir(&directory, name).ok()?;
+        directory = open_skill_dir(&directory, name, SEARCH_DIRECTORY).ok()?;
     }
     Some(directory)
 }
 
-fn open_skill_dir(parent: impl AsFd, name: impl rustix::path::Arg) -> rustix::io::Result<OwnedFd> {
-    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+fn open_skill_dir(
+    parent: impl AsFd,
+    name: impl rustix::path::Arg,
+    access: OFlags,
+) -> rustix::io::Result<OwnedFd> {
+    let flags = access | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     openat(parent, name, flags, Mode::empty())
 }
 
@@ -296,5 +307,35 @@ mod tests {
         fs::rename(&agents, &moved).expect("move agents directory");
         symlink(moved, agents).expect("replace agents directory with a link");
         assert!(skills(&role).is_empty());
+    }
+
+    #[test]
+    #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+    fn skills_search_known_directories_without_read_permission() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let root = temp.path().canonicalize().expect("canonical tempdir");
+        let agents = root.join("agents");
+        let role = agents.join("triage");
+        let hidden = role.join(".agents");
+        let review = hidden.join("skills/review");
+        fs::create_dir_all(&review).expect("skill directory");
+        fs::write(review.join("SKILL.md"), "# Review").expect("skill manifest");
+        symlink(&review, hidden.join("skills/linked")).expect("linked skill directory");
+        symlink(&hidden, role.join(".claude")).expect("linked intermediate directory");
+
+        let search_only = [agents, role.clone(), hidden, review];
+        for directory in &search_only {
+            fs::set_permissions(directory, fs::Permissions::from_mode(0o111))
+                .expect("set search-only permissions");
+        }
+        let discovered = skills(&role);
+        for directory in &search_only {
+            fs::set_permissions(directory, fs::Permissions::from_mode(0o700))
+                .expect("restore permissions for cleanup");
+        }
+
+        assert_eq!(discovered, [".agents/skills/review/SKILL.md"]);
     }
 }
