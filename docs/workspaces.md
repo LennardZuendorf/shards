@@ -16,7 +16,7 @@ Nothing has to move to use it. Point a space at a folder you already have
 ## Agent folders
 
 ```bash
-shards agent new triage     # creates agents/triage/, overwrites nothing
+shards agent new triage     # creates triage in the configured agent root, overwrites nothing
 shards agent list
 shards agent show triage    # files, skills, routines and unfinished tasks
 shards task new "Sort the inbox" --owner triage
@@ -38,23 +38,24 @@ A folder counts as an agent when it holds `AGENTS.md` or `CLAUDE.md`. Its name c
 
 Agent files are not part of `shards search` unless they are inside the notes folder.
 
-To use another folder, or none:
+Set the sibling agent root with this command.
 
-```toml
-[agents]
-dir = "~/agents"  # absolute sibling path; or "team" relative to the workspace, or false
+```bash
+shards config set agents.dir ~/agents
 ```
+
+You can also set `[agents].dir` to a path relative to the workspace. Set it to `false` to disable agent folder discovery and creation. Settings > Vault > Agents folder shows the effective path.
 
 A vault linked to a hub sends agent names when you run `shards sync setup`. Run it again after you add
 an agent.
 
 ## Work and personal
 
-Keep company and personal material in two workspaces. Each has its own config file, so tasks, memories
-and agents never mix.
+Keep company and personal material in two workspaces with separate config files. Configure a different agent root in each file to keep their agent identities separate. Configurations that point to the same agent root share those identities.
 
 ```bash
 shards --config ~/.shards/work.toml init --path ~/work-brain
+shards --config ~/.shards/work.toml config set agents.dir ~/work-agents
 SHARDS_CONFIG_PATH=~/.shards/work.toml shards agent new triage
 ```
 
