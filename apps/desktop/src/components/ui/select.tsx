@@ -41,9 +41,10 @@ function SelectGroup({ className, ...props }: SelectPrimitive.Group.Props) {
   )
 }
 
-function SelectValue({ className, ...props }: SelectPrimitive.Value.Props) {
+function SelectValue({ className, ...props }: BaseSelect.Value.Props) {
+  // The upstream value crossfade uses blur and ignores reduced motion.
   return (
-    <SelectParts.Value
+    <BaseSelect.Value
       data-slot="select-value"
       className={cn("flex flex-1 text-left", className)}
       {...props}

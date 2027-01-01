@@ -186,7 +186,7 @@ function Section({
               </button>} />} />
           {action}
         </div>
-        <CollapsibleContent>
+        <CollapsibleContent inert={!open}>
           <SidebarGroupContent>{children}</SidebarGroupContent>
         </CollapsibleContent>
       </SidebarGroup>} />

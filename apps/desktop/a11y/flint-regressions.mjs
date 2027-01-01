@@ -140,6 +140,28 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
       }
     } finally { await context.close(); }
   });
+  await check("sidebar disclosure motion removes exiting links from keyboard focus", async () => {
+    const { context, page } = await create({ reducedMotion: "no-preference" });
+    try {
+      const trigger = page.getByRole("button", { name: "Projects", exact: true });
+      await expect(trigger).toHaveAttribute("aria-expanded", "true");
+      const state = await trigger.evaluate(async button => {
+        const panel = document.getElementById(button.getAttribute("aria-controls"));
+        const link = panel?.querySelector("a");
+        if (!link) throw new Error("Expected an open Projects panel with a link");
+        button.focus();
+        button.click();
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        link.focus();
+        return {
+          stillExiting: panel.isConnected,
+          inert: panel.inert,
+          triggerHasFocus: document.activeElement === button,
+        };
+      });
+      assert.deepEqual(state, { stillExiting: true, inert: true, triggerHasFocus: true });
+    } finally { await context.close(); }
+  });
   await check("macOS window toolbar opens Search and Quick Add above responsive sheets", async () => {
     const { context, page, calls } = await create({ hash: "#/scratch", width: 1024, platform: "MacIntel", nativeToolbar: true });
     try {
@@ -567,6 +589,11 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
       await expect(page.getByRole("listbox")).toBeVisible();
       await page.keyboard.type("Status");
       await page.keyboard.press("Enter");
+      const selectedLabel = grouping.locator('[data-slot="select-value"]:not([aria-hidden="true"])');
+      await expect(selectedLabel).toHaveText("Status");
+      const activeAnimations = await grouping.evaluate(trigger => trigger.getAnimations({ subtree: true })
+        .filter(animation => Number(animation.effect?.getTiming().duration) > 1).length);
+      assert.equal(activeAnimations, 0, "the selected value stays still under reduced motion");
       await expect(grouping).toHaveText("Status");
       await expect(grouping).toBeFocused();
       await page.keyboard.press("Escape");
