@@ -3,39 +3,26 @@ type: feature-plan
 feature: shards-rebrand
 sibling: tech.md
 parent: ../../flows/delivery/README.md
-updated: 2026-11-25
+updated: 2027-01-01
 ---
 
 # Feature: Shards Rebrand — Implementation Plan
 
-This feature renames mesh to Shards across the tree and keeps one release of read-side compat for
-`MESH_*` and `~/.mesh/`. The mechanical rename and the compat helpers are done and committed on
-`main` (`Cargo.toml:18` `name = "shards"`, 29fc017), and the migration note is written (/7 DONE,
-`README.md:91`). The open work hardens and proves the compat contract, makes deprecation visible
-and runs the residue gate; the product version is `0.2.0` and v0.2.0 is the latest tag
-(pre-release, 2026-11-20, no release assets). The
-fallback removal is planned here and executes at the 0.4.0 release.
+The [delivery decision](../../flows/delivery/plan-feature-sequence-3.md) closed feature 14
+before all the original checks passed. The rename shipped. Issue #274 records removal
+of the temporary environment and home directory fallbacks in PR #296.
 
-> For agentic workers: execute units in Seq order via superpowers:executing-plans. Units marked
-> DONE carry the evidence that closed them. Do not redo them.
+[CLI-R5](../../flows/cli/product-cli-requirements-6.md) and
+[R12](../../concepts/product/product-requirements-3.md) govern current behavior.
+Use only `SHARDS_*` and `~/.shards`. The original compatibility window, migration notices
+and version targets below are historical. Do not reinstate them.
 
 **Parent:** [../../plan.md](../../flows/delivery/README.md)
 **Requirements:** [product.md](product.md)
 **Architecture:** [tech.md](tech.md)
 
-**Feature gate:** Feature 14 has no upstream. It is DONE when units /1–/8 are DONE (root plan § Gate
-details). Unit /9 is a scheduled follow-up, tracked as a root known gap after compound.
-
----
-
-## Problem Frame
-
-A blind replace already produced a building, green tree. Three things are still unproven or
-missing. First, the compat helpers have no tests. Second, the test harness does not clear the
-legacy variables that the fallback now reads. Third, the user-facing migration (notice, `init`
-behaviour, upgrade note, version) is not done. `cargo fmt --check` also fails, because the rename
-changed import sort order and line widths. Order: prove the contract first (/3, /4), then add the
-visible behaviour (/5), then the release hygiene (/6–/8).
+**Original gate:** Units /1–/8 had to pass before marking the feature DONE.
+The closure decision leaves outstanding checks visible. Unit /9 records the later removal.
 
 ---
 
@@ -55,7 +42,7 @@ visible behaviour (/5), then the release hygiene (/6–/8).
 
 ---
 
-## Key Technical Decisions
+## Original technical decisions
 
 1. **The compat window is 0.3.x. Removal ships in 0.4.0.** The version numbers make R8 testable.
    The rename release bumps 0.2.0 → 0.3.0. *(Measured 2026-11-25: the tree is at `0.2.0`
@@ -157,98 +144,51 @@ read goes through `env_var` (checked 2026-10-15).
 
 ### shards-rebrand/3 — Compat contract tests
 
-**Status:** NOT STARTED (2026-10-16: `tests/compat_env_cli.rs` does not exist)
-
-**Goal:** Pin the fallback rules from product R2–R5 and R7 with unit and CLI tests.
+**Status:** PARTIAL. The fallback-positive tests for R3 and R4 are superseded by /9.
+The canonical environment, tool names and vault fidelity checks still apply.
 
 **Requirements:** R2, R3, R4, R5, R7
 
 **Dependencies:** shards-rebrand/2
 
-**Files:**
+**Checks:**
 
-```
-src/config.rs              # home_path_in(home, leaf) seam; #[serial] unit tests for env_var/home_path
-tests/compat_env_cli.rs    # NEW: binary-level fallback scenarios with HOME pointed at a tempdir
-tests/mcp_cli.rs           # assert no tools/list name starts with "mesh_"; calling mesh_task_list → unknown tool
-```
-
-**Test scenarios:**
-
-- `SHARDS_AGENT` wins over `MESH_AGENT`. An empty `SHARDS_VAULT` falls through to `MESH_VAULT`.
-  `MESH_AGENT` alone sets the owner.
-- Only `~/.mesh/config.toml` exists → `shards status` loads it. Both exist → the canonical one.
-  `~/.shards/config.toml` and `~/.mesh/vault` mix per leaf.
-- A 0.2.0 vault fixture copied in and read with `status`, `task list` and `note list` keeps a
-  byte-identical tree hash.
-- `mesh_task_list` over MCP → unknown-tool error.
-
-**Verification:** `cargo test -p shards config::tests` and `cargo test -p shards --test
-compat_env_cli` both pass. `cargo test -p shards --test mcp_cli` passes.
+- Verify canonical variable handling in `src/config.rs` and the missing-config case in
+  `tests/cli_contract.rs` (`the_mesh_names_are_gone`).
+- Verify `status`, `task list` and `note list` leave the old vault fixture byte-identical.
+  `tests/compat_corpus.rs` also covers read-only v2 verbs.
+- Verify MCP exposes only `shards_*` names and rejects `mesh_task_list`. The general
+  unknown-tool case in `tests/mcp_cli.rs` does not exercise that exact name.
 
 ---
 
 ### shards-rebrand/4 — Hermetic harness
 
-**Status:** NOT STARTED (2026-10-16: `tests/common/mod.rs` `env_remove` and `scripts/smoke.sh` `unset` name `SHARDS_*` only, no `MESH_*` twins; `scripts/demo-vault.sh` already unsets both)
+**Status:** PARTIAL. The release smoke harness filters both prefixes
+(`scripts/release/brew-smoke.mjs`). Legacy environment names no longer affect the core.
+The shared fixtures in `tests/common/mod.rs` still inherit `SHARDS_INDEXED_TIMEOUT_MS`,
+which `src/search/indexed.rs` reads.
 
-**Goal:** No operator `MESH_*` or `SHARDS_INDEXED_TIMEOUT_MS` value can reach a test or smoke run.
+**Goal:** Keep operator environment values out of tests and smoke runs.
 
 **Requirements:** R9
 
 **Dependencies:** shards-rebrand/2
 
-**Files:**
-
-```
-tests/common/mod.rs   # cmd() and the no-config variant: env_remove MESH_CONFIG_PATH, MESH_AGENT,
-                      #   MESH_VAULT, MESH_INDEXED_BIN, MESH_INDEXED_TIMEOUT_MS, SHARDS_INDEXED_TIMEOUT_MS
-scripts/smoke.sh      # same names added to the `unset` line
-```
-
-**Test scenarios:**
-
-- With `MESH_AGENT=leak MESH_VAULT=/nonexistent` exported, the full suite and smoke still pass.
-
-**Verification:** `MESH_AGENT=leak MESH_VAULT=/nonexistent cargo test -p shards` → 0 failed, and
-`MESH_AGENT=leak MESH_VAULT=/nonexistent SHARDS_BIN=./target/debug/shards ./scripts/smoke.sh` →
-passed.
+**Open check:** Verify that both `std_cmd` and `bare_cmd` isolate the operator's indexed
+timeout while allowing the explicit overrides used in `tests/search_cli.rs`.
 
 ---
 
 ### shards-rebrand/5 — Deprecation notice, status report, init target
 
-**Status:** NOT STARTED (2026-10-16: `src/config.rs` has `env_var` and `home_path` fallbacks but no `LegacyUse`, notice or `status.legacy`)
-
-**Goal:** A legacy source in use is visible, and `init` migrates instead of writing into `~/.mesh/`.
+**Status:** SUPERSEDED. With the fallback removed in /9, there is no legacy source to
+report on stderr or in `status.legacy`, and `init` has no legacy location to migrate.
+The original deprecation scenarios were never verified.
 
 **Requirements:** R4, R6
 
 **Dependencies:** shards-rebrand/3
-
-**Files:**
-
-```
-src/config.rs        # LegacyUse, legacy_uses(), stderr notice on first use, canonical_config_path()
-src/cli/admin.rs     # init: refuse on legacy hit with the mv hint; --force writes canonical; status: "legacy" list
-tests/compat_env_cli.rs   # notice and status scenarios
-tests/admin_cli.rs   # init scenarios
-```
-
-**Test scenarios:**
-
-- `MESH_AGENT` set → `task list --json` stdout parses as JSON. stderr has exactly one line naming
-  `MESH_AGENT`, `SHARDS_AGENT` and `0.4.0`.
-- `MESH_AGENT` and `MESH_VAULT` both set → two notice lines, each printed once.
-- On a legacy config load, `status --json` shows `legacy` containing the path. On a clean setup the
-  key is absent, and `tests/fixtures/golden/status.json` stays unchanged.
-- With only a legacy config: `init` exits 2 with the mv hint. `init --force` writes
-  `~/.shards/config.toml` and leaves the legacy file byte-identical.
-- The MCP server under `MESH_AGENT` prints the notice on stderr only, and the JSON-RPC stdout
-  parses.
-
-**Verification:** `cargo test -p shards --test compat_env_cli --test admin_cli --test lens_cli`
-passes, with the golden status unchanged.
 
 ---
 
@@ -262,9 +202,7 @@ Goal, the `Files` version entries, the `shards --version` test scenario and the 
 verification — are superseded and must not be executed: the release they assume already went out
 without the compat window (v0.1.0 on 2026-11-02, v0.2.0 on 2026-11-20), so a workspace bump now
 would claim a 0.3.0 identity with no compat work behind it.
-**Finding for the owner:** which release carries the compat window. The plan's other version
-anchor is /9's fallback removal at 0.4.0; no 0.3.x release exists (`gh release list` → v0.2.0 is
-the latest).
+The removal in /9 resolves the compatibility question. No version bump is pending here.
 
 **Goal:** The format gate is green. ~~The release identifies itself as 0.3.0.~~ (version target
 superseded — see Status.)
@@ -384,30 +322,26 @@ git stash apply "$SHA"   # then drop that entry by its tag, never with a bare po
 
 ---
 
-### shards-rebrand/9 — Remove compat fallbacks (0.4.0)
+### shards-rebrand/9 — Remove compat fallbacks
 
-**Status:** DEFERRED. It runs when the 0.4.0 release branch is cut. After compound it is tracked in
-the root plan § Known gaps.
+**Status:** IMPLEMENTED in PR #296.
+`src/config.rs` resolves the canonical variable and home path directly.
 
 **Goal:** Legacy names stop having any effect.
 
 **Requirements:** R8
 
-**Dependencies:** shards-rebrand/8, plus the 0.3.x release being published
-
-**Files:**
-
-```
-src/config.rs src/cli/admin.rs tests/compat_env_cli.rs tests/common/mod.rs scripts/smoke.sh README.md
-```
+**Evidence:** `tests/cli_contract.rs` (`the_mesh_names_are_gone`) supplies a legacy path,
+vault variable and home directory. With no canonical config, the command exits 2 and
+names `.shards/config.toml`.
 
 **Test scenarios:**
 
 - `MESH_AGENT` alone → no notice. The owner is not taken from it.
 - Only `~/.mesh/config.toml` → the missing-config error, exit 2.
 
-**Verification:** `cargo test -p shards --test compat_env_cli` passes with the inverted assertions.
-`git grep -n -i mesh -- src tests scripts` → no output.
+**Verification:** `cargo test -p shards --test cli_contract the_mesh_names_are_gone`
+covers missing config. The isolated `MESH_AGENT` case and /8 residue gate remain unverified.
 
 ---
 
@@ -417,10 +351,10 @@ src/config.rs src/cli/admin.rs tests/compat_env_cli.rs tests/common/mod.rs scrip
 |---|---|---|
 | shards-rebrand/1 | DONE | residue gate step 1 clean outside the allowlist (2026-10-16) |
 | shards-rebrand/2 | DONE | `src/config.rs` `env_var`, `home_path` |
-| shards-rebrand/3 | NOT STARTED | no `tests/compat_env_cli.rs` |
-| shards-rebrand/4 | NOT STARTED | harness lists lack `MESH_*` |
-| shards-rebrand/5 | NOT STARTED | no notice / `status.legacy` |
-| shards-rebrand/6 | PARTIAL | `cargo fmt --all --check` exit 0 (2026-11-25); the planned 0.3.0 bump is moot — `Cargo.toml:19` is `version = "0.2.0"` and v0.2.0 is the latest tag (pre-release, 2026-11-20) |
+| shards-rebrand/3 | PARTIAL | /9 supersedes fallback tests. Keep the R2, R5 and R7 checks above. |
+| shards-rebrand/4 | PARTIAL | Release smoke filters both prefixes. Indexed timeout isolation in shared test fixtures remains open. |
+| shards-rebrand/5 | SUPERSEDED | /9 removed the legacy sources that would trigger a notice. |
+| shards-rebrand/6 | PARTIAL | The format gate passed on 2026-11-25. The 0.3.0 target was superseded. |
 | shards-rebrand/7 | DONE | README upgrade section; `cargo test -p shards --test bundle` |
 | shards-rebrand/8 | PARTIAL | rename committed on `main` (29fc017); residue gate step 1 prints 6 lines in files added after 2026-10-16 that `tech.md` does not allowlist; lesson not in `lessons.md` |
-| shards-rebrand/9 | DEFERRED (0.4.0) | — |
+| shards-rebrand/9 | IMPLEMENTED | `src/config.rs` and `tests/cli_contract.rs` cover removal. See /9 for remaining checks. |

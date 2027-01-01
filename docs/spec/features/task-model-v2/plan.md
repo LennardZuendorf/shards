@@ -3,7 +3,7 @@ type: feature-plan
 feature: task-model-v2
 sibling: tech.md
 parent: ../../flows/delivery/README.md
-updated: 2026-12-27
+updated: 2027-01-01
 ---
 
 # Feature: Task Model v2 — Implementation Plan
@@ -462,10 +462,10 @@ tests/mcp_cli.rs         # schema shape, enums, annotation, round trips, error-t
 
 ### task-model-v2/8 — Members roster
 
-**Status:** DONE in the core (2026-12-27): `src/config.rs` reads the member ids, a bad or repeated
-entry is skipped with a warning, and `domain/owner.rs` widens a non-empty `[tasks].collections`.
-Display fields stay in `crates/shards-host/src/members.rs`. `config show` printing members is not
-built.
+**Status:** PARTIAL. The core work in [issue #275](../../flows/delivery/plan-feature-sequence-3.md)
+allows member IDs as owners when `[tasks].collections` is populated. `src/config.rs` skips invalid
+or duplicate entries with warnings. Display fields stay in `crates/shards-host/src/members.rs`.
+`config show` still omits members.
 
 **Goal:** `[[members]]` parses, validates, shows in `config show`, and widens owner validation.
 
@@ -509,8 +509,7 @@ a_v1_task_loads_lists_round_trips_and_finishes_without_gaining_v2_keys}`;
 performed against `apps/desktop/src/lib/quickadd/parse.ts`: `ParsedTask` (parse.ts:28-48) carries
 exactly the table's fields, with `labels` becoming `tags`, plus `title`/`warning`/`tokens` that are
 not task fields. The desktop reviewer's sign-off on that check is the remaining formality.
-Still open: the `[[members]]` section of `docs/concepts.md` needs task-model-v2/8, which is parked
-with the owner as `t_9dafbd56`; documenting a roster shape that does not exist would be false.
+The `[[members]]` section of `docs/concepts.md` remains open. The core roster is available in /8.
 
 **Goal:** Prove R16 on the corpus. Document the model for humans and agents. Confirm that the
 desktop quick-add parser emits only the R18 field contract.
@@ -621,6 +620,6 @@ Checked against the working tree on 2026-11-30 (code, `--help`, and binary probe
 | task-model-v2/5 | DONE | `none` selectors (`none_selects_the_absence_of_a_parent_or_section`); rest rule (`resting_recurring_tasks_leave_ready_but_stay_in_every_other_list`, `next_skips_a_resting_recurring_task_…`); `readiness_all` (`readiness_all_answers_for_a_whole_set_from_one_snapshot`, `the_batch_snapshot_matches_per_task_readiness`) |
 | task-model-v2/6 | DONE | `shards task … --help`; `--final` and `none` landed; `create_and_finish_stamp_the_acting_identity_with_no_new_flag` |
 | task-model-v2/7 | DONE | `the_mcp_schemas_carry_the_v2_parameters`, `mcp_round_trips_…`, `mcp_and_cli_agree_on_none_selectors_and_a_final_finish`; tool count unchanged (42) |
-| task-model-v2/8 | NOT STARTED | core `src/config.rs` has no members code |
-| task-model-v2/9 | PARTIAL | README, SKILL.md, `instructions.rs`, `concepts.md` field table, corpus proof (`read_only_v2_verbs_keep_the_corpus_byte_identical`, `a_v1_task_loads_lists_round_trips_and_finishes_without_gaining_v2_keys`); members section waits on /8 |
+| task-model-v2/8 | PARTIAL | `src/config.rs` (`members_widen_collections_and_never_switch_validation_on`) and `src/domain/owner.rs` cover owner validation. Member output in `config show` remains open. |
+| task-model-v2/9 | PARTIAL | README, SKILL.md, `instructions.rs`, `concepts.md` field table and corpus proof (`read_only_v2_verbs_keep_the_corpus_byte_identical`, `a_v1_task_loads_lists_round_trips_and_finishes_without_gaining_v2_keys`). Open items are the `docs/concepts.md` roster section and desktop review of the quick-add contract. |
 | task-model-v2/10 | DONE | `cargo test -p shards --test task_line_cli`; `cargo test -p shards` green |
