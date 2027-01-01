@@ -3,7 +3,7 @@ type: feature-product
 feature: desktop-app
 sibling: tech.md
 parent: ../../concepts/product/README.md
-updated: 2026-12-28
+updated: 2027-01-01
 ---
 
 # Feature: Desktop App — Product
@@ -1270,15 +1270,29 @@ Errors and unsupported actions SHALL remain visible through existing error handl
 With an eligible task, searching for "hand", "handoff" or "assign" SHALL show assignment
 targets before ordinary task-title results; member names SHALL remain searchable.
 
-The redesign SHALL NOT add review status, approval state, "Send back", agent messaging or
-launching, fabricated handoff history, or "recalled by" history. Existing task comments,
-completion, member management boundaries and recorded activity remain the working alternatives.
+The handoff UI SHALL keep task status independent of run activity, approval and draft review.
+Only the [separate local execution policy](../../decisions/agent-runs.md) may schedule a run
+from a confirmed desktop assignment. Without that opt-in, assignment remains a handoff.
+Show actual activity only. Keep existing comments, completion and member management boundaries.
 
 #### Scenario: Assignment does not imply execution
 
-- **Given** a selected, open, unclaimed task and a configured agent
+- **Given** a selected, open, unclaimed task and a configured agent without an automatic start rule
 - **When** the operator chooses that agent from the handoff results
 - **Then** the task's assignee changes and its worker and open status remain unchanged
+
+#### Scenario: Authorized assignment
+
+- **Given** a trusted rule, a live desktop and a newly assigned eligible task
+- **When** 30 seconds pass without cancellation or the operator chooses Run now
+- **Then** the daemon rechecks authority and eligibility and starts one run only after a verified claim
+
+#### Scenario: Undo before a scheduled start
+
+- **Given** a trusted local rule for the selected agent and an eligible unclaimed task
+- **When** the operator assigns it and chooses Undo within 30 seconds before launch
+- **Then** the pending run is cancelled without a model call and the prior owner is restored
+  if the task revision still matches. A newer edit survives and Undo schedules no further run.
 
 #### Scenario: Claim conflict
 

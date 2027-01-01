@@ -1,6 +1,6 @@
 ---
 type: flow
-updated: 2026-12-29
+updated: 2027-01-01
 ---
 
 # plan: Current Focus
@@ -17,8 +17,10 @@ Order set with the owner on 2026-12-25. The [hosted hub](../../decisions/hosted-
 4. **Use it daily.** The hub's seven-day check is the start of the 30 dogfood days.
 5. **Polish** (17): friction, onboarding and updater; Mac builds stay unsigned.
 6. **Memory** (16c): evals, instructions, separation, hub sync.
-7. **Workspaces** (16d): replaces flat scratchpads and adds the agent folders.
-8. **Agent UI** (16a), after workspaces.
+7. **[Workspace and identities](../../decisions/agent-workspaces.md)** (16d). Keep shared
+   work and scratchpads in the vault and configure the agents directory independently.
+8. **[Native ACP agents](../../decisions/agent-execution.md)** (16a), after 16d and daily
+   hub use. Include the CLI and desktop guides and README with the delivered behavior.
 
 Running alongside: plugin MCP registration and `shards setup`, then the wakeup steps
 (16e); security alerts, flaky tests ([#251](https://github.com/LennardZuendorf/shards/issues/251),

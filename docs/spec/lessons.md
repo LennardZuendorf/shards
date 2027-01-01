@@ -553,7 +553,7 @@ untouched. Use current DOM accessible names and scroll a control into view befor
 **Tags:** visual-qa, browser, subagents, css, hover, icons
 **Date:** 2026-10-28
 
-**Coordination follow-up:** A message to a completed subagent only queued the verification
+Coordination follow-up. A message to a completed subagent only queued the verification
 request. Use `followup_task` to start another turn; do not wait for work that has not started.
 
 ### Migrate component test callers and use app inventory for native discovery
@@ -579,7 +579,7 @@ Replace existing asset files in a single update hunk and copy current patch anch
 **Tags:** discovery, tooling, paths, inspection
 **Date:** 2026-10-28
 
-**Implementation follow-up:** Repeated guessed paths included `detail.ts`, `selection.ts`,
+Implementation follow-up. Repeated guessed paths included `detail.ts`, `selection.ts`,
 `api/task.ts`, `api/http.ts`, `router.tsx`, a vendored sheet path and `a11y/flint.mjs`.
 Use the exact discovered path rather than retyping a presumed extension. Quote shell globs:
 unquoted discovery globs also failed under zsh. Read the tool's argument schema before calling
@@ -604,7 +604,7 @@ files before validating links; a mid-edit validation caught two links to an evid
 **Tags:** tooling, patches, docs, verification
 **Date:** 2026-10-28
 
-**Implementation follow-up:** Avatar capitalization, ScratchView context and a Sidebar section
+Implementation follow-up. Avatar capitalization, ScratchView context and a Sidebar section
 class were also incorrect patch anchors. Copy the current anchor from the file immediately
 before patching. A rejected atomic patch does not prove that any of its hunks were applied.
 

@@ -1,6 +1,6 @@
 ---
 type: concept
-updated: 2026-12-10
+updated: 2027-01-01
 ---
 
 # product-market: Positioning and differentiation
@@ -33,7 +33,8 @@ identities exist ([product-roadmap.md](../roadmap/README.md) § Principles and �
 **What Shards does not compete on:**
 - MCP access by itself (table stakes).
 - Memory-recall benchmarks. The vendor numbers conflict: Mem0 reports 94.4 on LongMemEval, and an independent run measured ≈49 (research: market §4).
-- Agent orchestration or coding sandboxes (Vibe Kanban, Devin).
+- General-purpose agent orchestration or coding sandboxes (Vibe Kanban, Devin).
+  [Local delegation](../../decisions/agent-runs.md) stays tied to knowledge work in one workspace.
 - Habit and focus tools.
 
 Parent: [Section index](README.md).
