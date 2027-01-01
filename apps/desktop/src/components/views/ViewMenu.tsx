@@ -35,11 +35,11 @@ export function ViewMenuItems({ id, onDialog }: { id: string; onDialog: (d: View
   if (!view) return null;
   return (
     <>
-      <DropdownMenuItem onSelect={() => onDialog({ kind: "rename", id })} className="gap-2">
+      <DropdownMenuItem onClick={() => onDialog({ kind: "rename", id })} className="gap-2">
         <PencilIcon /> Rename…
       </DropdownMenuItem>
       <DropdownMenuItem
-        onSelect={() => {
+        onClick={() => {
           const copy = savedViews.duplicate(id);
           if (copy) toast.success(`Duplicated “${view.name}”`);
           else toast.error("Could not duplicate this view");
@@ -48,18 +48,18 @@ export function ViewMenuItems({ id, onDialog }: { id: string; onDialog: (d: View
       >
         <CopyIcon /> Duplicate
       </DropdownMenuItem>
-      <DropdownMenuItem onSelect={() => onDialog({ kind: "query", id, target: "saved" })} className="gap-2">
+      <DropdownMenuItem onClick={() => onDialog({ kind: "query", id, target: "saved" })} className="gap-2">
         <SlidersHorizontalIcon /> Edit query…
       </DropdownMenuItem>
       <DropdownMenuSeparator />
-      <DropdownMenuItem disabled={index <= 0} onSelect={() => savedViews.move(id, -1)} className="gap-2">
+      <DropdownMenuItem disabled={index <= 0} onClick={() => savedViews.move(id, -1)} className="gap-2">
         <ArrowUpIcon /> Move up
       </DropdownMenuItem>
-      <DropdownMenuItem disabled={index < 0 || index >= views.length - 1} onSelect={() => savedViews.move(id, 1)} className="gap-2">
+      <DropdownMenuItem disabled={index < 0 || index >= views.length - 1} onClick={() => savedViews.move(id, 1)} className="gap-2">
         <ArrowDownIcon /> Move down
       </DropdownMenuItem>
       <DropdownMenuSeparator />
-      <DropdownMenuItem variant="destructive" onSelect={() => onDialog({ kind: "delete", id })} className="gap-2">
+      <DropdownMenuItem variant="destructive" onClick={() => onDialog({ kind: "delete", id })} className="gap-2">
         <Trash2Icon /> Delete view…
       </DropdownMenuItem>
     </>

@@ -96,7 +96,7 @@ describe("Enter with the autocomplete list open", () => {
 
   it("files the task under a typed project, not one picked earlier", async () => {
     await open();
-    await act(async () => void button("Inbox").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    await act(async () => void button("Inbox").click());
     await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((m) => m.textContent?.includes("Home"))!.click());
     await type(name(), "First");
     await press("Enter");
@@ -283,7 +283,7 @@ describe("the draft", () => {
     await open(defaults);
   };
   const menuKey = async (label: string, item: string) => {
-    await act(async () => void button(label).dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    await act(async () => void button(label).click());
     await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((m) => m.textContent?.includes(item))!.click());
   };
 

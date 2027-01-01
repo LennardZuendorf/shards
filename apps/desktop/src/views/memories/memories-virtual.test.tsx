@@ -31,6 +31,8 @@ let host: HTMLDivElement;
 let root: Root;
 const own = { height: Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight")!, width: Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetWidth")! };
 beforeEach(() => {
+  vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(76 * 8);
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(600);
   route.id = undefined;
   Object.defineProperty(HTMLElement.prototype, "offsetHeight", { configurable: true, get: () => 76 * 8 });
   Object.defineProperty(HTMLElement.prototype, "offsetWidth", { configurable: true, get: () => 600 });
@@ -38,6 +40,7 @@ beforeEach(() => {
   root = createRoot(host);
 });
 afterEach(async () => {
+  vi.restoreAllMocks();
   await act(async () => root.unmount());
   document.body.innerHTML = "";
   Object.defineProperty(HTMLElement.prototype, "offsetHeight", own.height);

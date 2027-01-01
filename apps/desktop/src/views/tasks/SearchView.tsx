@@ -135,7 +135,7 @@ export function SearchView({ focusAtEntry }: RouteViewProps) {
               <XIcon className="size-3.5" />
             </button>
           )}
-          <ToggleGroup type="single" size="sm" variant="outline" value={scope} onValueChange={(v) => v && setScope(v as "open" | "all")}>
+          <ToggleGroup size="sm" variant="outline" value={scope} onValueChange={(v) => v && setScope(v as "open" | "all")}>
             <ToggleGroupItem value="open" className="px-2.5 text-xs">
               Open
             </ToggleGroupItem>

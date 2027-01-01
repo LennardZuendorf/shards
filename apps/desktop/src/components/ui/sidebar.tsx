@@ -3,7 +3,7 @@
 import * as React from "react"
 import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "cn"
-import { Slot } from "radix-ui"
+import { useRender } from "@base-ui/react/use-render"
 
 import { useIsMobile } from "@/hooks/use-mobile"
 import { PaneResizeHandle } from "@/components/shared/PaneResizeHandle"
@@ -349,15 +349,22 @@ function SidebarGroup({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
+function SidebarPart({ tag, render, ...props }: {
+  tag: "div" | "button" | "a"
+  render?: React.ReactElement
+} & React.HTMLAttributes<HTMLElement>) {
+  return useRender({ defaultTagName: tag, render, props })
+}
+
 function SidebarGroupLabel({
   className,
-  asChild = false,
+  render,
   ...props
-}: React.ComponentProps<"div"> & { asChild?: boolean }) {
-  const Comp = asChild ? Slot.Root : "div"
+}: React.ComponentProps<"div"> & { render?: React.ReactElement }) {
+  const Comp = "div"
 
   return (
-    <Comp
+    <SidebarPart tag={Comp} render={render}
       data-slot="sidebar-group-label"
       data-sidebar="group-label"
       className={cn(
@@ -371,13 +378,13 @@ function SidebarGroupLabel({
 
 function SidebarGroupAction({
   className,
-  asChild = false,
+  render,
   ...props
-}: React.ComponentProps<"button"> & { asChild?: boolean }) {
-  const Comp = asChild ? Slot.Root : "button"
+}: React.ComponentProps<"button"> & { render?: React.ReactElement }) {
+  const Comp = "button"
 
   return (
-    <Comp
+    <SidebarPart tag={Comp} render={render}
       data-slot="sidebar-group-action"
       data-sidebar="group-action"
       className={cn(
@@ -448,7 +455,7 @@ const sidebarMenuButtonVariants = cva(
 )
 
 function SidebarMenuButton({
-  asChild = false,
+  render,
   isActive = false,
   variant = "default",
   size = "default",
@@ -456,15 +463,15 @@ function SidebarMenuButton({
   className,
   ...props
 }: React.ComponentProps<"button"> & {
-  asChild?: boolean
+  render?: React.ReactElement
   isActive?: boolean
   tooltip?: string | React.ComponentProps<typeof TooltipContent>
 } & VariantProps<typeof sidebarMenuButtonVariants>) {
-  const Comp = asChild ? Slot.Root : "button"
+  const Comp = "button"
   const { isMobile, state } = useSidebar()
 
   const button = (
-    <Comp
+    <SidebarPart tag={Comp} render={render}
       data-slot="sidebar-menu-button"
       data-sidebar="menu-button"
       data-size={size}
@@ -486,7 +493,7 @@ function SidebarMenuButton({
 
   return (
     <Tooltip>
-      <TooltipTrigger asChild>{button}</TooltipTrigger>
+      <TooltipTrigger render={button} />
       <TooltipContent
         side="right"
         align="center"
@@ -499,17 +506,17 @@ function SidebarMenuButton({
 
 function SidebarMenuAction({
   className,
-  asChild = false,
+  render,
   showOnHover = false,
   ...props
 }: React.ComponentProps<"button"> & {
-  asChild?: boolean
+  render?: React.ReactElement
   showOnHover?: boolean
 }) {
-  const Comp = asChild ? Slot.Root : "button"
+  const Comp = "button"
 
   return (
-    <Comp
+    <SidebarPart tag={Comp} render={render}
       data-slot="sidebar-menu-action"
       data-sidebar="menu-action"
       className={cn(
@@ -607,20 +614,20 @@ function SidebarMenuSubItem({
 }
 
 function SidebarMenuSubButton({
-  asChild = false,
+  render,
   size = "md",
   isActive = false,
   className,
   ...props
 }: React.ComponentProps<"a"> & {
-  asChild?: boolean
+  render?: React.ReactElement
   size?: "sm" | "md"
   isActive?: boolean
 }) {
-  const Comp = asChild ? Slot.Root : "a"
+  const Comp = "a"
 
   return (
-    <Comp
+    <SidebarPart tag={Comp} render={render}
       data-slot="sidebar-menu-sub-button"
       data-sidebar="menu-sub-button"
       data-size={size}

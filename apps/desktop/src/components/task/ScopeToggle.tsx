@@ -4,7 +4,7 @@ import type { TaskScope } from "@/lib/scope";
 /** "Mine · Everyone" switch for the personal views (Today, Upcoming). */
 export function ScopeToggle({ value, onChange }: { value: TaskScope; onChange: (s: TaskScope) => void }) {
   return (
-    <ToggleGroup type="single" size="sm" variant="outline" value={value} onValueChange={(v) => v && onChange(v as TaskScope)} aria-label="Whose tasks">
+    <ToggleGroup size="sm" variant="outline" value={value} onValueChange={(v) => v && onChange(v as TaskScope)} aria-label="Whose tasks">
       <ToggleGroupItem value="mine" className="px-2.5 text-xs" title="Tasks you own, hold, or nobody owns">
         Mine
       </ToggleGroupItem>

@@ -259,11 +259,11 @@ export function overlayOpen(): boolean {
   if (keyboardDrag) return true;
   if (
     document.querySelector(
-      '[role="menu"][data-state="open"], [role="alertdialog"][data-state="open"], [data-radix-popper-content-wrapper] [data-state="open"], [cmdk-root]',
+      '[role="menu"][data-open], [role="alertdialog"][data-open], [data-shards-floating] [data-open], [cmdk-root]',
     )
   )
     return true;
-  return [...document.querySelectorAll('[role="dialog"][data-state="open"]')].some((d) => !d.querySelector("[data-task-detail]"));
+  return [...document.querySelectorAll('[role="dialog"][data-open]')].some((d) => !d.querySelector("[data-task-detail]"));
 }
 
 /* ------------------------------------------------------- row structure */

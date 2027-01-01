@@ -155,11 +155,9 @@ function RescheduleOverdue({ tasks }: { tasks: Task[] }) {
   };
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button variant="ghost" size="xs" className="text-foreground">
+      <PopoverTrigger render={<Button variant="ghost" size="xs" className="text-foreground">
           <ShardsGlyph.due /> Reschedule
-        </Button>
-      </PopoverTrigger>
+        </Button>} />
       <PopoverContent align="end" className="w-auto p-0">
         <div className="flex items-center justify-between border-b px-3 py-2">
           <span className="text-xs text-muted-foreground">Move {tasks.length} overdue to…</span>

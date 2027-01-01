@@ -16,7 +16,7 @@ const emitVaultChange = (page, space) => page.evaluate(space => {
   for (const source of window.__flintEventSources) if (source.readyState === 1) source.dispatchEvent(new MessageEvent("vault-changed", { data: JSON.stringify({ spaces: [space], paths: [], at: new Date().toISOString() }) }));
 }, space);
 
-/** Tests the assembled React consumers, including cmdk sorting and Radix wrapper changes. */
+/** Tests the assembled React consumers, including cmdk sorting and Base UI wrapper changes. */
 export async function runFlintRegressions({ browser, baseUrl, fixtures, installFixtures, screenshotDir }) {
   const readTools = new Set(fixtures.discovery.read_only);
   const writes = calls => calls.filter(({ tool }) => !readTools.has(tool));
@@ -636,7 +636,7 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
       await input.fill("hand");
       await dialog.getByRole("option").filter({ hasText: "Hand off to Claude Code" }).click();
       await expect(page.getByRole("dialog", { name: "Command menu" })).toHaveCount(0);
-      assert.deepEqual(writes(calls).map(({ tool, args }) => ({ tool, args })), [{ tool: "shards_task_update", args: { task_id: "t-a11y1", owner: "claude-code" } }]);
+      await expect.poll(() => writes(calls).map(({ tool, args }) => ({ tool, args }))).toEqual([{ tool: "shards_task_update", args: { task_id: "t-a11y1", owner: "claude-code" } }]);
     } finally { await context.close(); }
   });
 

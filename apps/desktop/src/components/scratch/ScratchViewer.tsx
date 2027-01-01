@@ -208,25 +208,23 @@ export function ScratchViewer({ agent, name, onClose }: { agent: string; name: s
             </>
           )}
           <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon-sm" aria-label="More actions">
+            <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="More actions">
                 <MoreHorizontalIcon />
-              </Button>
-            </DropdownMenuTrigger>
+              </Button>} />
             <DropdownMenuContent align="end" className="w-56">
-              <DropdownMenuItem onSelect={() => setPromote(true)}>
+              <DropdownMenuItem onClick={() => setPromote(true)}>
                 <ShardsGlyph.memory /> Promote to memory…
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => void navigator.clipboard?.writeText(body).then(() => toast.success(copied("body")))}>
+              <DropdownMenuItem onClick={() => void navigator.clipboard?.writeText(body).then(() => toast.success(copied("body")))}>
                 <CopyIcon /> Copy body
               </DropdownMenuItem>
               {s.path && (
-                <DropdownMenuItem onSelect={() => void navigator.clipboard?.writeText(s.path ?? "").then(() => toast.success(copied("path")))}>
+                <DropdownMenuItem onClick={() => void navigator.clipboard?.writeText(s.path ?? "").then(() => toast.success(copied("path")))}>
                   <ShardsGlyph.note /> Copy file path
                 </DropdownMenuItem>
               )}
               <DropdownMenuSeparator />
-              <DropdownMenuItem variant="destructive" onSelect={() => clear.mutate({ agent, name })}>
+              <DropdownMenuItem variant="destructive" onClick={() => clear.mutate({ agent, name })}>
                 <Trash2Icon /> Clear scratchpad
               </DropdownMenuItem>
             </DropdownMenuContent>

@@ -98,7 +98,7 @@ vi.mock("@/components/ui/switch", () => ({ Switch: () => null }));
 
 vi.mock("@/components/ui/tooltip", () => ({
   Tooltip: ({ children }: { children?: ReactNode }) => <>{children}</>,
-  TooltipTrigger: ({ children }: { children?: ReactNode }) => <>{children}</>,
+  TooltipTrigger: ({ render }: { render?: ReactNode }) => <>{render}</>,
   TooltipContent: ({ children }: { children?: ReactNode }) => <>{children}</>,
   TooltipProvider: ({ children }: { children?: ReactNode }) => <>{children}</>,
 }));

@@ -14,11 +14,9 @@ export function ThemeToggle() {
   const Icon = m === "system" ? MonitorIcon : m === "light" ? SunIcon : MoonIcon;
   return (
     <Tooltip>
-      <TooltipTrigger asChild>
-        <Button variant="ghost" size="icon-sm" onClick={cycle} aria-label={`Theme: ${m}. Switch to ${next}`}>
+      <TooltipTrigger render={<Button variant="ghost" size="icon-sm" onClick={cycle} aria-label={`Theme: ${m}. Switch to ${next}`}>
           <Icon />
-        </Button>
-      </TooltipTrigger>
+        </Button>} />
       <TooltipContent side="top">
         Theme: {m} <span className="opacity-60">→ {next}</span>
       </TooltipContent>

@@ -269,8 +269,9 @@ function SelectAll({ ids }: { ids: readonly string[] }) {
     <span className="flex items-center justify-center">
       <Checkbox
         aria-label="Select all tasks"
-        className={cn(SELECT_BOX, "data-[state=indeterminate]:border-primary data-[state=indeterminate]:bg-primary dark:data-[state=indeterminate]:bg-primary data-[state=indeterminate]:text-primary-foreground data-[state=indeterminate]:[&_svg]:hidden data-[state=indeterminate]:before:h-[1.5px] data-[state=indeterminate]:before:w-2 data-[state=indeterminate]:before:rounded-full data-[state=indeterminate]:before:bg-current")}
-        checked={all ? true : picked > 0 ? "indeterminate" : false}
+        className={cn(SELECT_BOX, "data-indeterminate:border-primary data-indeterminate:bg-primary dark:data-indeterminate:bg-primary data-indeterminate:text-primary-foreground data-indeterminate:[&_svg]:hidden data-indeterminate:before:h-[1.5px] data-indeterminate:before:w-2 data-indeterminate:before:rounded-full data-indeterminate:before:bg-current")}
+        checked={all}
+        indeterminate={!all && picked > 0}
         disabled={ids.length === 0}
         onClick={(e) => {
           e.preventDefault();
@@ -453,7 +454,7 @@ const TableTaskRow = memo(function TableTaskRow({ row, columns, copy, treegrid, 
 
   return (
     <ContextMenu>
-      <ContextMenuTrigger asChild>{tr}</ContextMenuTrigger>
+      <ContextMenuTrigger render={tr} />
       <ContextMenuContent className="w-60">
         <TaskMenuItems task={task} actions={actions} kind="context" />
       </ContextMenuContent>

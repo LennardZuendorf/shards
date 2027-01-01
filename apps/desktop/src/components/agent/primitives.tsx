@@ -23,12 +23,10 @@ export function RelTime({ iso, now, className, prefix }: { iso: string | null | 
   if (Number.isNaN(d.getTime())) return null;
   return (
     <Tooltip>
-      <TooltipTrigger asChild>
-        <time dateTime={iso} className={cn("whitespace-nowrap tabular-nums", className)}>
+      <TooltipTrigger render={<time dateTime={iso} className={cn("whitespace-nowrap tabular-nums", className)}>
           {prefix}
           {relativeTime(iso, now)}
-        </time>
-      </TooltipTrigger>
+        </time>} />
       <TooltipContent side="top" className="text-xs">
         {d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
       </TooltipContent>

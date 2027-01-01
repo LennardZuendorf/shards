@@ -72,7 +72,7 @@ export function Avatar({ id, name, kind, color, avatar, size = "sm", className, 
   if (!tooltip) return node;
   return (
     <Tooltip>
-      <TooltipTrigger asChild>{node}</TooltipTrigger>
+      <TooltipTrigger render={node} />
       <TooltipContent side="top" className="text-xs">
         {display}
         <span className="ml-1 opacity-60">{k === "agent" ? "· agent" : ""}</span>

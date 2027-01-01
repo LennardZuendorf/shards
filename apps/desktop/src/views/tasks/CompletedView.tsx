@@ -79,9 +79,7 @@ export function CompletedView() {
           title="Nothing completed in 30 days"
           description="Finished tasks stay here for 30 days across every project, archived ones included."
           action={
-            <Button asChild variant="outline" size="sm">
-              <a href={`#${paths.today()}`}>Open Today</a>
-            </Button>
+            <Button  variant="outline" size="sm" nativeButton={false} render={<a href={`#${paths.today()}`}>Open Today</a>} />
           }
         />
       ) : (

@@ -101,7 +101,11 @@ describe("vendored animate-ui tree", () => {
   const files = sourceFiles(ROOT);
 
   it("scans the real components/animate-ui tree", () => {
-    expect(files.length).toBeGreaterThanOrEqual(10);
+    expect(files.map(file => relative(ROOT, file))).toEqual(expect.arrayContaining([
+      "motion-tokens.ts",
+      "primitives/effects/highlight.tsx",
+      "primitives/texts/sliding-number.tsx",
+    ]));
   });
 
   it("guards every filter, 3D rotation and layoutId use with a reduced-motion ternary", () => {

@@ -117,7 +117,16 @@ const rowIds = (host: HTMLElement) => qa(host, "tr[data-task-row]").map((r) => r
 const th = (host: HTMLElement, id: string) => q(host, `th[data-column="${id}"]`);
 const click = (el: Element | null, init: MouseEventInit = {}) => act(() => void el?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ...init })));
 const key = (el: Element | null, k: string, init: KeyboardEventInit = {}) => act(() => void el?.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...init })));
-const pointer = (el: Element | null, type: string, clientX: number) => act(() => void el?.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX })));
+const pointer = (el: Element | null, type: string, clientX: number) => {
+  // Synthetic events do not register an active hardware pointer in jsdom.
+  if (el && type === "pointerdown") {
+    Object.defineProperties(el, {
+      setPointerCapture: { configurable: true, value: vi.fn() },
+      releasePointerCapture: { configurable: true, value: vi.fn() },
+    });
+  }
+  act(() => void el?.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, clientX })));
+};
 const byText = (root: ParentNode, sel: string, text: string) => qa(root, sel).find((e) => e.textContent?.trim() === text) ?? null;
 const sortButton = (host: HTMLElement, id: string) => q(th(host, id) ?? host, "button");
 
@@ -425,7 +434,7 @@ describe("ttv/15 TaskTable rows and selection", () => {
     const all = q(host, '[aria-label="Select all tasks"]');
     click(all);
     expect(multiIds()).toEqual(visibleRowIds());
-    expect(all?.getAttribute("data-state")).toBe("checked");
+    expect(all?.getAttribute("aria-checked")).toBe("true");
     click(all);
     expect(multiIds()).toEqual([]);
   });

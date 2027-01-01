@@ -34,16 +34,16 @@ export function QuickAdd({ trigger }: { trigger?: ReactElement }) {
   }, []);
 
   return (
-    <Dialog open={open} onOpenChange={(v) => v ? openQuickAdd() : closeQuickAdd()}>
-      {trigger && <DialogTrigger asChild>{trigger}</DialogTrigger>}
+    <Dialog open={open} onOpenChange={(v, details) => {
+      if (details.reason === "escape-key" && document.querySelector("[data-qa-suggest-open]")) return details.cancel();
+      if (v) openQuickAdd();
+      else closeQuickAdd();
+    }}>
+      {trigger && <DialogTrigger render={trigger} />}
       <DialogContent
         showCloseButton={false}
         className="top-[16%] translate-y-0 gap-0 overflow-hidden p-0  sm:max-w-[640px]"
-        onOpenAutoFocus={(e) => e.preventDefault()}
-        // Escape first closes the autocomplete list (QuickAddForm), then the dialog.
-        onEscapeKeyDown={(e) => {
-          if (document.querySelector("[data-qa-suggest-open]")) e.preventDefault();
-        }}
+        initialFocus={false}
       >
         <DialogTitle className="sr-only">Quick add task</DialogTitle>
         <DialogDescription className="sr-only">Type a task with natural-language dates, #project, @labels and p1–p4.</DialogDescription>

@@ -143,15 +143,15 @@ vi.mock("@/lib/hooks", async (importOriginal) => {
 
 vi.mock("@/components/ui/dropdown-menu", () => ({
   DropdownMenu: ({ children }: { children?: ReactNode }) => <>{children}</>,
-  DropdownMenuTrigger: ({ children }: { children?: ReactNode }) => <>{children}</>,
+  DropdownMenuTrigger: ({ render }: { render?: ReactNode }) => <>{render}</>,
   DropdownMenuContent: ({ children }: { children?: ReactNode }) => <>{children}</>,
   DropdownMenuSeparator: () => null,
   DropdownMenuGroup: ({ children }: { children?: ReactNode }) => <>{children}</>,
   DropdownMenuSub: ({ children }: { children?: ReactNode }) => <>{children}</>,
   DropdownMenuSubTrigger: ({ children }: { children?: ReactNode }) => <>{children}</>,
   DropdownMenuSubContent: ({ children }: { children?: ReactNode }) => <>{children}</>,
-  DropdownMenuItem: ({ children, onSelect }: { children?: ReactNode; onSelect?: (e: Event) => void }) => {
-    rec.menu.set(rec.label(children).trim(), () => onSelect?.({} as Event));
+  DropdownMenuItem: ({ children, onClick }: { children?: ReactNode; onClick?: (e: Event) => void }) => {
+    rec.menu.set(rec.label(children).trim(), () => onClick?.({} as Event));
     return <button type="button">{children}</button>;
   },
 }));

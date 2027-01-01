@@ -1,6 +1,6 @@
 /**
- * Where focus goes when a dialog or sheet closes (the shared primitives use this). Radix only
- * returns focus to a `Trigger`; most of our overlays are opened by state, so we remember it.
+ * Where focus goes when a dialog or sheet closes (the shared primitives use this). Most overlays
+ * are opened from state so we remember focus before the opening render.
  */
 import { createContext, useContext, useState, type FocusEvent } from "react";
 
@@ -13,10 +13,10 @@ function candidates(el: Element | null): HTMLElement[] {
   if (!(el instanceof HTMLElement) || el === document.body) return [];
   const menu = el.closest('[role="menu"]');
   if (menu) {
-    // A context menu names no trigger (Radix sets no aria-labelledby): take the open one.
+    // A context menu names no trigger (no aria-labelledby): take the open one.
     const opener =
       document.getElementById(menu.getAttribute("aria-labelledby") ?? "") ??
-      document.querySelector('[data-slot="context-menu-trigger"][data-state="open"]');
+      document.querySelector('[data-slot="context-menu-trigger"][data-popup-open]');
     return candidates(opener);
   }
   const overlay = el.closest(OVERLAY);
@@ -47,12 +47,26 @@ export function useFocusReturn(onCloseAutoFocus?: (e: Event) => void) {
       // Focus already moved into another overlay (palette → Quick add): leave it there.
       // Otherwise take the first candidate that accepts it: a disabled or hidden one does not.
       const kept =
-        !!document.activeElement?.closest(OVERLAY) ||
+        !!document.activeElement?.closest('[role="dialog"][data-open], [role="alertdialog"][data-open]') ||
         live.some((el) => {
           el.focus({ preventScroll: true });
           return document.activeElement === el;
         });
       if (kept) e.preventDefault();
+    },
+  };
+}
+
+
+/** Adapt the app's cancellable restoration callback to the Base UI finalFocus contract. */
+export function useOverlayReturn(onCloseAutoFocus?: (event: Event) => void) {
+  const handlers = useFocusReturn(onCloseAutoFocus);
+  return {
+    onFocusCapture: handlers.onFocusCapture,
+    finalFocus: () => {
+      // Wait until the popup is gone and the underlying document is no longer inert.
+      queueMicrotask(() => handlers.onCloseAutoFocus(new Event("restorefocus", { cancelable: true })));
+      return false;
     },
   };
 }

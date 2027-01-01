@@ -22,7 +22,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { formatDue, parseDue, startOfLocaleWeek, toDateKey } from "@/lib/dates";
 import { useHostStatus, useLabels, useMembers, useProjectCounts, useProjects } from "@/lib/hooks";
 import { PRIORITY_META } from "@/lib/priority";
@@ -90,15 +90,13 @@ function DatePicker({ due, onPick }: { due: string | null; onPick: (due: string 
   ];
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button variant="outline" size="sm" className={cn("h-7 gap-1.5 font-normal", !due && "text-muted-foreground")}>
+      <PopoverTrigger render={<Button variant="outline" size="sm" className={cn("h-7 gap-1.5 font-normal", !due && "text-muted-foreground")}>
           {due ? <DueChip due={due} /> : (
             <>
               <ShardsGlyph.due /> Date
             </>
           )}
-        </Button>
-      </PopoverTrigger>
+        </Button>} />
       <PopoverContent align="start" className="w-auto p-0">
         <div className="flex flex-col border-b p-1">
           {quick.map(([label, d, Icon, cls]) => (
@@ -123,18 +121,16 @@ function DatePicker({ due, onPick }: { due: string | null; onPick: (due: string 
 function PriorityPicker({ value, onPick }: { value: Priority | null; onPick: (p: Priority) => void }) {
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button variant="outline" size="sm" className={cn("h-7 gap-1.5 font-normal", !value && "text-muted-foreground")}>
+      <DropdownMenuTrigger render={<Button variant="outline" size="sm" className={cn("h-7 gap-1.5 font-normal", !value && "text-muted-foreground")}>
           {value ? <PriorityFlag priority={value} hideLow={false} withLabel /> : (
             <>
               <FlagIcon /> Priority
             </>
           )}
-        </Button>
-      </DropdownMenuTrigger>
+        </Button>} />
       <DropdownMenuContent align="start" className="w-44">
         {(["urgent", "high", "normal", "low"] as Priority[]).map((p) => (
-          <DropdownMenuItem key={p} onSelect={() => onPick(p)} className="gap-2">
+          <DropdownMenuItem key={p} onClick={() => onPick(p)} className="gap-2">
             <PriorityFlag priority={p} hideLow={false} />
             <span>{PRIORITY_META[p].label}</span>
             <span className="ml-auto text-xs text-muted-foreground">{PRIORITY_META[p].short.toLowerCase()}</span>
@@ -148,15 +144,13 @@ function PriorityPicker({ value, onPick }: { value: Priority | null; onPick: (p:
 function ProjectPicker({ value, projects, onPick }: { value: Project | null; projects: Project[]; onPick: (id: string | null) => void }) {
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="sm" className="h-7 gap-1.5 px-2 font-medium">
+      <DropdownMenuTrigger render={<Button variant="ghost" size="sm" className="h-7 gap-1.5 px-2 font-medium">
           {value ? <ProjectDot id={value.id} icon={value.icon ?? null} /> : <InboxIcon className="text-foreground" />}
           <span className="max-w-48 truncate">{value?.title ?? "Inbox"}</span>
           <ChevronDownIcon className="opacity-50" />
-        </Button>
-      </DropdownMenuTrigger>
+        </Button>} />
       <DropdownMenuContent align="start" className="max-h-72 w-56">
-        <DropdownMenuItem onSelect={() => onPick(null)} className="gap-2">
+        <DropdownMenuItem onClick={() => onPick(null)} className="gap-2">
           <InboxIcon className="text-foreground" /> Inbox
         </DropdownMenuItem>
         {projects.length > 0 && (
@@ -166,7 +160,7 @@ function ProjectPicker({ value, projects, onPick }: { value: Project | null; pro
           </>
         )}
         {projects.map((p) => (
-          <DropdownMenuItem key={p.id} onSelect={() => onPick(p.id)} className="gap-2">
+          <DropdownMenuItem key={p.id} onClick={() => onPick(p.id)} className="gap-2">
             <ProjectDot id={p.id} icon={p.icon ?? null} />
             <span className="truncate">{p.title}</span>
           </DropdownMenuItem>
@@ -217,6 +211,7 @@ export function QuickAddForm({ defaults, onDone }: { defaults: QuickAddDefaults;
       stop();
     };
   }, []);
+  const fieldAnchor = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const projectsQ = useProjects().data;
   const membersQ = useMembers().data;
@@ -411,9 +406,11 @@ export function QuickAddForm({ defaults, onDone }: { defaults: QuickAddDefaults;
     <div className="flex flex-col">
       <div className="px-4 pt-4 pb-2">
         {/* highlighted input: overlay renders colored tokens, textarea on top has transparent text */}
-        <Popover open={suggestOpen} onOpenChange={(o) => !o && setDismissedAt(trigger?.start ?? null)}>
-        <PopoverAnchor asChild>
-          <div data-qa-field="" className="rounded-(--radius-row) border border-input px-4 py-2 transition-shadow duration-(--dur-quick) focus-within:ring-1 focus-within:ring-input">
+        <Popover open={suggestOpen} onOpenChange={(o, details) => {
+          if (details.event.target === inputRef.current) return details.cancel();
+          if (!o) setDismissedAt(trigger?.start ?? null);
+        }}>
+          <div ref={fieldAnchor} data-qa-field="" className="rounded-(--radius-row) border border-input px-4 py-2 transition-shadow duration-(--dur-quick) focus-within:ring-1 focus-within:ring-input">
           <div className="relative text-[15px] leading-6 font-medium">
             <div aria-hidden className="pointer-events-none absolute inset-0 break-words whitespace-pre-wrap">
               {segs.map((s, i) =>
@@ -482,17 +479,14 @@ export function QuickAddForm({ defaults, onDone }: { defaults: QuickAddDefaults;
             />
           </div>
           </div>
-        </PopoverAnchor>
         {suggestOpen && trigger && (
           <PopoverContent
             align="start"
             sideOffset={6}
             className="w-72 p-1"
-            onOpenAutoFocus={(e) => e.preventDefault()}
-            onCloseAutoFocus={(e) => e.preventDefault()}
-            onInteractOutside={(e) => {
-              if (e.target === inputRef.current) e.preventDefault();
-            }}
+            anchor={fieldAnchor}
+            initialFocus={false}
+            finalFocus={false}
           >
             <SuggestList kind={trigger.kind} items={suggestions} active={activeIdx} onHover={setActive} onPick={choose} projects={projects} members={members} />
           </PopoverContent>

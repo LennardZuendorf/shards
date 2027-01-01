@@ -164,11 +164,11 @@ vi.mock("@/components/ui/button", async (importOriginal) => {
 
 vi.mock("@/components/ui/dropdown-menu", () => ({
   DropdownMenu: ({ children }: { children?: ReactNode }) => <>{children}</>,
-  DropdownMenuTrigger: ({ children }: { children?: ReactNode }) => <>{children}</>,
+  DropdownMenuTrigger: ({ render }: { render?: ReactNode }) => <>{render}</>,
   DropdownMenuContent: ({ children }: { children?: ReactNode }) => <>{children}</>,
   DropdownMenuSeparator: () => null,
-  DropdownMenuItem: ({ children, onSelect }: { children?: ReactNode; onSelect?: () => void }) => {
-    ui.menu.set(ui.label(children).trim().replace(/\s+/g, " "), onSelect ?? (() => {}));
+  DropdownMenuItem: ({ children, onClick }: { children?: ReactNode; onClick?: () => void }) => {
+    ui.menu.set(ui.label(children).trim().replace(/\s+/g, " "), onClick ?? (() => {}));
     return <button type="button">{children}</button>;
   },
 }));
@@ -215,7 +215,7 @@ vi.mock("@/app/detail-draft-state", async (importOriginal) => {
 
 vi.mock("@/components/ui/tooltip", () => ({
   Tooltip: ({ children }: { children?: ReactNode }) => <>{children}</>,
-  TooltipTrigger: ({ children }: { children?: ReactNode }) => <>{children}</>,
+  TooltipTrigger: ({ render }: { render?: ReactNode }) => <>{render}</>,
   TooltipContent: ({ children }: { children?: ReactNode }) => <>{children}</>,
   TooltipProvider: ({ children }: { children?: ReactNode }) => <>{children}</>,
 }));

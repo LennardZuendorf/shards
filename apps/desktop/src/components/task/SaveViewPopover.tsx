@@ -66,11 +66,9 @@ export function SaveViewPopover({ view, state }: { view: ViewId; state: ViewStat
 
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
-      <PopoverTrigger asChild>
-        <Button variant="ghost" size="xs" className="text-muted-foreground" data-save-view="">
+      <PopoverTrigger render={<Button variant="ghost" size="xs" className="text-muted-foreground" data-save-view="">
           <ShardsGlyph.view /> Save view
-        </Button>
-      </PopoverTrigger>
+        </Button>} />
       <PopoverContent align="end" className="w-[min(26rem,calc(100vw-2rem))] rounded-(--radius-sheet) p-0" data-save-view-popover="">
         <form
           onSubmit={(e) => {

@@ -93,7 +93,7 @@ export function ScratchView() {
   useHotkey(
     "escape",
     () => {
-      if (!document.querySelector('[role="dialog"][data-state="open"], [role="menu"][data-state="open"]')) navigate(paths.scratch());
+      if (!document.querySelector('[role="dialog"][data-open], [role="menu"][data-open]')) navigate(paths.scratch());
     },
     { enabled: !!agent, allowDefault: true },
   );

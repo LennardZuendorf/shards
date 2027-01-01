@@ -26,14 +26,14 @@ export function LabelMenuItems({ name, onDialog }: { name: string; onDialog: (d:
   const fav = useFavoriteLabels().includes(name);
   return (
     <>
-      <DropdownMenuItem onSelect={() => setFavoriteLabel(name, !fav)} className="gap-2">
+      <DropdownMenuItem onClick={() => setFavoriteLabel(name, !fav)} className="gap-2">
         {fav ? <StarOffIcon /> : <StarIcon />} {fav ? "Remove from favourites" : "Add to favourites"}
       </DropdownMenuItem>
-      <DropdownMenuItem onSelect={() => onDialog({ kind: "rename", name })} className="gap-2">
+      <DropdownMenuItem onClick={() => onDialog({ kind: "rename", name })} className="gap-2">
         <PencilIcon /> Rename or merge…
       </DropdownMenuItem>
       <DropdownMenuSeparator />
-      <DropdownMenuItem variant="destructive" onSelect={() => onDialog({ kind: "delete", name })} className="gap-2">
+      <DropdownMenuItem variant="destructive" onClick={() => onDialog({ kind: "delete", name })} className="gap-2">
         <Trash2Icon /> Delete label…
       </DropdownMenuItem>
     </>
