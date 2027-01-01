@@ -4,7 +4,11 @@ updated: 2026-12-25
 
 # Memory adoption: evals, `shards:memory`, separation, then hub sync
 
-Status: proposed 2026-12-25. Awaiting the owner's approval. Checked against `main` at `98f7a44`.
+> Historical proposal from 2026-12-25, checked against `98f7a44`. Preserve the evaluation
+> design for [16c](../../spec/flows/delivery/plan-feature-sequence-1.md). Check the current
+> [installation](../../spec/flows/cli/product-cli-install.md), [identity](../../spec/decisions/agent-workspaces.md)
+> and [hub](../../spec/decisions/hosted-hub.md) contracts before reusing the assumptions below.
+> This proposal grants no permission to run paid evaluations or add CLI commands.
 
 ## Context
 
@@ -13,8 +17,7 @@ Status: proposed 2026-12-25. Awaiting the owner's approval. Checked against `mai
 - **Constrained-by:** `AGENTS.md` §0 (spec first; a new verb needs sign-off) and §3 (Rust for product
   behaviour, TypeScript for tooling), [which space wins](../../spec/flows/cli/product-cli-which-space-wins.md),
   [global flags](../../spec/flows/cli/product-cli-global-flags.md),
-  [hub design](2026-12-22-shards-hub-design.md), `tests/bundle.rs`, and the agent-onboarding design
-  (branch `claude/agent-onboarding`, `docs/superpowers/specs/2026-12-25-agent-onboarding-design.md`).
+  the [original hub and agent onboarding designs](../feature-history.md), and `tests/bundle.rs`.
 
 ## Decided by the owner
 
