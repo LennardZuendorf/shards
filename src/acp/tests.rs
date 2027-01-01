@@ -198,3 +198,25 @@ fn rejects_an_unknown_stop_reason_without_exposing_its_contents() {
     assert!(matches!(error, Error::MalformedFrame));
     assert_eq!(error.to_string(), "Malformed ACP frame");
 }
+
+#[test]
+fn rejects_missing_or_non_string_visible_text_for_the_current_session() {
+    for content in [json!({"type":"text"}), json!({"type":"text","text":17})] {
+        let frames = [
+            json!({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}),
+            json!({"jsonrpc":"2.0","id":2,"result":{"sessionId":"ours"}}),
+            json!({"jsonrpc":"2.0","method":"session/update","params":{
+                "sessionId":"ours","update":{"sessionUpdate":"agent_message_chunk","content":content}
+            }}),
+            json!({"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}),
+        ];
+        let mut input = Vec::new();
+        for frame in frames {
+            writeln!(input, "{frame}").unwrap();
+        }
+        assert!(matches!(
+            run_script(&input, &mut Vec::new(), "Hi"),
+            Err(Error::MalformedFrame)
+        ));
+    }
+}

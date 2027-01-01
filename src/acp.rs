@@ -58,7 +58,7 @@ pub fn run_turn(
             "protocolVersion":1,"clientCapabilities":{}
         }}),
     )?;
-    let initialized = wire.response(1, |_| {})?;
+    let initialized = wire.response(1, |_| Ok(()))?;
     if initialized["protocolVersion"] != 1 {
         return Err(Error::UnsupportedVersion);
     }
@@ -68,7 +68,7 @@ pub fn run_turn(
             "cwd":cwd,"mcpServers":[]
         }}),
     )?;
-    let session = wire.response(2, |_| {})?;
+    let session = wire.response(2, |_| Ok(()))?;
     let session_id = required_text(&session["sessionId"])?;
     wire.send(
         json!({"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{
@@ -83,10 +83,12 @@ pub fn run_turn(
             && update["sessionUpdate"] == "agent_message_chunk"
             && update["content"]["type"] == "text"
         {
-            if let Some(text) = update["content"]["text"].as_str() {
-                on_text(text);
-            }
+            let text = update["content"]["text"]
+                .as_str()
+                .ok_or(Error::MalformedFrame)?;
+            on_text(text);
         }
+        Ok(())
     })?;
     serde_json::from_value(finished["stopReason"].take()).map_err(|_| Error::MalformedFrame)
 }
@@ -140,7 +142,7 @@ impl<R: BufRead, W: Write> Wire<R, W> {
     fn response(
         &mut self,
         expected_id: u64,
-        mut notify: impl FnMut(&Value),
+        mut notify: impl FnMut(&Value) -> Result<(), Error>,
     ) -> Result<Value, Error> {
         loop {
             let mut message = self.receive()?;
@@ -165,7 +167,7 @@ impl<R: BufRead, W: Write> Wire<R, W> {
                         self.send(reply)?;
                     }
                     Some(_) => return Err(Error::MalformedFrame),
-                    None => notify(&message),
+                    None => notify(&message)?,
                 }
                 continue;
             }
