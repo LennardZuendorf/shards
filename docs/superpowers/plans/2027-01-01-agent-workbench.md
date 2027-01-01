@@ -6,7 +6,7 @@
 
 **Notes:** docs/spec/decisions/agent-workspaces.md, docs/spec/tech/architecture/tech-resident-core-compatibility.md
 
-- [ ] Add failing tests in tests/agent_cli.rs for absolute sibling roots, isolation, symlinks, duplicate names, stable ownership and unchanged quiet output. Implement sorted relative SKILL.md manifest paths under skills, .agents/skills and .claude/skills (one folder per skill) in src/domain/agents.rs and expose them in src/cli/agent.rs as skills and text lines. Verify with cargo test -p shards --test agent_cli.
+- [x] Add failing tests in tests/agent_cli.rs for absolute sibling roots, isolation, symlinks, duplicate names, stable ownership and unchanged quiet output. Implement sorted relative SKILL.md manifest paths under skills, .agents/skills and .claude/skills (one folder per skill) in src/domain/agents.rs and expose them in src/cli/agent.rs as skills and text lines. Verify with cargo test -p shards --test agent_cli.
 
 ### Task 2: Show effective agent storage
 

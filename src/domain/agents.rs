@@ -3,8 +3,10 @@
 //! A folder is an agent when it holds `AGENTS.md` or `CLAUDE.md`; its name is an identity.
 //! Nothing here follows a link out of the folder it reads.
 
+use std::os::fd::{AsFd, OwnedFd};
 use std::path::{Component, Path, PathBuf};
 
+use rustix::fs::{openat, statat, AtFlags, Dir, FileType, Mode, OFlags, CWD};
 use serde::Serialize;
 
 use crate::config::Config;
@@ -114,6 +116,49 @@ pub fn entries(folder: &Path) -> Vec<String> {
         .collect();
     out.sort();
     out
+}
+
+/// Sorted paths of regular skill manifests relative to the selected agent folder.
+pub fn skills(folder: &Path) -> Vec<String> {
+    let Ok(role) = open_skill_dir(CWD, folder) else {
+        return Vec::new();
+    };
+    let mut manifests = Vec::new();
+    for root in [SKILLS, ".agents/skills", ".claude/skills"] {
+        // Open each component relative to its parent without following links.
+        let dir = match root.split_once('/') {
+            Some((parent, name)) => {
+                open_skill_dir(&role, parent).and_then(|parent| open_skill_dir(&parent, name))
+            }
+            None => open_skill_dir(&role, root),
+        };
+        let Ok(dir) = dir else { continue };
+        let Ok(entries) = Dir::read_from(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(name) = entry.file_name().to_str() else {
+                continue;
+            };
+            if !is_name(name) {
+                continue;
+            }
+            let Ok(skill) = open_skill_dir(&dir, name) else {
+                continue;
+            };
+            let manifest = statat(&skill, "SKILL.md", AtFlags::SYMLINK_NOFOLLOW);
+            if manifest.is_ok_and(|stat| FileType::from_raw_mode(stat.st_mode).is_file()) {
+                manifests.push(format!("{root}/{name}/SKILL.md"));
+            }
+        }
+    }
+    manifests.sort();
+    manifests
+}
+
+fn open_skill_dir(parent: impl AsFd, name: impl rustix::path::Arg) -> rustix::io::Result<OwnedFd> {
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    openat(parent, name, flags, Mode::empty())
 }
 
 /// The routines an agent folder declares.

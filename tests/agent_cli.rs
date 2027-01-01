@@ -199,6 +199,146 @@ fn the_agents_folder_is_configurable() {
 }
 
 #[test]
+fn show_lists_sorted_role_local_skills_under_an_absolute_sibling_root() {
+    let f = VaultFixture::with(ROSTER);
+    let agents_dir = f.vault.with_file_name("agents");
+    let config = format!(
+        "{ROSTER}\n[agents]\ndir = {}\n",
+        toml::Value::String(agents_dir.display().to_string())
+    );
+    std::fs::write(
+        &f.config,
+        config.replace("{VAULT}", &f.vault.to_string_lossy()),
+    )
+    .expect("write config");
+    for path in [
+        "../agents/triage/AGENTS.md",
+        "../agents/triage/skills/shared/SKILL.md",
+        "../agents/triage/.agents/skills/shared/SKILL.md",
+        "../agents/triage/.claude/skills/shared/SKILL.md",
+        "../agents/triage/skills/alpha/SKILL.md",
+        "../agents/triage/skills/.hidden/SKILL.md",
+        "../agents/triage/skills/new\nline/SKILL.md",
+        "../agents/triage/skills/SKILL.md",
+        "../agents/triage/skills/wrapper/nested/SKILL.md",
+        "../agents/triage/skills/directory/SKILL.md/file",
+        "../agents/other/CLAUDE.md",
+        "../agents/other/skills/other-role/SKILL.md",
+        "agents/triage/AGENTS.md",
+        "agents/triage/skills/vault-role/SKILL.md",
+        ".agents/skills/vault-wide/SKILL.md",
+    ] {
+        write(&f, path, "# Test");
+    }
+
+    let shown = json(&f, &["agent", "show", "triage", "--json"]);
+    assert_eq!(
+        shown["path"],
+        agents_dir.join("triage").display().to_string()
+    );
+    assert_eq!(
+        shown["skills"],
+        serde_json::json!([
+            ".agents/skills/shared/SKILL.md",
+            ".claude/skills/shared/SKILL.md",
+            "skills/alpha/SKILL.md",
+            "skills/shared/SKILL.md"
+        ])
+    );
+    let shown = f
+        .cmd()
+        .args(["agent", "show", "triage"])
+        .output()
+        .expect("show");
+    assert!(shown.status.success());
+    let output = String::from_utf8(shown.stdout).expect("text output");
+    assert_eq!(
+        output
+            .lines()
+            .filter(|line| line.starts_with("skill: "))
+            .collect::<Vec<_>>(),
+        [
+            "skill: .agents/skills/shared/SKILL.md",
+            "skill: .claude/skills/shared/SKILL.md",
+            "skill: skills/alpha/SKILL.md",
+            "skill: skills/shared/SKILL.md",
+        ]
+    );
+    f.cmd()
+        .args(["agent", "show", "triage", "--quiet"])
+        .assert()
+        .success()
+        .stdout(format!("{}\n", agents_dir.join("triage").display()));
+}
+
+#[cfg(unix)]
+#[test]
+fn show_skips_linked_skill_manifests_and_directories() {
+    use std::os::unix::fs::symlink;
+
+    let f = VaultFixture::new();
+    for path in [
+        "agents/triage/AGENTS.md",
+        "agents/triage/skills/real/SKILL.md",
+        "agents/triage/skills/linked-manifest/readme.md",
+        "agents/triage/.claude/readme.md",
+        "external/skills/external/SKILL.md",
+    ] {
+        write(&f, path, "# Test");
+    }
+    let folder = f.vault.join("agents/triage");
+    let external = f.vault.join("external");
+    for (target, link) in [
+        (external.clone(), ".agents"),
+        (external.join("skills"), ".claude/skills"),
+        (folder.join("skills/real"), "skills/linked-directory"),
+        (
+            folder.join("skills/real/SKILL.md"),
+            "skills/linked-manifest/SKILL.md",
+        ),
+    ] {
+        symlink(target, folder.join(link)).expect("symlink");
+    }
+
+    let shown = json(&f, &["agent", "show", "triage", "--json"]);
+    assert_eq!(shown["skills"], serde_json::json!(["skills/real/SKILL.md"]));
+}
+
+#[test]
+fn show_keeps_the_folder_identity_when_role_instructions_change() {
+    let f = VaultFixture::with(ROSTER);
+    write(&f, "agents/triage/AGENTS.md", "# First role name");
+    let task = json(
+        &f,
+        &[
+            "task",
+            "new",
+            "Assigned work",
+            "--owner",
+            "triage",
+            "--json",
+        ],
+    );
+
+    std::fs::remove_file(f.vault.join("agents/triage/AGENTS.md")).expect("remove instructions");
+    write(&f, "agents/triage/CLAUDE.md", "# New role name");
+    write(
+        &f,
+        "agents/triage/.claude/skills/new-skill/SKILL.md",
+        "# Test",
+    );
+
+    let shown = json(&f, &["agent", "show", "triage", "--json"]);
+    assert_eq!(shown["name"], "triage");
+    assert_eq!(shown["tasks"][0]["id"], task["id"]);
+    assert_eq!(shown["tasks"][0]["title"], "Assigned work");
+    assert_eq!(
+        shown["skills"],
+        serde_json::json!([".claude/skills/new-skill/SKILL.md"])
+    );
+}
+
+#[test]
 fn two_workspaces_keep_their_agents_apart() {
     let work = VaultFixture::new();
     let personal = VaultFixture::new();
