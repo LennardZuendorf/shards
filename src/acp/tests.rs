@@ -106,12 +106,12 @@ fn streams_only_session_text_and_cancels_permissions() {
         "Hello",
         |text| visible.push_str(text),
     );
-    assert_eq!(result.unwrap().stop_reason, "end_turn");
+    assert_eq!(result.unwrap(), StopReason::EndTurn);
     assert!(peer.0.borrow().script.is_empty());
     assert_eq!(visible, "Hi!");
 }
 
-fn run_script(input: &[u8], output: &mut Vec<u8>, prompt: &str) -> Result<TurnResult, Error> {
+fn run_script(input: &[u8], output: &mut Vec<u8>, prompt: &str) -> Result<StopReason, Error> {
     run_turn(
         Cursor::new(input),
         output,
@@ -132,6 +132,8 @@ fn validates_peer_envelopes_and_excludes_raw_adapter_errors() {
         "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{},\"error\":{\"code\":-32000}}\n",
         "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"callback\",\"result\":{}}\n",
         "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"callback\",\"error\":{\"code\":-32601}}\n",
+        "{\"jsonrpc\":\"2.0\",\"method\":\"notice\",\"params\":null}\n{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":2}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"callback\",\"params\":3}\n{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":2}}\n",
     ] {
         assert!(matches!(
             run_script(frame.as_bytes(), &mut Vec::new(), "Hi"),
@@ -183,4 +185,16 @@ fn rejects_missing_session_and_stop_reason() {
         run_script(missing_stop.as_bytes(), &mut Vec::new(), "Hi"),
         Err(Error::MalformedFrame)
     ));
+}
+
+#[test]
+fn rejects_an_unknown_stop_reason_without_exposing_its_contents() {
+    let replies = concat!(
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":1}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"ours\"}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"stopReason\":\"private info\"}}\n",
+    );
+    let error = run_script(replies.as_bytes(), &mut Vec::new(), "Hi").unwrap_err();
+    assert!(matches!(error, Error::MalformedFrame));
+    assert_eq!(error.to_string(), "Malformed ACP frame");
 }

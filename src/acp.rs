@@ -7,9 +7,14 @@ use serde_json::{json, Value};
 
 const MAX_FRAME: usize = 1024 * 1024;
 
-#[derive(Debug)]
-pub struct TurnResult {
-    pub stop_reason: String,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StopReason {
+    EndTurn,
+    MaxTokens,
+    MaxTurnRequests,
+    Refusal,
+    Cancelled,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -38,7 +43,7 @@ pub fn run_turn(
     cwd: &Path,
     prompt: &str,
     mut on_text: impl FnMut(&str),
-) -> Result<TurnResult, Error> {
+) -> Result<StopReason, Error> {
     let cwd = cwd
         .to_str()
         .filter(|_| cwd.is_absolute())
@@ -70,7 +75,7 @@ pub fn run_turn(
             "sessionId":session_id,"prompt":[{"type":"text","text":prompt}]
         }}),
     )?;
-    let finished = wire.response(3, |msg| {
+    let mut finished = wire.response(3, |msg| {
         let params = &msg["params"];
         let update = &params["update"];
         if msg["method"] == "session/update"
@@ -83,9 +88,7 @@ pub fn run_turn(
             }
         }
     })?;
-    Ok(TurnResult {
-        stop_reason: required_text(&finished["stopReason"])?.to_owned(),
-    })
+    serde_json::from_value(finished["stopReason"].take()).map_err(|_| Error::MalformedFrame)
 }
 
 fn required_text(value: &Value) -> Result<&str, Error> {
@@ -143,6 +146,12 @@ impl<R: BufRead, W: Write> Wire<R, W> {
             let mut message = self.receive()?;
             if let Some(method) = message.get("method") {
                 if message.get("result").is_some() || message.get("error").is_some() {
+                    return Err(Error::MalformedFrame);
+                }
+                if message
+                    .get("params")
+                    .is_some_and(|params| !params.is_object() && !params.is_array())
+                {
                     return Err(Error::MalformedFrame);
                 }
                 let method = required_text(method)?;
