@@ -14,6 +14,7 @@
     "a11y": "pnpm build && node a11y/run.mjs"
   },
   "dependencies": {
+    "@animate-ui/react": "2.5.2",
     "@base-ui/react": "^1.10.0",
     "@dnd-kit/core": "^6.3.1",
     "@dnd-kit/sortable": "^10.0.0",
@@ -29,7 +30,7 @@
     "cn": "^0.5.2",
     "date-fns": "^4.4.0",
     "lucide-react": "^1.97.0",
-    "motion": "12.43.0",
+    "motion": "15.1.0",
     "react": "^19.3.1",
     "react-day-picker": "^10.0.3",
     "react-dom": "^19.3.1",
