@@ -631,6 +631,27 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
     } finally { await context.close(); }
   });
 
+  await check("narrow sidebar dismisses after navigation and saved-view creation", async () => {
+    const { context, page } = await create({ width: 625 });
+    try {
+      const sidebar = page.getByRole("dialog", { name: "Sidebar", exact: true });
+      const toggle = page.getByRole("button", { name: "Toggle Sidebar", exact: true });
+      await toggle.click();
+      await sidebar.getByRole("link", { name: "Inbox" }).click();
+      await expect(page).toHaveURL(/#\/inbox$/);
+      await expect(sidebar).toHaveCount(0);
+
+      await toggle.click();
+      await sidebar.getByRole("button", { name: "Views actions" }).click();
+      await page.getByRole("menuitem", { name: "New view" }).click();
+      const dialog = page.getByRole("dialog", { name: "New view" });
+      await dialog.getByRole("textbox", { name: "View name" }).fill("Narrow saved view");
+      await dialog.getByRole("button", { name: "Create view" }).click();
+      await expect(sidebar).toHaveCount(0);
+      await expect(page.getByRole("heading", { name: "Narrow saved view" })).toBeVisible();
+    } finally { await context.close(); }
+  });
+
   await check("Filter editor opens on demand and returns focus to the list's Filter button", async () => {
     const { context, page } = await create();
     try {
@@ -970,42 +991,24 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
           assert.fail(`${message}: expected #main scrollTop ${expected} ± 2, received ${await mainTop()}`);
         }
       };
-      // A wheel event that arrives while the incoming view is still mounting scrolls nothing, so
-      // wait until there is room to scroll and retry instead of trusting one attempt.
-      const scrollBy = async (delta) => {
-        const box = await page.locator("#main").boundingBox();
-        assert.ok(box, "#main must have bounds");
-        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-        const before = await mainTop();
-        const until = Date.now() + 10_000;
-        while (Date.now() < until) {
-          await page.waitForFunction(({ previous, step }) => {
-            const main = document.getElementById("main");
-            return main.scrollHeight - main.clientHeight >= previous + step;
-          }, { previous: before, step: delta });
-          await page.mouse.wheel(0, delta);
-          await page.waitForTimeout(150);
-          const after = await mainTop();
-          if (after > before) {
-            await waitForLayout(page);
-            return after;
-          }
-        }
-        assert.fail(`could not scroll #main by ${delta} px; it stayed at ${await mainTop()}`);
+      const scrollTo = async (top) => {
+        await page.waitForFunction((goal) => {
+          const main = document.getElementById("main");
+          return main.scrollHeight - main.clientHeight >= goal;
+        }, top);
+        await page.locator("#main").evaluate((main, goal) => main.scrollTo({ top: goal, behavior: "instant" }), top);
+        await expectTop(top, "the route must scroll before checking restoration");
+        await waitForLayout(page);
       };
 
-      await page.waitForFunction(() => {
-        const main = document.getElementById("main");
-        return main.scrollHeight - main.clientHeight > 400;
-      });
-      const todayTop = await scrollBy(320);
-      assert.ok(todayTop > 200, `Today must really scroll before this check means anything; received ${todayTop}`);
+      const todayTop = 320;
+      const projectTop = 150;
+      await scrollTo(todayTop);
 
       await routeTo(page, "#/project/n-project1");
       await expectTop(0, "a route with no memory must open at the top instead of inheriting the previous offset");
 
-      const projectTop = await scrollBy(150);
-      assert.ok(Math.abs(projectTop - todayTop) > 100, `the two offsets must be distinguishable; received ${projectTop} and ${todayTop}`);
+      await scrollTo(projectTop);
 
       await routeTo(page, "#/today");
       await expectTop(todayTop, "returning to Today must restore its scroll position");
