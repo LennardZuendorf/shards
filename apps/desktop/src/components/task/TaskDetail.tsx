@@ -24,6 +24,8 @@ import { PriorityFlag } from "@/components/shared/PriorityFlag";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { SyncBadge } from "@/components/todoist/SyncBadge";
 import { syncBadge } from "@/lib/todoist";
+import { CloseButton } from "@/components/shared/CloseButton";
+import { PaneHeader } from "@/components/shared/PaneHeader";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -129,18 +131,16 @@ export function TaskDetail({ id, onClose }: DetailRendererProps) {
 function Shell({ children, onClose, header, actions, footer }: { children: ReactNode; onClose: () => void; header?: ReactNode; actions?: ReactNode; footer?: ReactNode }) {
   return (
     <div data-task-detail className="flex h-full flex-col">
-      <div className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
+      <PaneHeader>
         <div className="min-w-0 flex-1">{header}</div>
         {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
         <Tooltip>
-          <TooltipTrigger render={<Button variant="ghost" size="icon-sm" onClick={onClose} aria-label="Close details" className="text-muted-foreground">
-              <XIcon />
-            </Button>} />
+          <TooltipTrigger render={<CloseButton onClick={onClose} aria-label="Close details" className="text-muted-foreground" />} />
           <TooltipContent side="bottom">
             Close <Kbd keys="escape" inverted className="ml-1" />
           </TooltipContent>
         </Tooltip>
-      </div>
+      </PaneHeader>
       <ScrollPane label="Task content" detail viewportClassName="overscroll-contain">{children}</ScrollPane>
       {footer && <div data-task-actions="" className="flex shrink-0 flex-wrap items-center gap-2 px-5 py-3">{footer}</div>}
     </div>

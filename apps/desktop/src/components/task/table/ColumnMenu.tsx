@@ -15,8 +15,7 @@ export interface ColumnMenuProps<T> {
   columns: ColumnState;
 }
 
-const moveBtn =
-  "inline-flex size-6 items-center justify-center rounded text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:pointer-events-none disabled:opacity-30";
+const moveButtonClass = "rounded text-muted-foreground focus-visible:ring-2 disabled:opacity-30";
 
 export function ColumnMenu<T>({ table, columns }: ColumnMenuProps<T>) {
   const base = useId();
@@ -38,12 +37,10 @@ export function ColumnMenu<T>({ table, columns }: ColumnMenuProps<T>) {
   return (
     <Popover>
       <PopoverTrigger
-        aria-label="Columns"
-        title="Columns"
-        className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none data-popup-open:bg-foreground/[0.06] data-popup-open:text-foreground"
-      >
-        <EyeIcon className="size-4" />
-      </PopoverTrigger>
+        render={<Button variant="ghost" size="icon-sm" aria-label="Columns" title="Columns" className="rounded-md text-muted-foreground focus-visible:ring-2">
+          <EyeIcon />
+        </Button>}
+      />
       <PopoverContent align="end" className="w-72 p-1.5" aria-label="Columns">
         <div className="px-2 pt-1 pb-1.5 font-mono text-xs tracking-[0.08em] text-muted-foreground uppercase">Columns</div>
         <ul className="flex flex-col" aria-label="Columns">
@@ -64,12 +61,12 @@ export function ColumnMenu<T>({ table, columns }: ColumnMenuProps<T>) {
                 <label htmlFor={cbId} className={cn("min-w-0 flex-1 truncate text-sm", !column.getCanHide() && "text-muted-foreground")}>
                   {label}
                 </label>
-                <button type="button" aria-label={`Move ${label} left`} disabled={!canMoveColumn(columns.order, columns.visibility, id, -1)} onClick={() => move(id, -1)} className={moveBtn}>
+                <Button variant="ghost" size="icon-xs" type="button" aria-label={`Move ${label} left`} disabled={!canMoveColumn(columns.order, columns.visibility, id, -1)} onClick={() => move(id, -1)} className={moveButtonClass}>
                   <ChevronLeftIcon className="size-3.5" />
-                </button>
-                <button type="button" aria-label={`Move ${label} right`} disabled={!canMoveColumn(columns.order, columns.visibility, id, 1)} onClick={() => move(id, 1)} className={moveBtn}>
+                </Button>
+                <Button variant="ghost" size="icon-xs" type="button" aria-label={`Move ${label} right`} disabled={!canMoveColumn(columns.order, columns.visibility, id, 1)} onClick={() => move(id, 1)} className={moveButtonClass}>
                   <ChevronRightIcon className="size-3.5" />
-                </button>
+                </Button>
               </li>
             );
           })}

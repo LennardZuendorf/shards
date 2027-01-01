@@ -1,11 +1,12 @@
 "use client"
 
 import * as React from "react"
-import { Dialog as SheetPrimitive } from "@base-ui/react/dialog"
+import { Dialog as SheetPrimitive } from "@animate-ui/react/primitives/base-ui/dialog"
 import { FocusOriginContext, useFocusOrigin, useOverlayReturn } from "@/lib/focus-return"
 import { cn } from "cn"
 
 import { Button } from "@/components/ui/button"
+import { instantPopupOpacity, useUiTransition } from "@/components/ui/ui-motion"
 import { XIcon } from "lucide-react"
 
 function Sheet({ ...props }: SheetPrimitive.Root.Props) {
@@ -26,11 +27,15 @@ function SheetPortal({ ...props }: SheetPrimitive.Portal.Props) {
 }
 
 function SheetOverlay({ className, ...props }: SheetPrimitive.Backdrop.Props) {
+  const transition = useUiTransition("panel")
   return (
     <SheetPrimitive.Backdrop
+      transition={transition}
+      exitTransition={transition}
       data-slot="sheet-overlay"
       className={cn(
-        "bg-black/10 supports-backdrop-filter:backdrop-blur-xs fixed inset-x-0 bottom-0 top-[var(--sh-window-titlebar,0px)] z-50 motion-safe:transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0",
+        instantPopupOpacity,
+        "bg-black/10 supports-backdrop-filter:backdrop-blur-xs fixed inset-x-0 bottom-0 top-[var(--sh-window-titlebar,0px)] z-50",
         className
       )}
       {...props}
@@ -50,16 +55,20 @@ function SheetContent({
   side?: "top" | "right" | "bottom" | "left"
   showCloseButton?: boolean
 }) {
+  const transition = useUiTransition("panel")
   const focusReturn = useOverlayReturn(onCloseAutoFocus)
   return (
     <SheetPortal>
       <SheetOverlay />
       <SheetPrimitive.Popup
+        transition={transition}
+        exitTransition={transition}
         {...focusReturn}
         data-slot="sheet-content"
         data-side={side}
         className={cn(
-          "bg-popover text-popover-foreground fixed z-50 flex flex-col gap-4 bg-clip-padding text-sm shadow-lg motion-safe:transition duration-200 ease-in-out data-[side=bottom]:inset-x-0 data-[side=bottom]:bottom-0 data-[side=bottom]:h-auto data-[side=bottom]:border-t data-[side=left]:top-[var(--sh-window-titlebar,0px)] data-[side=left]:bottom-0 data-[side=left]:left-0 data-[side=left]:w-3/4 data-[side=left]:border-r data-[side=right]:top-[var(--sh-window-titlebar,0px)] data-[side=right]:bottom-0 data-[side=right]:right-0 data-[side=right]:w-3/4 data-[side=right]:border-l data-[side=top]:inset-x-0 data-[side=top]:top-0 data-[side=top]:h-auto data-[side=top]:border-b data-[side=left]:sm:max-w-sm data-[side=right]:sm:max-w-sm data-ending-style:opacity-0 data-starting-style:opacity-0 data-[side=bottom]:data-ending-style:translate-y-[2.5rem] data-[side=bottom]:data-starting-style:translate-y-[2.5rem] data-[side=left]:data-ending-style:translate-x-[-2.5rem] data-[side=left]:data-starting-style:translate-x-[-2.5rem] data-[side=right]:data-ending-style:translate-x-[2.5rem] data-[side=right]:data-starting-style:translate-x-[2.5rem] data-[side=top]:data-ending-style:translate-y-[-2.5rem] data-[side=top]:data-starting-style:translate-y-[-2.5rem]",
+          instantPopupOpacity,
+          "bg-popover text-popover-foreground fixed z-50 flex flex-col gap-4 bg-clip-padding text-sm shadow-lg data-[side=bottom]:inset-x-0 data-[side=bottom]:bottom-0 data-[side=bottom]:h-auto data-[side=bottom]:border-t data-[side=left]:top-[var(--sh-window-titlebar,0px)] data-[side=left]:bottom-0 data-[side=left]:left-0 data-[side=left]:w-3/4 data-[side=left]:border-r data-[side=right]:top-[var(--sh-window-titlebar,0px)] data-[side=right]:bottom-0 data-[side=right]:right-0 data-[side=right]:w-3/4 data-[side=right]:border-l data-[side=top]:inset-x-0 data-[side=top]:top-0 data-[side=top]:h-auto data-[side=top]:border-b data-[side=left]:sm:max-w-sm data-[side=right]:sm:max-w-sm",
           className
         )}
         {...props}

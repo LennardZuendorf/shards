@@ -5,7 +5,7 @@ import { ScrollPane } from "@/components/shared/ScrollPane";
  */
 import { isNotFound } from "@/lib/errors";
 import { ReadError } from "@/components/shared/ReadError";
-import { AlertTriangleIcon, CodeIcon, CopyIcon, EyeIcon, MoreHorizontalIcon, PencilIcon, SendIcon, Trash2Icon, XIcon } from "lucide-react";
+import { AlertTriangleIcon, CodeIcon, CopyIcon, EyeIcon, MoreHorizontalIcon, PencilIcon, SendIcon, Trash2Icon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
@@ -26,6 +26,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { CloseButton } from "@/components/shared/CloseButton";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -392,9 +393,7 @@ function Bar({ children, onClose }: { children: ReactNode; onClose: () => void }
     <div className="flex shrink-0 items-start gap-2 border-b px-4">
       <div className="flex min-h-12 min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 py-2">{children}</div>
       <div className="flex h-12 shrink-0 items-center">
-        <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label="Close">
-          <XIcon />
-        </Button>
+        <CloseButton onClick={onClose} />
       </div>
     </div>
   );

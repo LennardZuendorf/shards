@@ -20,6 +20,7 @@ import "@/components/memory/register";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { Kbd } from "@/components/shared/Kbd";
 import { ReadError } from "@/components/shared/ReadError";
+import { WorkspaceDetailPane, WorkspacePane, WorkspacePanes } from "@/components/shared/WorkspacePane";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -138,7 +139,7 @@ export function MemoriesView() {
   const listHidden = showDetail && !wide;
 
   return (
-    <div className="flex h-full min-h-0 gap-2 bg-(--sh-frame)">
+    <WorkspacePanes>
       <HeaderActions>
         <Button size="sm" variant="ghost" className="text-muted-foreground" onClick={() => setNewOpen(true)}>
           <ShardsGlyph.add /> Add memory <Kbd keys="n" className="ml-0.5" />
@@ -148,7 +149,7 @@ export function MemoriesView() {
       {tab === "list" && railWide && !listHidden && <FilterRail all={all} filters={filters} pending={pending} className="w-60 shrink-0 overflow-hidden rounded-(--radius-sheet) bg-card" />}
 
       {!listHidden && (
-        <div className="@container/mlist flex min-w-0 flex-1 flex-col overflow-hidden rounded-(--radius-sheet) bg-card">
+        <WorkspacePane className="@container/mlist flex flex-1 flex-col">
           <div className="flex min-h-12 shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2">
             <div className="inline-flex h-7 rounded-full bg-muted p-0.5 text-xs font-medium">
               {(
@@ -303,15 +304,15 @@ export function MemoriesView() {
               </div>
             )}
           </div>
-        </div>
+        </WorkspacePane>
       )}
 
       {showDetail && id && (
-        <aside className={cn("flex min-w-0 flex-col overflow-hidden rounded-(--radius-sheet) bg-card", wide ? "w-[372px] shrink-0" : "flex-1")}>
+        <WorkspaceDetailPane docked={wide}>
           <DetailDraftProvider key={draftKey} targetKey={draftKey}>
             <MemoryDetail key={id} id={id} all={all} onClose={() => select(null)} onNavigate={(next) => select(next)} />
           </DetailDraftProvider>
-        </aside>
+        </WorkspaceDetailPane>
       )}
 
       <MemoryDialog
@@ -320,6 +321,6 @@ export function MemoriesView() {
         defaults={{ owner: filters.owner ?? undefined, project: filters.project ?? undefined }}
         onCreated={(m) => select(m.id)}
       />
-    </div>
+    </WorkspacePanes>
   );
 }

@@ -66,7 +66,7 @@ export function todayGroups({ overdue, today }: TodaySets, now: Date): TaskGroup
   }
   groups.push({
     key: "today",
-    title: overdue.length ? `${monthDay(now)} · Today · ${format(now, "EEEE")}` : undefined,
+    title: overdue.length ? `${monthDay(now, now)} · Today · ${format(now, "EEEE")}` : undefined,
     tasks: today,
     compare: compareByToday,
     collapsible: false,
@@ -106,6 +106,7 @@ export function upcomingGroups(
   days: readonly UpcomingDay[],
   scope: TaskScope,
   me: string | null,
+  now: Date = new Date(),
 ): { groups: TaskGroupSpec[]; byDay: Map<string, Task[]>; others: Task[] } {
   const overdue: Task[] = [];
   const byDay = new Map<string, Task[]>();
@@ -132,10 +133,11 @@ export function upcomingGroups(
   if (overdue.length) groups.push({ key: "overdue", title: "Overdue", tasks: overdue, compare: compareByDue, dropArgs: () => null });
   for (const d of days) {
     const tasks = byDay.get(d.key) ?? [];
+    const header = dayHeader(d.date, now);
     groups.push({
       key: `day:${d.key}`,
-      title: dayHeader(d.date),
-      label: dayHeader(d.date),
+      title: header,
+      label: header,
       tasks,
       compare: compareByDue,
       collapsible: false,

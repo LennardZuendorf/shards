@@ -3,6 +3,7 @@ import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { useHeaderTitle } from "@/app/header";
 import { EmptyState } from "@/components/shared/EmptyState";
+import { PAGE_WIDTH } from "@/components/shared/page-width";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { SavedViewIcon } from "@/components/shared/ShardsIcon";
 import { DisplayMenu } from "@/components/task/DisplayMenu";
@@ -46,7 +47,7 @@ export function SavedViewPage() {
 function ViewNotFound() {
   useHeaderTitle(null);
   return (
-    <div className="w-full max-w-[1104px] px-(--task-gutter) pt-7 pb-10 sm:pt-9">
+    <div className={PAGE_WIDTH.task}>
       <PageHeader title="View not found" />
       <EmptyState
         icon={BookmarkIcon}

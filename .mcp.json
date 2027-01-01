@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "shadcn": {
+      "command": "pnpm",
+      "args": ["-C", "apps/desktop", "exec", "shadcn", "mcp"]
+    }
+  }
+}

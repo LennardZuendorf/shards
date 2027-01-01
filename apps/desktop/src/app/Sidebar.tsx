@@ -186,7 +186,7 @@ function Section({
               </button>} />} />
           {action}
         </div>
-        <CollapsibleContent>
+        <CollapsibleContent inert={!open}>
           <SidebarGroupContent>{children}</SidebarGroupContent>
         </CollapsibleContent>
       </SidebarGroup>} />
@@ -320,8 +320,11 @@ function ViewRow({ view, active, count, modified, onDialog }: { view: SavedView;
 }
 
 export function AppSidebar() {
-  const { state, isMobile } = useSidebar();
+  const { state, isMobile, setOpenMobile } = useSidebar();
   const route = useRoute();
+  useEffect(() => {
+    setOpenMobile(false);
+  }, [route.path, setOpenMobile]);
   const counts = useTaskCounts();
   // The dot gives way while the open view shows its own signal.
   const view = useViewSignal();

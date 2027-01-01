@@ -6,6 +6,7 @@ import { FocusOriginContext, useFocusOrigin, useOverlayReturn } from "@/lib/focu
 import { cn } from "cn"
 
 import { Button } from "@/components/ui/button"
+import { modalBackdrop, modalSurface } from "@/components/ui/overlay-styles"
 
 function AlertDialog({ ...props }: AlertDialogPrimitive.Root.Props) {
   const origin = useFocusOrigin(props.open)
@@ -32,7 +33,7 @@ function AlertDialogOverlay({
     <AlertDialogPrimitive.Backdrop
       data-slot="alert-dialog-overlay"
       className={cn(
-        "motion-safe:data-open:animate-in motion-safe:data-closed:animate-out data-closed:fade-out-0 data-open:fade-in-0 bg-black/10 duration-(--dur-base) supports-backdrop-filter:backdrop-blur-xs fixed inset-0 isolate z-50",
+        modalBackdrop,
         className
       )}
       {...props}
@@ -58,7 +59,8 @@ function AlertDialogContent({
         data-slot="alert-dialog-content"
         data-size={size}
         className={cn(
-          "motion-safe:data-open:animate-in motion-safe:data-closed:animate-out data-closed:fade-out-0 data-open:fade-in-0 data-closed:zoom-out-95 data-open:zoom-in-95 bg-popover text-popover-foreground ring-border gap-4 rounded-xl p-4 ring-1 duration-(--dur-base) data-[size=default]:max-w-xs data-[size=sm]:max-w-xs data-[size=default]:sm:max-w-sm group/alert-dialog-content fixed top-1/2 left-1/2 z-50 grid w-full -translate-x-1/2 -translate-y-1/2 outline-none",
+          modalSurface,
+          "data-[size=default]:max-w-xs data-[size=sm]:max-w-xs data-[size=default]:sm:max-w-sm group/alert-dialog-content",
           className
         )}
         {...props}

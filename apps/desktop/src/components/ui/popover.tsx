@@ -1,8 +1,10 @@
 "use client"
 
 import * as React from "react"
-import { Popover as PopoverPrimitive } from "@base-ui/react/popover"
+import { Popover as PopoverPrimitive } from "@animate-ui/react/primitives/base-ui/popover"
 import { cn } from "cn"
+import { floatingSurface } from "@/components/ui/overlay-styles"
+import { instantPopupOpacity, useUiTransition } from "@/components/ui/ui-motion"
 
 function Popover({ ...props }: PopoverPrimitive.Root.Props) {
   return <PopoverPrimitive.Root data-slot="popover" {...props} />
@@ -25,6 +27,7 @@ function PopoverContent({
     PopoverPrimitive.Positioner.Props,
     "anchor" | "align" | "alignOffset" | "side" | "sideOffset"
   >) {
+  const transition = useUiTransition()
   return (
     <PopoverPrimitive.Portal>
       <PopoverPrimitive.Positioner
@@ -37,9 +40,13 @@ function PopoverContent({
         className="isolate z-50"
       >
         <PopoverPrimitive.Popup
+          transition={transition}
+          exitTransition={transition}
           data-slot="popover-content"
           className={cn(
-            "bg-popover text-popover-foreground motion-safe:data-open:animate-in motion-safe:data-closed:animate-out data-closed:fade-out-0 data-open:fade-in-0 data-closed:zoom-out-95 data-open:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 ring-border flex flex-col gap-2.5 rounded-lg p-2.5 text-sm shadow-md ring-1 duration-(--dur-base) data-[side=inline-start]:slide-in-from-right-2 data-[side=inline-end]:slide-in-from-left-2 z-50 w-72 origin-(--transform-origin) outline-hidden",
+            floatingSurface,
+            instantPopupOpacity,
+            "flex flex-col gap-2.5 w-72",
             className
           )}
           {...props}

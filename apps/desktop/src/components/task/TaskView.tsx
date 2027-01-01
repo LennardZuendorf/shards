@@ -8,6 +8,7 @@ import { useRoute } from "@/lib/router";
 import { canFocus, focusModeStore } from "@/app/focus-mode";
 import { FocusToggle } from "@/app/FocusControls";
 import { ReadError } from "@/components/shared/ReadError";
+import { PAGE_WIDTH } from "@/components/shared/page-width";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { Skeleton } from "@/components/ui/skeleton";
 import { closeDetail, openTask, useDetail } from "@/app/detail";
@@ -76,7 +77,7 @@ export function TaskView({ title, subtitle, toolbar, icon, children, className, 
   useLayoutEffect(() => focusModeStore.registerView(route.path, eligible), [route.path, eligible]);
   useHotkey("mod+\\", focusModeStore.toggle, { enabled: eligible, allowInInput: false, description: "Toggle Focus mode", group: "General" });
   return (
-    <div className={cn("@container/view w-full px-(--task-gutter) pt-7 pb-10 sm:pt-9", wide ? "max-w-none" : focus ? "mx-auto max-w-[700px] pt-10 sm:pt-16" : "max-w-[1104px]", className)}>
+    <div className={cn(wide ? PAGE_WIDTH.taskWide : focus ? PAGE_WIDTH.taskFocus : PAGE_WIDTH.task, className)}>
       <FilterEditorProvider key={route.path}>
         <PageHeader title={title} subtitle={subtitle} actions={<><FocusToggle />{toolbar}</>} icon={icon} className={cn(below && "mb-2", focus && "[&_h1]:text-(length:--text-focus-title)")} />
         {below}
