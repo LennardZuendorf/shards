@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { buildTree, compareManual, type TaskNode } from "@/components/task/model";
 import type { TaskGroupSpec } from "@/components/task/TaskList";
 import { DIRS, FILTER_SETS, NOW, SORTS, buildViewFixtures, metaOf, treeDigest } from "./golden-fixtures";
@@ -9,12 +9,8 @@ import type { Task } from "./types";
 import { applyViewOptions } from "./view-options";
 import { DEFAULT_VIEW_OPTIONS } from "./ui-contract";
 
-beforeAll(() => {
-  vi.useFakeTimers({ toFake: ["Date"], now: NOW });
-});
-afterAll(() => {
-  vi.useRealTimers();
-});
+// Nothing is faked here: the fixtures carry `now`, and every label path must read it.
+
 beforeEach(() => {
   resetLocalePrefs();
   setWeekStart(1);

@@ -21,15 +21,10 @@ import type { TaskGroupSpec } from "@/components/task/TaskList";
 import type { Task } from "./types";
 import { ALL_GROUPS, ALPHA_SECTIONS, DIRS, FILTER_SETS, NOW, OPEN_IDS, POOL, REP_NONE, REP_TIMED, SORTS, buildViewFixtures, ids, line, memberName, metaOf, SIDEBAR_PROJECTS, treeDigest, type ViewFixture } from "./golden-fixtures";
 
-// pinned: the Today view's "today" group builds its drop patch from the real clock
-// (`startOfDay(new Date())` in group-specs.ts), not from the `now` it is given. Freezing `Date`
-// makes the recorded patches reproducible; no other source of time or randomness is used.
-beforeAll(() => {
-  vi.useFakeTimers({ toFake: ["Date"], now: NOW });
-});
-afterAll(() => {
-  vi.useRealTimers();
-});
+// Every time-dependent label reads the fixture `now` (ctx.now), never the wall clock — see the
+// day-header and Today drop path in group-specs.ts. Nothing is faked here on purpose: if a label
+// path goes back to `new Date()` the recorded bytes stop matching at the next year boundary.
+
 beforeEach(() => {
   resetLocalePrefs();
   setWeekStart(1);
@@ -118,6 +113,20 @@ describe("applyViewOptions golden (view x group x filter x sort x dir)", () => {
       await expect(text).toMatchFileSnapshot(`./__golden__/view-${view.id}.json`);
     });
   }
+
+  it("is wall-clock independent: the same bytes under another year", async () => {
+    // The fixtures carry their own `now`; a label path that falls back to the real clock renders a
+    // year (or a "· Today" suffix) that depends on today's date, and these bytes stop matching.
+    // This is the regression guard for the 2027-01-01 rollover (issue: year-frozen goldens).
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(2031, 5, 1, 9, 0) });
+    try {
+      for (const view of buildViewFixtures()) {
+        await expect(serialize(recordView(view))).toMatchFileSnapshot(`./__golden__/view-${view.id}.json`);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it("pinned: sorting keeps each view's groups; grouping other than default keeps the first live compare", () => {
     // Today delivers compareByToday; regrouping with a manual sort keeps it as the root order.
@@ -223,6 +232,16 @@ function serializeMap(m: Record<string, unknown>): string {
 }
 
 describe("pure functions golden", () => {
+  // pinned: these two probes deliberately exercise the clock fallback (`dropPatch`/`groupTasks`
+  // called with no `now`), so the clock is frozen here and only here. The view goldens above take
+  // their `now` from the fixtures and run against the real clock.
+  beforeAll(() => {
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+  });
+  afterAll(() => {
+    vi.useRealTimers();
+  });
+
   it("sortTasks, filterTasks, groupTasks and buildTree", async () => {
     const rec = recordPure();
     // 12 sorts + 4 filter sets + 13 single + 1 + 14 groupings + 3 trees
