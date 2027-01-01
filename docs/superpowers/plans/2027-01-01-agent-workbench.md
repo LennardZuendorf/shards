@@ -18,7 +18,7 @@
 
 **Notes:** docs/spec/decisions/agent-execution.md, docs/spec/decisions/agent-runs.md
 
-- [ ] Implement src/acp.rs exported by src/lib.rs. Test first with a scripted duplex peer. Use synchronous generic buffered input and output and an event callback for one session. Match response IDs, reject invalid protocol/version and oversized or truncated frames, cancel permission requests, reject unsupported callbacks, filter unrelated sessions and reasoning, return stop reason. No process spawning or arbitrary tool access. Run cargo test -p shards --lib acp and cargo fmt --all --check.
+- [x] Implement src/acp.rs exported by src/lib.rs. Test first with a scripted duplex peer. Use synchronous generic buffered input and output and an event callback for one session. Match response IDs, reject invalid protocol/version and oversized or truncated frames, cancel permission requests, reject unsupported callbacks, filter unrelated sessions and reasoning, return stop reason. No process spawning or arbitrary tool access. Run cargo test -p shards --lib acp and cargo fmt --all --check.
 
 Use the [ACP transport](https://agentclientprotocol.com/protocol/transports) and [prompt turn](https://agentclientprotocol.com/protocol/prompt-turn) contracts. Exchange newline-delimited UTF-8 JSON-RPC 2.0 objects up to 1 MiB per frame. Use distinct numeric request IDs in order, require protocolVersion 1 and a nonempty sessionId, stream agent_message_chunk text until a matching prompt result with stopReason. Return outcome {outcome: "cancelled"} inside the permission result. Answer unknown requests with -32601. Ignore unknown notifications and propagate peer errors without raw payloads.
 
