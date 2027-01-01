@@ -38,7 +38,7 @@ export function UpcomingView() {
   const lastStrip = stripDays[6];
   const vo = useViewOptions("upcoming");
   const days = useMemo(() => upcomingRange(todayKey, week, firstDay), [todayKey, week, firstDay]);
-  const built = useMemo(() => upcomingGroups(ws.tasks, days, scope, me), [ws.tasks, days, scope, me]);
+  const built = useMemo(() => upcomingGroups(ws.tasks, days, scope, me, today), [ws.tasks, days, scope, me, today]);
   const { byDay, others } = built;
   const othersGroup = useOthersGroup(others);
 

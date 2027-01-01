@@ -169,7 +169,7 @@ export function buildViewFixtures(): ViewFixture[] {
   };
 
   const days = upcomingRange(TODAY_KEY, 0, 1);
-  const up = upcomingGroups(workingSet("upcoming"), days, "mine", ME);
+  const up = upcomingGroups(workingSet("upcoming"), days, "mine", ME, NOW);
   const upcoming: ViewFixture = {
     id: "upcoming",
     delivered: [...up.groups, ...othersGroup(up.others)],

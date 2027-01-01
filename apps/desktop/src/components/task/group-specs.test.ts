@@ -65,7 +65,7 @@ describe("delivered groupings (snapshot of group keys per view)", () => {
   it("Upcoming: Overdue, one group per day from today, then Later", () => {
     const days = upcomingRange("2026-10-15", 0);
     expect(days).toHaveLength(14);
-    const g = upcomingGroups(ALL, days, "everyone", null);
+    const g = upcomingGroups(ALL, days, "everyone", null, NOW);
     const s = shape(g.groups);
     expect(s[0]).toEqual(["overdue", ["o1", "o2"]]);
     expect(s[1]).toEqual(["day:2026-10-15", ["t1", "t2"]]);
@@ -106,7 +106,7 @@ describe("delivered groupings (snapshot of group keys per view)", () => {
     const sets = todaySets(ALL, NOW, "everyone", null);
     const views = [
       todayGroups(sets, NOW),
-      upcomingGroups(ALL, upcomingRange("2026-10-15", 0), "everyone", null).groups,
+      upcomingGroups(ALL, upcomingRange("2026-10-15", 0), "everyone", null, NOW).groups,
       labelGroups(ALL, ["p1"], (id) => id ?? "Inbox", "admin"),
       sectionGroups(ALL.filter((t) => t.project === "p1"), ["Next"], "p1", [task("d1", { status: "done" })]),
     ];
@@ -143,7 +143,7 @@ describe("builders over the working set (R35)", () => {
 
   it("Upcoming shows its working set: archived projects' tasks never reach it", () => {
     const days = upcomingRange("2026-10-15", 0);
-    const shown = (tasks: Task[]) => upcomingGroups(tasks, days, "everyone", null).groups.flatMap((g) => g.tasks.map((t) => t.id));
+    const shown = (tasks: Task[]) => upcomingGroups(tasks, days, "everyone", null, NOW).groups.flatMap((g) => g.tasks.map((t) => t.id));
     expect(shown(ws(due, "upcoming"))).toEqual(["live", "none"]);
     expect(shown(due)).toEqual(["arch", "live", "none"]);
   });
