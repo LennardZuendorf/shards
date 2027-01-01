@@ -1,6 +1,6 @@
 ---
 type: concept
-updated: 2026-12-10
+updated: 2027-01-01
 ---
 
 # product: Non-goals
@@ -10,7 +10,8 @@ updated: 2026-12-10
 - No CRDT as the record store, and no git sync. Live co-editing is deferred.
 - No resold LLM compute, no built-in model, and no seats or per-agent pricing for agents.
 - No Pomodoro, habits, Eisenhower matrix, sprints or cycles. No automatic memory deletion or touch-on-read.
-- No sequential ids, job queue, synthesis layer or knowledge-graph store.
+- No sequential ids, general-purpose job queue, synthesis layer or knowledge-graph store.
+  [Agent scheduling](../../decisions/agent-runs.md) only coordinates bounded local sessions.
 - No identity enforcement on one machine. Locally, identity is a spelling convention; the server enforces it.
 - **Now: one machine per vault.** Agents on other machines reach it through the local CLI over
   SSH today. Private MCP adds network access to the same authoritative machine only after

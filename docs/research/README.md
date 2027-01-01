@@ -30,6 +30,9 @@ The specs cite these files:
 
 ### Later research
 
+[Earlier designs and implementation evidence](feature-history.md) links the original
+agent, hub and desktop plans to their current contracts and outstanding checks.
+
 | File | Covers |
 |---|---|
 | [private-remote-review.md](private-remote-review.md) | Review of the private remote access proposal (2026-10-28) |

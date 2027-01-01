@@ -1,6 +1,6 @@
 ---
 type: hub
-updated: 2026-12-28
+updated: 2027-01-01
 ---
 
 # Shards — Tech
@@ -10,7 +10,9 @@ The [daemon design](tech/architecture/tech-resident-core-design.md) defines the 
 - [architecture](tech/architecture/README.md).
 - [Resident core spec sets](decisions/resident-core-spec-sets.md): `tech-resident-core-*` is the one canonical set; `tech-core-service-*` was the folded draft.
 - [Hosted hub](decisions/hosted-hub.md): self-hosted Docker server for remote MCP and task sync.
-- [Agent workspaces](decisions/agent-workspaces.md): separate workspaces and agent folders.
+- [Agent workspaces](decisions/agent-workspaces.md) separate shared knowledge from each agent's environment.
+- [Agent execution](decisions/agent-execution.md) defines the local ACP boundary and workspace access.
+- [Agent runs](decisions/agent-runs.md) cover assignment, concurrent work and recovery.
 - [core](tech/core/README.md).
 - [surfaces](tech/surfaces/README.md).
 - [CI](tech/ci.md): checks, change rules and where tests go.

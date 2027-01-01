@@ -1,6 +1,6 @@
 ---
 type: hub
-updated: 2026-12-29
+updated: 2027-01-01
 ---
 
 # Shards — Plan
@@ -8,6 +8,15 @@ updated: 2026-12-29
 The [daemon rollout](flows/delivery/plan-resident-core-rollout.md) leads with a local milestone across UI, CLI and MCP. It tracks implementation evidence.
 
 **Current focus:** complete acceptance of the container [Hub](decisions/hosted-hub.md) on the owner's host. The Fly.io deployment has passed initial checks. [Order of work](flows/delivery/plan-current-focus.md).
+
+## Agent direction
+
+First establish [workspace and identity boundaries](decisions/agent-workspaces.md) so
+changing a harness preserves the work and its owners. Then build [ACP execution](decisions/agent-execution.md)
+and the [native experience](decisions/agent-experience.md) against those boundaries.
+Include setup, operation, recovery and access limits in the desktop and CLI guides and README
+with the second stage. The [delivery sequence](flows/delivery/plan-feature-sequence-1.md)
+keeps the existing release gates.
 
 - [delivery](flows/delivery/README.md).
 - [now](flows/now/README.md).

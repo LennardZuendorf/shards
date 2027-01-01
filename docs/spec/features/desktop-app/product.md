@@ -3,7 +3,7 @@ type: feature-product
 feature: desktop-app
 sibling: tech.md
 parent: ../../concepts/product/README.md
-updated: 2026-12-28
+updated: 2027-01-01
 ---
 
 # Feature: Desktop App — Product
@@ -391,7 +391,14 @@ activity, and offers undo.
 Every place that shows an identity (avatars, pickers, activity, cards) SHALL render humans as
 circles with initials and agents as square tiles with one of the three mark glyphs, chosen by a
 stable hash of the identity, in graphite unless the member sets a colour. The name stands beside it. Pickers MUST group Humans and Agents separately. An identity seen in files but
-not declared as a member MUST show as "unregistered".
+not declared as a member MUST show as "unregistered". This label describes roster
+membership only. Show [local execution readiness](../../decisions/agent-workspaces.md) separately.
+
+#### Scenario: An agent folder without a member entry
+
+- **Given** a discovered agent folder with a unique owner ID and no member entry
+- **When** the operator assigns it a task
+- **Then** the app accepts the owner and requires a trusted local link before Run is available
 
 #### Scenario: Assignee picker
 
@@ -1270,15 +1277,37 @@ Errors and unsupported actions SHALL remain visible through existing error handl
 With an eligible task, searching for "hand", "handoff" or "assign" SHALL show assignment
 targets before ordinary task-title results; member names SHALL remain searchable.
 
-The redesign SHALL NOT add review status, approval state, "Send back", agent messaging or
-launching, fabricated handoff history, or "recalled by" history. Existing task comments,
-completion, member management boundaries and recorded activity remain the working alternatives.
+The handoff UI SHALL keep task status independent of run activity, approval and draft review.
+Only the [separate local execution policy](../../decisions/agent-runs.md) may schedule a run
+from a confirmed desktop assignment. Without that opt-in, assignment remains a handoff.
+Show actual activity only. Keep existing comments, completion and member management boundaries.
 
 #### Scenario: Assignment does not imply execution
 
-- **Given** a selected, open, unclaimed task and a configured agent
+- **Given** a selected, open, unclaimed task and a configured agent without an automatic start rule
 - **When** the operator chooses that agent from the handoff results
 - **Then** the task's assignee changes and its worker and open status remain unchanged
+
+#### Scenario: Authorized assignment
+
+- **Given** a trusted rule, a live desktop and a newly assigned eligible task
+- **When** 30 seconds pass without cancellation or the operator chooses Run now
+- **Then** the assignment becomes eligible for dispatch once. With starts enabled and a slot
+  available, the daemon rechecks authority and eligibility and verifies a claim before launch.
+
+#### Scenario: A scheduled start must wait
+
+- **Given** both slots are occupied or new starts are paused
+- **When** the grace period expires and the operator also selects Run now
+- **Then** one pending run shows the reason for waiting without claiming the task or invoking
+  the model. Once starts resume and a slot is free, a changed task revision cancels the start.
+
+#### Scenario: Undo before a scheduled start
+
+- **Given** a trusted local rule for the selected agent and an eligible unclaimed task
+- **When** the operator assigns it and chooses Undo within 30 seconds before launch
+- **Then** the pending run is cancelled without a model call and the prior owner is restored
+  if the task revision still matches. A newer edit survives and Undo schedules no further run.
 
 #### Scenario: Claim conflict
 
