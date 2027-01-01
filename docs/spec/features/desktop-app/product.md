@@ -391,7 +391,14 @@ activity, and offers undo.
 Every place that shows an identity (avatars, pickers, activity, cards) SHALL render humans as
 circles with initials and agents as square tiles with one of the three mark glyphs, chosen by a
 stable hash of the identity, in graphite unless the member sets a colour. The name stands beside it. Pickers MUST group Humans and Agents separately. An identity seen in files but
-not declared as a member MUST show as "unregistered".
+not declared as a member MUST show as "unregistered". This label describes roster
+membership only. Show [local execution readiness](../../decisions/agent-workspaces.md) separately.
+
+#### Scenario: An agent folder without a member entry
+
+- **Given** a discovered agent folder with a unique owner ID and no member entry
+- **When** the operator assigns it a task
+- **Then** the app accepts the owner and requires a trusted local link before Run is available
 
 #### Scenario: Assignee picker
 
@@ -1285,7 +1292,15 @@ Show actual activity only. Keep existing comments, completion and member managem
 
 - **Given** a trusted rule, a live desktop and a newly assigned eligible task
 - **When** 30 seconds pass without cancellation or the operator chooses Run now
-- **Then** the daemon rechecks authority and eligibility and starts one run only after a verified claim
+- **Then** the assignment becomes eligible for dispatch once. With starts enabled and a slot
+  available, the daemon rechecks authority and eligibility and verifies a claim before launch.
+
+#### Scenario: A scheduled start must wait
+
+- **Given** both slots are occupied or new starts are paused
+- **When** the grace period expires and the operator also selects Run now
+- **Then** one pending run shows the reason for waiting without claiming the task or invoking
+  the model. Once starts resume and a slot is free, a changed task revision cancels the start.
 
 #### Scenario: Undo before a scheduled start
 

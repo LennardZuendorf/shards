@@ -33,11 +33,14 @@ Embedding a model runtime such as Hermes would tie identity and delivery to one 
    Resolve the workspace independently. Pin its canonical vault, config revision, identity,
    trusted executable and preset version. A discovery path never authorizes a launch.
    Never fall back to the vault or another role. A role change requires a fresh ACP session.
-2. Connect named interactive sessions via scoped Model Context Protocol (MCP).
-   Unregistered chat uses only explicitly provided content with no owner-scoped tools.
+2. Connect linked identities via scoped Model Context Protocol (MCP) in interactive sessions.
+   Assistant chat uses only explicitly provided content with no owner-scoped tools.
    Default to read-only, with explicit config, vault and owner. Verify the effective binding
    before granting access. No fallback to a broader profile. Additional servers and project
    directories require separate grants. Never mount the workspace by default.
+   Check inherited servers too. The external Shards plugin may use the harness identity
+   and expose all tools. Disable any unverified or broader connection for this run or
+   refuse launch. Leave ordinary external sessions unchanged.
 3. Supply the Shards skill, selected role instructions and approved skill references.
    Never register another role's skills in shared discovery paths or inject them into a run.
    Show inherited capabilities, including host and ancestor discovery where known.

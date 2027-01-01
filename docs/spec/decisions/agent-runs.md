@@ -16,8 +16,8 @@ completed turn supplies an answer or draft. Only an explicit finish closes the t
   into new desktop assignments on this machine. Only a successful create-with-owner or
   owner change can issue a receipt. Ignore unchanged saves, backlog, sync, imports, CLI,
   MCP, routines and Undo. Deduplicate by mutation ID, binding and resulting task revision.
-- Wait 30 seconds from confirmed assignment unless the user chooses Run now. Cancel
-  keeps the assignment. This grace period leaves toast duration and session Undo unchanged.
+- After 30 seconds or Run now, queue the receipt once. Neither bypasses pause or capacity.
+  Cancel keeps the assignment. Toast duration and session Undo stay unchanged.
   Require live desktop authority at dispatch. A visible background menu can retain it.
   Invalidate pending launches on Quit, control loss or a change of workspace binding.
   Undo invalidates the intent first. Reverse only the expected revision under lock, including
@@ -27,7 +27,7 @@ completed turn supplies an answer or draft. Only an explicit finish closes the t
   instructions and provider. No ambient tools, history, file access beyond approved inputs,
   MCP servers, shell, direct edits or network tools. Require verified adapter enforcement.
   Otherwise offer manual Run. Revoke the rule on trust, role, binding or preset changes.
-- At launch recheck readiness, dependencies, owner, revision, occurrence and absence of a
+- When a slot opens, recheck readiness, dependencies, owner, revision, occurrence and absence of a
   claim under the domain lock. Never adopt or force. On linked vaults require exclusive
   hub confirmation of actor, harness and unique session. Offline or tentative is insufficient.
   Stop on loss of authority. Only the matching claim can be released.

@@ -17,27 +17,27 @@ to harness discovery. Keeping memories inside each role would fragment project k
 
 ## Identities and environments
 
-- Shards Assistant uses a Shards-managed environment for general chat even with folder
-  discovery off. **Create agent** sets up a separate home such as `~/agents/researcher/`
-  on request. Existing folders and user files stay in place.
+- Shards Assistant has a managed home for chat even with discovery off. It cannot
+  own or run tasks. **Create agent** sets up a separate home such as
+  `~/agents/researcher/` on request. Existing folders and user files stay in place.
 - Preserve `[agents].dir`. An absolute path can point outside the workspace. A relative
   path must stay inside it. Unset or `true` keeps the existing `agents/` default.
   `false` disables folder discovery. Read only the configured root, without merging
   other directories or silently falling back when it goes missing.
-- Preserve `shards agent list|show|new`. A directory with `AGENTS.md` or `CLAUDE.md`
-  supplies a named identity eligible to own tasks. Keep `ROUTINES.md` informational.
-  All task runs require an unambiguous registered identity accepted by the owner rules.
-- The owner ID survives changes of display name, harness and model. Existing folder
-  names remain owner IDs. A rename or missing folder never rewrites past ownership.
-  Show unresolved owners and block execution on missing or ambiguous identities,
-  including collisions with a human or the built-in assistant.
+- Preserve `shards agent list|show|new`. An agent folder with `AGENTS.md` or `CLAUDE.md`
+  supplies an owner ID even without a `[[members]]` entry. Keep `ROUTINES.md` informational.
+  A member without an agent folder can receive assignments but cannot run them locally.
+- Execution requires an explicit trusted local link between a valid owner ID, its
+  unique agent folder and a harness for this workspace. Neither discovery nor roster
+  membership grants trust. Block missing folders and collisions with humans or Assistant.
+- Folder names remain owner IDs across display name, harness and model changes.
+  Show unresolved owners after a rename or removal. Never rewrite past ownership.
 - Each environment holds role instructions, specialized skills and references.
   Keep `skills/` and support role-local `.agents/skills/` and `.claude/skills/`.
   Supply the common Shards skill and only the selected role's approved skills.
   A skill describes a method. Installing one never creates an assignee.
-- A harness runs the selected model. A preset records reusable choices for an
-  identity. A run uses a snapshot of those choices. Harnesses may discover additional
-  global instructions and tools. Report these limits before [execution](agent-execution.md).
+- A harness runs the selected model. Snapshot the identity's preset for each run.
+  Report inherited instructions and tools before [execution](agent-execution.md).
 
 ## Where work lives
 
