@@ -12,8 +12,9 @@ import { NoteFileReader } from "@/components/note/NoteFileReader";
 import "@/components/note/register";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { ReadError } from "@/components/shared/ReadError";
-import { Kbd } from "@/components/shared/Kbd";
 import { usePersistentState } from "@/components/task/hooks";
+import { FilterInput } from "@/components/shared/FilterInput";
+import { WorkspacePane, WorkspacePanes } from "@/components/shared/WorkspacePane";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { relativeTime } from "@/lib/dates";
@@ -159,9 +160,9 @@ export function NotesView() {
   const countLabel = rows.length === all.length ? `${all.length} ${all.length === 1 ? "file" : "files"}` : `${rows.length} of ${all.length}`;
 
   return (
-    <div className="flex h-full min-h-0 gap-2 bg-(--sh-frame)">
+    <WorkspacePanes>
       {showList && treeDocked && treeOpen && all.length > 0 && (
-        <div className="flex w-[220px] shrink-0 flex-col overflow-hidden rounded-(--radius-sheet) bg-card">
+        <WorkspacePane className="flex w-[220px] shrink-0 flex-col">
           <NotesTree folders={folderTree} tags={tagTree} expanded={expanded} onExpandedChange={setExpanded} selection={{ folder, tag }} onSelect={setSelection}
             mode={prefs.mode} onModeChange={mode => setPrefs(p => ({ ...DEFAULT_PREFS, ...p, mode }))}
             headerAction={
@@ -170,31 +171,27 @@ export function NotesView() {
             </button>
             }
           />
-        </div>
+        </WorkspacePane>
       )}
       {showList && (
-        <div className={cn("flex min-h-0 flex-col overflow-hidden rounded-(--radius-sheet) bg-card", twoPane ? "w-[300px] shrink-0" : "flex-1")}>
+        <WorkspacePane className={cn("flex min-h-0 flex-col", twoPane ? "w-[300px] shrink-0" : "flex-1")}>
           <div className="space-y-2 px-3 pb-2.5 pt-4">
-            <label className="relative block">
-              <ShardsGlyph.search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-              <input
-                ref={searchRef}
-                value={text}
-                onChange={(e) => setRouteQuery({ q: e.target.value || null })}
-                onKeyDown={(e) => {
-                  if (e.key === "Escape") {
-                    e.stopPropagation();
-                    setRouteQuery({ q: null });
-                    (e.target as HTMLInputElement).blur();
-                  }
-                  if (e.key === "Enter" && rows[0]) goFile(rows[0].file.path, query);
-                }}
-                placeholder="Filter by title, path or text"
-                aria-label="Filter notes"
-                className="h-8 w-full rounded-[10px] border-0 bg-muted/65 pr-8 pl-7 text-[13px] outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
-              />
-              <Kbd keys="f" className="pointer-events-none absolute top-1/2 right-1.5 -translate-y-1/2" />
-            </label>
+            <FilterInput
+              shortcut="f"
+              ref={searchRef}
+              value={text}
+              onChange={(e) => setRouteQuery({ q: e.target.value || null })}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.stopPropagation();
+                  setRouteQuery({ q: null });
+                  (e.target as HTMLInputElement).blur();
+                }
+                if (e.key === "Enter" && rows[0]) goFile(rows[0].file.path, query);
+              }}
+              placeholder="Filter by title, path or text"
+              aria-label="Filter notes"
+            />
             <div className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
               {!treeDocked && all.length > 0 && (
                 <Popover open={treePopoverOpen} onOpenChange={setTreePopoverOpen}>
@@ -299,20 +296,20 @@ export function NotesView() {
               </div>
             )}
           </div>
-        </div>
+        </WorkspacePane>
       )}
 
       {selected ? (
-        <div className="min-w-0 flex-1 overflow-hidden rounded-(--radius-sheet) bg-card">
+        <WorkspacePane className="flex-1">
           <NoteFileReader key={selected} path={selected} fallback={selectedFile} onClose={twoPane ? undefined : () => goFile(null, query)} />
-        </div>
+        </WorkspacePane>
       ) : (
         twoPane && (
-          <div className="grid min-w-0 flex-1 place-items-center rounded-(--radius-sheet) bg-card">
+          <WorkspacePane className="grid flex-1 place-items-center overflow-visible">
             {!files.isLoading && all.length > 0 && <EmptyState compact icon={ShardsGlyph.note} tone="muted" title="Select a file" description="Use J / K to move through the list." />}
-          </div>
+          </WorkspacePane>
         )
       )}
-    </div>
+    </WorkspacePanes>
   );
 }

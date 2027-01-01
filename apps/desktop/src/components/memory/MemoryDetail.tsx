@@ -3,7 +3,7 @@ import { ScrollPane } from "@/components/shared/ScrollPane";
 import { isNotFound } from "@/lib/errors";
 import { ReadError } from "@/components/shared/ReadError";
 import { bodySha256 } from "@/lib/body-hash";
-import { AlertTriangleIcon, ArrowRightIcon, CalendarClockIcon, CircleSlashIcon, ClockIcon, CopyIcon, FileIcon, GaugeIcon, LinkIcon, LockIcon, MoreHorizontalIcon, PencilIcon, ReplaceIcon, ShapesIcon, Trash2Icon, XIcon } from "lucide-react";
+import { AlertTriangleIcon, ArrowRightIcon, CalendarClockIcon, CircleSlashIcon, ClockIcon, CopyIcon, FileIcon, GaugeIcon, LinkIcon, LockIcon, MoreHorizontalIcon, PencilIcon, ReplaceIcon, ShapesIcon, Trash2Icon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
@@ -16,6 +16,8 @@ import { MemberAvatar } from "@/components/shared/Avatar";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { Kbd } from "@/components/shared/Kbd";
 import { SourceConflictNotice } from "@/components/shared/SourceConflictNotice";
+import { CloseButton } from "@/components/shared/CloseButton";
+import { PaneHeader } from "@/components/shared/PaneHeader";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -293,12 +295,10 @@ export function MemoryDetail({ id, all = [], onClose, onNavigate, className }: M
 
 function PanelBar({ children, onClose }: { children?: ReactNode; onClose: () => void }) {
   return (
-    <div className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
+    <PaneHeader>
       {children}
-      <Button variant="ghost" size="icon-sm" className={children ? "" : "ml-auto"} onClick={onClose} aria-label="Close">
-        <XIcon />
-      </Button>
-    </div>
+      <CloseButton className={children ? undefined : "ml-auto"} onClick={onClose} />
+    </PaneHeader>
   );
 }
 

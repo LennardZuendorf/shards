@@ -1,11 +1,16 @@
 "use client"
 
-import { Checkbox as CheckboxPrimitive } from "@base-ui/react/checkbox"
+import { Checkbox as CheckboxPrimitive } from "@animate-ui/react/primitives/base-ui/checkbox"
 import { cn } from "cn"
+import { useUiTransition } from "@/components/ui/ui-motion"
 
 import { CheckIcon } from "lucide-react"
 
 function Checkbox({ className, ...props }: CheckboxPrimitive.Root.Props) {
+  const transition = useUiTransition()
+  // SVG check drawing requires a geometry interface. Native check state also
+  // works in DOM environments without that interface.
+  const indicator = typeof SVGGeometryElement === "undefined" ? <span /> : undefined
   return (
     <CheckboxPrimitive.Root
       nativeButton
@@ -18,6 +23,9 @@ function Checkbox({ className, ...props }: CheckboxPrimitive.Root.Props) {
       {...props}
     >
       <CheckboxPrimitive.Indicator
+        transition={transition}
+        exitTransition={transition}
+        render={indicator}
         data-slot="checkbox-indicator"
         className="[&>svg]:size-3.5 grid place-content-center text-current transition-none"
       >

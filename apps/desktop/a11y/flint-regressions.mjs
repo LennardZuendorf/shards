@@ -27,8 +27,8 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
     try { await run(); checks++; console.log(`Flint PASS: ${name}`); }
     catch (error) { failures.push({ name, error }); console.error(`Flint FAIL: ${name}\n${error.stack ?? error}`); }
   };
-  const create = async ({ width = 1280, storage = {}, data = structuredClone(fixtures), hash = "#/today", platform, nativeToolbar = false } = {}) => {
-    const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: "light", reducedMotion: "reduce" });
+  const create = async ({ width = 1280, storage = {}, data = structuredClone(fixtures), hash = "#/today", platform, nativeToolbar = false, reducedMotion = "reduce" } = {}) => {
+    const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: "light", reducedMotion });
     const page = await context.newPage();
     if (platform) await page.addInitScript(platform => Object.defineProperty(navigator, "platform", { value: platform }), platform);
     page.setDefaultTimeout(10_000);
@@ -59,6 +59,87 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
     await waitForLayout(page);
     return { context, page, calls, data };
   };
+  for (const reducedMotion of ["no-preference", "reduce"]) await check(`overlay motion and focus return · ${reducedMotion}`, async () => {
+    const { context, page } = await create({ reducedMotion });
+    try {
+      const sample = async (selector, action) => {
+        await page.evaluate(selector => {
+          const frames = [];
+          const read = () => {
+            const element = document.querySelector(selector);
+            if (!element) return;
+            const { display, opacity, transform, translate, scale, rotate } = getComputedStyle(element);
+            if (display !== "none") frames.push({ opacity, transform, translate, scale, rotate });
+          };
+          const observer = new MutationObserver(read);
+          observer.observe(document.body, { childList: true, subtree: true });
+          let request;
+          const tick = () => {
+            read();
+            request = requestAnimationFrame(tick);
+          };
+          tick();
+          window.__stopOverlaySamples = () => {
+            observer.disconnect();
+            cancelAnimationFrame(request);
+            return frames;
+          };
+        }, selector);
+        await action();
+        return page.evaluate(() => window.__stopOverlaySamples());
+      };
+      const assertMotion = (frames, name, phase) => {
+        assert.ok(frames.length > 0, `sampled the ${name} during ${phase}`);
+        const distinctFrames = [...new Set(frames.map(frame => JSON.stringify(frame)))];
+        assert.equal(distinctFrames.length > 1, reducedMotion === "no-preference",
+          `${name} ${phase} follows ${reducedMotion} (frames: ${distinctFrames.slice(0, 3).join(", ")})`);
+      };
+
+      for (const { trigger, popup, slot, name, focused } of [
+        {
+          trigger: page.getByRole("button", { name: "Search", exact: true }),
+          popup: page.getByRole("dialog", { name: "Command menu" }),
+          slot: "dialog-content", name: "command dialog", focused: "combobox",
+        },
+        {
+          trigger: page.locator('[data-task-row="t-a11y1"]').getByRole("button", { name: "More actions" }),
+          popup: page.getByRole("menu"),
+          slot: "dropdown-menu-content", name: "task menu",
+        },
+      ]) {
+        const selector = `[data-slot="${slot}"]`;
+        await trigger.focus();
+        const opened = await sample(selector, async () => {
+          await trigger.press("Enter");
+          await expect(popup).toBeVisible();
+          await expect.poll(() => popup.evaluate(element => element.contains(document.activeElement))).toBe(true);
+          if (focused) await expect(popup.getByRole(focused)).toBeFocused();
+          await expect(popup).toHaveCSS("opacity", "1");
+          await waitForLayout(page);
+        });
+        assertMotion(opened, name, "entry");
+        const closed = await sample(selector, async () => {
+          await page.keyboard.press("Escape");
+          await expect(page.locator(selector)).toHaveCount(0);
+          await expect(trigger).toBeFocused();
+        });
+        assertMotion(closed, name, "exit");
+        if (reducedMotion === "no-preference") {
+          await trigger.press("Enter");
+          await expect.poll(() => popup.evaluate(element => element.contains(document.activeElement))).toBe(true);
+          await page.keyboard.press("Escape");
+          await trigger.press("Enter");
+          await expect(popup).toBeVisible();
+          await expect.poll(() => popup.evaluate(element => element.contains(document.activeElement))).toBe(true);
+          await expect(popup).toHaveCSS("opacity", "1");
+          await expect(page.locator(selector)).toHaveCount(1);
+          await page.keyboard.press("Escape");
+          await expect(page.locator(selector)).toHaveCount(0);
+          await expect(trigger).toBeFocused();
+        }
+      }
+    } finally { await context.close(); }
+  });
   await check("macOS window toolbar opens Search and Quick Add above responsive sheets", async () => {
     const { context, page, calls } = await create({ hash: "#/scratch", width: 1024, platform: "MacIntel", nativeToolbar: true });
     try {
@@ -481,8 +562,13 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
       await expect(page.locator("[data-layout-toggle]")).toHaveCount(1);
       await page.getByLabel("Board", { exact: true }).click();
       await view.click();
-      await page.getByLabel("Group by level 1").click();
-      await page.getByRole("option", { name: "Status", exact: true }).click();
+      const grouping = page.getByRole("combobox", { name: "Group by level 1" });
+      await grouping.press("Enter");
+      await expect(page.getByRole("listbox")).toBeVisible();
+      await page.keyboard.type("Status");
+      await page.keyboard.press("Enter");
+      await expect(grouping).toHaveText("Status");
+      await expect(grouping).toBeFocused();
       await page.keyboard.press("Escape");
       await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("shards.view.project:n-project1")).grouping)).toEqual(["status"]);
       const mod = await modifier(page);
@@ -591,17 +677,28 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
         await routeTo(page, "#/notes");
         const tab = page.getByRole("tab", { name: "Folders", exact: true });
         await expect(tab).toHaveAttribute("aria-selected", "true");
-        const selected = await tab.evaluate(el => {
+        await expect.poll(() => tab.evaluate(el => {
           const canvas = document.createElement("canvas");
           const ctx = canvas.getContext("2d");
           const normalize = value => { ctx.fillStyle = value; return ctx.fillStyle; };
-          const color = getComputedStyle(el);
+          const tabStyle = getComputedStyle(el);
+          const indicator = el.closest("[data-animate-ui-indicator]")?.querySelector('[data-slot="tabs-indicator"]');
+          const surface = indicator ?? el;
+          const style = getComputedStyle(surface);
+          const tabBounds = el.getBoundingClientRect();
+          const surfaceBounds = surface.getBoundingClientRect();
           return {
-            actual: normalize(color.backgroundColor),
-            expected: normalize(color.getPropertyValue("--sh-selection").trim()),
+            fill: normalize(style.backgroundColor) === normalize(tabStyle.getPropertyValue("--sh-selection").trim()),
+            border: el.closest(".dark")
+              ? normalize(style.borderTopColor) === normalize(tabStyle.getPropertyValue("--input").trim())
+              : normalize(style.borderTopColor) === normalize("transparent"),
+            aligned: ["x", "y", "width", "height"].every(key => Math.abs(surfaceBounds[key] - tabBounds[key]) <= 1),
+            visible: style.visibility === "visible" && Number(style.opacity) === 1,
+            decorative: !indicator || (indicator.getAttribute("aria-hidden") === "true" && style.pointerEvents === "none"),
           };
+        }), { message: "the rendered active Notes tab uses the slate surface" }).toEqual({
+          fill: true, border: true, aligned: true, visible: true, decorative: true,
         });
-        assert.equal(selected.actual, selected.expected, "the rendered active Notes tab uses the slate surface");
       } finally { await context.close(); }
     });
   }

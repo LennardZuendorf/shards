@@ -6,6 +6,7 @@ import { FocusOriginContext, useFocusOrigin, useOverlayReturn } from "@/lib/focu
 import { cn } from "cn"
 
 import { Button } from "@/components/ui/button"
+import { modalBackdrop, modalSurface } from "@/components/ui/overlay-styles"
 import { XIcon } from "lucide-react"
 
 function Dialog({ ...props }: DialogPrimitive.Root.Props) {
@@ -32,7 +33,7 @@ function DialogOverlay({
   return (
     <DialogPrimitive.Backdrop
       data-slot="dialog-overlay"
-      className={cn("motion-safe:data-open:animate-in motion-safe:data-closed:animate-out data-closed:fade-out-0 data-open:fade-in-0 bg-black/10 duration-(--dur-base) supports-backdrop-filter:backdrop-blur-xs fixed inset-0 isolate z-50", className)}
+      className={cn(modalBackdrop, className)}
       {...props}
     />
   )
@@ -56,7 +57,8 @@ function DialogContent({
         {...focusReturn}
         data-slot="dialog-content"
         className={cn(
-          "bg-popover text-popover-foreground motion-safe:data-open:animate-in motion-safe:data-closed:animate-out data-closed:fade-out-0 data-open:fade-in-0 data-closed:zoom-out-95 data-open:zoom-in-95 ring-border grid max-w-[calc(100%-2rem)] gap-4 rounded-xl p-4 text-sm ring-1 duration-(--dur-base) sm:max-w-sm fixed top-1/2 left-1/2 z-50 w-full -translate-x-1/2 -translate-y-1/2 outline-none",
+          modalSurface,
+          "max-w-[calc(100%-2rem)] text-sm sm:max-w-sm",
           className
         )}
         {...props}

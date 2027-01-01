@@ -25,6 +25,7 @@ import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
+import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { taskReopen, taskUpdate, type TaskUpdateArgs } from "@/lib/api";
 import { toWire } from "@/lib/patch";
@@ -378,7 +379,7 @@ function AddSectionColumn({ existing, onAdd }: { existing: string[]; onAdd: (nam
   }
   return (
     <div className="w-[272px] shrink-0 rounded-xl bg-muted/40 p-2">
-      <input
+      <Input
         autoFocus
         value={name}
         onChange={(e) => setName(e.target.value)}
@@ -392,7 +393,7 @@ function AddSectionColumn({ existing, onAdd }: { existing: string[]; onAdd: (nam
         onBlur={submit}
         placeholder="Name this section"
         aria-label="Section name"
-        className="h-8 w-full rounded-md border bg-background px-2.5 text-[13px] font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="rounded-md bg-background text-[13px] font-semibold focus-visible:ring-2 md:text-[13px] dark:bg-background"
       />
     </div>
   );

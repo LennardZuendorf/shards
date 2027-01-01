@@ -1,23 +1,23 @@
 "use client"
 
 import * as React from "react"
-import { Toggle as TogglePrimitive } from "@base-ui/react/toggle"
-import { ToggleGroup as ToggleGroupPrimitive } from "@base-ui/react/toggle-group"
+import { Toggle as TogglePrimitive } from "@animate-ui/react/primitives/base-ui/toggle"
+import { ToggleGroup as BaseToggleGroup } from "@base-ui/react/toggle-group"
+import { ToggleGroup as ToggleGroupPrimitive } from "@animate-ui/react/primitives/base-ui/toggle-group"
 import { type VariantProps } from "class-variance-authority"
 import { cn } from "cn"
 
 import { toggleVariants } from "@/components/ui/toggle"
+import { useUiTransition } from "@/components/ui/ui-motion"
 
 const ToggleGroupContext = React.createContext<
   VariantProps<typeof toggleVariants> & {
     spacing?: number
-    orientation?: "horizontal" | "vertical"
   }
 >({
   size: "default",
   variant: "default",
   spacing: 2,
-  orientation: "horizontal",
 })
 
 function ToggleGroup({
@@ -38,8 +38,12 @@ function ToggleGroup({
     spacing?: number
     orientation?: "horizontal" | "vertical"
   }) {
+  const transition = useUiTransition()
+  const canMeasure = typeof ResizeObserver !== "undefined"
+  const Root = canMeasure ? ToggleGroupPrimitive : BaseToggleGroup
   return (
-    <ToggleGroupPrimitive
+    <Root
+      {...(canMeasure ? { transition } : {})}
       value={[value]}
       onValueChange={([next]) => next && onValueChange(next)}
       data-slot="toggle-group"
@@ -55,11 +59,11 @@ function ToggleGroup({
       {...props}
     >
       <ToggleGroupContext.Provider
-        value={{ variant, size, spacing, orientation }}
+        value={{ variant, size, spacing }}
       >
         {children}
       </ToggleGroupContext.Provider>
-    </ToggleGroupPrimitive>
+    </Root>
   )
 }
 
@@ -71,9 +75,11 @@ function ToggleGroupItem({
   ...props
 }: TogglePrimitive.Props & VariantProps<typeof toggleVariants>) {
   const context = React.useContext(ToggleGroupContext)
+  const transition = useUiTransition()
 
   return (
     <TogglePrimitive
+      transition={transition}
       data-slot="toggle-group-item"
       data-variant={context.variant || variant}
       data-size={context.size || size}

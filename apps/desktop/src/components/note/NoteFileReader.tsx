@@ -2,13 +2,13 @@ import { ScrollPane } from "@/components/shared/ScrollPane";
 /** Read-only reader for one file of the notes space (R22): rendered Markdown + "Open in" (R41). */
 import { isNotFound } from "@/lib/errors";
 import { ReadError } from "@/components/shared/ReadError";
-import { TriangleAlertIcon, XIcon } from "lucide-react";
+import { TriangleAlertIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { RelTime, useNow } from "@/components/agent/primitives";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { OpenInButton } from "@/components/shared/OpenIn";
 import { useOpenHotkey } from "@/components/shared/open-in";
-import { Button } from "@/components/ui/button";
+import { CloseButton } from "@/components/shared/CloseButton";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useNoteFile } from "@/lib/hooks";
 import type { NoteFile } from "@/lib/types";
@@ -69,11 +69,7 @@ export function NoteFileReader({ path, fallback, onClose }: { path: string; fall
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-1">
           <OpenInButton absPath={file.abs_path} />
-          {onClose && (
-            <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label="Close" className="text-muted-foreground">
-              <XIcon />
-            </Button>
-          )}
+          {onClose && <CloseButton onClick={onClose} className="text-muted-foreground" />}
         </div>
       </header>
       <ScrollPane label="Note content" detail viewportClassName="px-7 py-7 md:px-10 md:py-9">

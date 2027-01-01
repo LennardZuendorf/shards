@@ -13,6 +13,7 @@ import { Avatar } from "@/components/shared/Avatar";
 import { DueChip } from "@/components/shared/DueChip";
 import { LabelChip } from "@/components/shared/LabelChip";
 import { PriorityFlag } from "@/components/shared/PriorityFlag";
+import { Input } from "@/components/ui/input";
 import { Calendar } from "@/components/ui/calendar";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator } from "@/components/ui/command";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
@@ -96,7 +97,7 @@ export function ScheduleContent({ due, onPick, recur, recurFrom, onRecur, onDone
   return (
     <div className="w-[264px]">
       <div className="border-b p-2">
-        <input
+        <Input
           autoFocus
           value={text}
           onChange={(e) => setText(e.target.value)}
@@ -107,7 +108,7 @@ export function ScheduleContent({ due, onPick, recur, recurFrom, onRecur, onDone
             }
           }}
           placeholder={onRecur ? "Type a date… e.g. fri 9am, every mon" : "Type a date… e.g. next fri 9am"}
-          className="h-8 w-full rounded-md border bg-transparent px-2 text-sm outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring"
+          className="rounded-md px-2 text-sm focus-visible:ring-2"
         />
         {parsed && (
           <div className="mt-1.5 flex min-h-5 items-center gap-2 px-0.5 text-xs">
@@ -151,12 +152,12 @@ export function ScheduleContent({ due, onPick, recur, recurFrom, onRecur, onDone
         {timeOpen || p?.hasTime ? (
           <div className="flex flex-1 items-center gap-2 px-1">
             <ClockIcon className="size-3.5 text-muted-foreground" />
-            <input
+            <Input
               type="time"
               aria-label="Time"
               value={p?.hasTime ? format(p.date, "HH:mm") : ""}
               onChange={(e) => setTime(e.target.value || null)}
-              className="h-7 flex-1 rounded-md border bg-transparent px-1.5 text-xs tabular-nums outline-none focus-visible:border-ring"
+              className="h-7 w-auto flex-1 rounded-md px-1.5 text-xs tabular-nums focus-visible:ring-2 md:text-xs"
             />
             {p?.hasTime && (
               <button type="button" onClick={() => setTime(null)} className="rounded p-1 text-muted-foreground hover:bg-accent" aria-label="Remove time">
@@ -230,7 +231,7 @@ export function RecurList({ recur, recurFrom, onPick }: { recur: string | null; 
   return (
     <div className="flex flex-col">
       {recur && <div className="mb-1 px-1 text-xs text-muted-foreground">{describeRecur(recur, recurFrom)}</div>}
-      <input
+      <Input
         value={text}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
@@ -240,7 +241,7 @@ export function RecurList({ recur, recurFrom, onPick }: { recur: string | null; 
           }
         }}
         placeholder="every 3 days, every mon, wed…"
-        className="mb-1 h-7 rounded-md border bg-transparent px-2 text-xs outline-none placeholder:text-muted-foreground focus-visible:border-ring"
+        className="mb-1 h-7 rounded-md px-2 text-xs focus-visible:ring-2 md:text-xs"
       />
       {text.trim() && (
         <div className="mb-1 px-1 text-xs text-muted-foreground">

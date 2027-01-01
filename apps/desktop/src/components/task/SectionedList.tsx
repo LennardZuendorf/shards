@@ -12,11 +12,11 @@ import { ArrowDownIcon, ArrowUpIcon, CheckIcon, EllipsisIcon, PencilIcon, Trash2
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import type { Task } from "@/lib/types";
 import type { TaskFilters, ViewId, ViewOptions } from "@/lib/ui-contract";
-import { cn } from "@/lib/utils";
 import { withFiltersQuery, type GroupContext } from "@/lib/view-options";
 import { viewStateFromLegacyOptions, type ViewStateV2 } from "@/lib/view-state";
 import { sectionGroups } from "./group-specs";
@@ -199,7 +199,7 @@ export function InlineName({ initial, onDone, placeholder }: { initial: string; 
   };
   return (
     <span className="flex flex-1 items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
-      <input
+      <Input
         autoFocus
         value={v}
         placeholder={placeholder}
@@ -210,7 +210,7 @@ export function InlineName({ initial, onDone, placeholder }: { initial: string; 
           if (e.key === "Escape") finish(null);
         }}
         onBlur={() => finish(v.trim() ? v : null)}
-        className={cn("h-7 min-w-0 flex-1 rounded-md border bg-background px-2 text-[14px] font-semibold outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring")}
+        className="h-7 flex-1 rounded-md bg-background px-2 font-semibold focus-visible:ring-2 dark:bg-background"
       />
       <Button size="icon-xs" variant="ghost" aria-label="Save" onMouseDown={(e) => e.preventDefault()} onClick={() => finish(v)}>
         <CheckIcon />
