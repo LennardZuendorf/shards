@@ -118,9 +118,9 @@ pub fn entries(folder: &Path) -> Vec<String> {
     out
 }
 
-/// Sorted paths of regular skill manifests relative to the selected agent folder.
+/// Sorted paths of regular skill manifests relative to an absolute agent folder.
 pub fn skills(folder: &Path) -> Vec<String> {
-    let Ok(role) = open_skill_dir(CWD, folder) else {
+    let Some(role) = open_role_for_skills(folder) else {
         return Vec::new();
     };
     let mut manifests = Vec::new();
@@ -154,6 +154,18 @@ pub fn skills(folder: &Path) -> Vec<String> {
     }
     manifests.sort();
     manifests
+}
+
+fn open_role_for_skills(folder: &Path) -> Option<OwnedFd> {
+    let relative = folder.strip_prefix("/").ok()?;
+    let mut directory = open_skill_dir(CWD, "/").ok()?;
+    for component in relative.components() {
+        let Component::Normal(name) = component else {
+            return None;
+        };
+        directory = open_skill_dir(&directory, name).ok()?;
+    }
+    Some(directory)
 }
 
 fn open_skill_dir(parent: impl AsFd, name: impl rustix::path::Arg) -> rustix::io::Result<OwnedFd> {
@@ -260,4 +272,29 @@ fn agents_md(name: &str) -> String {
          - Your tasks in Shards are the ones owned by `{name}`.\n\
          - Keep working files in this folder. Add any subfolders you need.\n"
     )
+}
+
+#[cfg(all(test, unix))]
+#[allow(clippy::expect_used)]
+mod tests {
+    use std::{fs, os::unix::fs::symlink};
+
+    use super::skills;
+
+    #[test]
+    fn skills_refuse_a_substituted_symlink_ancestor() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let root = temp.path().canonicalize().expect("canonical tempdir");
+        let agents = root.join("agents");
+        let role = agents.join("triage");
+        let skill = role.join("skills/review");
+        fs::create_dir_all(&skill).expect("skill directory");
+        fs::write(skill.join("SKILL.md"), "# Review").expect("skill manifest");
+        assert_eq!(skills(&role), ["skills/review/SKILL.md"]);
+
+        let moved = root.join("moved");
+        fs::rename(&agents, &moved).expect("move agents directory");
+        symlink(moved, agents).expect("replace agents directory with a link");
+        assert!(skills(&role).is_empty());
+    }
 }
