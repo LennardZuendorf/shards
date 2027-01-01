@@ -303,7 +303,7 @@ It keeps no copy of your data. [Concepts](docs/concepts.md) explains the rest.
 - [Configuration](docs/configuration.md): spaces, search, identity and existing vaults
 - [Concepts](docs/concepts.md): how the spaces, claims and dependencies behave
 - [Remote server](crates/shards-server/README.md) to connect laptops and cloud agents
-- [Workspaces](docs/workspaces.md): one folder for notes, tasks and your agents
+- [Workspaces](docs/workspaces.md): workspace and agent folders
 - [Compatibility](docs/compatibility.md): upgrade from mesh or the Python version
 
 ## Contributing

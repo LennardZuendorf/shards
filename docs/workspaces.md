@@ -1,25 +1,24 @@
 # Workspaces
 
-A workspace is one Markdown folder for your notes, tasks and agents. Shards suggests this layout:
+A workspace is one Markdown folder for your notes and tasks. Agent folders can live separately. For new setups, Shards suggests sibling paths:
 
 ```
-workspace/
-  AGENTS.md          instructions every agent reads first
+~/workspace/
   notes/             knowledge; project notes go in notes/projects/
   tasks/  memories/  scratch/  assets/
-  agents/<name>/     one folder per agent
   projects/<name>/   optional shared working files; Shards does not read them
+~/agents/<name>/     one folder per agent
 ```
 
 Nothing has to move to use it. Point a space at a folder you already have
-([configuration](configuration.md)), or keep your files where they are and add `agents/`.
+([configuration](configuration.md)), or keep your files where they are. By default agent folders live in `agents/` inside the workspace.
 
 ## Agent folders
 
 ```bash
 shards agent new triage     # creates agents/triage/, overwrites nothing
 shards agent list
-shards agent show triage    # files, routines and unfinished tasks
+shards agent show triage    # files, skills, routines and unfinished tasks
 shards task new "Sort the inbox" --owner triage
 ```
 
@@ -31,7 +30,7 @@ shards task new "Sort the inbox" --owner triage
 | `lessons.md` | Rules learned the hard way |
 | `skills/` | Skills only this agent uses |
 
-Add any other files and subfolders. Shards leaves them alone.
+Shards discovers `SKILL.md` one folder below each role-local `skills/`, `.agents/skills/`, and `.claude/skills/` directory. `shards agent show` reports their relative paths, including duplicate names in different roots. It does not follow links to skills. Add any other files and subfolders; Shards leaves them alone.
 
 A folder counts as an agent when it holds `AGENTS.md` or `CLAUDE.md`. Its name can own tasks, even when
 `[tasks].collections` does not list it. In `ROUTINES.md`, each `## ` heading is a routine, and a
@@ -43,7 +42,7 @@ To use another folder, or none:
 
 ```toml
 [agents]
-dir = "team"     # or false
+dir = "~/agents"  # absolute sibling path; or "team" relative to the workspace, or false
 ```
 
 A vault linked to a hub sends agent names when you run `shards sync setup`. Run it again after you add

@@ -12,7 +12,7 @@
 
 **Notes:** docs/spec/decisions/agent-workspaces.md, docs/spec/decisions/agent-experience.md, docs/spec/tech/architecture/tech-resident-core-compatibility.md
 
-- [ ] In crates/shards-host/src/tools.rs extend host_status with agents_dir as resolved string or null. Test in crates/shards-host/tests/host_tools.rs via cargo test -p shards-host --test host_tools. In apps/desktop/src/views/settings/SettingsView.tsx show the path with copy support, disabled for null, unreported for older hosts. Test these cases using pnpm -C apps/desktop test --run src/views/settings. Update docs/workspaces.md with sibling paths and skill discovery.
+- [x] In crates/shards-host/src/tools.rs extend host_status with agents_dir as resolved string or null. Test in crates/shards-host/tests/host_tools.rs via cargo test -p shards-host --test host_tools. In apps/desktop/src/views/settings/SettingsView.tsx show the path with copy support, disabled for null, unreported for older hosts. Test these cases using pnpm -C apps/desktop test --run src/views/settings. Update docs/workspaces.md with sibling paths and skill discovery.
 
 ### Task 3: Exercise ACP without a launch surface
 
