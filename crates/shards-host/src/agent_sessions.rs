@@ -4,10 +4,10 @@
 use std::cell::Cell;
 use std::collections::HashSet;
 use std::ffi::OsString;
-use std::fs::{self, Metadata};
+use std::fs::{self, Metadata, OpenOptions};
 use std::io::{self, BufReader, Read, Write};
 use std::os::fd::AsFd;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 
 use rustix::fs::{fcntl_getfl, fcntl_setfl, OFlags};
 use rustix::process::{kill_process_group, Pid, Signal};
+use sha2::{Digest, Sha256};
 use shards::acp::{self, StopReason};
 
 mod conversation;
@@ -120,12 +121,42 @@ impl ExecutableStamp {
         if !metadata.is_file() || metadata.mode() & 0o111 == 0 {
             return Err(SessionError::InvalidBinding);
         }
-        Ok(Self {
-            identity: file_identity(&metadata),
+        Ok(Self::of(&metadata))
+    }
+
+    fn of(metadata: &Metadata) -> Self {
+        Self {
+            identity: file_identity(metadata),
             changed: (metadata.ctime(), metadata.ctime_nsec()),
             size: metadata.size(),
-        })
+        }
     }
+}
+
+/// Hash the selected regular executable and fail if its identity changes during the read.
+pub fn hash_executable(path: &Path) -> io::Result<String> {
+    let flags = OFlags::NOFOLLOW | OFlags::NONBLOCK;
+    let mut file = OpenOptions::new()
+        .read(true)
+        .custom_flags(flags.bits() as i32)
+        .open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.mode() & 0o111 == 0 {
+        return Err(io::Error::other("expected a regular executable"));
+    }
+    let mut digest = Sha256::new();
+    let bytes = io::copy(
+        &mut Read::by_ref(&mut file).take(metadata.len().saturating_add(1)),
+        &mut digest,
+    )?;
+    let stamp = ExecutableStamp::of(&metadata);
+    if bytes != metadata.len()
+        || ExecutableStamp::of(&file.metadata()?) != stamp
+        || ExecutableStamp::of(&path.symlink_metadata()?) != stamp
+    {
+        return Err(io::Error::other("the executable changed while reading"));
+    }
+    Ok(format!("{:x}", digest.finalize()))
 }
 
 fn directory_identity(path: &Path) -> Result<(u64, u64), SessionError> {

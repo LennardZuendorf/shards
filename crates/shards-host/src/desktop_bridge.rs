@@ -3,13 +3,19 @@ use super::{core_service, ui_session::BOOTSTRAP_FILE, CallError, VaultChange};
 use serde_json::{json, Value};
 use shards::config::{create_first_config, load_config, pinned_outside_vault, resolve_config_path};
 use shards::core_client::input_capability;
-use shards::core_client::ui::{EventReader, StopEvents};
+use shards::core_client::ui::{
+    EventReader, NativeAgentClient, StopEvents, NATIVE_AGENT_CAPABILITY, NATIVE_BOOTSTRAP_FILE,
+};
 use shards::core_client::{CoreClient, CoreClientError, Shape};
 use shards::mcp::schema;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
+
+mod agent;
+pub use agent::{AgentLinkSelection, PendingLink};
 
 pub enum BridgeEvent {
     State(&'static str),
@@ -26,6 +32,7 @@ pub struct DesktopBridge {
 struct State {
     selection: u64,
     switching: bool,
+    closing: bool,
     active: Option<Binding>,
     error: Option<String>,
 }
@@ -40,11 +47,30 @@ struct Binding {
 struct Session {
     client: CoreClient,
     capabilities: BTreeSet<String>,
+    native: Option<NativeAgentClient>,
+    agent_activity: Mutex<agent::Activity>,
+    released: AtomicBool,
+}
+
+impl Session {
+    fn release(&self) -> Result<(), CoreClientError> {
+        if self.released.swap(true, Ordering::AcqRel) {
+            return Ok(());
+        }
+        if self.native.is_some() {
+            return self
+                .client
+                .clone()
+                .with_deadline(Duration::from_secs(6))
+                .release_ui();
+        }
+        self.client.release_ui()
+    }
 }
 
 impl Drop for Session {
     fn drop(&mut self) {
-        let _ = self.client.release_ui();
+        let _ = self.release();
     }
 }
 
@@ -140,6 +166,9 @@ impl DesktopBridge {
     pub fn select(self: &Arc<Self>, vault: Option<&Path>) -> Result<PathBuf, CallError> {
         let selection = {
             let mut state = self.state();
+            if state.closing {
+                return Err(unknown("the desktop is closing"));
+            }
             state.selection += 1;
             state.switching = true;
             (self.emit)(BridgeEvent::State("connecting"));
@@ -151,6 +180,9 @@ impl DesktopBridge {
             return Err(unknown("vault selection changed"));
         }
         state.switching = false;
+        if state.closing {
+            return Err(unknown("the desktop is closing"));
+        }
         match result {
             Ok((binding, reader)) => {
                 let vault = binding.vault.clone();
@@ -277,16 +309,24 @@ impl DesktopBridge {
         let vault = std::fs::canonicalize(cfg.vault()).map_err(|e| e.to_string())?;
         let client =
             shards::core_connection::connect(&vault, &self.config).map_err(|e| e.to_string())?;
-        let bootstrap = core_service::state_dir(&vault)
-            .ok_or("no state directory for this vault")?
-            .join(BOOTSTRAP_FILE);
-        let client = client.admit_ui(&bootstrap).map_err(|e| e.to_string())?;
+        let state_dir =
+            core_service::state_dir(&vault).ok_or("no state directory for this vault")?;
+        let client = client
+            .admit_ui(&state_dir.join(BOOTSTRAP_FILE))
+            .map_err(|e| e.to_string())?;
         let mut session = Session {
             client,
             capabilities: BTreeSet::new(),
+            native: None,
+            agent_activity: Mutex::default(),
+            released: AtomicBool::new(false),
         };
         session.capabilities = session.client.capabilities().map_err(|e| e.to_string())?;
         let (reader, events) = session.client.ui_events().map_err(|e| e.to_string())?;
+        session.native = session
+            .client
+            .native_agent(&state_dir.join(NATIVE_BOOTSTRAP_FILE))
+            .ok();
         Ok((
             Binding {
                 selection,
@@ -342,7 +382,7 @@ impl DesktopBridge {
             if state.active.as_ref().map(|b| b.selection) != Some(selection) {
                 return true;
             }
-            if state.switching {
+            if state.switching || state.closing {
                 return false;
             }
         }
@@ -351,7 +391,7 @@ impl DesktopBridge {
         if state.active.as_ref().map(|b| b.selection) != Some(selection) {
             return true;
         }
-        if state.switching {
+        if state.switching || state.closing {
             return false;
         }
         match result {
@@ -407,7 +447,10 @@ impl DesktopBridge {
         let (generation, session) = self.target()?;
         // A protocol route reachable only through the generic native IPC command.
         if tool == "/api/capabilities" {
-            let ids = session.client.capabilities().map_err(client_error)?;
+            let mut ids = session.client.capabilities().map_err(client_error)?;
+            if session.native.is_some() {
+                ids.insert(NATIVE_AGENT_CAPABILITY.to_owned());
+            }
             self.check_selection(generation)?;
             return Ok(json!({"value":ids,"list":true}));
         }
