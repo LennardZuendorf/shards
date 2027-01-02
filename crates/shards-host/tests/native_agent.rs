@@ -132,7 +132,13 @@ fn desktop_rejects_pending_links_after_rebinding_or_executable_change() {
     let vault = fixture.vault.to_str().unwrap();
     let pending = bridge.prepare_agent_link(vault, None, &adapter).unwrap();
     let picker = bridge.begin_agent_link(vault, None).unwrap();
+    let status = || bridge.call("host_status", &json!({})).unwrap()["value"].clone();
+    let initial = status();
     bridge.select(Some(&fixture.vault)).unwrap();
+    let rebound = status();
+    assert!(initial["desktop_workspace"].is_string());
+    assert_eq!(initial["desktop_workspace"], rebound["desktop_workspace"]);
+    assert_ne!(initial["desktop_session"], rebound["desktop_session"]);
     assert!(bridge.confirm_agent_link(pending).is_err());
     assert!(bridge.prepare_picked_agent_link(picker, &adapter).is_err());
     let pending = bridge.prepare_agent_link(vault, None, &adapter).unwrap();
@@ -182,6 +188,33 @@ fn replacing_the_vault_revokes_running_assistant_without_another_prompt() {
     wait_for_agent(&bridge, &poll, |row| {
         row["reason"] == "binding_changed" && row["state"] == "stopped"
     });
+}
+
+#[test]
+fn close_rechecks_background_work_after_the_sheet_has_closed() {
+    let fixture = env();
+    let adapter = scripted_adapter(&fixture);
+    fs::write(&adapter, "#!/bin/sh\nexit 1\n").unwrap();
+    let mut daemon = service(&fixture, "close-check");
+    wait_manifest(&fixture, &mut daemon, DEADLINE);
+    let bridge = DesktopBridge::new(Some(&fixture.config), |_| {});
+    bridge.select(Some(&fixture.vault)).unwrap();
+    let vault = fixture.vault.to_str().unwrap();
+    let pending = bridge.prepare_agent_link(vault, None, &adapter).unwrap();
+    let linked = bridge.confirm_agent_link(pending).unwrap();
+    let ask = json!({"op":"ask","vault":vault,"role":null,"linkId":linked["linkId"],
+        "requestId":"initial","turn":0,"prompt":"hello"});
+    assert_eq!(bridge.agent(&ask).unwrap()["turn"], 1);
+    let deadline = Instant::now() + DEADLINE;
+    while bridge.begin_close() {
+        bridge.cancel_close();
+        assert!(
+            Instant::now() < deadline,
+            "a failed worker should not prompt on close"
+        );
+        std::thread::sleep(POLL);
+    }
+    bridge.finish_close().unwrap();
 }
 
 fn wait_for_agent(

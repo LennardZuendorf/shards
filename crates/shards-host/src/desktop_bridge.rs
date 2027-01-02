@@ -9,8 +9,9 @@ use shards::core_client::ui::{
 use shards::core_client::{CoreClient, CoreClientError, Shape};
 use shards::mcp::schema;
 use std::collections::BTreeSet;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
@@ -45,6 +46,8 @@ struct Binding {
 }
 
 struct Session {
+    workspace: String,
+    epoch: u64,
     client: CoreClient,
     capabilities: BTreeSet<String>,
     native: Option<NativeAgentClient>,
@@ -307,6 +310,7 @@ impl DesktopBridge {
     fn bind(&self, selection: u64, vault: Option<&Path>) -> Result<(Binding, EventReader), String> {
         let cfg = load_config(Some(&self.config), vault).map_err(|e| e.to_string())?;
         let vault = std::fs::canonicalize(cfg.vault()).map_err(|e| e.to_string())?;
+        let root = std::fs::metadata(&vault).map_err(|error| error.to_string())?;
         let client =
             shards::core_connection::connect(&vault, &self.config).map_err(|e| e.to_string())?;
         let state_dir =
@@ -314,7 +318,12 @@ impl DesktopBridge {
         let client = client
             .admit_ui(&state_dir.join(BOOTSTRAP_FILE))
             .map_err(|e| e.to_string())?;
+        // Non-secret UI cache keys. A reconnect drops the conversation, but a draft
+        // belongs to the underlying workspace even when its desktop lease changes.
+        static NEXT_EPOCH: AtomicU64 = AtomicU64::new(1);
         let mut session = Session {
+            workspace: shards::ids::sha256_hex(format!("{}:{}", root.dev(), root.ino()).as_bytes()),
+            epoch: NEXT_EPOCH.fetch_add(1, Ordering::Relaxed),
             client,
             capabilities: BTreeSet::new(),
             native: None,
@@ -327,6 +336,10 @@ impl DesktopBridge {
             .client
             .native_agent(&state_dir.join(NATIVE_BOOTSTRAP_FILE))
             .ok();
+        let current = std::fs::metadata(&vault).map_err(|error| error.to_string())?;
+        if (root.dev(), root.ino()) != (current.dev(), current.ino()) {
+            return Err("the workspace changed during desktop admission".to_owned());
+        }
         Ok((
             Binding {
                 selection,
@@ -500,7 +513,15 @@ impl DesktopBridge {
             }
             client_error(error)
         })?;
-        Ok(json!({"value":reply.value,"list":reply.list}))
+        let mut value = reply.value;
+        if tool == "host_status" && session.native.is_some() && value.is_object() {
+            if !Arc::ptr_eq(&session, &self.target()?.1) {
+                return Err(unknown("the desktop session changed"));
+            }
+            value["desktop_workspace"] = json!(session.workspace);
+            value["desktop_session"] = json!(session.epoch.to_string());
+        }
+        Ok(json!({"value":value,"list":reply.list}))
     }
 
     pub fn openable_path(&self, path: &str) -> Result<PathBuf, CallError> {

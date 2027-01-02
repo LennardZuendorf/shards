@@ -212,14 +212,22 @@ impl DesktopBridge {
         let session = {
             let mut state = self.state();
             state.closing = true;
-            state.active.as_ref().map(|binding| binding.session.clone())
+            state
+                .active
+                .as_ref()
+                .map(|binding| (binding.session.clone(), binding.vault.clone()))
         };
-        session.is_some_and(|session| {
-            !session
+        session.is_some_and(|(session, vault)| {
+            let activity = session
                 .agent_activity
                 .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .is_empty()
+                .unwrap_or_else(|error| error.into_inner());
+            // Hidden sessions can expire without another poll. Keep the warning for
+            // any ambiguous Ask, including a request whose acknowledgement was lost.
+            activity.iter().any(|(role, link)| {
+                let request = json!({"op":"poll","vault":vault,"role":role,"linkId":link});
+                !native_request(&session, &request).is_ok_and(|snapshot| terminal(&snapshot))
+            })
         })
     }
 
