@@ -2,7 +2,7 @@ import { ScrollPane } from "@/components/shared/ScrollPane";
 import { useQueryClient } from "@tanstack/react-query";
 import { CloudOffIcon, MessageSquareIcon, RotateCwIcon, TriangleAlertIcon } from "lucide-react";
 import { HandoffComposer } from "@/components/agent/HandoffComposer";
-import { useOpenHandoff } from "@/components/agent/handoff-context";
+import { useHandoffLabel, useOpenHandoff } from "@/components/agent/handoff-context";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { Component, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { EmptyState } from "@/components/shared/EmptyState";
@@ -95,13 +95,14 @@ function AddTaskButton(props: ComponentProps<typeof Button>) {
 
 function HandoffButton() {
   const open = useOpenHandoff();
+  const chatLabel = useHandoffLabel();
   return (
     <Tooltip>
-      <TooltipTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Prepare handoff" aria-haspopup="dialog" onClick={() => open()}>
+      <TooltipTrigger render={<Button variant="ghost" size="icon-sm" aria-label={chatLabel} aria-haspopup="dialog" onClick={() => open()}>
         <MessageSquareIcon />
       </Button>} />
       <TooltipContent side="bottom">
-        Prepare handoff <Kbd keys="mod+j" inverted className="ml-1" />
+        {chatLabel} <Kbd keys="mod+j" inverted className="ml-1" />
       </TooltipContent>
     </Tooltip>
   );
@@ -305,12 +306,13 @@ function GlobalHotkeys() {
   const { toggleSidebar } = useSidebar();
   const { target } = useDetail();
   const openHandoff = useOpenHandoff();
+  const chatLabel = useHandoffLabel();
   const desktop = runtime() === "tauri";
   // Not while typing: navigating unmounts editors and would drop their text.
   useHotkey("mod+,", () => navigate(paths.settings()), { description: "Open settings", group: "General", enabled: desktop, allowInInput: false, modal: DETAIL_MODAL });
   useHotkey("mod+n", () => openQuickAdd(), { description: "Quick add", group: "General", enabled: desktop, modal: DETAIL_MODAL });
   useHotkey("mod+k", () => paletteStore.toggle(), { description: "Command menu", group: "General", modal: `[data-palette], ${DETAIL_MODAL}` });
-  useHotkey("mod+j", () => openHandoff(), { description: "Prepare handoff", group: "General", modal: DETAIL_MODAL });
+  useHotkey("mod+j", () => openHandoff(), { description: chatLabel, group: "General", modal: DETAIL_MODAL });
   useHotkey("shift+?", () => shortcutsStore.toggle(), { description: "Keyboard shortcuts", group: "General", modal: `[data-shortcuts], ${DETAIL_MODAL}` });
   useHotkey("/", () => navigate(paths.search()), { description: "Search", group: "Navigation" });
   useHotkey("mod+z", () => runLastUndo(), { description: "Undo last action", group: "General", allowInInput: false, modal: DETAIL_MODAL });

@@ -6,8 +6,12 @@ interface HandoffEntry {
   task?: TaskSource;
 }
 
-export const HandoffContext = createContext<(entry?: HandoffEntry) => void>(() => {});
+export const HandoffContext = createContext({
+  open: (_entry?: HandoffEntry) => {},
+  label: "Prepare handoff",
+});
+export const useHandoffLabel = () => useContext(HandoffContext).label;
 
 export function useOpenHandoff() {
-  return useContext(HandoffContext);
+  return useContext(HandoffContext).open;
 }

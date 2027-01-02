@@ -13,7 +13,7 @@ import { AgentSetupDialog } from "@/components/agent/AgentSetupDialog";
 import { AssignTaskDialog } from "@/components/agent/AssignTaskDialog";
 import { AgentCrewRow, PeopleSection, RecentMemoriesSection } from "@/components/agent/AgentsOverview";
 import { useBoard, READY_ARGS } from "@/components/agent/hooks";
-import { useOpenHandoff } from "@/components/agent/handoff-context";
+import { useHandoffLabel, useOpenHandoff } from "@/components/agent/handoff-context";
 import { useNow } from "@/components/agent/primitives";
 import "@/components/memory/register";
 import { useSignalSource, useViewSignal } from "@/components/task/signals";
@@ -37,6 +37,7 @@ import type { Member } from "@/lib/types";
 export function AgentsView() {
   const { id } = useRouteParams<{ id?: string }>();
   const openHandoff = useOpenHandoff();
+  const chatLabel = useHandoffLabel();
   const now = useNow();
   const { board, me, loading, error, partial, unread, memories } = useBoard(now);
   const ready = useTasks({ ...READY_ARGS });
@@ -77,7 +78,7 @@ export function AgentsView() {
         {focused?.member.kind === "agent" && (
           <HeaderActions>
             <Button size="sm" variant="outline" aria-haspopup="dialog" onClick={() => openHandoff({ role: focused.member.id })}>
-              <MessageSquareIcon /> Prepare handoff
+              <MessageSquareIcon /> {chatLabel}
             </Button>
           </HeaderActions>
         )}
@@ -109,7 +110,7 @@ export function AgentsView() {
       />
       <HeaderActions>
         <Button size="sm" variant="outline" aria-haspopup="dialog" onClick={() => openHandoff()}>
-          <MessageSquareIcon /> Prepare handoff
+          <MessageSquareIcon /> {chatLabel}
         </Button>
         <Button size="sm" variant="outline" onClick={() => { setSetupMember(null); setSetupOpen(true); }}>Set up an agent</Button>
         {firstAgent && (
