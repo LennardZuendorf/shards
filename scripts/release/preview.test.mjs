@@ -58,9 +58,9 @@ function fixture(t) {
 test('install and update launch only Preview and refresh only the Preview-configured daemon', async t => {
   const { installPreview } = await feature('preview');
   const { home, source, installed, stable, execute, calls, config, quit } = fixture(t);
-  installPreview(source, home, execute);
+  installPreview(() => source, home, execute);
   quit();
-  installPreview(source, home, execute);
+  installPreview(() => source, home, execute);
   assert.equal(calls.filter(c => c.cmd === 'open').length, 2);
   assert.deepEqual(calls.find(c => c.cmd === 'open').args, ['-n', installed]);
   assert.equal(readFileSync(stable, 'utf8'), 'stable');
@@ -69,7 +69,16 @@ test('install and update launch only Preview and refresh only the Preview-config
   assert.ok(!Object.keys(stop.options.env).some(k => /^(SHARDS|MESH)_/.test(k)));
 });
 
-for (const failure of ['running', 'wrong app', 'signature', 'busy daemon', 'launch', 'early exit', 'linked config']) {
+test('the exclusive install directory also protects the shared build output', async t => {
+  const { installPreview } = await feature('preview');
+  const { home, source, execute } = fixture(t);
+  installPreview(() => {
+    assert.throws(() => installPreview(() => assert.fail('overlapping build'), home, execute), { code: 'EEXIST' });
+    return source;
+  }, home, execute);
+});
+
+for (const failure of ['running', 'reopened', 'wrong app', 'signature', 'busy daemon', 'launch', 'early exit', 'linked config']) {
   test('preserves the existing Preview on ' + failure, async t => {
     const { installPreview } = await feature('preview');
     const { home, source, installed, stable, execute, config } = fixture(t);
@@ -78,9 +87,12 @@ for (const failure of ['running', 'wrong app', 'signature', 'busy daemon', 'laun
       renameSync(config, config + '.old');
       symlinkSync(config + '.old', config);
     }
-    assert.throws(() => installPreview(source, home, (cmd, args, options) => {
+    let refreshed = false, sightings = 0;
+    assert.throws(() => installPreview(() => source, home, (cmd, args, options) => {
+      if (cmd.endsWith('/shards')) refreshed = true;
+      if (failure === 'reopened' && refreshed && cmd === 'osascript') return JSON.stringify([{ path: installed, pid: 123 }]);
       if (failure === 'running' && cmd === 'osascript') return JSON.stringify([installed]);
-      if (failure === 'early exit' && cmd === 'osascript') return '[]';
+      if (failure === 'early exit' && cmd === 'osascript' && refreshed && ++sightings > 2) return '[]';
       if (failure === 'wrong app' && cmd.endsWith('PlistBuddy') && args.at(-1).startsWith(installed)) return 'app.shards.desktop';
       if ((failure === 'signature' && cmd === 'codesign') ||
           (failure === 'busy daemon' && cmd.endsWith('/shards')) ||
@@ -103,7 +115,7 @@ test('macOS can bundle, verify and open the installed Preview', {
   const overlay = { ...previewOverlay(), build: { beforeBuildCommand: null } };
   run('pnpm', ['-C', 'apps/desktop', 'exec', 'tauri', 'build', '--debug', '--bundles', 'app',
     '--config', JSON.stringify(overlay), '--', '--locked'], { stdio: 'inherit', timeout: 15 * 60_000 });
-  const pid = installPreview(join(ROOT, 'target/debug/bundle/macos', app), home);
+  const pid = installPreview(() => join(ROOT, 'target/debug/bundle/macos', app), home);
   assert.ok(Number.isInteger(pid) && pid > 1);
   process.kill(pid, 'SIGTERM');
 });

@@ -1,5 +1,5 @@
 // Local macOS builds only. The release identity and Homebrew installation stay untouched.
-import { lstatSync, mkdirSync, realpathSync, renameSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, realpathSync, renameSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { invariant, json, main, output, ROOT, run } from './common.mjs';
@@ -53,10 +53,12 @@ function launch(dest, execute) {
   execute('open', ['-n', dest]);
   // Launch Services acknowledges the request before the app has finished starting.
   const path = realpathSync(dest);
+  let previous;
   for (let attempt = 0; attempt < 8; attempt++) {
     execute('sleep', [attempt === 0 ? '3' : '1']);
-    const active = runningPreviews(execute).find(app => realpathSync(app.path) === path);
-    if (active) return active.pid;
+    const active = runningPreviews(execute).find(app => existsSync(app.path) && realpathSync(app.path) === path);
+    if (active && active.pid === previous) return active.pid;
+    previous = active?.pid;
   }
   throw new Error(`Shards Preview did not stay running at ${dest}`);
 }
@@ -80,18 +82,26 @@ function refreshDaemon(bin, home, execute) {
   execute(join(bin, 'shards'), ['--config', config, 'daemon', 'stop'], { env, stdio: 'inherit' });
 }
 
-export function installPreview(source, home, execute = run) {
+export function installPreview(build, home, execute = run) {
   const apps = output(join(home, 'Applications'));
   const dest = join(apps, bundle);
   const stage = join(apps, '.shards-preview-install');
   // An exclusive staging directory serializes swaps and protects an interrupted backup.
-  mkdirSync(stage, { mode: 0o700 });
+  try {
+    mkdirSync(stage, { mode: 0o700 });
+  } catch (error) {
+    if (error.code === 'EEXIST') {
+      error.message = `Another Preview build is running or was interrupted. If no build is active, move ${stage} aside and check it for previous.app before retrying.`;
+    }
+    throw error;
+  }
   const next = join(stage, bundle);
   const backup = join(stage, 'previous.app');
   let backedUp = false;
   let installed = false;
   try {
-    execute('ditto', [source, next]);
+    requireClosed(execute);
+    execute('ditto', [build(), next]);
     verifyIdentity(next, execute);
     const bin = join(next, 'Contents/MacOS');
     for (const tool of ['shards-desktop', ...LOCAL_BINARIES]) executable(join(bin, tool));
@@ -103,6 +113,7 @@ export function installPreview(source, home, execute = run) {
     }
     requireClosed(execute);
     refreshDaemon(bin, home, execute);
+    requireClosed(execute);
     if (existing) {
       renameSync(dest, backup);
       backedUp = true;
@@ -127,10 +138,8 @@ export function installPreview(source, home, execute = run) {
 
 main(import.meta.url, () => {
   invariant(process.platform === 'darwin', 'task preview requires macOS 13.3 or later');
-  requireClosed(run);
   const target = run('rustc', ['--print', 'host-tuple']).trim();
-  const built = buildPreview(target);
-  installPreview(built, homedir());
+  installPreview(() => buildPreview(target), homedir());
   console.log(`Optional local Ollama adapter: ${join(ROOT, 'target', target, 'release/examples/ollama_acp')}`);
   console.log(`Launched ${join(homedir(), 'Applications', bundle)}`);
 });
