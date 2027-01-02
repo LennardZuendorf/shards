@@ -14,7 +14,7 @@ use axum::Json;
 use rustix::fs::{open, openat, Mode, OFlags};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use shards_host::agent_sessions::{hash_executable, Conversation, PreparedBinding, Supervisor};
+use shards_host::agent_sessions::{Conversation, PreparedBinding, Supervisor};
 use shards_host::members;
 use shards_host::ui_session::{EventAuthority, SESSION_HEADER};
 use tokio::sync::{watch, Semaphore};
@@ -250,10 +250,7 @@ impl Native {
         let prepared = {
             let mut links = self.links();
             let link = links.require(key, &id)?;
-            link.can_ask()?;
-            if link.requests.contains(&request_id) || link.requests.len() as u64 != turn {
-                return Err("The request or turn changed. Inspect the current conversation".into());
-            }
+            link.can_ask(&request_id, turn)?;
             link.prepared.clone()
         };
         if let Err(error) = prepared.validate(st, key) {
@@ -283,15 +280,7 @@ impl Native {
         };
         let mut links = self.links();
         let link = links.require(key, &id)?;
-        link.can_ask()?;
-        if link.requests.contains(&request_id) || link.requests.len() as u64 != turn {
-            return Err("The request or turn changed. Inspect the current conversation".into());
-        }
-        if link.requests.len() == MAX_TURNS {
-            return Err(
-                "This conversation has reached its turn limit. Stop and link a new adapter".into(),
-            );
-        }
+        link.can_ask(&request_id, turn)?;
         if let Some(run) = &link.run {
             let lifecycle = st
                 .core
@@ -465,17 +454,14 @@ impl Native {
                 validation = Some(tokio::task::spawn_blocking(move || {
                     // Validate the admitted roots once per tick, including for Assistant
                     // sessions whose working directory is independent of the vault.
-                    let config = std::cell::OnceCell::new();
+                    let config = std::cell::LazyCell::new(|| host.admitted_config().ok());
                     for (key, id, prepared) in active {
                         let valid = prepared.unchanged()
-                            && config
-                                .get_or_init(|| host.admitted_config().ok())
-                                .as_ref()
-                                .is_some_and(|cfg| {
-                                    prepared.role.as_ref().is_none_or(|role| {
-                                        role.directory.parent() == cfg.agents_dir.as_deref()
-                                    })
-                                });
+                            && config.as_ref().is_some_and(|cfg| {
+                                prepared.role.as_ref().is_none_or(|role| {
+                                    role.directory.parent() == cfg.agents_dir.as_deref()
+                                })
+                            });
                         if !valid {
                             native.cancel_if(&key, &id);
                         }
@@ -582,9 +568,17 @@ impl Link {
         }
     }
 
-    fn can_ask(&self) -> Result<(), String> {
+    fn can_ask(&self, request_id: &str, turn: u64) -> Result<(), String> {
         if self.stopping || self.invalidated {
             return Err("The adapter has ended. Stop and link it again".into());
+        }
+        if self.requests.contains(request_id) || self.requests.len() as u64 != turn {
+            return Err("The request or turn changed. Inspect the current conversation".into());
+        }
+        if self.requests.len() == MAX_TURNS {
+            return Err(
+                "This conversation has reached its turn limit. Stop and link a new adapter".into(),
+            );
         }
         Ok(())
     }
@@ -655,12 +649,9 @@ impl PreparedLink {
             ],
         )
         .map_err(|error| error.to_string())?;
-        if !hash.eq_ignore_ascii_case(
-            &hash_executable(&executable)
-                .map_err(|_| "Could not verify the selected ACP executable")?,
-        ) {
-            return Err("The ACP executable changed since confirmation".into());
-        }
+        let binding = binding
+            .pin_launch(&home.0, hash)
+            .map_err(|error| error.to_string())?;
         binding.validate().map_err(|error| error.to_string())?;
         let instructions = role.as_ref().map_or_else(
             || SHARDS_INSTRUCTIONS.to_owned(),

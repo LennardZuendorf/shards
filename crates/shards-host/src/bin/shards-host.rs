@@ -1662,6 +1662,7 @@ fn shutdown_signal() -> std::io::Result<impl std::future::Future<Output = ()>> {
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 
 pub(crate) fn main() {
+    shards_host::agent_sessions::exec_pinned_adapter_if_requested();
     let raw: Vec<String> = std::env::args().skip(1).collect();
     let named_daemon = env!("CARGO_BIN_NAME") == "shards-daemon";
     if raw.as_slice() == ["--version"] || raw.as_slice() == ["-V"] {
