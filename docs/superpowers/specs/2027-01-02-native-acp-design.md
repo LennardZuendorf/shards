@@ -32,3 +32,20 @@ and Tauri commands. Require a live UI session plus private daemon bootstrap secr
 pinned instance, protocol, vault and config. Never send secrets to the webview.
 No generic host, browser, MCP, CLI or network control. Preserve the existing
 clipboard option for older hosts and browser preview.
+
+## Local wire contract
+
+Require a distinct 0600 secret and an active desktop event lease over the owner-only
+Unix socket. Advertise versioned native support only there. Link via OS selection and
+native confirmation of recipient, executable identity and restrictions. Recheck the
+selection across the dialog. Derive cwd from admitted config. Reject missing roles,
+human collisions, vault aliases and changed config. Use a private, fresh adapter home.
+Snapshot role instructions with bounded no-follow reads. Send skill paths by explicit
+selection. Retain the same context in follow-ups until the user ends the session.
+
+Give each link an opaque generation. Require that generation, a unique request ID and
+the last observed turn for Ask. Poll returns the current request ID, turn, state, partial
+visible text and termination reason. A lost reply triggers inspection without resending.
+Stop targets the generation. Revoke on desktop session loss, shutdown or workspace
+change and count the worker through child cleanup. Show close confirmation during
+agent work. Include an executable example using a fixed local Ollama endpoint.
