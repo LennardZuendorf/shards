@@ -6,7 +6,7 @@
 
 **Notes:** docs/spec/decisions/agent-execution.md, docs/spec/decisions/agent-runs.md, docs/spec/tech/architecture/tech-resident-core-design.md
 
-- [ ] In crates/shards-host/src/agent_sessions.rs and lib.rs implement a typed Rust-only supervisor over shards::acp::run_turn. Test real peers, pinned cwd and executable replacement, deadlines, cancellation, output limits, two slots, identity exclusion and cleanup with cargo test -p shards-host --lib agent_sessions.
+- [x] In crates/shards-host/src/agent_sessions.rs and lib.rs implement a typed Rust-only supervisor over shards::acp::run_turn. Test real peers, pinned cwd and executable replacement, deadlines, cancellation, output limits, two slots, identity exclusion and cleanup with cargo test -p shards-host --lib agent_sessions.
 
 Bound accumulated text to 1 MiB and elapsed time to 15 minutes or a shorter caller limit. Reap the process group on every path including blocked stdin and descendant-held stdout. Register no wire operations.
 
