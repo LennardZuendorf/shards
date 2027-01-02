@@ -14,7 +14,7 @@ Bound accumulated text to 1 MiB and elapsed time to 15 minutes or a shorter call
 
 **Notes:** docs/spec/decisions/agent-workspaces.md, docs/spec/tech/architecture/tech-resident-core-compatibility.md
 
-- [ ] In crates/shards-host/src/tools.rs and tests/host_tools.rs expose optional host_status.agent_roles as sorted {name, skills} records from existing domain discovery. No manifest contents. Test disabled and sibling roots with cargo test -p shards-host --test host_tools.
+- [x] In crates/shards-host/src/tools.rs and tests/host_tools.rs expose optional host_status.agent_roles as sorted {name, skills} records from existing domain discovery. No manifest contents. Test disabled and sibling roots with cargo test -p shards-host --test host_tools.
 
 Return an empty list when disabled. Old hosts omit the field. Test sorted roles across multiple skill roots with paths only.
 
