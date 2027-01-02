@@ -71,7 +71,7 @@ export function todayGroups({ overdue, today }: TodaySets, now: Date): TaskGroup
     compare: compareByToday,
     collapsible: false,
     addDefaults: { due: toDateKey(now) },
-    dropArgs: (t) => ({ due: moveDueToDay(t.due, startOfDay(new Date())) }),
+    dropArgs: (t) => ({ due: moveDueToDay(t.due, startOfDay(now)) }),
   });
   return groups;
 }
@@ -106,7 +106,7 @@ export function upcomingGroups(
   days: readonly UpcomingDay[],
   scope: TaskScope,
   me: string | null,
-  now: Date = new Date(),
+  now: Date,
 ): { groups: TaskGroupSpec[]; byDay: Map<string, Task[]>; others: Task[] } {
   const overdue: Task[] = [];
   const byDay = new Map<string, Task[]>();

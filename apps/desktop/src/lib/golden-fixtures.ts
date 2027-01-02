@@ -169,9 +169,7 @@ export function buildViewFixtures(): ViewFixture[] {
   };
 
   const days = upcomingRange(TODAY_KEY, 0, 1);
-  // The recorded Upcoming headers use plain dates, with no Today or Tomorrow suffix.
-  const headerClock = new Date(2026, 9, 12);
-  const up = upcomingGroups(workingSet("upcoming"), days, "mine", ME, headerClock);
+  const up = upcomingGroups(workingSet("upcoming"), days, "mine", ME, NOW);
   const upcoming: ViewFixture = {
     id: "upcoming",
     delivered: [...up.groups, ...othersGroup(up.others)],
