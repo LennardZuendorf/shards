@@ -160,6 +160,30 @@ fn desktop_rejects_pending_links_after_rebinding_or_executable_change() {
     assert!(bridge.agent(&stop).unwrap()["error"].is_string());
 }
 
+#[test]
+fn replacing_the_vault_revokes_running_assistant_without_another_prompt() {
+    let fixture = env();
+    let adapter = scripted_adapter(&fixture);
+    let mut daemon = service(&fixture, "replace-vault");
+    wait_manifest(&fixture, &mut daemon, DEADLINE);
+    let bridge = DesktopBridge::new(Some(&fixture.config), |_| {});
+    bridge.select(Some(&fixture.vault)).unwrap();
+    let vault = fixture.vault.to_str().unwrap();
+    let pending = bridge.prepare_agent_link(vault, None, &adapter).unwrap();
+    let linked = bridge.confirm_agent_link(pending).unwrap();
+    let generation = linked["linkId"].as_str().unwrap();
+    let ask = json!({"op":"ask","vault":vault,"role":null,"linkId":generation,
+        "requestId":"initial","turn":0,"prompt":"reviewed instructions Question one"});
+    assert_eq!(bridge.agent(&ask).unwrap()["turn"], 1);
+    let poll = json!({"op":"poll","vault":vault,"role":null,"linkId":generation});
+    wait_for_agent(&bridge, &poll, |row| row["text"] == "First answer");
+    fs::rename(&fixture.vault, fixture.root.join("former-vault")).unwrap();
+    fs::create_dir(&fixture.vault).unwrap();
+    wait_for_agent(&bridge, &poll, |row| {
+        row["reason"] == "binding_changed" && row["state"] == "stopped"
+    });
+}
+
 fn wait_for_agent(
     bridge: &DesktopBridge,
     request: &Value,

@@ -2406,7 +2406,7 @@ async fn serve(
     let native_watchdog = core
         .native
         .as_ref()
-        .map(|native| tokio::spawn(native.clone().watch(stopped.clone())));
+        .map(|native| tokio::spawn(native.clone().watch(host.clone(), stopped.clone())));
     let unix_server = unix.map(|l| {
         axum::serve(
             PeerListener::new(l),

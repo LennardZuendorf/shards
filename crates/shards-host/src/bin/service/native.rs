@@ -442,7 +442,11 @@ impl Native {
         }
     }
 
-    pub(super) async fn watch(self: Arc<Self>, mut stop: watch::Receiver<bool>) {
+    pub(super) async fn watch(
+        self: Arc<Self>,
+        host: shards_host::Host,
+        mut stop: watch::Receiver<bool>,
+    ) {
         let mut interval = tokio::time::interval(WATCH_INTERVAL);
         let mut validation: Option<tokio::task::JoinHandle<()>> = None;
         loop {
@@ -457,9 +461,22 @@ impl Native {
             let active = self.active_bindings();
             if !active.is_empty() {
                 let native = self.clone();
+                let host = host.clone();
                 validation = Some(tokio::task::spawn_blocking(move || {
+                    // Validate the admitted roots once per tick, including for Assistant
+                    // sessions whose working directory is independent of the vault.
+                    let config = std::cell::OnceCell::new();
                     for (key, id, prepared) in active {
-                        if !prepared.unchanged() {
+                        let valid = prepared.unchanged()
+                            && config
+                                .get_or_init(|| host.admitted_config().ok())
+                                .as_ref()
+                                .is_some_and(|cfg| {
+                                    prepared.role.as_ref().is_none_or(|role| {
+                                        role.directory.parent() == cfg.agents_dir.as_deref()
+                                    })
+                                });
+                        if !valid {
                             native.cancel_if(&key, &id);
                         }
                     }
@@ -748,6 +765,14 @@ struct Role {
 
 impl Role {
     fn unchanged(&self) -> bool {
+        if self.marker == "CLAUDE.md"
+            && !matches!(
+                fs::symlink_metadata(self.directory.join("AGENTS.md")),
+                Err(error) if error.kind() == io::ErrorKind::NotFound
+            )
+        {
+            return false;
+        }
         let directory = fs::symlink_metadata(&self.directory);
         let marker = fs::symlink_metadata(self.directory.join(self.marker));
         directory
@@ -919,6 +944,11 @@ mod tests {
         assert_eq!(role.instructions, "Reviewed role instructions");
         assert!(role.unchanged());
         assert!(resolve_role("researcher", &cfg, "[core]\nme = 'researcher'").is_err());
+        fs::rename(&marker, directory.join("CLAUDE.md")).unwrap();
+        let fallback = resolve_role("researcher", &cfg, "").unwrap();
+        assert!(fallback.unchanged());
+        fs::write(&marker, "Higher priority instructions").unwrap();
+        assert!(!fallback.unchanged());
         fs::rename(&directory, directory.with_extension("old")).unwrap();
         fs::create_dir(&directory).unwrap();
         fs::write(&marker, "Reviewed role instructions").unwrap();
