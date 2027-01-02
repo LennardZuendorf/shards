@@ -1,53 +1,59 @@
 "use client"
 
 import * as React from "react"
+import { Popover as PopoverPrimitive } from "@animate-ui/react/primitives/base-ui/popover"
 import { cn } from "cn"
+import { floatingSurface } from "@/components/ui/overlay-styles"
+import { instantPopupOpacity, useUiTransition } from "@/components/ui/ui-motion"
 
-// Stock shadcn (radix-nova) look and API over the animate-ui popover primitive (desktop-app/35):
-// an opacity + scale entrance at design.md `motion.durations.base`; tw-animate classes dropped.
-import {
-  Popover as PopoverRoot,
-  PopoverAnchor as PopoverAnchorPrimitive,
-  PopoverContent as PopoverContentPrimitive,
-  PopoverPortal as PopoverPortalPrimitive,
-  PopoverTrigger as PopoverTriggerPrimitive,
-  type PopoverContentProps as PopoverContentPrimitiveProps,
-} from "@/components/animate-ui/primitives/radix/popover"
-import { TRANSITION_BASE } from "@/components/animate-ui/motion-tokens"
-
-function Popover(props: React.ComponentProps<typeof PopoverRoot>) {
-  return <PopoverRoot {...props} />
+function Popover({ ...props }: PopoverPrimitive.Root.Props) {
+  return <PopoverPrimitive.Root data-slot="popover" {...props} />
 }
 
-function PopoverTrigger(props: React.ComponentProps<typeof PopoverTriggerPrimitive>) {
-  return <PopoverTriggerPrimitive {...props} />
+function PopoverTrigger({ ...props }: PopoverPrimitive.Trigger.Props) {
+  return <PopoverPrimitive.Trigger data-slot="popover-trigger" {...props} />
 }
 
 function PopoverContent({
   className,
   align = "center",
+  alignOffset = 0,
+  anchor,
+  side = "bottom",
   sideOffset = 4,
-  transition = TRANSITION_BASE,
   ...props
-}: PopoverContentPrimitiveProps) {
+}: PopoverPrimitive.Popup.Props &
+  Pick<
+    PopoverPrimitive.Positioner.Props,
+    "anchor" | "align" | "alignOffset" | "side" | "sideOffset"
+  >) {
+  const transition = useUiTransition()
   return (
-    <PopoverPortalPrimitive>
-      <PopoverContentPrimitive
+    <PopoverPrimitive.Portal>
+      <PopoverPrimitive.Positioner
+        anchor={anchor}
+        data-shards-floating=""
         align={align}
+        alignOffset={alignOffset}
+        side={side}
         sideOffset={sideOffset}
-        className={cn(
-          "z-50 flex w-72 origin-(--radix-popover-content-transform-origin) flex-col gap-2.5 rounded-lg bg-popover p-2.5 text-sm text-popover-foreground  ring-1 ring-border outline-hidden",
-          className
-        )}
-        transition={transition}
-        {...props}
-      />
-    </PopoverPortalPrimitive>
+        className="isolate z-50"
+      >
+        <PopoverPrimitive.Popup
+          transition={transition}
+          exitTransition={transition}
+          data-slot="popover-content"
+          className={cn(
+            floatingSurface,
+            instantPopupOpacity,
+            "flex flex-col gap-2.5 w-72",
+            className
+          )}
+          {...props}
+        />
+      </PopoverPrimitive.Positioner>
+    </PopoverPrimitive.Portal>
   )
-}
-
-function PopoverAnchor(props: React.ComponentProps<typeof PopoverAnchorPrimitive>) {
-  return <PopoverAnchorPrimitive {...props} />
 }
 
 function PopoverHeader({ className, ...props }: React.ComponentProps<"div">) {
@@ -60,9 +66,9 @@ function PopoverHeader({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
-function PopoverTitle({ className, ...props }: React.ComponentProps<"h2">) {
+function PopoverTitle({ className, ...props }: PopoverPrimitive.Title.Props) {
   return (
-    <div
+    <PopoverPrimitive.Title
       data-slot="popover-title"
       className={cn("font-medium", className)}
       {...props}
@@ -73,9 +79,9 @@ function PopoverTitle({ className, ...props }: React.ComponentProps<"h2">) {
 function PopoverDescription({
   className,
   ...props
-}: React.ComponentProps<"p">) {
+}: PopoverPrimitive.Description.Props) {
   return (
-    <p
+    <PopoverPrimitive.Description
       data-slot="popover-description"
       className={cn("text-muted-foreground", className)}
       {...props}
@@ -85,7 +91,6 @@ function PopoverDescription({
 
 export {
   Popover,
-  PopoverAnchor,
   PopoverContent,
   PopoverDescription,
   PopoverHeader,

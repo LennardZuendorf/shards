@@ -25,7 +25,7 @@ export default function App() {
           animate-ui files branch on useReducedMotion() for blur, 3D and shared-layout slides. */}
       <MotionConfig reducedMotion="user">
         <QueryClientProvider client={queryClient}>
-          <TooltipProvider delayDuration={400}>
+          <TooltipProvider delay={400}>
             <SetupGate>
               <AppShell />
             </SetupGate>

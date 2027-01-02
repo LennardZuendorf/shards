@@ -56,9 +56,7 @@ function ToggleSidebarButton() {
   const expanded = isMobile ? openMobile : state === "expanded";
   return (
     <Tooltip>
-      <TooltipTrigger asChild>
-        <SidebarTrigger aria-expanded={expanded} className="text-muted-foreground" />
-      </TooltipTrigger>
+      <TooltipTrigger render={<SidebarTrigger aria-expanded={expanded} className="text-muted-foreground" />} />
       <TooltipContent side="bottom">
         {expanded ? "Hide" : "Show"} sidebar <Kbd keys="mod+b" inverted className="ml-1" />
       </TooltipContent>
@@ -70,11 +68,9 @@ function ToggleSidebarButton() {
 function SearchButton(props: ComponentProps<typeof Button>) {
   return (
     <Tooltip>
-      <TooltipTrigger asChild>
-        <Button variant="ghost" size="icon-sm" aria-label="Search" aria-haspopup="dialog" {...props}>
+      <TooltipTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Search" aria-haspopup="dialog" {...props}>
           <ShardsGlyph.search />
-        </Button>
-      </TooltipTrigger>
+        </Button>} />
       <TooltipContent side="bottom">
         Search <Kbd keys="mod+k" inverted className="ml-1" />
       </TooltipContent>
@@ -85,11 +81,9 @@ function SearchButton(props: ComponentProps<typeof Button>) {
 function AddTaskButton(props: ComponentProps<typeof Button>) {
   return (
     <Tooltip>
-      <TooltipTrigger asChild>
-        <Button variant="ghost" size="icon-sm" aria-label="Add task" onClick={() => openQuickAdd()} {...props}>
+      <TooltipTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Add task" onClick={() => openQuickAdd()} {...props}>
           <ShardsGlyph.add />
-        </Button>
-      </TooltipTrigger>
+        </Button>} />
       <TooltipContent side="bottom">
         Add task <Kbd keys="q" inverted className="ml-1" />
       </TooltipContent>
@@ -305,7 +299,7 @@ function GlobalHotkeys() {
     "escape",
     () => {
       // Let an open dialog/menu consume Escape first.
-      if (!document.querySelector('[role="dialog"][data-state="open"], [role="menu"][data-state="open"]')) closeDetail();
+      if (!document.querySelector('[role="dialog"][data-open], [role="menu"][data-open]')) closeDetail();
     },
     { enabled: !!target, allowDefault: true },
   );

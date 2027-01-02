@@ -3,6 +3,7 @@ import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { useHeaderTitle } from "@/app/header";
 import { EmptyState } from "@/components/shared/EmptyState";
+import { PAGE_WIDTH } from "@/components/shared/page-width";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { SavedViewIcon } from "@/components/shared/ShardsIcon";
 import { DisplayMenu } from "@/components/task/DisplayMenu";
@@ -46,7 +47,7 @@ export function SavedViewPage() {
 function ViewNotFound() {
   useHeaderTitle(null);
   return (
-    <div className="w-full max-w-[1104px] px-(--task-gutter) pt-7 pb-10 sm:pt-9">
+    <div className={PAGE_WIDTH.task}>
       <PageHeader title="View not found" />
       <EmptyState
         icon={BookmarkIcon}
@@ -55,9 +56,7 @@ function ViewNotFound() {
         description="This view was deleted, or it was saved on another device. Views stay on the device that created them."
         action={
           <>
-            <Button asChild variant="outline" size="sm">
-              <a href={`#${paths.today()}`}>Back to Today</a>
-            </Button>
+            <Button  variant="outline" size="sm" nativeButton={false} render={<a href={`#${paths.today()}`}>Back to Today</a>} />
             <Button variant="ghost" size="sm" onClick={openManageViews}>
               Manage views
             </Button>
@@ -113,11 +112,9 @@ function SavedViewBody({ view }: { view: SavedView }) {
         <LayoutToggle value={layout} onChange={(l) => setEngineState({ layout: l })} />
       </DisplayMenu>
       <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="icon-sm" aria-label="View actions" className="text-muted-foreground">
+        <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="View actions" className="text-muted-foreground">
             <EllipsisIcon />
-          </Button>
-        </DropdownMenuTrigger>
+          </Button>} />
         <DropdownMenuContent align="end" className="w-52">
           <ViewMenuItems id={view.id} onDialog={setDialog} />
         </DropdownMenuContent>

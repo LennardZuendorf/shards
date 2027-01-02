@@ -224,10 +224,11 @@ emitter is hand-written), `serde_json` with `preserve_order` + `indexmap` (order
 - `shards-host`: `axum` on 127.0.0.1 with `POST /api/call/{tool}` and `GET /api/events` (SSE).
 - Desktop: **Tauri 2.12. Never v3.** It exposes one command, `shards_call(tool, args)`, and
   `vault://changed` events.
-- Frontend in `apps/desktop`: React 19, Vite, TypeScript, Tailwind 4, shadcn (radix),
-  TanStack Query, TanStack Virtual (`@tanstack/react-virtual` 3.14.13), dnd-kit, cmdk,
-  chrono-node, date-fns, sonner, lucide, `motion` 12.43.0, `react-use-measure` 2.1.7 and animate-ui (vendored radix
-  components under `src/components/animate-ui/`, MIT + Commons Clause; keep its `LICENSE.md`).
+- Frontend in `apps/desktop`: React 19, Vite, TypeScript, Tailwind 4, shadcn (base-nova, Base UI),
+  TanStack Query, TanStack Virtual (`@tanstack/react-virtual` 3.15.6), dnd-kit, cmdk,
+  chrono-node, date-fns, sonner, lucide, Motion 15, Animate UI 2 and `react-use-measure` 2.1.7.
+  Keep animated Base UI adapters in `src/components/ui/` and the Animate UI notice with the
+  vendored effects and text under `src/components/animate-ui/`.
 - Package manager: **pnpm**.
 - The frontend transport picks Tauri `invoke` or HTTP `fetch` through `isTauri()`.
 
@@ -482,6 +483,7 @@ shards/
 ## 7. Claude Code Skills
 
 - **`spec`**: *required* for all spec work (see §0). Invoke it with `/spec`.
+- **`tauri-react`**: use for desktop React, Tauri IPC and interaction work.
 - **`feature-dev`** (if available): for multi-file features that need architectural guidance.
 - **`find-skills`**: discovers more capabilities.
 

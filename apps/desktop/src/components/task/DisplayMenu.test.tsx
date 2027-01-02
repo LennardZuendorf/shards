@@ -9,7 +9,7 @@ import { DEFAULT_VIEW_STATE, parseViewState, type ViewStateV2 } from "@/lib/view
 
 vi.mock("@/components/ui/popover", () => ({
   Popover: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-  PopoverTrigger: ({ children }: { children: ReactNode }) => <>{children}</>,
+  PopoverTrigger: ({ render }: { render: ReactNode }) => <>{render}</>,
   PopoverContent: ({ children, className: _c, align: _a, ...rest }: { children: ReactNode; className?: string; align?: string }) => <div {...rest}>{children}</div>,
 }));
 

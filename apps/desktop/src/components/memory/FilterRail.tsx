@@ -1,9 +1,8 @@
 /** Left facet rail for the memory list. Filters live in the route query (deep-linkable). */
 import { EyeOffIcon, FilterXIcon } from "lucide-react";
-import { ShardsGlyph } from "@/components/shared/ShardsIcon";
+import { FilterInput } from "@/components/shared/FilterInput";
 import { useMemo, type ReactNode } from "react";
 import { Avatar } from "@/components/shared/Avatar";
-import { Kbd } from "@/components/shared/Kbd";
 import { Switch } from "@/components/ui/switch";
 import { selectableProjects } from "@/lib/archive";
 import { useMemberMap, useProjects } from "@/lib/hooks";
@@ -107,25 +106,22 @@ export function FilterRail({ all, filters, pending, className }: { all: Memory[]
 
   return (
     <nav aria-label="Memory filters" className={cn("flex flex-col gap-4 overflow-y-auto px-2 py-3", className)}>
-      <label className="relative mx-0.5 block">
-        <ShardsGlyph.search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-        <input
-          id="memory-filter-text"
-          aria-label="Filter memories"
-          value={filters.text ?? ""}
-          onChange={(e) => setRouteQuery({ q: e.target.value || null })}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") {
-              e.stopPropagation();
-              setRouteQuery({ q: null });
-              (e.target as HTMLInputElement).blur();
-            }
-          }}
-          placeholder="Filter memories"
-          className="h-8 w-full rounded-[10px] border-0 bg-muted/65 pr-8 pl-7 text-[13px] outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
-        />
-        <Kbd keys="f" className="pointer-events-none absolute top-1/2 right-1.5 -translate-y-1/2" />
-      </label>
+      <FilterInput
+        shortcut="f"
+        wrapperClassName="mx-0.5"
+        id="memory-filter-text"
+        aria-label="Filter memories"
+        value={filters.text ?? ""}
+        onChange={(e) => setRouteQuery({ q: e.target.value || null })}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.stopPropagation();
+            setRouteQuery({ q: null });
+            (e.target as HTMLInputElement).blur();
+          }
+        }}
+        placeholder="Filter memories"
+      />
 
       {n > 0 && (
         <button type="button" onClick={clearMemoryFilters} className="mx-2 -mt-2 inline-flex items-center gap-1 self-start text-xs font-medium text-foreground underline-offset-2 hover:underline">

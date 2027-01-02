@@ -102,15 +102,27 @@ export function AgentsView() {
         <Button size="sm" variant="outline" onClick={() => { setSetupMember(null); setSetupOpen(true); }}>Set up an agent</Button>
         {firstAgent && (
           <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button size="sm" variant="ghost" className="text-muted-foreground">
+            <DropdownMenuTrigger render={<Button size="sm" variant="ghost" className="text-muted-foreground">
                 <UserPlusIcon /> Assign to agent
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-56">
+              </Button>} />
+            <DropdownMenuContent
+              align="end"
+              className="w-56"
+              onKeyDownCapture={(event) => {
+                // Keep Tab inside the modal picker. Escape still closes it.
+                if (event.key !== "Tab") return;
+                const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]:not([aria-disabled="true"])')];
+                if (!items.length) return;
+                event.preventDefault();
+                event.stopPropagation();
+                const current = items.findIndex((item) => item === document.activeElement);
+                const next = event.shiftKey ? (current < 1 ? items.length - 1 : current - 1) : (current + 1) % items.length;
+                items[next].focus();
+              }}
+            >
               <DropdownMenuLabel className="text-xs text-muted-foreground">Hand a task to…</DropdownMenuLabel>
               {board.agents.map((c) => (
-                <DropdownMenuItem key={c.member.id} onSelect={() => setAssignTo(c.member)}>
+                <DropdownMenuItem key={c.member.id} onClick={() => setAssignTo(c.member)}>
                   <Avatar id={c.member.id} kind={c.member.kind} name={c.member.name} color={c.member.color} avatar={c.member.avatar} size="xs" />
                   <span className="truncate">{c.member.name}</span>
                   <StatusBadge {...stateBadge(c)} compact className="ml-auto" />

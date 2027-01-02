@@ -40,11 +40,9 @@ export function LabelView() {
         <LayoutToggle value={layout} onChange={(l) => vo.setState({ layout: l })} />
       </DisplayMenu>
       <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="icon-sm" aria-label="Label actions" className="text-muted-foreground">
+        <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Label actions" className="text-muted-foreground">
             <EllipsisIcon />
-          </Button>
-        </DropdownMenuTrigger>
+          </Button>} />
         <DropdownMenuContent align="end" className="w-56">
           <LabelMenuItems name={name} onDialog={setDialog} />
         </DropdownMenuContent>

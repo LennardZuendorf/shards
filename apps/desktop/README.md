@@ -68,13 +68,28 @@ and checks for clipping at 200% zoom. Only findings missing from `a11y-baseline.
 Fix a new finding, or update the baseline with `pnpm -C apps/desktop a11y --update-baseline` and explain
 why in the pull request. It does not replace a VoiceOver pass.
 
+### Component registry tooling
+
+Install the desktop dependencies and open the repository root in your MCP client. The project
+configuration for Codex (`.codex/config.toml`) and Claude Code (`.mcp.json`) starts the same server.
+Trust the project configuration and reload the client to discover it.
+
+```bash
+pnpm -C apps/desktop exec shadcn mcp
+```
+
+The server reads `apps/desktop/components.json` and discovers both shadcn and `@animate-ui`. Use the
+registry for individual source items. Desktop primitives use the pinned Animate UI Base UI adapters
+in the shared shadcn wrappers. Review registry dependencies and the diff before adding components.
+The repo-local [Tauri and React skill](../../.agents/skills/tauri-react/SKILL.md) covers this workflow.
+
 ## Layout
 
 | Path | What |
 |---|---|
 | `src/app/` | Shell: sidebar, routes, command menu, quick add, detail pane, theme |
 | `src/views/` | One folder per area: tasks, agents, memories, notes, scratch, settings |
-| `src/components/` | Shared and per-area components; `ui/` and `animate-ui/` are vendored |
+| `src/components/` | Shared and per-area components, shadcn wrappers in `ui/`, vendored effects in `animate-ui/` |
 | `src/lib/transport.ts` | The only way to the host: Tauri IPC in the app, HTTP in the browser |
 | `src/lib/api/`, `src/lib/query.ts` | Typed host calls, caching, optimistic updates and undo |
 | `src/lib/quickadd/` | The quick-add parser |

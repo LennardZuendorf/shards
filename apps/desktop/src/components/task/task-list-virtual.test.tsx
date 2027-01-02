@@ -47,10 +47,13 @@ beforeEach(() => {
   main.id = "main";
   // jsdom lays nothing out: the virtualizer reads the scroller's size from these.
   Object.defineProperty(main, "offsetHeight", { value: 600 });
+  Object.defineProperty(main, "clientHeight", { value: 600 });
+  Object.defineProperty(main, "clientWidth", { value: 800 });
   Object.defineProperty(main, "offsetWidth", { value: 800 });
   root = createRoot(main);
 });
 afterEach(async () => {
+  vi.restoreAllMocks();
   await act(async () => root.unmount());
   document.body.innerHTML = "";
 });
@@ -109,6 +112,8 @@ describe("a long table", () => {
   };
   let restore: (() => void)[] = [];
   beforeEach(() => {
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600);
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(800);
     restore = [sized("offsetHeight", 36), sized("offsetWidth", 800)];
   });
   afterEach(() => restore.forEach((undo) => undo()));

@@ -16,7 +16,7 @@ const emitVaultChange = (page, space) => page.evaluate(space => {
   for (const source of window.__flintEventSources) if (source.readyState === 1) source.dispatchEvent(new MessageEvent("vault-changed", { data: JSON.stringify({ spaces: [space], paths: [], at: new Date().toISOString() }) }));
 }, space);
 
-/** Tests the assembled React consumers, including cmdk sorting and Radix wrapper changes. */
+/** Tests the assembled React consumers, including cmdk sorting and Base UI wrapper changes. */
 export async function runFlintRegressions({ browser, baseUrl, fixtures, installFixtures, screenshotDir }) {
   const readTools = new Set(fixtures.discovery.read_only);
   const writes = calls => calls.filter(({ tool }) => !readTools.has(tool));
@@ -27,8 +27,8 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
     try { await run(); checks++; console.log(`Flint PASS: ${name}`); }
     catch (error) { failures.push({ name, error }); console.error(`Flint FAIL: ${name}\n${error.stack ?? error}`); }
   };
-  const create = async ({ width = 1280, storage = {}, data = structuredClone(fixtures), hash = "#/today", platform, nativeToolbar = false } = {}) => {
-    const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: "light", reducedMotion: "reduce" });
+  const create = async ({ width = 1280, storage = {}, data = structuredClone(fixtures), hash = "#/today", platform, nativeToolbar = false, reducedMotion = "reduce" } = {}) => {
+    const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: "light", reducedMotion });
     const page = await context.newPage();
     if (platform) await page.addInitScript(platform => Object.defineProperty(navigator, "platform", { value: platform }), platform);
     page.setDefaultTimeout(10_000);
@@ -59,6 +59,109 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
     await waitForLayout(page);
     return { context, page, calls, data };
   };
+  for (const reducedMotion of ["no-preference", "reduce"]) await check(`overlay motion and focus return · ${reducedMotion}`, async () => {
+    const { context, page } = await create({ reducedMotion });
+    try {
+      const sample = async (selector, action) => {
+        await page.evaluate(selector => {
+          const frames = [];
+          const read = () => {
+            const element = document.querySelector(selector);
+            if (!element) return;
+            const { display, opacity, transform, translate, scale, rotate } = getComputedStyle(element);
+            if (display !== "none") frames.push({ opacity, transform, translate, scale, rotate });
+          };
+          const observer = new MutationObserver(read);
+          observer.observe(document.body, { childList: true, subtree: true });
+          let request;
+          const tick = () => {
+            read();
+            request = requestAnimationFrame(tick);
+          };
+          tick();
+          window.__stopOverlaySamples = () => {
+            observer.disconnect();
+            cancelAnimationFrame(request);
+            return frames;
+          };
+        }, selector);
+        await action();
+        return page.evaluate(() => window.__stopOverlaySamples());
+      };
+      const assertMotion = (frames, name, phase) => {
+        assert.ok(frames.length > 0, `sampled the ${name} during ${phase}`);
+        const distinctFrames = [...new Set(frames.map(frame => JSON.stringify(frame)))];
+        assert.equal(distinctFrames.length > 1, reducedMotion === "no-preference",
+          `${name} ${phase} follows ${reducedMotion} (frames: ${distinctFrames.slice(0, 3).join(", ")})`);
+      };
+
+      for (const { trigger, popup, slot, name, focused } of [
+        {
+          trigger: page.getByRole("button", { name: "Search", exact: true }),
+          popup: page.getByRole("dialog", { name: "Command menu" }),
+          slot: "dialog-content", name: "command dialog", focused: "combobox",
+        },
+        {
+          trigger: page.locator('[data-task-row="t-a11y1"]').getByRole("button", { name: "More actions" }),
+          popup: page.getByRole("menu"),
+          slot: "dropdown-menu-content", name: "task menu",
+        },
+      ]) {
+        const selector = `[data-slot="${slot}"]`;
+        await trigger.focus();
+        const opened = await sample(selector, async () => {
+          await trigger.press("Enter");
+          await expect(popup).toBeVisible();
+          await expect.poll(() => popup.evaluate(element => element.contains(document.activeElement))).toBe(true);
+          if (focused) await expect(popup.getByRole(focused)).toBeFocused();
+          await expect(popup).toHaveCSS("opacity", "1");
+          await waitForLayout(page);
+        });
+        assertMotion(opened, name, "entry");
+        const closed = await sample(selector, async () => {
+          await page.keyboard.press("Escape");
+          await expect(page.locator(selector)).toHaveCount(0);
+          await expect(trigger).toBeFocused();
+        });
+        assertMotion(closed, name, "exit");
+        if (reducedMotion === "no-preference") {
+          await trigger.press("Enter");
+          await expect.poll(() => popup.evaluate(element => element.contains(document.activeElement))).toBe(true);
+          await page.keyboard.press("Escape");
+          await trigger.press("Enter");
+          await expect(popup).toBeVisible();
+          await expect.poll(() => popup.evaluate(element => element.contains(document.activeElement))).toBe(true);
+          await expect(popup).toHaveCSS("opacity", "1");
+          await expect(page.locator(selector)).toHaveCount(1);
+          await page.keyboard.press("Escape");
+          await expect(page.locator(selector)).toHaveCount(0);
+          await expect(trigger).toBeFocused();
+        }
+      }
+    } finally { await context.close(); }
+  });
+  await check("sidebar disclosure motion removes exiting links from keyboard focus", async () => {
+    const { context, page } = await create({ reducedMotion: "no-preference" });
+    try {
+      const trigger = page.getByRole("button", { name: "Projects", exact: true });
+      await expect(trigger).toHaveAttribute("aria-expanded", "true");
+      const state = await trigger.evaluate(async button => {
+        const panel = document.getElementById(button.getAttribute("aria-controls"));
+        const link = panel?.querySelector("a");
+        if (!link) throw new Error("Expected an open Projects panel with a link");
+        button.focus();
+        button.click();
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        link.focus();
+        return {
+          stillExiting: panel.isConnected,
+          inert: panel.inert,
+          triggerHasFocus: document.activeElement === button,
+        };
+      });
+      assert.deepEqual(state, { stillExiting: true, inert: true, triggerHasFocus: true });
+    } finally { await context.close(); }
+  });
   await check("macOS window toolbar opens Search and Quick Add above responsive sheets", async () => {
     const { context, page, calls } = await create({ hash: "#/scratch", width: 1024, platform: "MacIntel", nativeToolbar: true });
     try {
@@ -481,8 +584,18 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
       await expect(page.locator("[data-layout-toggle]")).toHaveCount(1);
       await page.getByLabel("Board", { exact: true }).click();
       await view.click();
-      await page.getByLabel("Group by level 1").click();
-      await page.getByRole("option", { name: "Status", exact: true }).click();
+      const grouping = page.getByRole("combobox", { name: "Group by level 1" });
+      await grouping.press("Enter");
+      await expect(page.getByRole("listbox")).toBeVisible();
+      await page.keyboard.type("Status");
+      await page.keyboard.press("Enter");
+      const selectedLabel = grouping.locator('[data-slot="select-value"]:not([aria-hidden="true"])');
+      await expect(selectedLabel).toHaveText("Status");
+      const activeAnimations = await grouping.evaluate(trigger => trigger.getAnimations({ subtree: true })
+        .filter(animation => Number(animation.effect?.getTiming().duration) > 1).length);
+      assert.equal(activeAnimations, 0, "the selected value stays still under reduced motion");
+      await expect(grouping).toHaveText("Status");
+      await expect(grouping).toBeFocused();
       await page.keyboard.press("Escape");
       await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("shards.view.project:n-project1")).grouping)).toEqual(["status"]);
       const mod = await modifier(page);
@@ -515,6 +628,27 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
           await expect(page.getByRole("heading", { name: "Search", exact: true, level: 1 })).toHaveCount(1);
         }
       }
+    } finally { await context.close(); }
+  });
+
+  await check("narrow sidebar dismisses after navigation and saved-view creation", async () => {
+    const { context, page } = await create({ width: 625 });
+    try {
+      const sidebar = page.getByRole("dialog", { name: "Sidebar", exact: true });
+      const toggle = page.getByRole("button", { name: "Toggle Sidebar", exact: true });
+      await toggle.click();
+      await sidebar.getByRole("link", { name: "Inbox" }).click();
+      await expect(page).toHaveURL(/#\/inbox$/);
+      await expect(sidebar).toHaveCount(0);
+
+      await toggle.click();
+      await sidebar.getByRole("button", { name: "Views actions" }).click();
+      await page.getByRole("menuitem", { name: "New view" }).click();
+      const dialog = page.getByRole("dialog", { name: "New view" });
+      await dialog.getByRole("textbox", { name: "View name" }).fill("Narrow saved view");
+      await dialog.getByRole("button", { name: "Create view" }).click();
+      await expect(sidebar).toHaveCount(0);
+      await expect(page.getByRole("heading", { name: "Narrow saved view" })).toBeVisible();
     } finally { await context.close(); }
   });
 
@@ -591,17 +725,44 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
         await routeTo(page, "#/notes");
         const tab = page.getByRole("tab", { name: "Folders", exact: true });
         await expect(tab).toHaveAttribute("aria-selected", "true");
-        const selected = await tab.evaluate(el => {
+        await expect.poll(() => tab.evaluate(el => {
           const canvas = document.createElement("canvas");
           const ctx = canvas.getContext("2d");
           const normalize = value => { ctx.fillStyle = value; return ctx.fillStyle; };
-          const color = getComputedStyle(el);
+          const tabStyle = getComputedStyle(el);
+          const indicator = el.closest("[data-animate-ui-indicator]")?.querySelector('[data-slot="tabs-indicator"]');
+          const surface = indicator ?? el;
+          const style = getComputedStyle(surface);
+          const tabBounds = el.getBoundingClientRect();
+          const surfaceBounds = surface.getBoundingClientRect();
           return {
-            actual: normalize(color.backgroundColor),
-            expected: normalize(color.getPropertyValue("--sh-selection").trim()),
+            fill: normalize(style.backgroundColor) === normalize(tabStyle.getPropertyValue("--sh-selection").trim()),
+            border: el.closest(".dark")
+              ? normalize(style.borderTopColor) === normalize(tabStyle.getPropertyValue("--input").trim())
+              : normalize(style.borderTopColor) === normalize("transparent"),
+            aligned: ["x", "y", "width", "height"].every(key => Math.abs(surfaceBounds[key] - tabBounds[key]) <= 1),
+            visible: style.visibility === "visible" && Number(style.opacity) === 1,
+            decorative: !indicator || (indicator.getAttribute("aria-hidden") === "true" && style.pointerEvents === "none"),
           };
+        }), { message: "the rendered active Notes tab uses the slate surface" }).toEqual({
+          fill: true, border: true, aligned: true, visible: true, decorative: true,
         });
-        assert.equal(selected.actual, selected.expected, "the rendered active Notes tab uses the slate surface");
+        const screenshot = await tab.screenshot({ animations: "disabled" });
+        const pixelColors = await tab.evaluate(async (el, png) => {
+          const image = new Image();
+          image.src = `data:image/png;base64,${png}`;
+          await image.decode();
+          const canvas = document.createElement("canvas");
+          canvas.width = image.width;
+          canvas.height = image.height;
+          const ctx = canvas.getContext("2d", { willReadFrequently: true });
+          ctx.drawImage(image, 0, 0);
+          const actual = [...ctx.getImageData(Math.round(2 * devicePixelRatio), Math.floor(image.height / 2), 1, 1).data];
+          ctx.fillStyle = getComputedStyle(el).getPropertyValue("--sh-selection");
+          ctx.fillRect(0, 0, 1, 1);
+          return { actual, expected: [...ctx.getImageData(0, 0, 1, 1).data] };
+        }, screenshot.toString("base64"));
+        assert.deepEqual(pixelColors.actual, pixelColors.expected, "the slate surface paints behind the active tab");
       } finally { await context.close(); }
     });
   }
@@ -636,7 +797,7 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
       await input.fill("hand");
       await dialog.getByRole("option").filter({ hasText: "Hand off to Claude Code" }).click();
       await expect(page.getByRole("dialog", { name: "Command menu" })).toHaveCount(0);
-      assert.deepEqual(writes(calls).map(({ tool, args }) => ({ tool, args })), [{ tool: "shards_task_update", args: { task_id: "t-a11y1", owner: "claude-code" } }]);
+      await expect.poll(() => writes(calls).map(({ tool, args }) => ({ tool, args }))).toEqual([{ tool: "shards_task_update", args: { task_id: "t-a11y1", owner: "claude-code" } }]);
     } finally { await context.close(); }
   });
 
@@ -830,42 +991,24 @@ export async function runFlintRegressions({ browser, baseUrl, fixtures, installF
           assert.fail(`${message}: expected #main scrollTop ${expected} ± 2, received ${await mainTop()}`);
         }
       };
-      // A wheel event that arrives while the incoming view is still mounting scrolls nothing, so
-      // wait until there is room to scroll and retry instead of trusting one attempt.
-      const scrollBy = async (delta) => {
-        const box = await page.locator("#main").boundingBox();
-        assert.ok(box, "#main must have bounds");
-        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-        const before = await mainTop();
-        const until = Date.now() + 10_000;
-        while (Date.now() < until) {
-          await page.waitForFunction(({ previous, step }) => {
-            const main = document.getElementById("main");
-            return main.scrollHeight - main.clientHeight >= previous + step;
-          }, { previous: before, step: delta });
-          await page.mouse.wheel(0, delta);
-          await page.waitForTimeout(150);
-          const after = await mainTop();
-          if (after > before) {
-            await waitForLayout(page);
-            return after;
-          }
-        }
-        assert.fail(`could not scroll #main by ${delta} px; it stayed at ${await mainTop()}`);
+      const scrollTo = async (top) => {
+        await page.waitForFunction((goal) => {
+          const main = document.getElementById("main");
+          return main.scrollHeight - main.clientHeight >= goal;
+        }, top);
+        await page.locator("#main").evaluate((main, goal) => main.scrollTo({ top: goal, behavior: "instant" }), top);
+        await expectTop(top, "the route must scroll before checking restoration");
+        await waitForLayout(page);
       };
 
-      await page.waitForFunction(() => {
-        const main = document.getElementById("main");
-        return main.scrollHeight - main.clientHeight > 400;
-      });
-      const todayTop = await scrollBy(320);
-      assert.ok(todayTop > 200, `Today must really scroll before this check means anything; received ${todayTop}`);
+      const todayTop = 320;
+      const projectTop = 150;
+      await scrollTo(todayTop);
 
       await routeTo(page, "#/project/n-project1");
       await expectTop(0, "a route with no memory must open at the top instead of inheriting the previous offset");
 
-      const projectTop = await scrollBy(150);
-      assert.ok(Math.abs(projectTop - todayTop) > 100, `the two offsets must be distinguishable; received ${projectTop} and ${todayTop}`);
+      await scrollTo(projectTop);
 
       await routeTo(page, "#/today");
       await expectTop(todayTop, "returning to Today must restore its scroll position");

@@ -217,9 +217,7 @@ export function WaitingView() {
           title="Nothing is waiting on you"
           description="A task lands here when its agent asks a question, reports an error or sits behind one of your tasks."
           action={
-            <Button asChild variant="outline" size="sm">
-              <a href={`#${paths.agents()}`}>Open Agents</a>
-            </Button>
+            <Button  variant="outline" size="sm" nativeButton={false} render={<a href={`#${paths.agents()}`}>Open Agents</a>} />
           }
         />
       ) : (

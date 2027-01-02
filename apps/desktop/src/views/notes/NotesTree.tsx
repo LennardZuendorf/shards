@@ -28,7 +28,7 @@ export function NotesTree({ mode, onModeChange, headerAction, ...props }: Props)
   return (
     <Tabs value={mode} onValueChange={value => onModeChange(value === "tags" ? "tags" : "folders")} className="h-full min-h-0 gap-0">
       <div className="flex h-11 shrink-0 items-center gap-1 border-b px-2">
-        <TabsList aria-label="Browse notes by" className="min-w-0 flex-1">
+        <TabsList activateOnFocus aria-label="Browse notes by" className="min-w-0 flex-1">
           <TabsTrigger value="folders" className="font-mono text-xs text-muted-foreground">Folders</TabsTrigger>
           <TabsTrigger value="tags" className="font-mono text-xs text-muted-foreground">Tags</TabsTrigger>
         </TabsList>

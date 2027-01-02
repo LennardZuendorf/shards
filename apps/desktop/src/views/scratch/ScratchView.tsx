@@ -19,6 +19,8 @@ import { EmptyState } from "@/components/shared/EmptyState";
 import { ReadError } from "@/components/shared/ReadError";
 import { Kbd } from "@/components/shared/Kbd";
 import { Link } from "@/components/shared/Link";
+import { FilterInput } from "@/components/shared/FilterInput";
+import { WorkspaceDetailPane } from "@/components/shared/WorkspacePane";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -93,7 +95,7 @@ export function ScratchView() {
   useHotkey(
     "escape",
     () => {
-      if (!document.querySelector('[role="dialog"][data-state="open"], [role="menu"][data-state="open"]')) navigate(paths.scratch());
+      if (!document.querySelector('[role="dialog"][data-open], [role="menu"][data-open]')) navigate(paths.scratch());
     },
     { enabled: !!agent, allowDefault: true },
   );
@@ -122,16 +124,13 @@ export function ScratchView() {
               )}
               {scopedPads.length > 0 && (
                 <>
-                  <label className="relative w-56">
-                    <ShardsGlyph.search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                    <input
-                      value={text}
-                      onChange={(e) => setText(e.target.value)}
-                      placeholder="Filter scratchpads"
-                      aria-label="Filter scratchpads"
-                      className="h-8 w-full rounded-[10px] border-0 bg-muted/65 pl-7 text-[13px] outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
-                    />
-                  </label>
+                  <FilterInput
+                    wrapperClassName="w-56"
+                    value={text}
+                    onChange={(e) => setText(e.target.value)}
+                    placeholder="Filter scratchpads"
+                    aria-label="Filter scratchpads"
+                  />
                   <label className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
                     <Switch size="sm" checked={hideStale} onCheckedChange={setHideStale} /> Hide stale
                   </label>
@@ -220,11 +219,11 @@ export function ScratchView() {
         </div>
       )}
       {viewing && agent && name && (
-        <aside className={cn("flex min-w-0 flex-col bg-background", wide ? "w-[372px] shrink-0 border-l" : "flex-1")}>
+        <WorkspaceDetailPane docked={wide} surface="plain">
           <DetailDraftProvider key={draftKey} targetKey={draftKey}>
             <ScratchViewer key={`${agent}/${name}`} agent={agent} name={name} onClose={() => navigate(paths.scratch())} />
           </DetailDraftProvider>
-        </aside>
+        </WorkspaceDetailPane>
       )}
       <NewScratchDialog open={newOpen} onOpenChange={setNewOpen} defaultAgent={agent} />
     </div>

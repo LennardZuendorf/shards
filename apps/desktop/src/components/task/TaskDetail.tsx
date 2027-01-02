@@ -24,6 +24,8 @@ import { PriorityFlag } from "@/components/shared/PriorityFlag";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { SyncBadge } from "@/components/todoist/SyncBadge";
 import { syncBadge } from "@/lib/todoist";
+import { CloseButton } from "@/components/shared/CloseButton";
+import { PaneHeader } from "@/components/shared/PaneHeader";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -129,20 +131,16 @@ export function TaskDetail({ id, onClose }: DetailRendererProps) {
 function Shell({ children, onClose, header, actions, footer }: { children: ReactNode; onClose: () => void; header?: ReactNode; actions?: ReactNode; footer?: ReactNode }) {
   return (
     <div data-task-detail className="flex h-full flex-col">
-      <div className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
+      <PaneHeader>
         <div className="min-w-0 flex-1">{header}</div>
         {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
         <Tooltip>
-          <TooltipTrigger asChild>
-            <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label="Close details" className="text-muted-foreground">
-              <XIcon />
-            </Button>
-          </TooltipTrigger>
+          <TooltipTrigger render={<CloseButton onClick={onClose} aria-label="Close details" className="text-muted-foreground" />} />
           <TooltipContent side="bottom">
             Close <Kbd keys="escape" inverted className="ml-1" />
           </TooltipContent>
         </Tooltip>
-      </div>
+      </PaneHeader>
       <ScrollPane label="Task content" detail viewportClassName="overscroll-contain">{children}</ScrollPane>
       {footer && <div data-task-actions="" className="flex shrink-0 flex-wrap items-center gap-2 px-5 py-3">{footer}</div>}
     </div>
@@ -177,11 +175,9 @@ function Loaded({ task, onClose }: { task: Task; onClose: () => void }) {
 
   const moreActions = (
     <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon-sm" aria-label="More actions" className="text-muted-foreground">
+      <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="More actions" className="text-muted-foreground">
           <EllipsisIcon />
-        </Button>
-      </DropdownMenuTrigger>
+        </Button>} />
       <DropdownMenuContent align="end" className="w-60">
         <TaskMenuItems task={task} actions={actions} kind="dropdown" />
       </DropdownMenuContent>
@@ -675,7 +671,7 @@ function FieldRow({ icon: Icon, label, children }: { icon: IconComponent; label:
 }
 
 const fieldBtn =
-  "inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-md px-2 text-[13px] text-foreground/90 transition-colors hover:bg-accent data-[state=open]:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  "inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-md px-2 text-[13px] text-foreground/90 transition-colors hover:bg-accent data-popup-open:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 const placeholder = "text-muted-foreground";
 
 function Fields({ task, actions }: { task: Task; actions: TaskActions }) {
@@ -1015,11 +1011,9 @@ function TaskShape({ className }: { className?: string }) {
 function AddBlocker({ task, actions, open, setOpen }: { task: Task; actions: TaskActions; open: boolean; setOpen: (o: boolean) => void }) {
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button variant="ghost" size="xs" className="text-muted-foreground">
+      <PopoverTrigger render={<Button variant="ghost" size="xs" className="text-muted-foreground">
           <ShardsGlyph.add /> Blocker
-        </Button>
-      </PopoverTrigger>
+        </Button>} />
       <PopoverContent align="end" className="w-auto p-0">
         <TaskPickerContent
           placeholder="Blocked by…"
@@ -1176,11 +1170,9 @@ export function Activity({ task }: { task: Task }) {
           className="min-h-6 flex-1 resize-none bg-transparent text-[13px] leading-6 outline-none placeholder:text-muted-foreground"
         />
         <Tooltip>
-          <TooltipTrigger asChild>
-            <Button size="icon-sm" className="rounded-full" disabled={!text.trim() || sending} onClick={() => void send()} aria-label="Send comment">
+          <TooltipTrigger render={<Button size="icon-sm" className="rounded-full" disabled={!text.trim() || sending} onClick={() => void send()} aria-label="Send comment">
               <SendHorizontalIcon />
-            </Button>
-          </TooltipTrigger>
+            </Button>} />
           <TooltipContent side="top">
             Comment <Kbd keys="enter" inverted className="ml-1" />
           </TooltipContent>

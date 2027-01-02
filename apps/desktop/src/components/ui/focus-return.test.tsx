@@ -4,6 +4,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogTitle } from "./alert-dialog";
 import { Dialog, DialogContent, DialogTitle } from "./dialog";
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "./dropdown-menu";
+import { Popover, PopoverTrigger, PopoverContent } from "./popover";
 import { Sheet, SheetContent, SheetTitle } from "./sheet";
 
 let container: HTMLDivElement;
@@ -102,4 +104,32 @@ describe("closing an overlay returns focus", () => {
     await escape();
     await focused("opener");
   });
+});
+
+it("dismisses a task menu before the popover and restores focus to each trigger", async () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  await act(async () => root.render(
+    <Popover>
+      <PopoverTrigger render={<button>Task details</button>} />
+      <PopoverContent>
+        <DropdownMenu>
+          <DropdownMenuTrigger render={<button>Actions</button>} />
+          <DropdownMenuContent><DropdownMenuItem>Rename</DropdownMenuItem></DropdownMenuContent>
+        </DropdownMenu>
+      </PopoverContent>
+    </Popover>,
+  ));
+  byText("Task details").focus();
+  await click("Task details");
+  await focused("Actions");
+  await click("Actions");
+  const item = document.querySelector<HTMLElement>('[role="menuitem"]')!;
+  expect(item.textContent).toBe("Rename");
+  act(() => item.focus());
+  await escape();
+  await focused("Actions");
+  expect(document.querySelector('[role="menu"]')).toBeNull();
+  await escape();
+  await focused("Task details");
+  expect(document.querySelector("[data-shards-floating]")).toBeNull();
 });

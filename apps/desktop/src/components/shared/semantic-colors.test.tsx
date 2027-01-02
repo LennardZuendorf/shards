@@ -54,8 +54,8 @@ describe("semantic colors", () => {
 
   it("styles shared active tabs with the selection surface", () => {
     const html = renderToStaticMarkup(<Tabs defaultValue="folders"><TabsList><TabsTrigger value="folders">Folders</TabsTrigger></TabsList></Tabs>);
-    expect(html).toContain("data-[state=active]:bg-(--sh-selection)");
+    expect(html).toContain("data-active:bg-(--sh-selection)");
     expect(html).toContain('aria-selected="true"');
-    expect(html).toContain('data-state="active"');
+    expect(html).toContain('data-active=""');
   });
 });

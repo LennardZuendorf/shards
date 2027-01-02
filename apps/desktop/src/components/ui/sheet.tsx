@@ -1,50 +1,43 @@
 "use client"
 
-// Stock shadcn (radix-nova) look and API over the animate-ui sheet primitive (desktop-app/35).
-// The primitive slides the panel (design.md `motion.durations.slow`) and positions it; the
-// tw-animate slide classes and the CSS transform transition are dropped so they never fight it.
 import * as React from "react"
+import { Dialog as SheetPrimitive } from "@animate-ui/react/primitives/base-ui/dialog"
+import { FocusOriginContext, useFocusOrigin, useOverlayReturn } from "@/lib/focus-return"
 import { cn } from "cn"
+
+import { Button } from "@/components/ui/button"
+import { instantPopupOpacity, useUiTransition } from "@/components/ui/ui-motion"
 import { XIcon } from "lucide-react"
 
-import {
-  Sheet as SheetRoot,
-  SheetClose as SheetClosePrimitive,
-  SheetContent as SheetContentPrimitive,
-  SheetDescription as SheetDescriptionPrimitive,
-  SheetOverlay as SheetOverlayPrimitive,
-  SheetPortal as SheetPortalPrimitive,
-  SheetTitle as SheetTitlePrimitive,
-  SheetTrigger as SheetTriggerPrimitive,
-  type SheetContentProps as SheetContentPrimitiveProps,
-  type SheetOverlayProps as SheetOverlayPrimitiveProps,
-} from "@/components/animate-ui/primitives/radix/sheet"
-import { TRANSITION_BASE, TRANSITION_SLOW } from "@/components/animate-ui/motion-tokens"
-import { Button } from "@/components/ui/button"
-import { FocusOriginContext, useFocusOrigin, useFocusReturn } from "@/lib/focus-return"
-
-function Sheet(props: React.ComponentProps<typeof SheetRoot>) {
+function Sheet({ ...props }: SheetPrimitive.Root.Props) {
   const origin = useFocusOrigin(props.open)
+  return <FocusOriginContext.Provider value={origin}><SheetPrimitive.Root data-slot="sheet" {...props} /></FocusOriginContext.Provider>
+}
+
+function SheetTrigger({ ...props }: SheetPrimitive.Trigger.Props) {
+  return <SheetPrimitive.Trigger data-slot="sheet-trigger" {...props} />
+}
+
+function SheetClose({ ...props }: SheetPrimitive.Close.Props) {
+  return <SheetPrimitive.Close data-slot="sheet-close" {...props} />
+}
+
+function SheetPortal({ ...props }: SheetPrimitive.Portal.Props) {
+  return <SheetPrimitive.Portal data-slot="sheet-portal" {...props} />
+}
+
+function SheetOverlay({ className, ...props }: SheetPrimitive.Backdrop.Props) {
+  const transition = useUiTransition("panel")
   return (
-    <FocusOriginContext.Provider value={origin}>
-      <SheetRoot {...props} />
-    </FocusOriginContext.Provider>
-  )
-}
-
-function SheetTrigger(props: React.ComponentProps<typeof SheetTriggerPrimitive>) {
-  return <SheetTriggerPrimitive {...props} />
-}
-
-function SheetClose(props: React.ComponentProps<typeof SheetClosePrimitive>) {
-  return <SheetClosePrimitive {...props} />
-}
-
-function SheetOverlay({ className, transition = TRANSITION_BASE, ...props }: SheetOverlayPrimitiveProps) {
-  return (
-    <SheetOverlayPrimitive
-      className={cn("fixed inset-x-0 bottom-0 top-[var(--sh-window-titlebar,0px)] z-50 bg-black/10", className)}
+    <SheetPrimitive.Backdrop
       transition={transition}
+      exitTransition={transition}
+      data-slot="sheet-overlay"
+      className={cn(
+        instantPopupOpacity,
+        "bg-black/10 supports-backdrop-filter:backdrop-blur-xs fixed inset-x-0 bottom-0 top-[var(--sh-window-titlebar,0px)] z-50",
+        className
+      )}
       {...props}
     />
   )
@@ -55,59 +48,94 @@ function SheetContent({
   children,
   side = "right",
   showCloseButton = true,
-  transition = TRANSITION_SLOW,
-  style,
   onCloseAutoFocus,
   ...props
-}: SheetContentPrimitiveProps & {
+}: SheetPrimitive.Popup.Props & {
+  onCloseAutoFocus?: (event: Event) => void
   side?: "top" | "right" | "bottom" | "left"
   showCloseButton?: boolean
 }) {
-  const focusReturn = useFocusReturn(onCloseAutoFocus)
+  const transition = useUiTransition("panel")
+  const focusReturn = useOverlayReturn(onCloseAutoFocus)
   return (
-    <SheetPortalPrimitive>
+    <SheetPortal>
       <SheetOverlay />
-      <SheetContentPrimitive
-        side={side}
-        style={side === "left" || side === "right" ? { insetBlockStart: "var(--sh-window-titlebar, 0px)", ...style } : style}
+      <SheetPrimitive.Popup
+        transition={transition}
+        exitTransition={transition}
+        {...focusReturn}
+        data-slot="sheet-content"
+        data-side={side}
         className={cn(
-          "z-50 flex flex-col gap-4 bg-popover bg-clip-padding text-sm text-popover-foreground  data-[side=bottom]:h-auto data-[side=bottom]:border-t data-[side=left]:w-3/4 data-[side=left]:border-r data-[side=right]:w-3/4 data-[side=right]:border-l data-[side=top]:h-auto data-[side=top]:border-b data-[side=left]:sm:max-w-sm data-[side=right]:sm:max-w-sm",
+          instantPopupOpacity,
+          "bg-popover text-popover-foreground fixed z-50 flex flex-col gap-4 bg-clip-padding text-sm shadow-lg data-[side=bottom]:inset-x-0 data-[side=bottom]:bottom-0 data-[side=bottom]:h-auto data-[side=bottom]:border-t data-[side=left]:top-[var(--sh-window-titlebar,0px)] data-[side=left]:bottom-0 data-[side=left]:left-0 data-[side=left]:w-3/4 data-[side=left]:border-r data-[side=right]:top-[var(--sh-window-titlebar,0px)] data-[side=right]:bottom-0 data-[side=right]:right-0 data-[side=right]:w-3/4 data-[side=right]:border-l data-[side=top]:inset-x-0 data-[side=top]:top-0 data-[side=top]:h-auto data-[side=top]:border-b data-[side=left]:sm:max-w-sm data-[side=right]:sm:max-w-sm",
           className
         )}
-        transition={transition}
         {...props}
-        {...focusReturn}
       >
         {children}
         {showCloseButton && (
-          <SheetClosePrimitive data-slot="sheet-close" asChild>
-            <Button variant="ghost" className="absolute top-3 right-3" size="icon-sm">
-              <XIcon />
-              <span className="sr-only">Close</span>
-            </Button>
-          </SheetClosePrimitive>
+          <SheetPrimitive.Close
+            data-slot="sheet-close"
+            render={
+              <Button
+                variant="ghost"
+                className="absolute top-3 right-3"
+                size="icon-sm"
+              />
+            }
+          >
+            <XIcon
+            />
+            <span className="sr-only">Close</span>
+          </SheetPrimitive.Close>
         )}
-      </SheetContentPrimitive>
-    </SheetPortalPrimitive>
+      </SheetPrimitive.Popup>
+    </SheetPortal>
   )
 }
 
 function SheetHeader({ className, ...props }: React.ComponentProps<"div">) {
-  return <div data-slot="sheet-header" className={cn("flex flex-col gap-0.5 p-4", className)} {...props} />
-}
-
-function SheetFooter({ className, ...props }: React.ComponentProps<"div">) {
-  return <div data-slot="sheet-footer" className={cn("mt-auto flex flex-col gap-2 p-4", className)} {...props} />
-}
-
-function SheetTitle({ className, ...props }: React.ComponentProps<typeof SheetTitlePrimitive>) {
   return (
-    <SheetTitlePrimitive className={cn("font-heading text-base font-medium text-foreground", className)} {...props} />
+    <div
+      data-slot="sheet-header"
+      className={cn("gap-0.5 p-4 flex flex-col", className)}
+      {...props}
+    />
   )
 }
 
-function SheetDescription({ className, ...props }: React.ComponentProps<typeof SheetDescriptionPrimitive>) {
-  return <SheetDescriptionPrimitive className={cn("text-sm text-muted-foreground", className)} {...props} />
+function SheetFooter({ className, ...props }: React.ComponentProps<"div">) {
+  return (
+    <div
+      data-slot="sheet-footer"
+      className={cn("gap-2 p-4 mt-auto flex flex-col", className)}
+      {...props}
+    />
+  )
+}
+
+function SheetTitle({ className, ...props }: SheetPrimitive.Title.Props) {
+  return (
+    <SheetPrimitive.Title
+      data-slot="sheet-title"
+      className={cn("text-foreground text-base font-medium ", className)}
+      {...props}
+    />
+  )
+}
+
+function SheetDescription({
+  className,
+  ...props
+}: SheetPrimitive.Description.Props) {
+  return (
+    <SheetPrimitive.Description
+      data-slot="sheet-description"
+      className={cn("text-muted-foreground text-sm", className)}
+      {...props}
+    />
+  )
 }
 
 export {

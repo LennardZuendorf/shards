@@ -94,16 +94,15 @@ export function FilterMenu({ view }: FilterMenuProps) {
   };
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button ref={editor?.trigger} variant="ghost" size="sm" aria-label="Filter tasks" className="relative text-muted-foreground" data-filter-trigger="">
+      <PopoverTrigger render={<Button ref={editor?.trigger} variant="ghost" size="sm" aria-label="Filter tasks" className="relative text-muted-foreground" data-filter-trigger="">
           <ListFilterIcon /> <span >Filter</span>
           {active && <span aria-hidden className="absolute top-1 right-1 size-1.5 rounded-full bg-foreground" data-active-dot="" />}
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent align="end" className="max-h-[min(70svh,var(--radix-popover-content-available-height))] w-72 space-y-3 overflow-y-auto p-3" data-filter-menu=""
-        onCloseAutoFocus={(event) => {
-          if (movingToEditor.current) event.preventDefault();
+        </Button>} />
+      <PopoverContent align="end" className="max-h-[min(70svh,var(--available-height))] w-72 space-y-3 overflow-y-auto p-3" data-filter-menu=""
+        finalFocus={() => {
+          const restore = !movingToEditor.current;
           movingToEditor.current = false;
+          return restore;
         }}
       >
         {editor && (

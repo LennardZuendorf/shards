@@ -133,10 +133,11 @@ export function upcomingGroups(
   if (overdue.length) groups.push({ key: "overdue", title: "Overdue", tasks: overdue, compare: compareByDue, dropArgs: () => null });
   for (const d of days) {
     const tasks = byDay.get(d.key) ?? [];
+    const header = dayHeader(d.date, now);
     groups.push({
       key: `day:${d.key}`,
-      title: dayHeader(d.date, now),
-      label: dayHeader(d.date, now),
+      title: header,
+      label: header,
       tasks,
       compare: compareByDue,
       collapsible: false,

@@ -117,7 +117,7 @@ vi.mock("@/components/task/GettingStarted", () => ({ GettingStarted: () => null 
 vi.mock("@/components/task/LabelMenu", () => ({ LabelMenuItems: () => null, LabelDialogs: () => null }));
 vi.mock("@/components/ui/dropdown-menu", () => ({
   DropdownMenu: ({ children }: { children: ReactNode }) => <>{children}</>,
-  DropdownMenuTrigger: ({ children }: { children: ReactNode }) => <>{children}</>,
+  DropdownMenuTrigger: ({ render }: { render: ReactNode }) => <>{render}</>,
   DropdownMenuContent: () => null,
 }));
 vi.mock("@/components/task/TaskView", () => ({

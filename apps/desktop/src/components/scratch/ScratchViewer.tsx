@@ -5,7 +5,7 @@ import { ScrollPane } from "@/components/shared/ScrollPane";
  */
 import { isNotFound } from "@/lib/errors";
 import { ReadError } from "@/components/shared/ReadError";
-import { AlertTriangleIcon, CodeIcon, CopyIcon, EyeIcon, MoreHorizontalIcon, PencilIcon, SendIcon, Trash2Icon, XIcon } from "lucide-react";
+import { AlertTriangleIcon, CodeIcon, CopyIcon, EyeIcon, MoreHorizontalIcon, PencilIcon, SendIcon, Trash2Icon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
@@ -26,6 +26,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { CloseButton } from "@/components/shared/CloseButton";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -208,25 +209,23 @@ export function ScratchViewer({ agent, name, onClose }: { agent: string; name: s
             </>
           )}
           <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon-sm" aria-label="More actions">
+            <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="More actions">
                 <MoreHorizontalIcon />
-              </Button>
-            </DropdownMenuTrigger>
+              </Button>} />
             <DropdownMenuContent align="end" className="w-56">
-              <DropdownMenuItem onSelect={() => setPromote(true)}>
+              <DropdownMenuItem onClick={() => setPromote(true)}>
                 <ShardsGlyph.memory /> Promote to memory…
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => void navigator.clipboard?.writeText(body).then(() => toast.success(copied("body")))}>
+              <DropdownMenuItem onClick={() => void navigator.clipboard?.writeText(body).then(() => toast.success(copied("body")))}>
                 <CopyIcon /> Copy body
               </DropdownMenuItem>
               {s.path && (
-                <DropdownMenuItem onSelect={() => void navigator.clipboard?.writeText(s.path ?? "").then(() => toast.success(copied("path")))}>
+                <DropdownMenuItem onClick={() => void navigator.clipboard?.writeText(s.path ?? "").then(() => toast.success(copied("path")))}>
                   <ShardsGlyph.note /> Copy file path
                 </DropdownMenuItem>
               )}
               <DropdownMenuSeparator />
-              <DropdownMenuItem variant="destructive" onSelect={() => clear.mutate({ agent, name })}>
+              <DropdownMenuItem variant="destructive" onClick={() => clear.mutate({ agent, name })}>
                 <Trash2Icon /> Clear scratchpad
               </DropdownMenuItem>
             </DropdownMenuContent>
@@ -394,9 +393,7 @@ function Bar({ children, onClose }: { children: ReactNode; onClose: () => void }
     <div className="flex shrink-0 items-start gap-2 border-b px-4">
       <div className="flex min-h-12 min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 py-2">{children}</div>
       <div className="flex h-12 shrink-0 items-center">
-        <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label="Close">
-          <XIcon />
-        </Button>
+        <CloseButton onClick={onClose} />
       </div>
     </div>
   );

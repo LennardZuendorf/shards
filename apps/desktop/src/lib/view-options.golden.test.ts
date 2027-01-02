@@ -95,9 +95,12 @@ describe("golden fixtures", () => {
   });
 
   it("rebuild identically (deterministic)", () => {
-    const again = buildViewFixtures();
-    for (const [i, v] of views.entries()) {
-      expect(again[i].delivered.map((g) => [g.key, ids(g.tasks)])).toEqual(v.delivered.map((g) => [g.key, ids(g.tasks)]));
+    const shape = (view: ViewFixture) => view.delivered.map((g) => [g.key, g.title, g.label, ids(g.tasks)]);
+    vi.setSystemTime(new Date(2028, 0, 1));
+    try {
+      expect(buildViewFixtures().map(shape)).toEqual(views.map(shape));
+    } finally {
+      vi.setSystemTime(NOW);
     }
   });
 });

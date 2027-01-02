@@ -92,11 +92,9 @@ export function ProjectView() {
         <LayoutToggle value={layout} onChange={switchLayout} />
       </DisplayMenu>
       <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="icon-sm" aria-label="Project actions" className="text-muted-foreground">
+        <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Project actions" className="text-muted-foreground">
             <EllipsisIcon />
-          </Button>
-        </DropdownMenuTrigger>
+          </Button>} />
         <DropdownMenuContent align="end" className="w-52">
           <DropdownMenuCheckboxItem checked={showDone} onCheckedChange={setShowDone} aria-label="Show completed tasks">
             Show completed tasks

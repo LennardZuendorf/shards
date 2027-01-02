@@ -85,9 +85,9 @@ export const DETAIL_MODAL = "[data-detail-root]";
 /** The topmost open dialog, sheet or menu. Popovers and `data-nonmodal` dialogs are not modal. */
 function topModal(): Element | null {
   const open = document.querySelectorAll(
-    '[role="dialog"][data-state="open"]:not([data-nonmodal]), [role="alertdialog"][data-state="open"], [role="menu"][data-state="open"]',
+    '[role="dialog"][data-open]:not([data-nonmodal]), [role="alertdialog"][data-open], [role="menu"][data-open]',
   );
-  return [...open].filter((el) => el.getAttribute("role") !== "dialog" || !el.closest("[data-radix-popper-content-wrapper]")).at(-1) ?? null;
+  return [...open].filter((el) => el.getAttribute("role") !== "dialog" || !el.closest("[data-shards-floating]")).at(-1) ?? null;
 }
 
 /* ------------------------------------------------------------- registry */

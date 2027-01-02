@@ -12,11 +12,11 @@ import { ArrowDownIcon, ArrowUpIcon, CheckIcon, EllipsisIcon, PencilIcon, Trash2
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import type { Task } from "@/lib/types";
 import type { TaskFilters, ViewId, ViewOptions } from "@/lib/ui-contract";
-import { cn } from "@/lib/utils";
 import { withFiltersQuery, type GroupContext } from "@/lib/view-options";
 import { viewStateFromLegacyOptions, type ViewStateV2 } from "@/lib/view-state";
 import { sectionGroups } from "./group-specs";
@@ -165,23 +165,21 @@ export function SectionedList({ project, tasks, completed, storageKey, options, 
 function SectionMenu({ onRename, onRemove, onMove, count }: { onRename: () => void; onRemove: () => void; onMove: (delta: number) => void; count: number }) {
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon-xs" aria-label="Section actions" className="text-muted-foreground opacity-0 group-hover/gh:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100">
+      <DropdownMenuTrigger render={<Button variant="ghost" size="icon-xs" aria-label="Section actions" className="text-muted-foreground opacity-0 group-hover/gh:opacity-100 focus-visible:opacity-100 data-popup-open:opacity-100">
           <EllipsisIcon />
-        </Button>
-      </DropdownMenuTrigger>
+        </Button>} />
       <DropdownMenuContent align="end" className="w-48">
-        <DropdownMenuItem onSelect={onRename} className="gap-2">
+        <DropdownMenuItem onClick={onRename} className="gap-2">
           <PencilIcon /> Rename section
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => onMove(-1)} className="gap-2">
+        <DropdownMenuItem onClick={() => onMove(-1)} className="gap-2">
           <ArrowUpIcon /> Move up
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => onMove(1)} className="gap-2">
+        <DropdownMenuItem onClick={() => onMove(1)} className="gap-2">
           <ArrowDownIcon /> Move down
         </DropdownMenuItem>
         <DropdownMenuSeparator />
-        <DropdownMenuItem variant="destructive" onSelect={onRemove} className="gap-2">
+        <DropdownMenuItem variant="destructive" onClick={onRemove} className="gap-2">
           <Trash2Icon /> {count ? "Remove section (keep tasks)" : "Remove section"}
         </DropdownMenuItem>
       </DropdownMenuContent>
@@ -201,7 +199,7 @@ export function InlineName({ initial, onDone, placeholder }: { initial: string; 
   };
   return (
     <span className="flex flex-1 items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
-      <input
+      <Input
         autoFocus
         value={v}
         placeholder={placeholder}
@@ -212,7 +210,7 @@ export function InlineName({ initial, onDone, placeholder }: { initial: string; 
           if (e.key === "Escape") finish(null);
         }}
         onBlur={() => finish(v.trim() ? v : null)}
-        className={cn("h-7 min-w-0 flex-1 rounded-md border bg-background px-2 text-[14px] font-semibold outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring")}
+        className="h-7 flex-1 rounded-md bg-background px-2 font-semibold focus-visible:ring-2 dark:bg-background"
       />
       <Button size="icon-xs" variant="ghost" aria-label="Save" onMouseDown={(e) => e.preventDefault()} onClick={() => finish(v)}>
         <CheckIcon />

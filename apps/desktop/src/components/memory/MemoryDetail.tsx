@@ -3,7 +3,7 @@ import { ScrollPane } from "@/components/shared/ScrollPane";
 import { isNotFound } from "@/lib/errors";
 import { ReadError } from "@/components/shared/ReadError";
 import { bodySha256 } from "@/lib/body-hash";
-import { AlertTriangleIcon, ArrowRightIcon, CalendarClockIcon, CircleSlashIcon, ClockIcon, CopyIcon, FileIcon, GaugeIcon, LinkIcon, LockIcon, MoreHorizontalIcon, PencilIcon, ReplaceIcon, ShapesIcon, Trash2Icon, XIcon } from "lucide-react";
+import { AlertTriangleIcon, ArrowRightIcon, CalendarClockIcon, CircleSlashIcon, ClockIcon, CopyIcon, FileIcon, GaugeIcon, LinkIcon, LockIcon, MoreHorizontalIcon, PencilIcon, ReplaceIcon, ShapesIcon, Trash2Icon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
@@ -16,6 +16,8 @@ import { MemberAvatar } from "@/components/shared/Avatar";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { Kbd } from "@/components/shared/Kbd";
 import { SourceConflictNotice } from "@/components/shared/SourceConflictNotice";
+import { CloseButton } from "@/components/shared/CloseButton";
+import { PaneHeader } from "@/components/shared/PaneHeader";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -119,25 +121,23 @@ export function MemoryDetail({ id, all = [], onClose, onNavigate, className }: M
             <ReplaceIcon /> Supersede
           </Button>
           <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon-sm" aria-label="More actions">
+            <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="More actions">
                 <MoreHorizontalIcon />
-              </Button>
-            </DropdownMenuTrigger>
+              </Button>} />
             <DropdownMenuContent align="end" className="w-52">
-              <DropdownMenuItem onSelect={() => copy(memory.id, "id")}>
+              <DropdownMenuItem onClick={() => copy(memory.id, "id")}>
                 <CopyIcon /> Copy id
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => copy(`[[${memory.id}]]`, "wikilink")}>
+              <DropdownMenuItem onClick={() => copy(`[[${memory.id}]]`, "wikilink")}>
                 <LinkIcon /> Copy wikilink
               </DropdownMenuItem>
               {memory.path && (
-                <DropdownMenuItem onSelect={() => copy(memory.path ?? "", "path")}>
+                <DropdownMenuItem onClick={() => copy(memory.path ?? "", "path")}>
                   <FileIcon /> Copy file path
                 </DropdownMenuItem>
               )}
               <DropdownMenuSeparator />
-              <DropdownMenuItem variant="destructive" onSelect={() => forget.mutate(memory)}>
+              <DropdownMenuItem variant="destructive" onClick={() => forget.mutate(memory)}>
                 <Trash2Icon /> Forget
                 <DropdownMenuShortcut>
                   <Kbd keys="mod+backspace" />
@@ -295,12 +295,10 @@ export function MemoryDetail({ id, all = [], onClose, onNavigate, className }: M
 
 function PanelBar({ children, onClose }: { children?: ReactNode; onClose: () => void }) {
   return (
-    <div className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
+    <PaneHeader>
       {children}
-      <Button variant="ghost" size="icon-sm" className={children ? "" : "ml-auto"} onClick={onClose} aria-label="Close">
-        <XIcon />
-      </Button>
-    </div>
+      <CloseButton className={children ? undefined : "ml-auto"} onClick={onClose} />
+    </PaneHeader>
   );
 }
 
@@ -418,20 +416,18 @@ function ExpiryEditor({ memory, now, onSet }: { memory: Memory; now: Date; onSet
         />
       ) : (
         <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="xs" className="text-muted-foreground">
+          <DropdownMenuTrigger render={<Button variant="ghost" size="xs" className="text-muted-foreground">
               Change
-            </Button>
-          </DropdownMenuTrigger>
+            </Button>} />
           <DropdownMenuContent align="start">
-            <DropdownMenuItem onSelect={() => onSet("7d")}>In 1 week</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => onSet("30d")}>In 30 days</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => onSet("90d")}>In 90 days</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => setCustom(true)}>Custom…</DropdownMenuItem>
+            <DropdownMenuItem onClick={() => onSet("7d")}>In 1 week</DropdownMenuItem>
+            <DropdownMenuItem onClick={() => onSet("30d")}>In 30 days</DropdownMenuItem>
+            <DropdownMenuItem onClick={() => onSet("90d")}>In 90 days</DropdownMenuItem>
+            <DropdownMenuItem onClick={() => setCustom(true)}>Custom…</DropdownMenuItem>
             {memory.expires && (
               <>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem onSelect={() => onSet("none")}>Never expire</DropdownMenuItem>
+                <DropdownMenuItem onClick={() => onSet("none")}>Never expire</DropdownMenuItem>
               </>
             )}
           </DropdownMenuContent>
