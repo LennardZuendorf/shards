@@ -23,8 +23,12 @@ use tauri_plugin_dialog::{
 use tauri_plugin_opener::OpenerExt;
 
 mod agent;
+mod preview;
 
-struct AppState(Arc<DesktopBridge>);
+struct AppState {
+    bridge: Arc<DesktopBridge>,
+    default_vault: PathBuf,
+}
 
 const QUIT_ITEM: &str = "shards-quit";
 
@@ -89,7 +93,7 @@ fn request_close(window: &Window) {
     if unsaved.asking.swap(true, Ordering::AcqRel) {
         return;
     }
-    let bridge = window.state::<AppState>().0.clone();
+    let bridge = window.state::<AppState>().bridge.clone();
     let target = window.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let active = bridge.begin_close();
@@ -118,7 +122,10 @@ fn replace_quit_item(app: &AppHandle) -> tauri::Result<()> {
             first.append(&MenuItem::with_id(
                 app,
                 QUIT_ITEM,
-                "Quit Shards",
+                format!(
+                    "Quit {}",
+                    app.config().product_name.as_deref().unwrap_or("Shards")
+                ),
                 true,
                 Some("CmdOrCtrl+Q"),
             )?)?;
@@ -150,7 +157,7 @@ async fn shards_call(
     tool: String,
     args: Value,
 ) -> Result<Value, CallError> {
-    let bridge = state.0.clone();
+    let bridge = state.bridge.clone();
     // `SHARDS_DESKTOP_TRACE=1`: one stderr line per call, so a headless smoke run can prove the
     // page loaded under the CSP and reached Rust through the capability.
     if std::env::var_os("SHARDS_DESKTOP_TRACE").is_some() {
@@ -172,7 +179,7 @@ async fn shards_open(
     path: String,
     with: String,
 ) -> Result<(), CallError> {
-    let bridge = state.0.clone();
+    let bridge = state.bridge.clone();
     let real = tauri::async_runtime::spawn_blocking(move || bridge.openable_path(&path))
         .await
         .map_err(|e| unknown(e.to_string()))??;
@@ -190,8 +197,8 @@ async fn shards_open(
 #[tauri::command]
 fn shards_setup_status(state: tauri::State<'_, AppState>) -> Value {
     json!({
-        "configured": state.0.configured(),
-        "default_vault": shards_host::desktop_bridge::default_vault().display().to_string(),
+        "configured": state.bridge.configured(),
+        "default_vault": state.default_vault.display().to_string(),
         "env_vault": env_vault(),
     })
 }
@@ -203,7 +210,7 @@ async fn shards_setup(
     vault: String,
     name: String,
 ) -> Result<Value, CallError> {
-    let bridge = state.0.clone();
+    let bridge = state.bridge.clone();
     let vault = tauri::async_runtime::spawn_blocking(move || {
         bridge.first_run(&PathBuf::from(vault), &name, env_vault().as_deref())
     })
@@ -246,11 +253,11 @@ async fn host_pick_vault(
     state: tauri::State<'_, AppState>,
 ) -> Result<Value, CallError> {
     // Before the dialog: a choice that cannot take effect is not offered.
-    state.0.can_change_vault(env_vault().as_deref())?;
+    state.bridge.can_change_vault(env_vault().as_deref())?;
     let Some(folder) = pick_folder(&app).await? else {
         return Ok(Value::Null);
     };
-    let bridge = state.0.clone();
+    let bridge = state.bridge.clone();
     let vault = tauri::async_runtime::spawn_blocking(move || {
         bridge.change_vault(&folder, env_vault().as_deref())
     })
@@ -268,6 +275,14 @@ fn focus_main(app: &AppHandle) {
 }
 
 pub fn run() {
+    let context = tauri::generate_context!();
+    let preview = context.config().identifier == preview::IDENTIFIER;
+    if preview {
+        if let Err(error) = preview::prepare_launch() {
+            eprintln!("Shards Preview startup: {error}");
+            std::process::exit(1);
+        }
+    }
     let config = std::env::var_os("SHARDS_CONFIG_PATH").map(PathBuf::from);
     let mut builder = tauri::Builder::default();
     // single-instance must be the first plugin: a second launch focuses the running window.
@@ -294,8 +309,13 @@ pub fn run() {
         })
         .setup(move |app| {
             let handle = app.handle().clone();
-            // $SHARDS_VAULT wins, else the config: the one choice the CLI and agents share.
-            // Nothing else is remembered, so an old desktop.json cannot override it.
+            let (config, default_vault) = if preview {
+                let (config, vault) = preview::paths(&app.path().home_dir()?)?;
+                (Some(config), vault)
+            } else {
+                (config, shards_host::desktop_bridge::default_vault())
+            };
+            // Stable follows the CLI and agent vault override. Preview starts without it.
             let vault = env_vault().map(PathBuf::from);
             let bridge = DesktopBridge::new(config.as_deref(), move |event| match event {
                 BridgeEvent::Changed(change) => {
@@ -308,7 +328,10 @@ pub fn run() {
             if let Err(error) = bridge.select(vault.as_deref()) {
                 eprintln!("vault daemon connection: {error:?}");
             }
-            app.manage(AppState(bridge));
+            app.manage(AppState {
+                bridge,
+                default_vault,
+            });
             if cfg!(target_os = "macos") {
                 if let Err(error) = replace_quit_item(app.handle()) {
                     eprintln!("quit menu item: {error}");
@@ -326,7 +349,7 @@ pub fn run() {
             shards_pick_folder,
             shards_set_unsaved
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .unwrap_or_else(|e| eprintln!("tauri: {e}"));
 }
 

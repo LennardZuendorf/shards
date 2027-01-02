@@ -1,7 +1,10 @@
-# The same checks CI runs. https://taskfile.dev; each task is `node scripts/check.ts <name>`.
+# Local development and CI checks. https://taskfile.dev
 version: '3'
 
 tasks:
+  preview:
+    desc: Build, install and launch Shards Preview alongside Shards on macOS
+    cmd: node scripts/release/preview.mjs
   check:
     desc: What a PR runs for your changes (`task check -- --all` for everything)
     cmd: node scripts/check.ts {{.CLI_ARGS}}

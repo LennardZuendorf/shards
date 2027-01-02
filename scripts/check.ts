@@ -170,6 +170,9 @@ function macos(testedAlready = false) {
     pnpm(APP, 'build');
     run('node', ['scripts/release/desktop.mjs', 'stage']);
   }
+  if (shell && has('release') && process.env.RUNNER_ENVIRONMENT === 'github-hosted') {
+    run('node', ['--test', 'scripts/release/preview.test.mjs']);
+  }
   const scope = shell ? (has('rust') ? ['--workspace'] : ['-p', 'shards-desktop']) : ['--workspace', '--exclude', 'shards-desktop'];
   if (!shell && !has('rust')) return;
   run('cargo', ['clippy', ...scope, '--all-targets', '--locked', '--', '-D', 'warnings']);

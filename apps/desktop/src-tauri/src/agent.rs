@@ -75,7 +75,7 @@ pub(crate) async fn shards_agent(
         return Err(unknown("native agent control requires the main window"));
     }
     request.validate()?;
-    let bridge = state.0.clone();
+    let bridge = state.bridge.clone();
     if !matches!(request.op, Operation::Link) {
         let request = serde_json::to_value(request).map_err(|error| unknown(error.to_string()))?;
         return tauri::async_runtime::spawn_blocking(move || bridge.agent(&request))

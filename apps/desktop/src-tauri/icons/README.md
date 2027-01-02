@@ -18,3 +18,14 @@ Keep the SVG source. Do not replace generated PNG, ICNS or ICO files individuall
 browser-tab colors. The favicon stays untiled so it remains legible at 16 pixels.
 
 Working on the app: [Shards desktop](../../README.md).
+
+## Shards Preview
+
+The macOS Preview build uses the teal play badge in `preview/app-icon.svg`.
+To regenerate only its macOS bundle and window icons from the repository root:
+
+```sh
+OUT=$(mktemp -d)
+pnpm -C apps/desktop tauri icon src-tauri/icons/preview/app-icon.svg --output "$OUT"
+cp "$OUT/icon.icns" "$OUT/icon.png" apps/desktop/src-tauri/icons/preview/
+```
