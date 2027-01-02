@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentSnapshot } from "@/lib/api/native-agent";
+import { hasUnsaved } from "@/lib/unsaved";
 import type { HostStatus } from "@/lib/types";
 import { HandoffComposer } from "./HandoffComposer";
 import { useOpenHandoff } from "./handoff-context";
@@ -233,6 +234,7 @@ describe("native chat", () => {
     expect(request?.prompt).not.toContain("/work");
     expect(sheet()?.querySelector("[data-native-transcript]")?.textContent).toContain("The revised estimate is ready.");
     expect(message()?.value).toBe("");
+    expect(hasUnsaved()).toBe(false);
   });
 
   it("streams across closing and keeps turns in order for follow-up", async () => {
@@ -270,6 +272,40 @@ describe("native chat", () => {
     await click(button("Send", sheet()!));
     await act(async () => vi.waitFor(() => expect(current.text).toBe("Second answer")));
     expect(sheet()?.querySelector("[data-native-transcript]")?.textContent).toMatch(/First question.*First confirmed answer.*Second question.*Second answer/s);
+  });
+
+  it("registers an unsent message even after chat closes", async () => {
+    desktop(() => snapshot());
+    await render(currentHost);
+    await click(button("Toolbar"));
+    expect(hasUnsaved()).toBe(false);
+    await type("A draft with no linked adapter");
+    await click(button("Close", sheet()!));
+    expect(hasUnsaved()).toBe(true);
+    await click(button("Toolbar"));
+    await type("   ");
+    expect(hasUnsaved()).toBe(false);
+  });
+
+  it("keeps a removed role’s name on its existing conversation", async () => {
+    let current = snapshot();
+    const planner = { ...currentHost, agent_roles: [{ name: "planner", skills: [] }] };
+    desktop((request) => {
+      if (request.op === "link") current = snapshot({ ...linked, state: "linked" });
+      if (request.op === "ask") current = snapshot({ ...linked, state: "ready", requestId: request.requestId, turn: 1, text: "Planning response" });
+      return current;
+    });
+    await render(planner);
+    await click(button("Toolbar"));
+    await chooseRecipient("planner");
+    await click(button("Link adapter", sheet()!));
+    await type("What comes next?");
+    await click(button("Send", sheet()!));
+    await render({ ...planner, agent_roles: [] });
+    const conversation = sheet()?.querySelector("[data-native-transcript]");
+    expect(conversation?.textContent).toMatch(/planner.*Planning response/s);
+    expect(conversation?.textContent).not.toContain("Shards Assistant");
+    expect(button("Send", sheet()!).disabled).toBe(true);
   });
 
   it("checks expiry while a ready conversation is visible", async () => {

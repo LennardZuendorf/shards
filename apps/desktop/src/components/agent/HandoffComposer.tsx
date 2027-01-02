@@ -10,6 +10,7 @@ import type { AgentRole, HostStatus } from "@/lib/types";
 import { supportsNativeAgent } from "@/lib/api/native-agent";
 import { runtime } from "@/lib/transport";
 import { isMac } from "@/lib/hotkeys";
+import { useUnsaved } from "@/lib/unsaved";
 import { cn } from "@/lib/utils";
 import { NativeChat } from "./NativeChat";
 import { canSend, useNativeChat } from "./native-chat";
@@ -43,6 +44,7 @@ export function HandoffComposer({
 }) {
   const [session, setSession] = useState<Session | null>(null);
   const [drafts, setDrafts] = useState<Record<string, SavedDraft>>({});
+  useUnsaved("agent-message:", Object.values(drafts).some(({ message }) => !!message.trim()));
   const nextRequest = useRef(0);
   const messageRef = useRef<HTMLTextAreaElement>(null);
   // Refetch returns before the query observer may have published the same snapshot.
@@ -336,7 +338,7 @@ function DraftEditor({
     return <NativeChat
       store={chat}
       role={roleName}
-      recipient={roleLabel(role)}
+      recipient={unavailable ? roleName : roleLabel(role)}
       unavailable={unavailable}
       controls={controls}
       ready={enabled}
