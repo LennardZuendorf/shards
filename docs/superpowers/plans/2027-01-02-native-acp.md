@@ -15,6 +15,6 @@
 ### Task 3: Native chat
 **Notes:** docs/spec/decisions/agent-experience.md, docs/spec/decisions/agent-runs.md
 
-- [ ] Implement chat inside the desktop composer with linking, turn history, partial output, stop, re-entry and stale response guards. Cover UI with Vitest and build. Document and verify a local text-only adapter and setup.
+- [x] Implement chat inside the desktop composer with linking, turn history, partial output, stop, re-entry and stale response guards. Cover UI with Vitest and build. Document and verify a local text-only adapter and setup.
 
 **Approved:** 2027-01-02 "Approved, go ahead with the native control operations. I want actual ACP chat and agent execution inside Shards, not clipboard handoffs. Use vibe task and subagents, stack on #324 and keep fixing and re-reviewing until clean."
