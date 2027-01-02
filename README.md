@@ -127,10 +127,11 @@ More: [dates and recurrence](docs/cli-reference.md#dates-and-recurrence).
 
 ### Hand work to agents
 
-In the desktop app, open **Prepare handoff** from the toolbar, command menu, Agents, or with
-Cmd/Ctrl+J. Choose **Ask**, **Research**, or **Review**, then preview and copy the message to
-paste into an agent session. **Ask about task** attaches a removable excerpt. Copying neither
-sends a message nor changes or claims a task. [Workspace and handoff guide](docs/workspaces.md#prepare-a-handoff)
+In the desktop app, open **Chat** with Cmd/Ctrl+J, choose a recipient, and link a trusted local
+text-only ACP adapter. Send a message to stream a reply, then follow up in the same session.
+**Ask about task** attaches a removable excerpt. The browser preview and older hosts offer
+**Prepare handoff** for copying a draft into an external session.
+[Native chat and local Ollama setup](docs/workspaces.md#chat-in-the-desktop-app)
 
 Assign a task to an agent, or let agents pull the next one that is ready. Start the session
 yourself, or [schedule it](docs/agent-tasks.md) to check its queue. A claim belongs to one agent at
