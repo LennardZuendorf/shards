@@ -5,7 +5,7 @@
 ### Task 1: Interactive execution
 **Notes:** docs/spec/decisions/agent-execution.md, docs/spec/decisions/agent-runs.md
 
-- [ ] Extend src/acp.rs and crates/shards-host/src/agent_sessions.rs for a long-lived session with bounded per-turn I/O and incremental text. Add daemon-owned conversation manager, slot/expiry/cancellation tests and a two-prompt scripted peer. Run cargo test -p shards-host --lib and cargo test -p shards --lib acp.
+- [x] Extend src/acp.rs and crates/shards-host/src/agent_sessions.rs for a long-lived session with bounded per-turn I/O and incremental text. Add daemon-owned conversation manager, slot/expiry/cancellation tests and a two-prompt scripted peer. Run cargo test -p shards-host --lib and cargo test -p shards --lib acp.
 
 ### Task 2: Local controls
 **Notes:** docs/spec/decisions/agent-execution.md, docs/spec/tech/architecture/tech-resident-core-compatibility.md, docs/spec/decisions/agent-workspaces.md

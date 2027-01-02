@@ -220,3 +220,31 @@ fn rejects_missing_or_non_string_visible_text_for_the_current_session() {
         ));
     }
 }
+
+#[test]
+fn bounds_traffic_without_visible_text() {
+    let mut replies = Vec::new();
+    replies.extend_from_slice(
+        concat!(
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":1}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"ours\"}}\n",
+        )
+        .as_bytes(),
+    );
+    let update = json!({"jsonrpc":"2.0","method":"session/update","params":{
+        "sessionId":"ours","update":{"sessionUpdate":"agent_thought_chunk", "content":{
+            "type":"text", "text":"x".repeat(512 * 1024)
+        }}
+    }});
+    let update = format!("{update}\n");
+    for _ in 0..40 {
+        replies.extend_from_slice(update.as_bytes());
+    }
+    replies.extend_from_slice(
+        b"{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"stopReason\":\"end_turn\"}}\n",
+    );
+    assert!(matches!(
+        run_script(&replies, &mut Vec::new(), "Hi"),
+        Err(Error::TrafficLimit)
+    ));
+}

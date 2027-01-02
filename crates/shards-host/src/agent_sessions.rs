@@ -1,4 +1,4 @@
-//! One local ACP turn for a trusted Rust caller. Process groups assist cleanup and do
+//! Local ACP sessions for trusted Rust callers. Process groups assist cleanup and do
 //! not confine an adapter running with the same OS identity.
 
 use std::cell::Cell;
@@ -10,15 +10,18 @@ use std::os::fd::AsFd;
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use rustix::fs::{fcntl_getfl, fcntl_setfl, OFlags};
 use rustix::process::{kill_process_group, Pid, Signal};
 use shards::acp::{self, StopReason};
+
+mod conversation;
+pub use conversation::Conversation;
 
 const MAX_ACTIVE: usize = 2;
 const MAX_TURN: Duration = Duration::from_secs(15 * 60);
@@ -66,7 +69,7 @@ impl PreparedBinding {
         })
     }
 
-    fn validate(&self) -> Result<(), SessionError> {
+    pub fn validate(&self) -> Result<(), SessionError> {
         match (self.validate_executable(), self.validate_cwd()) {
             (Ok(true), Ok(true)) => Ok(()),
             _ => Err(SessionError::BindingChanged),
@@ -180,7 +183,7 @@ pub enum SessionError {
 /// Owns the process slots. The trusted host should share one supervisor across its callers.
 #[derive(Default)]
 pub struct Supervisor {
-    active: Mutex<HashSet<String>>,
+    active: Arc<Mutex<HashSet<String>>>,
 }
 
 impl Supervisor {
@@ -192,40 +195,19 @@ impl Supervisor {
         limit: Duration,
         cancellation: &Cancellation,
     ) -> Result<Turn, SessionError> {
-        let control = Control {
-            deadline: Instant::now() + limit.min(MAX_TURN),
-            cancellation,
-            output_exceeded: Cell::new(false),
-        };
+        let control = Control::new(Instant::now() + limit.min(MAX_TURN), cancellation);
         control.check()?;
         let _slot = self.reserve(&binding.identity)?;
-        binding.validate()?;
-        control.check()?;
-        let mut child = RunningChild(binding.spawn()?);
-        let input = child.0.stdout.take().ok_or_else(missing_pipe)?;
-        let output = child.0.stdin.take().ok_or_else(missing_pipe)?;
-        let input = BufReader::new(Pipe::new(input, &control)?);
-        let output = Pipe::new(output, &control)?;
-
+        acp::validate_prompt(prompt)?;
+        let (_child, mut session) = open_session(binding, &control)?;
         let mut text = String::new();
-        let result = acp::run_turn(input, output, &binding.cwd, prompt, |chunk| {
-            if !control.output_exceeded.get() {
-                if chunk.len() > MAX_TEXT - text.len() {
-                    control.output_exceeded.set(true);
-                } else {
-                    text.push_str(chunk);
-                }
-            }
-        });
-        drop(child);
-        control.check()?;
-        Ok(Turn {
-            text,
-            stop_reason: result?,
-        })
+        let stop_reason = prompt_session(&mut session, &control, prompt, |chunk| {
+            control.append_text(&mut text, chunk);
+        })?;
+        Ok(Turn { text, stop_reason })
     }
 
-    fn reserve<'a>(&'a self, identity: &'a str) -> Result<Slot<'a>, SessionError> {
+    fn reserve(&self, identity: &str) -> Result<Slot, SessionError> {
         let mut active = self.active.lock().map_err(|_| SessionError::Unavailable)?;
         if active.contains(identity) {
             return Err(SessionError::IdentityBusy);
@@ -235,21 +217,21 @@ impl Supervisor {
         }
         active.insert(identity.to_owned());
         Ok(Slot {
-            supervisor: self,
-            identity,
+            active: Arc::clone(&self.active),
+            identity: identity.to_owned(),
         })
     }
 }
 
-struct Slot<'a> {
-    supervisor: &'a Supervisor,
-    identity: &'a str,
+struct Slot {
+    active: Arc<Mutex<HashSet<String>>>,
+    identity: String,
 }
 
-impl Drop for Slot<'_> {
+impl Drop for Slot {
     fn drop(&mut self) {
-        if let Ok(mut active) = self.supervisor.active.lock() {
-            active.remove(self.identity);
+        if let Ok(mut active) = self.active.lock() {
+            active.remove(&self.identity);
         }
     }
 }
@@ -270,18 +252,64 @@ fn missing_pipe() -> io::Error {
     io::Error::other("missing private ACP pipe")
 }
 
+type Session<'a> = acp::Session<BufReader<Pipe<'a, ChildStdout>>, Pipe<'a, ChildStdin>>;
+
+fn open_session<'a>(
+    binding: &PreparedBinding,
+    control: &'a Control<'a>,
+) -> Result<(RunningChild, Session<'a>), SessionError> {
+    binding.validate()?;
+    control.check()?;
+    let mut child = RunningChild(binding.spawn()?);
+    let input = child.0.stdout.take().ok_or_else(missing_pipe)?;
+    let output = child.0.stdin.take().ok_or_else(missing_pipe)?;
+    let input = BufReader::new(Pipe::new(input, control)?);
+    let output = Pipe::new(output, control)?;
+    let session = acp::Session::open(input, output, &binding.cwd);
+    control.check()?;
+    Ok((child, session?))
+}
+
+fn prompt_session(
+    session: &mut Session<'_>,
+    control: &Control<'_>,
+    prompt: &str,
+    on_text: impl FnMut(&str),
+) -> Result<StopReason, SessionError> {
+    control.check()?;
+    let result = session.prompt(prompt, on_text);
+    control.check()?;
+    Ok(result?)
+}
+
 struct Control<'a> {
-    deadline: Instant,
+    deadline: Cell<Instant>,
     cancellation: &'a Cancellation,
     output_exceeded: Cell<bool>,
 }
 
-impl Control<'_> {
+impl<'a> Control<'a> {
+    fn new(deadline: Instant, cancellation: &'a Cancellation) -> Self {
+        Self {
+            deadline: Cell::new(deadline),
+            cancellation,
+            output_exceeded: Cell::new(false),
+        }
+    }
+
+    fn append_text(&self, text: &mut String, chunk: &str) {
+        if chunk.len() > MAX_TEXT - text.len() {
+            self.output_exceeded.set(true);
+        } else if !self.output_exceeded.get() {
+            text.push_str(chunk);
+        }
+    }
+
     fn check(&self) -> Result<(), SessionError> {
         if self.cancellation.0.load(Ordering::Relaxed) {
             return Err(SessionError::Cancelled);
         }
-        if Instant::now() >= self.deadline {
+        if Instant::now() >= self.deadline.get() {
             return Err(SessionError::DeadlineExceeded);
         }
         if self.output_exceeded.get() {
@@ -312,6 +340,7 @@ impl<T> Pipe<'_, T> {
                     PIPE_RETRY.min(
                         self.control
                             .deadline
+                            .get()
                             .saturating_duration_since(Instant::now()),
                     ),
                 ),
