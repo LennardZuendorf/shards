@@ -2,6 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AgentSnapshot } from "@/lib/api/native-agent";
 import type { HostStatus } from "@/lib/types";
 import { HandoffComposer } from "./HandoffComposer";
 import { useOpenHandoff } from "./handoff-context";
@@ -196,7 +197,7 @@ it("requires a fresh task entry when the request opened before the binding was a
 });
 
 describe("native chat", () => {
-  const snapshot = (patch: Record<string, unknown> = {}) => ({
+  const snapshot = (patch: Partial<AgentSnapshot> = {}): AgentSnapshot => ({
     state: "unlinked", turn: 0, text: "", linkId: null, requestId: null, adapter: null, reason: null, error: null, ...patch,
   });
   const linked = { linkId: "link-1", adapter: "/local/adapter" };
