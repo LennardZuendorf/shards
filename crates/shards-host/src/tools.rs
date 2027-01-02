@@ -487,7 +487,15 @@ fn status(src: &Sources) -> Result<Json> {
         "scratch": scratch::summary(&cfg).files,
         "assets": shards::domain::assets::summary(&cfg).count,
     });
+    let agent_roles: Vec<_> = shards::domain::agents::names(&cfg)
+        .into_iter()
+        .filter_map(|name| {
+            let folder = cfg.agents_dir.as_deref()?.join(&name);
+            Some(json!({"name": name, "skills": shards::domain::agents::skills(&folder)}))
+        })
+        .collect();
     Ok(json!({
+        "agent_roles": agent_roles,
         "vault": cfg.vault().display().to_string(),
         "agents_dir": cfg.agents_dir.as_ref().map(|p| p.display().to_string()),
         "config_path": src.config_path().display().to_string(),

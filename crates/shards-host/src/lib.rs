@@ -9,6 +9,7 @@
     clippy::string_slice
 )]
 
+pub mod agent_sessions;
 mod avatar;
 mod binding;
 pub mod core_service;

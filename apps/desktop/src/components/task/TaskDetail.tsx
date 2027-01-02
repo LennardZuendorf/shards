@@ -7,8 +7,9 @@ import type { IconComponent } from "@/components/shared/ShardsIcon";
  * a fields grid, subtasks, blockers, activity with comments, and a metadata footer.
  */
 import { HarnessChip } from "@/components/agent/HarnessChip";
+import { useOpenHandoff } from "@/components/agent/handoff-context";
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronRightIcon, CopyIcon, EllipsisIcon, FileIcon, FlagIcon, InboxIcon, LinkIcon, PencilIcon, SendHorizontalIcon, XIcon } from "lucide-react";
+import { ChevronRightIcon, CopyIcon, EllipsisIcon, FileIcon, FlagIcon, InboxIcon, LinkIcon, MessageSquareIcon, PencilIcon, SendHorizontalIcon, XIcon } from "lucide-react";
 import { TargetIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -168,6 +169,7 @@ function DetailActions({ task, actions }: { task: Task; actions: TaskActions }) 
 
 function Loaded({ task, onClose }: { task: Task; onClose: () => void }) {
   const actions = useTaskActions();
+  const openHandoff = useOpenHandoff();
   const projects = useProjectMap();
   const project = task.project ? projects.get(task.project) : null;
   const done = task.status === "done" || task.status === "cancelled";
@@ -182,6 +184,14 @@ function Loaded({ task, onClose }: { task: Task; onClose: () => void }) {
         <TaskMenuItems task={task} actions={actions} kind="dropdown" />
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+  const askAboutTask = (
+    <Tooltip>
+      <TooltipTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Ask about task" aria-haspopup="dialog" className="text-muted-foreground" onClick={() => openHandoff({ task })}>
+        <MessageSquareIcon />
+      </Button>} />
+      <TooltipContent side="bottom">Ask about task</TooltipContent>
+    </Tooltip>
   );
 
   const header = (
@@ -208,7 +218,7 @@ function Loaded({ task, onClose }: { task: Task; onClose: () => void }) {
   );
 
   return (
-    <Shell onClose={onClose} header={header} actions={<>{moreActions}{task.path ? <OpenInButton absPath={task.path} compact /> : null}</>} footer={done ? null : <DetailActions task={task} actions={actions} />}>
+    <Shell onClose={onClose} header={header} actions={<>{askAboutTask}{moreActions}{task.path ? <OpenInButton absPath={task.path} compact /> : null}</>} footer={done ? null : <DetailActions task={task} actions={actions} />}>
       <div className="px-5 pt-5 pb-3">
         {task.parent && <ParentCrumb id={task.parent} />}
         <div className="flex items-start gap-3">

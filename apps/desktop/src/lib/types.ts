@@ -269,6 +269,8 @@ export interface HostStatus {
   vault: string;
   /** Effective agent directory; absent on an older host, null when disabled. */
   agents_dir?: string | null;
+  /** Discovered role names and role-relative skill paths. Older hosts omit this field. */
+  agent_roles?: AgentRole[];
   config_path: string | null;
   me: string | null;
   version: string;
@@ -276,6 +278,11 @@ export interface HostStatus {
   counts: Partial<Record<SpaceName, number>>;
   /** Nearest folder at or above the vault holding `.obsidian/`; absent on an older host. */
   obsidian_vault?: string | null;
+}
+
+export interface AgentRole {
+  name: string;
+  skills: string[];
 }
 
 /** One Markdown file in the notes space (`host_notes_browse`): Shards notes and foreign files. */

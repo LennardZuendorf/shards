@@ -1088,6 +1088,42 @@ fn status_reports_effective_agents_directory() {
 }
 
 #[test]
+fn status_reports_discovered_roles_and_skill_paths() {
+    let v = vault();
+    let sibling = v.root.parent().unwrap().join("agent homes");
+    for path in [
+        "zeta/skills/z/SKILL.md",
+        "alpha/.claude/skills/c/SKILL.md",
+        "alpha/.agents/skills/a/SKILL.md",
+        "alpha/skills/b/SKILL.md",
+    ] {
+        let file = sibling.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "private manifest contents").unwrap();
+    }
+    std::fs::write(sibling.join("alpha/AGENTS.md"), "role").unwrap();
+    std::fs::write(sibling.join("zeta/CLAUDE.md"), "role").unwrap();
+    let original = read(&v.cfg);
+    std::fs::write(
+        &v.cfg,
+        format!(
+            "{original}\n[agents]\ndir = {:?}\n",
+            sibling.display().to_string()
+        ),
+    )
+    .unwrap();
+    assert_eq!(
+        v.value("host_status", json!({}))["agent_roles"],
+        json!([
+            {"name": "alpha", "skills": [".agents/skills/a/SKILL.md", ".claude/skills/c/SKILL.md", "skills/b/SKILL.md"]},
+            {"name": "zeta", "skills": ["skills/z/SKILL.md"]}
+        ])
+    );
+    std::fs::write(&v.cfg, format!("{original}\n[agents]\ndir = false\n")).unwrap();
+    assert_eq!(v.value("host_status", json!({}))["agent_roles"], json!([]));
+}
+
+#[test]
 fn members_shape_merges_config_roster_and_vault() {
     let v = vault();
     let t = v.task("Agent work", json!({ "owner": "maya" }));
