@@ -22,8 +22,11 @@ import type { Task } from "./types";
 import { ALL_GROUPS, ALPHA_SECTIONS, DIRS, FILTER_SETS, NOW, OPEN_IDS, POOL, REP_NONE, REP_TIMED, SORTS, buildViewFixtures, ids, line, memberName, metaOf, SIDEBAR_PROJECTS, treeDigest, type ViewFixture } from "./golden-fixtures";
 
 // Every time-dependent label reads the fixture `now` (ctx.now), never the wall clock — see the
-// day-header and Today drop path in group-specs.ts. Nothing is faked here on purpose: if a label
-// path goes back to `new Date()` the recorded bytes stop matching at the next year boundary.
+// day-header and Today drop path in group-specs.ts. The view goldens below run on the real clock
+// with no fake timers installed at file scope, so a label path that falls back to `new Date()`
+// renders today's date instead of the recorded one and the bytes stop matching — the regression the
+// "wall-clock independent" guard pins down. The clock is frozen only inside the "pure functions
+// golden" probes (their own beforeAll/afterAll) and inside the guard, each scoped to its own test.
 
 beforeEach(() => {
   resetLocalePrefs();
@@ -96,11 +99,15 @@ describe("golden fixtures", () => {
 
   it("rebuild identically (deterministic)", () => {
     const shape = (view: ViewFixture) => view.delivered.map((g) => [g.key, g.title, g.label, ids(g.tasks)]);
-    vi.setSystemTime(new Date(2028, 0, 1));
+    // Rebuilding under another year must give the same shape, so the fixtures may not read the wall
+    // clock. Fake timers are installed and removed inside this test only: a bare `setSystemTime`
+    // without fake timers would mock `Date` and leave it pinned for the rest of the file, silently
+    // freezing the view goldens below.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(2028, 0, 1) });
     try {
       expect(buildViewFixtures().map(shape)).toEqual(views.map(shape));
     } finally {
-      vi.setSystemTime(NOW);
+      vi.useRealTimers();
     }
   });
 });
