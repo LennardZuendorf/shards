@@ -298,6 +298,9 @@ export function SettingsView() {
                   <Row label="Vault folder" mono copyValue={s?.vault}>
                     {s?.vault ?? <span className="font-sans text-muted-foreground">Not reported by this host</span>}
                   </Row>
+                  <Row label="Agents folder" mono copyValue={s?.agents_dir}>
+                    {s?.agents_dir === null ? <span className="font-sans text-muted-foreground">Disabled</span> : s?.agents_dir ?? <span className="font-sans text-muted-foreground">Not reported by this host</span>}
+                  </Row>
                   <Row label="Config file" mono copyValue={s?.config_path}>
                     {s?.config_path ?? <span className="font-sans text-muted-foreground">{s ? "Defaults (no file)" : "Not reported by this host"}</span>}
                   </Row>

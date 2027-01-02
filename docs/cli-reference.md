@@ -249,8 +249,7 @@ agent show NAME
 agent new  NAME
 ```
 
-Agent folders live in `agents/` beside the spaces. `new` creates the standard files that are missing and
-overwrites nothing. See [Workspaces](workspaces.md).
+Agent folders default to `agents/` in the workspace; a configured directory can live elsewhere. `show` lists discovered skill manifests, and `new` creates missing standard files without overwriting anything. See [Workspaces](workspaces.md).
 
 ## `shards search`
 

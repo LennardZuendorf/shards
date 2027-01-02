@@ -267,6 +267,8 @@ export interface Project {
 
 export interface HostStatus {
   vault: string;
+  /** Effective agent directory; absent on an older host, null when disabled. */
+  agents_dir?: string | null;
   config_path: string | null;
   me: string | null;
   version: string;

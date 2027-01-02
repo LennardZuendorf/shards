@@ -90,6 +90,34 @@ describe("settings load states", () => {
     expect(refetch).toHaveBeenCalled();
   });
 
+  it.each([
+    ["/agent homes", "/agent homes"],
+    [null, "Disabled"],
+    [undefined, "Not reported by this host"],
+  ])("shows agent storage %s", async (agentsDir, expected) => {
+    s.status = { data: { vault: "/fixture", spaces: {}, counts: {}, agents_dir: agentsDir }, isLoading: false, refetch };
+    s.members = { data: [], isPending: false, isLoading: false, isError: false, refetch };
+    await mount();
+    const row = [...host.querySelectorAll("#settings-vault div")].find((el) => el.textContent?.startsWith("Agents folder") && el.textContent?.includes(expected));
+    expect(row).toBeDefined();
+    const button = row?.querySelector("button");
+    if (agentsDir != null) {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      const descriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+      try {
+        expect(button).not.toBeNull();
+        await act(async () => button!.click());
+        expect(writeText).toHaveBeenCalledWith(agentsDir);
+      } finally {
+        if (descriptor) Object.defineProperty(navigator, "clipboard", descriptor);
+        else Reflect.deleteProperty(navigator, "clipboard");
+      }
+    } else {
+      expect(button).toBeNull();
+    }
+  });
+
   it("shows the daemon upgrade message and withholds the remote credential shortcut", async () => {
     s.status = { data: { vault: "/fixture", spaces: {}, counts: {} }, isLoading: false, refetch };
     s.members = { data: [], isPending: false, isLoading: false, isError: false, refetch };

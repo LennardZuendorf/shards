@@ -81,6 +81,7 @@ pub fn run(ctx: &mut Ctx, sub: AgentSub) -> Result<()> {
                         "name": name,
                         "path": folder.display().to_string(),
                         "files": files,
+                        "skills": agents::skills(&folder),
                         "routines": routines,
                         "tasks": tasks,
                     })
@@ -94,6 +95,9 @@ pub fn run(ctx: &mut Ctx, sub: AgentSub) -> Result<()> {
             }
             out::line(&folder.display().to_string());
             out::line(&format!("files: {}", files.join(" ")));
+            for skill in agents::skills(&folder) {
+                out::line(&format!("skill: {skill}"));
+            }
             for routine in routines {
                 out::line(&format!(
                     "routine: {}\t{}",

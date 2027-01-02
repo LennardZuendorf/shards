@@ -489,6 +489,7 @@ fn status(src: &Sources) -> Result<Json> {
     });
     Ok(json!({
         "vault": cfg.vault().display().to_string(),
+        "agents_dir": cfg.agents_dir.as_ref().map(|p| p.display().to_string()),
         "config_path": src.config_path().display().to_string(),
         "me": acting_identity(&cfg, &hc),
         "version": shards::VERSION,

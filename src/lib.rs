@@ -12,6 +12,7 @@
     clippy::string_slice
 )]
 
+pub mod acp;
 pub mod cli;
 pub mod config;
 pub mod core_client;

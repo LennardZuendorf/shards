@@ -1060,6 +1060,34 @@ fn status_shape() {
 }
 
 #[test]
+fn status_reports_effective_agents_directory() {
+    let v = vault();
+    assert_eq!(
+        v.value("host_status", json!({}))["agents_dir"],
+        json!(v.root.join("agents"))
+    );
+    let sibling = v.root.parent().unwrap().join("agent homes");
+    let original = read(&v.cfg);
+    std::fs::write(
+        &v.cfg,
+        format!(
+            "{original}\n[agents]\ndir = {:?}\n",
+            sibling.display().to_string()
+        ),
+    )
+    .unwrap();
+    assert_eq!(
+        v.value("host_status", json!({}))["agents_dir"],
+        json!(sibling)
+    );
+    std::fs::write(&v.cfg, format!("{original}\n[agents]\ndir = false\n")).unwrap();
+    assert_eq!(
+        v.value("host_status", json!({})).get("agents_dir"),
+        Some(&Value::Null)
+    );
+}
+
+#[test]
 fn members_shape_merges_config_roster_and_vault() {
     let v = vault();
     let t = v.task("Agent work", json!({ "owner": "maya" }));

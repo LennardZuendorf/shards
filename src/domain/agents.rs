@@ -3,8 +3,10 @@
 //! A folder is an agent when it holds `AGENTS.md` or `CLAUDE.md`; its name is an identity.
 //! Nothing here follows a link out of the folder it reads.
 
+use std::os::fd::{AsFd, OwnedFd};
 use std::path::{Component, Path, PathBuf};
 
+use rustix::fs::{openat, statat, AtFlags, Dir, FileType, Mode, OFlags, CWD};
 use serde::Serialize;
 
 use crate::config::Config;
@@ -17,6 +19,14 @@ use crate::text::slugify;
 const MARKERS: [&str; 2] = ["AGENTS.md", "CLAUDE.md"];
 const ROUTINES: &str = "ROUTINES.md";
 const SKILLS: &str = "skills";
+
+// Lookup of known names only needs search permission on the parent directory.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const SEARCH_DIRECTORY: OFlags = OFlags::PATH;
+#[cfg(target_vendor = "apple")]
+const SEARCH_DIRECTORY: OFlags = OFlags::from_bits_retain(libc::O_SEARCH as u32);
+#[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
+const SEARCH_DIRECTORY: OFlags = OFlags::RDONLY;
 
 /// One `## ` section of `ROUTINES.md`. Shards shows routines and never runs them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -114,6 +124,64 @@ pub fn entries(folder: &Path) -> Vec<String> {
         .collect();
     out.sort();
     out
+}
+
+/// Sorted paths of regular skill manifests relative to an absolute agent folder.
+pub fn skills(folder: &Path) -> Vec<String> {
+    let Some(role) = open_role_for_skills(folder) else {
+        return Vec::new();
+    };
+    let mut manifests = Vec::new();
+    for root in [SKILLS, ".agents/skills", ".claude/skills"] {
+        // Open each component relative to its parent without following links.
+        let dir = match root.split_once('/') {
+            Some((parent, name)) => open_skill_dir(&role, parent, SEARCH_DIRECTORY)
+                .and_then(|parent| open_skill_dir(&parent, name, OFlags::RDONLY)),
+            None => open_skill_dir(&role, root, OFlags::RDONLY),
+        };
+        let Ok(dir) = dir else { continue };
+        let Ok(entries) = Dir::read_from(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(name) = entry.file_name().to_str() else {
+                continue;
+            };
+            if !is_name(name) {
+                continue;
+            }
+            let Ok(skill) = open_skill_dir(&dir, name, SEARCH_DIRECTORY) else {
+                continue;
+            };
+            let manifest = statat(&skill, "SKILL.md", AtFlags::SYMLINK_NOFOLLOW);
+            if manifest.is_ok_and(|stat| FileType::from_raw_mode(stat.st_mode).is_file()) {
+                manifests.push(format!("{root}/{name}/SKILL.md"));
+            }
+        }
+    }
+    manifests.sort();
+    manifests
+}
+
+fn open_role_for_skills(folder: &Path) -> Option<OwnedFd> {
+    let relative = folder.strip_prefix("/").ok()?;
+    let mut directory = open_skill_dir(CWD, "/", SEARCH_DIRECTORY).ok()?;
+    for component in relative.components() {
+        let Component::Normal(name) = component else {
+            return None;
+        };
+        directory = open_skill_dir(&directory, name, SEARCH_DIRECTORY).ok()?;
+    }
+    Some(directory)
+}
+
+fn open_skill_dir(
+    parent: impl AsFd,
+    name: impl rustix::path::Arg,
+    access: OFlags,
+) -> rustix::io::Result<OwnedFd> {
+    let flags = access | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    openat(parent, name, flags, Mode::empty())
 }
 
 /// The routines an agent folder declares.
@@ -215,4 +283,59 @@ fn agents_md(name: &str) -> String {
          - Your tasks in Shards are the ones owned by `{name}`.\n\
          - Keep working files in this folder. Add any subfolders you need.\n"
     )
+}
+
+#[cfg(all(test, unix))]
+#[allow(clippy::expect_used)]
+mod tests {
+    use std::{fs, os::unix::fs::symlink};
+
+    use super::skills;
+
+    #[test]
+    fn skills_refuse_a_substituted_symlink_ancestor() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let root = temp.path().canonicalize().expect("canonical tempdir");
+        let agents = root.join("agents");
+        let role = agents.join("triage");
+        let skill = role.join("skills/review");
+        fs::create_dir_all(&skill).expect("skill directory");
+        fs::write(skill.join("SKILL.md"), "# Review").expect("skill manifest");
+        assert_eq!(skills(&role), ["skills/review/SKILL.md"]);
+
+        let moved = root.join("moved");
+        fs::rename(&agents, &moved).expect("move agents directory");
+        symlink(moved, agents).expect("replace agents directory with a link");
+        assert!(skills(&role).is_empty());
+    }
+
+    #[test]
+    #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+    fn skills_search_known_directories_without_read_permission() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let root = temp.path().canonicalize().expect("canonical tempdir");
+        let agents = root.join("agents");
+        let role = agents.join("triage");
+        let hidden = role.join(".agents");
+        let review = hidden.join("skills/review");
+        fs::create_dir_all(&review).expect("skill directory");
+        fs::write(review.join("SKILL.md"), "# Review").expect("skill manifest");
+        symlink(&review, hidden.join("skills/linked")).expect("linked skill directory");
+        symlink(&hidden, role.join(".claude")).expect("linked intermediate directory");
+
+        let search_only = [agents, role.clone(), hidden, review];
+        for directory in &search_only {
+            fs::set_permissions(directory, fs::Permissions::from_mode(0o111))
+                .expect("set search-only permissions");
+        }
+        let discovered = skills(&role);
+        for directory in &search_only {
+            fs::set_permissions(directory, fs::Permissions::from_mode(0o700))
+                .expect("restore permissions for cleanup");
+        }
+
+        assert_eq!(discovered, [".agents/skills/review/SKILL.md"]);
+    }
 }
