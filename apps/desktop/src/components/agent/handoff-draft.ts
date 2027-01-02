@@ -28,7 +28,12 @@ export const EMPTY_DRAFT: HandoffDraft = { mode: "Ask", message: "", skills: [],
 
 // The null role denotes the built-in Assistant independently of any folder name.
 export function handoffDraftKey(status: HostStatus, role: string | null): string {
-  return JSON.stringify([status.vault, status.config_path, status.me, status.agents_dir ?? null, role]);
+  return JSON.stringify([status.vault, status.desktop_workspace ?? null, status.config_path, status.me, status.agents_dir ?? null, role]);
+}
+
+export function draftBelongsToReplacedWorkspace(key: string, vault: string, workspace: string): boolean {
+  const [draftVault, draftWorkspace] = JSON.parse(key) as [string, string | null];
+  return draftVault === vault && draftWorkspace !== workspace;
 }
 
 export function handoffRoles(status: HostStatus): AgentRole[] {

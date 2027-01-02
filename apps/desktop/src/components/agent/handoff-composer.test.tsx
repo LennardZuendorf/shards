@@ -362,6 +362,42 @@ describe("native chat", () => {
     expect(message()?.value).toBe("Original vault draft");
   });
 
+  it("keeps the draft on reconnect and discards late replies from the previous desktop session", async () => {
+    let finish!: () => void;
+    const original = { ...currentHost, desktop_workspace: "workspace-1", desktop_session: "session-1" };
+    desktop((request) => {
+      if (request.op === "link") return snapshot({ ...linked, state: "linked" });
+      if (request.op === "ask") return new Promise((resolve) => {
+        finish = () => resolve(snapshot({ ...linked, requestId: request.requestId, turn: 1, state: "ready", text: "Old session answer" }));
+      });
+      return snapshot();
+    });
+    await render(original);
+    await click(button("Toolbar"));
+    await click(button("Link adapter", sheet()!));
+    await type("Keep this draft across reconnect");
+    await click(button("Send", sheet()!));
+    await render({ ...original, desktop_session: "session-2" });
+    await act(async () => finish());
+    expect(message()?.value).toBe("Keep this draft across reconnect");
+    expect(sheet()?.querySelector("[data-native-transcript]")?.textContent).not.toContain("Old session answer");
+    expect(button("Link adapter", sheet()!).disabled).toBe(false);
+  });
+
+  it("clears drafts from a replaced workspace even when its displayed path matches", async () => {
+    const original = { ...currentHost, desktop_workspace: "workspace-1", desktop_session: "session-1" };
+    desktop(() => snapshot());
+    await render(original);
+    await click(button("Toolbar"));
+    await type("Only for the previous vault folder");
+    expect(hasUnsaved()).toBe(true);
+    await render({ ...original, desktop_workspace: "workspace-2", desktop_session: "session-2" });
+    expect(sheet()).toBeNull();
+    expect(hasUnsaved()).toBe(false);
+    await click(button("Toolbar"));
+    expect(message()?.value).toBe("");
+  });
+
   it("can stop an in-flight send and ignores a late reply from the ended link", async () => {
     let current = snapshot();
     let finish!: () => void;

@@ -6,6 +6,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { useRenderReset } from "@/hooks/use-render-reset";
 import type { AgentRole, HostStatus } from "@/lib/types";
 import { supportsNativeAgent } from "@/lib/api/native-agent";
 import { runtime } from "@/lib/transport";
@@ -15,7 +16,7 @@ import { cn } from "@/lib/utils";
 import { NativeChat } from "./NativeChat";
 import { canSend, useNativeChat } from "./native-chat";
 import { HandoffContext } from "./handoff-context";
-import { ASSISTANT, EMPTY_DRAFT, MODES, handoffDraftKey, handoffRoles, handoffText, nativePrompt, roleEnvironment, roleLabel, taskExcerpt, type HandoffDraft, type TaskExcerpt } from "./handoff-draft";
+import { ASSISTANT, EMPTY_DRAFT, MODES, draftBelongsToReplacedWorkspace, handoffDraftKey, handoffRoles, handoffText, nativePrompt, roleEnvironment, roleLabel, taskExcerpt, type HandoffDraft, type TaskExcerpt } from "./handoff-draft";
 
 const ASSISTANT_OPTION = JSON.stringify(null);
 type DraftFields = Omit<HandoffDraft, "task">;
@@ -44,14 +45,24 @@ export function HandoffComposer({
 }) {
   const [session, setSession] = useState<Session | null>(null);
   const [drafts, setDrafts] = useState<Record<string, SavedDraft>>({});
-  useUnsaved("agent-message:", Object.values(drafts).some(({ message }) => !!message.trim()));
   const nextRequest = useRef(0);
   const messageRef = useRef<HTMLTextAreaElement>(null);
   // Refetch returns before the query observer may have published the same snapshot.
   const hostStatus = status === session?.statusAtOpen ? session?.verifiedStatus ?? status : status;
   const binding = hostStatus ? handoffDraftKey(hostStatus, null) : null;
+  const vault = hostStatus?.vault;
+  const workspace = hostStatus?.desktop_workspace;
+  const desktopSession = hostStatus?.desktop_session;
+  useRenderReset([vault, workspace], () => {
+    if (!vault || !workspace) return;
+    const entries = Object.entries(drafts);
+    const retained = entries.filter(([key]) => !draftBelongsToReplacedWorkspace(key, vault, workspace));
+    if (retained.length !== entries.length) setDrafts(Object.fromEntries(retained));
+  });
+  useUnsaved("agent-message:", Object.values(drafts).some(({ message }) => !!message.trim()));
   const desktop = runtime() === "tauri";
-  const capabilityKey = binding && JSON.stringify([binding, hostStatus?.version]);
+  const desktopBinding = binding && JSON.stringify([binding, desktopSession ?? null]);
+  const capabilityKey = desktopBinding && JSON.stringify([desktopBinding, hostStatus?.version]);
   const [discovery, setDiscovery] = useState<{ key: string; supported: boolean } | null>(null);
   const supported = desktop && capabilityKey && discovery?.key === capabilityKey ? discovery.supported : null;
   const showChat = desktop && supported !== false;
@@ -107,7 +118,7 @@ export function HandoffComposer({
 
   const verified = !!(hostStatus && open && session.verification === "ready" && session.binding === binding && !session.unboundTask);
   const inspectRole = verified && (roleName === null || !!selected);
-  const chat = useNativeChat(supported ? binding : null, hostStatus?.vault, inspectRole ? roleName : undefined);
+  const chat = useNativeChat(supported ? desktopBinding : null, vault, inspectRole ? roleName : undefined);
   useEffect(() => {
     if (chat && inspectRole) void chat.inspect(roleName);
   }, [chat, inspectRole, roleName, session?.request]);
