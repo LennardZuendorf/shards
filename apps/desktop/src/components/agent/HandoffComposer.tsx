@@ -6,7 +6,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { useRenderReset } from "@/hooks/use-render-reset";
 import type { AgentRole, HostStatus } from "@/lib/types";
 import { supportsNativeAgent } from "@/lib/api/native-agent";
 import { runtime } from "@/lib/transport";
@@ -16,7 +15,7 @@ import { cn } from "@/lib/utils";
 import { NativeChat } from "./NativeChat";
 import { canSend, useNativeChat } from "./native-chat";
 import { HandoffContext } from "./handoff-context";
-import { ASSISTANT, EMPTY_DRAFT, MODES, draftBelongsToReplacedWorkspace, handoffDraftKey, handoffRoles, handoffText, nativePrompt, roleEnvironment, roleLabel, taskExcerpt, type HandoffDraft, type TaskExcerpt } from "./handoff-draft";
+import { ASSISTANT, EMPTY_DRAFT, MODES, handoffDraftKey, handoffRoles, handoffText, nativePrompt, roleEnvironment, roleLabel, taskExcerpt, type HandoffDraft, type TaskExcerpt } from "./handoff-draft";
 
 const ASSISTANT_OPTION = JSON.stringify(null);
 type DraftFields = Omit<HandoffDraft, "task">;
@@ -51,14 +50,7 @@ export function HandoffComposer({
   const hostStatus = status === session?.statusAtOpen ? session?.verifiedStatus ?? status : status;
   const binding = hostStatus ? handoffDraftKey(hostStatus, null) : null;
   const vault = hostStatus?.vault;
-  const workspace = hostStatus?.desktop_workspace;
   const desktopSession = hostStatus?.desktop_session;
-  useRenderReset([vault, workspace], () => {
-    if (!vault || !workspace) return;
-    const entries = Object.entries(drafts);
-    const retained = entries.filter(([key]) => !draftBelongsToReplacedWorkspace(key, vault, workspace));
-    if (retained.length !== entries.length) setDrafts(Object.fromEntries(retained));
-  });
   useUnsaved("agent-message:", Object.values(drafts).some(({ message }) => !!message.trim()));
   const desktop = runtime() === "tauri";
   const desktopBinding = binding && JSON.stringify([binding, desktopSession ?? null]);

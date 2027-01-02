@@ -384,7 +384,7 @@ describe("native chat", () => {
     expect(button("Link adapter", sheet()!).disabled).toBe(false);
   });
 
-  it("clears drafts from a replaced workspace even when its displayed path matches", async () => {
+  it("keeps a replaced workspace's draft private and restores it when that workspace returns", async () => {
     const original = { ...currentHost, desktop_workspace: "workspace-1", desktop_session: "session-1" };
     desktop(() => snapshot());
     await render(original);
@@ -393,9 +393,12 @@ describe("native chat", () => {
     expect(hasUnsaved()).toBe(true);
     await render({ ...original, desktop_workspace: "workspace-2", desktop_session: "session-2" });
     expect(sheet()).toBeNull();
-    expect(hasUnsaved()).toBe(false);
+    expect(hasUnsaved()).toBe(true);
     await click(button("Toolbar"));
     expect(message()?.value).toBe("");
+    await render({ ...original, desktop_session: "session-3" });
+    await click(button("Toolbar"));
+    expect(message()?.value).toBe("Only for the previous vault folder");
   });
 
   it("can stop an in-flight send and ignores a late reply from the ended link", async () => {
