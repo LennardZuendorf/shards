@@ -1,7 +1,7 @@
 //! Per-launch capabilities for the native shell and the guarded browser-development proxy.
 use std::collections::BTreeMap;
 use std::io::{self, Read};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use axum::http::HeaderMap;
@@ -25,6 +25,20 @@ pub struct UiSessions {
 struct Session {
     used: Instant,
     live: watch::Sender<()>,
+    unix_events: Weak<()>,
+}
+
+/// A native grant observes an event-stream generation without keeping it alive.
+#[derive(Clone)]
+pub struct EventAuthority {
+    streams: Weak<()>,
+    revoked: watch::Receiver<()>,
+}
+
+impl EventAuthority {
+    pub fn is_live(&self) -> bool {
+        self.streams.strong_count() > 0 && self.revoked.has_changed().is_ok()
+    }
 }
 
 impl UiSessions {
@@ -68,6 +82,7 @@ impl UiSessions {
             Session {
                 used: Instant::now(),
                 live: watch::channel(()).0,
+                unix_events: Weak::new(),
             },
         );
         Ok(Some(session))
@@ -85,6 +100,37 @@ impl UiSessions {
         self.subscribe(headers).is_some()
     }
 
+    /// Keep a generation alive only while at least one qualifying SSE body exists.
+    pub fn subscribe_events(
+        &self,
+        headers: &HeaderMap,
+        unix: bool,
+    ) -> Option<(watch::Receiver<()>, Option<Arc<()>>)> {
+        let key = headers.get(SESSION_HEADER)?.to_str().ok()?;
+        let mut sessions = self.sessions.lock().ok()?;
+        let session = sessions.get_mut(key)?;
+        session.used = Instant::now();
+        let stream = unix.then(|| {
+            session.unix_events.upgrade().unwrap_or_else(|| {
+                let stream = Arc::new(());
+                session.unix_events = Arc::downgrade(&stream);
+                stream
+            })
+        });
+        Some((session.live.subscribe(), stream))
+    }
+
+    pub fn event_authority(&self, headers: &HeaderMap) -> Option<(String, EventAuthority)> {
+        let key = headers.get(SESSION_HEADER)?.to_str().ok()?;
+        let sessions = self.sessions.lock().ok()?;
+        let session = sessions.get(key)?;
+        let authority = EventAuthority {
+            streams: session.unix_events.clone(),
+            revoked: session.live.subscribe(),
+        };
+        authority.is_live().then(|| (key.to_owned(), authority))
+    }
+
     pub fn revoke(&self, headers: &HeaderMap) -> bool {
         headers
             .get(SESSION_HEADER)
@@ -98,5 +144,36 @@ impl UiSessions {
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .clear();
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_event_authority_expires_on_disconnect_and_revoke() {
+        let sessions = UiSessions::new("bootstrap".to_owned());
+        let mut headers = HeaderMap::new();
+        headers.insert(BOOTSTRAP_HEADER, "bootstrap".parse().unwrap());
+        let session = sessions.issue(&headers).unwrap().unwrap();
+        headers.insert(SESSION_HEADER, session.parse().unwrap());
+
+        let _loopback = sessions.subscribe_events(&headers, false).unwrap();
+        assert!(sessions.event_authority(&headers).is_none());
+        let first = sessions.subscribe_events(&headers, true).unwrap();
+        let (_, authority) = sessions.event_authority(&headers).unwrap();
+        let second = sessions.subscribe_events(&headers, true).unwrap();
+        drop(first);
+        assert!(authority.is_live());
+        drop(second);
+        assert!(!authority.is_live());
+
+        let _new_generation = sessions.subscribe_events(&headers, true).unwrap();
+        assert!(!authority.is_live());
+        let (_, new_authority) = sessions.event_authority(&headers).unwrap();
+        assert!(sessions.revoke(&headers));
+        assert!(!new_authority.is_live());
     }
 }

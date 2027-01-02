@@ -48,7 +48,6 @@ impl Conversation {
         limits: Limits,
     ) -> Result<Self, String> {
         validate_input(&first)?;
-        binding.validate().map_err(|error| error.to_string())?;
         let slot = supervisor
             .reserve(&binding.identity)
             .map_err(|error| error.to_string())?;
