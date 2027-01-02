@@ -22,7 +22,10 @@ use sha2::{Digest, Sha256};
 use shards::acp::{self, StopReason};
 
 mod conversation;
+mod pinned_launch;
 pub use conversation::Conversation;
+pub use pinned_launch::exec_pinned_adapter_if_requested;
+use pinned_launch::{PinnedLaunch, MAX_EXECUTABLE_BYTES};
 
 const MAX_ACTIVE: usize = 2;
 const MAX_TURN: Duration = Duration::from_secs(15 * 60);
@@ -35,6 +38,7 @@ pub struct PreparedBinding {
     identity: String,
     executable: PathBuf,
     executable_stamp: ExecutableStamp,
+    pinned: Option<PinnedLaunch>,
     cwd: PathBuf,
     cwd_identity: (u64, u64),
     args: Vec<OsString>,
@@ -63,6 +67,7 @@ impl PreparedBinding {
             identity,
             executable,
             executable_stamp,
+            pinned: None,
             cwd,
             cwd_identity,
             args,
@@ -70,11 +75,28 @@ impl PreparedBinding {
         })
     }
 
+    /// Copy the confirmed executable into a daemon-owned 0700 directory before launch.
+    /// Keep the directory private and available for the lifetime of this binding.
+    pub fn pin_launch(mut self, private_dir: &Path, digest: &str) -> Result<Self, SessionError> {
+        self.validate()?;
+        let pinned = PinnedLaunch::create(&self, private_dir, digest)
+            .map_err(|_| SessionError::LaunchPin)?;
+        self.validate()?;
+        self.pinned = Some(pinned);
+        Ok(self)
+    }
+
     pub fn validate(&self) -> Result<(), SessionError> {
         match (self.validate_executable(), self.validate_cwd()) {
-            (Ok(true), Ok(true)) => Ok(()),
-            _ => Err(SessionError::BindingChanged),
+            (Ok(true), Ok(true)) => {}
+            _ => return Err(SessionError::BindingChanged),
         }
+        if let Some(pinned) = &self.pinned {
+            if !matches!(pinned.validate(), Ok(true)) {
+                return Err(SessionError::BindingChanged);
+            }
+        }
+        Ok(())
     }
 
     fn validate_executable(&self) -> Result<bool, SessionError> {
@@ -90,7 +112,11 @@ impl PreparedBinding {
     }
 
     fn spawn(&self) -> io::Result<Child> {
-        Command::new(&self.executable)
+        let mut command = self.pinned.as_ref().map_or_else(
+            || Command::new(&self.executable),
+            |pinned| pinned.command(self.cwd_identity),
+        );
+        command
             .current_dir(&self.cwd)
             .args(&self.args)
             .env_clear()
@@ -133,10 +159,9 @@ impl ExecutableStamp {
     }
 }
 
-/// Hash the selected regular executable and fail if its identity changes during the read.
-pub fn hash_executable(path: &Path) -> io::Result<String> {
+fn open_executable(path: &Path) -> io::Result<(fs::File, Metadata)> {
     let flags = OFlags::NOFOLLOW | OFlags::NONBLOCK;
-    let mut file = OpenOptions::new()
+    let file = OpenOptions::new()
         .read(true)
         .custom_flags(flags.bits() as i32)
         .open(path)?;
@@ -144,6 +169,15 @@ pub fn hash_executable(path: &Path) -> io::Result<String> {
     if !metadata.is_file() || metadata.mode() & 0o111 == 0 {
         return Err(io::Error::other("expected a regular executable"));
     }
+    if metadata.len() > MAX_EXECUTABLE_BYTES {
+        return Err(io::Error::other("ACP adapter executable exceeds 128 MiB"));
+    }
+    Ok((file, metadata))
+}
+
+/// Hash the selected regular executable and fail if its identity changes during the read.
+pub fn hash_executable(path: &Path) -> io::Result<String> {
+    let (mut file, metadata) = open_executable(path)?;
     let mut digest = Sha256::new();
     let bytes = io::copy(
         &mut Read::by_ref(&mut file).take(metadata.len().saturating_add(1)),
@@ -193,6 +227,8 @@ pub enum SessionError {
     InvalidBinding,
     #[error("ACP executable or working directory changed after preparation")]
     BindingChanged,
+    #[error("Could not pin the ACP executable in the private launch directory")]
+    LaunchPin,
     #[error("An ACP turn is already running for this identity")]
     IdentityBusy,
     #[error("All ACP process slots are occupied")]

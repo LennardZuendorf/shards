@@ -455,3 +455,35 @@ fn adapter_disconnect_closes_admission_before_terminal_snapshot() {
     assert_eq!(outcome["turn"], 1);
     assert_eq!(outcome["error"], "ACP adapter disconnected");
 }
+
+#[test]
+fn native_binding_owns_only_the_confirmed_executable_snapshot() {
+    let peer = Peer::new("exit 0");
+    let private = peer.dir.path().join("private");
+    fs::create_dir(&private).unwrap();
+    fs::set_permissions(&private, fs::Permissions::from_mode(0o700)).unwrap();
+    let digest = hash_executable(&peer.executable).unwrap();
+    assert!(peer
+        .binding("assistant")
+        .pin_launch(&private, "unconfirmed")
+        .is_err());
+    assert_eq!(fs::read_dir(&private).unwrap().count(), 0);
+    let binding = peer
+        .binding("assistant")
+        .pin_launch(&private, &digest)
+        .unwrap();
+    let snapshot = fs::read_dir(&private)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    fs::write(&peer.executable, "#!/bin/sh\nexit 1\n").unwrap();
+    assert_eq!(hash_executable(&snapshot).unwrap(), digest);
+    assert!(matches!(
+        binding.validate(),
+        Err(SessionError::BindingChanged)
+    ));
+    drop(binding);
+    assert!(!snapshot.exists());
+}
