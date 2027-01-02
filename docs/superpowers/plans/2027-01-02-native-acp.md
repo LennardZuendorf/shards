@@ -10,7 +10,7 @@
 ### Task 2: Local controls
 **Notes:** docs/spec/decisions/agent-execution.md, docs/spec/tech/architecture/tech-resident-core-compatibility.md, docs/spec/decisions/agent-workspaces.md
 
-- [ ] Connect daemon UDS-only admission to CoreClient, DesktopBridge and native picker/commands. Exercise a real daemon through the bridge, denied channels, stop, role and linkage checks. Check Tauri build.
+- [x] Connect daemon UDS-only admission to CoreClient, DesktopBridge and native picker/commands. Exercise a real daemon through the bridge, denied channels, stop, role and linkage checks. Check Tauri build.
 
 ### Task 3: Native chat
 **Notes:** docs/spec/decisions/agent-experience.md, docs/spec/decisions/agent-runs.md
