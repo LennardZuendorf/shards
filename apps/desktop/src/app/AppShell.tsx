@@ -1,6 +1,8 @@
 import { ScrollPane } from "@/components/shared/ScrollPane";
 import { useQueryClient } from "@tanstack/react-query";
-import { CloudOffIcon, RotateCwIcon, TriangleAlertIcon } from "lucide-react";
+import { CloudOffIcon, MessageSquareIcon, RotateCwIcon, TriangleAlertIcon } from "lucide-react";
+import { HandoffComposer } from "@/components/agent/HandoffComposer";
+import { useOpenHandoff } from "@/components/agent/handoff-context";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { Component, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { EmptyState } from "@/components/shared/EmptyState";
@@ -14,7 +16,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { DETAIL_MODAL, useHotkey } from "@/lib/hotkeys";
 import { readSidebarOpen, writeSidebarOpen } from "@/lib/nav";
-import { useProjects, useTasks } from "@/lib/hooks";
+import { useHostStatus, useProjects, useTasks } from "@/lib/hooks";
 import { runLastUndo, useVaultEvents } from "@/lib/query";
 import { navigate, paths, useRoute, type RouteMatch, type RouteName } from "@/lib/router";
 import { recallScroll, rememberScroll, restoreScrollTop } from "@/lib/scroll-memory";
@@ -91,6 +93,20 @@ function AddTaskButton(props: ComponentProps<typeof Button>) {
   );
 }
 
+function HandoffButton() {
+  const open = useOpenHandoff();
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Prepare handoff" aria-haspopup="dialog" onClick={() => open()}>
+        <MessageSquareIcon />
+      </Button>} />
+      <TooltipContent side="bottom">
+        Prepare handoff <Kbd keys="mod+j" inverted className="ml-1" />
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
 function WindowToolbar({ focus }: { focus: boolean }) {
   return (
     <header
@@ -103,6 +119,7 @@ function WindowToolbar({ focus }: { focus: boolean }) {
       {!focus && <ToggleSidebarButton />}
       <span className="ml-auto" />
       <CommandPalette trigger={focus ? undefined : <SearchButton />} />
+      {!focus && <HandoffButton />}
       <QuickAdd trigger={focus ? undefined : <AddTaskButton />} />
     </header>
   );
@@ -140,6 +157,7 @@ function Header({ windowToolbar }: { windowToolbar: boolean }) {
         <div id={HEADER_ACTIONS_ID} ref={setHeaderActionsEl} className="flex items-center gap-1 empty:hidden max-sm:order-last max-sm:basis-full max-sm:flex-wrap max-sm:justify-end" />
         <div className="flex items-center gap-1 max-sm:ml-auto">
           {!windowToolbar && <SearchButton onClick={() => paletteStore.toggle()} />}
+          {!windowToolbar && <HandoffButton />}
           {!windowToolbar && <AddTaskButton />}
         </div>
       </div>
@@ -286,11 +304,13 @@ function NavHotkey({ name }: { name: RouteName }) {
 function GlobalHotkeys() {
   const { toggleSidebar } = useSidebar();
   const { target } = useDetail();
+  const openHandoff = useOpenHandoff();
   const desktop = runtime() === "tauri";
   // Not while typing: navigating unmounts editors and would drop their text.
   useHotkey("mod+,", () => navigate(paths.settings()), { description: "Open settings", group: "General", enabled: desktop, allowInInput: false, modal: DETAIL_MODAL });
   useHotkey("mod+n", () => openQuickAdd(), { description: "Quick add", group: "General", enabled: desktop, modal: DETAIL_MODAL });
   useHotkey("mod+k", () => paletteStore.toggle(), { description: "Command menu", group: "General", modal: `[data-palette], ${DETAIL_MODAL}` });
+  useHotkey("mod+j", () => openHandoff(), { description: "Prepare handoff", group: "General", modal: DETAIL_MODAL });
   useHotkey("shift+?", () => shortcutsStore.toggle(), { description: "Keyboard shortcuts", group: "General", modal: `[data-shortcuts], ${DETAIL_MODAL}` });
   useHotkey("/", () => navigate(paths.search()), { description: "Search", group: "Navigation" });
   useHotkey("mod+z", () => runLastUndo(), { description: "Undo last action", group: "General", allowInInput: false, modal: DETAIL_MODAL });
@@ -333,6 +353,18 @@ function AddProjectFromStore() {
 }
 
 export function AppShell() {
+  const status = useHostStatus();
+  return (
+    <HandoffComposer status={status.isError ? null : status.data} loading={status.isLoading} refresh={async () => {
+      const result = await status.refetch();
+      return result.isSuccess ? result.data : null;
+    }}>
+      <Shell />
+    </HandoffComposer>
+  );
+}
+
+function Shell() {
   useVaultEvents();
   const focus = focusModeStore.use();
   const route = useRoute();

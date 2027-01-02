@@ -127,9 +127,14 @@ More: [dates and recurrence](docs/cli-reference.md#dates-and-recurrence).
 
 ### Hand work to agents
 
-Assign a task to an agent, or let agents pull the next one that is ready. Shards never starts an agent: you
-ask it in a session, or [schedule it](docs/agent-tasks.md) to check its queue. A claim belongs to one agent at a
-time, so a second one is turned away:
+In the desktop app, open **Prepare handoff** from the toolbar, command menu, Agents, or with
+Cmd/Ctrl+J. Choose **Ask**, **Research**, or **Review**, then preview and copy the message to
+paste into an agent session. **Ask about task** attaches a removable excerpt. Copying neither
+sends a message nor changes or claims a task. [Workspace and handoff guide](docs/workspaces.md#prepare-a-handoff)
+
+Assign a task to an agent, or let agents pull the next one that is ready. Start the session
+yourself, or [schedule it](docs/agent-tasks.md) to check its queue. A claim belongs to one agent at
+a time, so a second one is turned away:
 
 ```console
 $ shards --owner codex task claim t-H99K

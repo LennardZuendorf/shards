@@ -22,7 +22,7 @@ Return an empty list when disabled. Old hosts omit the field. Test sorted roles 
 
 **Notes:** docs/spec/decisions/agent-experience.md, docs/spec/decisions/agent-workspaces.md, docs/spec/tech/design-system/design-tokens.md
 
-- [ ] Add a desktop composer under apps/desktop/src, using AppShell toolbar, command palette, Mod+J and task and Agents entries. Use host status, optional role references and removable task context. Test isolated drafts, exact clipboard payload and old host fallback with Vitest. Document boundaries and workflow in README and docs/workspaces.md.
+- [x] Add a desktop composer under apps/desktop/src, using AppShell toolbar, command palette, Mod+J and task and Agents entries. Use host status, optional role references and removable task context. Test isolated drafts, exact clipboard payload and old host fallback with Vitest. Document boundaries and workflow in README and docs/workspaces.md.
 
 Use HostStatus in apps/desktop/src/lib/types.ts. Combine agents_dir and role name for the environment. Offer Ask, Research and Review, explicit skill paths and exact preview. Key drafts by vault and identity. Use a temporary Base UI sheet with focus restoration over the existing Details pane so TaskDetail stays mounted. Wire AppShell, CommandPalette, TaskDetail and AgentsView.
 

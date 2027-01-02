@@ -4,7 +4,7 @@
  */
 import { askingTask, stateBadge } from "@/components/agent/agent-utils";
 import { NEEDS_INPUT_LABELS } from "@/lib/status";
-import { ArrowLeftIcon, UserPlusIcon } from "lucide-react";
+import { ArrowLeftIcon, MessageSquareIcon, UserPlusIcon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useMemo, useState } from "react";
 import { HeaderActions, useHeaderTitle } from "@/app/header";
@@ -13,6 +13,7 @@ import { AgentSetupDialog } from "@/components/agent/AgentSetupDialog";
 import { AssignTaskDialog } from "@/components/agent/AssignTaskDialog";
 import { AgentCrewRow, PeopleSection, RecentMemoriesSection } from "@/components/agent/AgentsOverview";
 import { useBoard, READY_ARGS } from "@/components/agent/hooks";
+import { useOpenHandoff } from "@/components/agent/handoff-context";
 import { useNow } from "@/components/agent/primitives";
 import "@/components/memory/register";
 import { useSignalSource, useViewSignal } from "@/components/task/signals";
@@ -35,6 +36,7 @@ import type { Member } from "@/lib/types";
 
 export function AgentsView() {
   const { id } = useRouteParams<{ id?: string }>();
+  const openHandoff = useOpenHandoff();
   const now = useNow();
   const { board, me, loading, error, partial, unread, memories } = useBoard(now);
   const ready = useTasks({ ...READY_ARGS });
@@ -72,6 +74,13 @@ export function AgentsView() {
         <Link to={paths.agents()} className="mb-4 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
           <ArrowLeftIcon className="size-3.5" /> All agents & people
         </Link>
+        {focused?.member.kind === "agent" && (
+          <HeaderActions>
+            <Button size="sm" variant="outline" aria-haspopup="dialog" onClick={() => openHandoff({ role: focused.member.id })}>
+              <MessageSquareIcon /> Prepare handoff
+            </Button>
+          </HeaderActions>
+        )}
         {partial && <ReadError compact error={partial.error} what={partial.what} onRetry={partial.retry} />}
         {loading ? (
           <Skeleton className="h-80 rounded-xl" />
@@ -99,6 +108,9 @@ export function AgentsView() {
         }
       />
       <HeaderActions>
+        <Button size="sm" variant="outline" aria-haspopup="dialog" onClick={() => openHandoff()}>
+          <MessageSquareIcon /> Prepare handoff
+        </Button>
         <Button size="sm" variant="outline" onClick={() => { setSetupMember(null); setSetupOpen(true); }}>Set up an agent</Button>
         {firstAgent && (
           <DropdownMenu>

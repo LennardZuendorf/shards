@@ -1,10 +1,11 @@
-import { CheckIcon, CopyIcon, FolderPlusIcon, InboxIcon, KeyboardIcon, MonitorIcon, MoonIcon, PanelLeftIcon, RotateCcwIcon, SlidersHorizontalIcon, SunIcon, Trash2Icon } from "lucide-react";
+import { CheckIcon, CopyIcon, FolderPlusIcon, InboxIcon, KeyboardIcon, MessageSquareIcon, MonitorIcon, MoonIcon, PanelLeftIcon, RotateCcwIcon, SlidersHorizontalIcon, SunIcon, Trash2Icon } from "lucide-react";
 import { ShardsGlyph } from "@/components/shared/ShardsIcon";
 import { useMemo, useState, type ReactElement } from "react";
 import { defaultFilter } from "cmdk";
 import { MemberAvatar } from "@/components/shared/Avatar";
 import { ProjectDot } from "@/components/shared/ProjectDot";
 import { useAllMemories } from "@/components/memory/hooks";
+import { useOpenHandoff } from "@/components/agent/handoff-context";
 import { useTaskActions } from "@/components/task/actions";
 import { quickDates } from "@/components/task/pickers";
 import { completeAnimated, rowTask, selectNeighbourOf, useSelectedId, visibleRowIds } from "@/components/task/selection";
@@ -66,6 +67,7 @@ export function CommandPalette({ trigger }: { trigger?: ReactElement }) {
   const labels = useLabels();
   const savedViews = useSavedViews();
   const theme = useThemeCycle();
+  const openHandoff = useOpenHandoff();
   const sidebar = useSidebar();
   const { target } = useDetail();
   const selected = useSelectedId();
@@ -197,6 +199,11 @@ export function CommandPalette({ trigger }: { trigger?: ReactElement }) {
               Add task
               <Cli cmd={PALETTE_CLI.addTask} />
               <Kbd keys="q" />
+            </CommandItem>
+            <CommandItem value="prepare agent handoff" keywords={["ask", "research", "review", "chat", "copy"]} onSelect={run(() => openHandoff())} className={ITEM}>
+              <MessageSquareIcon />
+              Prepare handoff
+              <Kbd keys="mod+j" className="ml-auto" />
             </CommandItem>
             <CommandItem value="add memory create new" keywords={["new", "memory", "remember"]} onSelect={run(() => navigate(`${paths.memories()}?new=1`))} className={ITEM}>
               <ShardsGlyph.memory />

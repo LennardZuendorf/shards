@@ -212,6 +212,7 @@ vi.mock("@/components/task/actions", () => ({
 }));
 
 vi.mock("@/lib/hooks", () => ({
+  useHostStatus: () => ({ data: null, isLoading: false, isError: false }),
   useTasks: () => ({ data: tasks, isLoading: false, error: null }),
   useTask: (id: string | null) => ({ data: id ? byId(id) : null, isLoading: false, error: null }),
   useProjects: () => ({ data: rec.projects, isLoading: false, error: null }),
