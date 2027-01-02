@@ -171,7 +171,9 @@ export function HandoffComposer({
           ) : open ? (
             <p className="p-5 text-sm text-muted-foreground" role="status">
               {session.verification === "pending" || loading ? "Reading the workspace…"
-                : session.verification === "changed" ? "The workspace changed. Close and reopen from the current workspace."
+                : session.verification === "changed" ? (showChat
+                  ? "The workspace changed. Close and reopen chat from the current workspace."
+                  : "The workspace changed. Close and reopen the handoff from the current workspace.")
                   : session.unboundTask && hostStatus ? "The workspace is ready. Reopen Ask about task to include its excerpt."
                     : verified && showChat ? "Checking native chat availability…"
                       : showChat ? "The workspace is unavailable. Reconnect to open chat."

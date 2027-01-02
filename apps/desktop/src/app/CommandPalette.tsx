@@ -201,7 +201,7 @@ export function CommandPalette({ trigger }: { trigger?: ReactElement }) {
               <Cli cmd={PALETTE_CLI.addTask} />
               <Kbd keys="q" />
             </CommandItem>
-            <CommandItem value={chatLabel === "Chat" ? "chat with an agent" : "prepare agent handoff"} keywords={["ask", "research", "review", "chat", "copy", "handoff"]} onSelect={run(() => openHandoff())} className={ITEM}>
+            <CommandItem value={chatLabel === "Chat" ? "chat with an agent" : "prepare agent handoff"} keywords={["ask", "research", "review", chatLabel === "Chat" ? "handoff" : "chat", "copy"]} onSelect={run(() => openHandoff())} className={ITEM}>
               <MessageSquareIcon />
               {chatLabel}
               <Kbd keys="mod+j" className="ml-auto" />
