@@ -22,7 +22,13 @@ use tauri_plugin_dialog::{
 };
 use tauri_plugin_opener::OpenerExt;
 
-struct AppState(Arc<DesktopBridge>);
+mod agent;
+mod preview;
+
+struct AppState {
+    bridge: Arc<DesktopBridge>,
+    default_vault: PathBuf,
+}
 
 const QUIT_ITEM: &str = "shards-quit";
 
@@ -33,56 +39,77 @@ struct Unsaved {
     asking: AtomicBool,
 }
 
-#[derive(Debug, PartialEq)]
-enum OnClose {
-    Allow,
-    Ask,
-    Wait,
-}
-
-fn on_close(dirty: bool, asking: bool) -> OnClose {
-    match (dirty, asking) {
-        (false, _) => OnClose::Allow,
-        (true, false) => OnClose::Ask,
-        (true, true) => OnClose::Wait,
-    }
-}
-
 #[tauri::command]
 fn shards_set_unsaved(state: tauri::State<'_, Unsaved>, dirty: bool) {
     state.dirty.store(dirty, Ordering::SeqCst);
 }
 
-/// Non-blocking: this runs on the main thread. The safe answer is the Enter and Escape default.
-fn ask_to_discard(window: &Window) {
-    let dialog = window
-        .dialog()
-        .message("Closing now discards text you have not saved.")
-        .title("Discard unsaved text?")
-        .kind(MessageDialogKind::Warning)
-        .parent(window);
-    let target = window.clone();
-    // `destroy` sends no second close request.
-    let answer = move |discard: bool| {
-        target
-            .state::<Unsaved>()
-            .asking
-            .store(false, Ordering::SeqCst);
-        if discard {
-            let _ = target.destroy();
-        }
+fn close_prompt(dirty: bool, active_agent: bool) -> Option<(&'static str, &'static str)> {
+    match (dirty, active_agent) {
+        (false, false) => None,
+        (true, false) => Some((
+            "Discard unsaved text?",
+            "Closing now discards text you have not saved.",
+        )),
+        (false, true) => Some((
+            "Stop agent work and close?",
+            "Closing now stops this window's agent conversations.",
+        )),
+        (true, true) => Some((
+            "Stop agent work and close?",
+            "Closing now stops this window's agent conversations and discards unsaved text.",
+        )),
+    }
+}
+
+fn confirm_close(window: &Window, dirty: bool, active_agent: bool) -> bool {
+    let Some((title, message)) = close_prompt(dirty, active_agent) else {
+        return true;
     };
-    // The first button is the Enter default (NSAlert and GTK both) and Escape answers with the
-    // last one, so both ends keep the text and only the middle button discards it.
-    dialog
+    focus_main(window.app_handle());
+    let confirm = if active_agent {
+        "Stop and Close"
+    } else {
+        "Discard"
+    };
+    let result = window
+        .dialog()
+        .message(message)
+        .title(title)
+        .kind(MessageDialogKind::Warning)
+        .parent(window)
+        // Enter and Escape keep the window open. Only an explicit middle-button choice closes.
         .buttons(MessageDialogButtons::YesNoCancelCustom(
-            "Keep editing".into(),
-            "Discard".into(),
+            "Keep Open".into(),
+            confirm.into(),
             "Cancel".into(),
         ))
-        .show_with_result(move |result| {
-            answer(matches!(result, MessageDialogResult::Custom(label) if label == "Discard"))
-        });
+        .blocking_show_with_result();
+    matches!(result, MessageDialogResult::Custom(label) if label == confirm)
+}
+
+fn request_close(window: &Window) {
+    let unsaved = window.state::<Unsaved>();
+    if unsaved.asking.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let bridge = window.state::<AppState>().bridge.clone();
+    let target = window.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let active = bridge.begin_close();
+        let state = target.state::<Unsaved>();
+        let dirty = state.dirty.load(Ordering::Acquire);
+        if !confirm_close(&target, dirty, active) {
+            bridge.cancel_close();
+            state.asking.store(false, Ordering::Release);
+            return;
+        }
+        if let Err(error) = bridge.finish_close() {
+            eprintln!("desktop session cleanup: {error:?}");
+        }
+        // This releases the window without raising a second close request.
+        let _ = target.destroy();
+    });
 }
 
 /// Cmd+Q in the default macOS menu calls `terminate:`, which cannot be vetoed. Swap it for an
@@ -95,7 +122,10 @@ fn replace_quit_item(app: &AppHandle) -> tauri::Result<()> {
             first.append(&MenuItem::with_id(
                 app,
                 QUIT_ITEM,
-                "Quit Shards",
+                format!(
+                    "Quit {}",
+                    app.config().product_name.as_deref().unwrap_or("Shards")
+                ),
                 true,
                 Some("CmdOrCtrl+Q"),
             )?)?;
@@ -127,7 +157,7 @@ async fn shards_call(
     tool: String,
     args: Value,
 ) -> Result<Value, CallError> {
-    let bridge = state.0.clone();
+    let bridge = state.bridge.clone();
     // `SHARDS_DESKTOP_TRACE=1`: one stderr line per call, so a headless smoke run can prove the
     // page loaded under the CSP and reached Rust through the capability.
     if std::env::var_os("SHARDS_DESKTOP_TRACE").is_some() {
@@ -149,7 +179,7 @@ async fn shards_open(
     path: String,
     with: String,
 ) -> Result<(), CallError> {
-    let bridge = state.0.clone();
+    let bridge = state.bridge.clone();
     let real = tauri::async_runtime::spawn_blocking(move || bridge.openable_path(&path))
         .await
         .map_err(|e| unknown(e.to_string()))??;
@@ -167,8 +197,8 @@ async fn shards_open(
 #[tauri::command]
 fn shards_setup_status(state: tauri::State<'_, AppState>) -> Value {
     json!({
-        "configured": state.0.configured(),
-        "default_vault": shards_host::desktop_bridge::default_vault().display().to_string(),
+        "configured": state.bridge.configured(),
+        "default_vault": state.default_vault.display().to_string(),
         "env_vault": env_vault(),
     })
 }
@@ -180,7 +210,7 @@ async fn shards_setup(
     vault: String,
     name: String,
 ) -> Result<Value, CallError> {
-    let bridge = state.0.clone();
+    let bridge = state.bridge.clone();
     let vault = tauri::async_runtime::spawn_blocking(move || {
         bridge.first_run(&PathBuf::from(vault), &name, env_vault().as_deref())
     })
@@ -223,11 +253,11 @@ async fn host_pick_vault(
     state: tauri::State<'_, AppState>,
 ) -> Result<Value, CallError> {
     // Before the dialog: a choice that cannot take effect is not offered.
-    state.0.can_change_vault(env_vault().as_deref())?;
+    state.bridge.can_change_vault(env_vault().as_deref())?;
     let Some(folder) = pick_folder(&app).await? else {
         return Ok(Value::Null);
     };
-    let bridge = state.0.clone();
+    let bridge = state.bridge.clone();
     let vault = tauri::async_runtime::spawn_blocking(move || {
         bridge.change_vault(&folder, env_vault().as_deref())
     })
@@ -245,6 +275,14 @@ fn focus_main(app: &AppHandle) {
 }
 
 pub fn run() {
+    let context = tauri::generate_context!();
+    let preview = context.config().identifier == preview::IDENTIFIER;
+    if preview {
+        if let Err(error) = preview::prepare_launch() {
+            eprintln!("Shards Preview startup: {error}");
+            std::process::exit(1);
+        }
+    }
     let config = std::env::var_os("SHARDS_CONFIG_PATH").map(PathBuf::from);
     let mut builder = tauri::Builder::default();
     // single-instance must be the first plugin: a second launch focuses the running window.
@@ -259,27 +297,25 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(Unsaved::default())
+        .manage(agent::LinkDialog::default())
         .on_window_event(|window, event| {
             let WindowEvent::CloseRequested { api, .. } = event else {
                 return;
             };
-            let state = window.state::<Unsaved>();
-            let dirty = state.dirty.load(Ordering::SeqCst);
-            match on_close(dirty, state.asking.load(Ordering::SeqCst)) {
-                OnClose::Allow => {}
-                OnClose::Wait => api.prevent_close(),
-                OnClose::Ask => {
-                    api.prevent_close();
-                    state.asking.store(true, Ordering::SeqCst);
-                    focus_main(window.app_handle());
-                    ask_to_discard(window);
-                }
+            if window.label() == "main" {
+                api.prevent_close();
+                request_close(window);
             }
         })
         .setup(move |app| {
             let handle = app.handle().clone();
-            // $SHARDS_VAULT wins, else the config: the one choice the CLI and agents share.
-            // Nothing else is remembered, so an old desktop.json cannot override it.
+            let (config, default_vault) = if preview {
+                let (config, vault) = preview::paths(&app.path().home_dir()?)?;
+                (Some(config), vault)
+            } else {
+                (config, shards_host::desktop_bridge::default_vault())
+            };
+            // Stable follows the CLI and agent vault override. Preview starts without it.
             let vault = env_vault().map(PathBuf::from);
             let bridge = DesktopBridge::new(config.as_deref(), move |event| match event {
                 BridgeEvent::Changed(change) => {
@@ -292,7 +328,10 @@ pub fn run() {
             if let Err(error) = bridge.select(vault.as_deref()) {
                 eprintln!("vault daemon connection: {error:?}");
             }
-            app.manage(AppState(bridge));
+            app.manage(AppState {
+                bridge,
+                default_vault,
+            });
             if cfg!(target_os = "macos") {
                 if let Err(error) = replace_quit_item(app.handle()) {
                     eprintln!("quit menu item: {error}");
@@ -302,6 +341,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             shards_call,
+            agent::shards_agent,
             shards_open,
             host_pick_vault,
             shards_setup_status,
@@ -309,7 +349,7 @@ pub fn run() {
             shards_pick_folder,
             shards_set_unsaved
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .unwrap_or_else(|e| eprintln!("tauri: {e}"));
 }
 
@@ -318,10 +358,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn close_asks_once_and_only_with_unsaved_text() {
-        assert_eq!(on_close(false, false), OnClose::Allow);
-        assert_eq!(on_close(true, false), OnClose::Ask);
-        assert_eq!(on_close(true, true), OnClose::Wait);
-        assert_eq!(on_close(false, true), OnClose::Allow);
+    fn close_confirmation_covers_unsaved_text_and_active_conversations() {
+        assert_eq!(close_prompt(false, false), None);
+        assert!(close_prompt(true, false).is_some_and(|(title, _)| title.contains("unsaved")));
+        assert!(close_prompt(false, true).is_some_and(|(title, _)| title.contains("agent")));
+        assert!(close_prompt(true, true)
+            .is_some_and(|(_, message)| message.contains("agent") && message.contains("unsaved")));
     }
 }

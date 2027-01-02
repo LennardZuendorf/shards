@@ -3,13 +3,20 @@ use super::{core_service, ui_session::BOOTSTRAP_FILE, CallError, VaultChange};
 use serde_json::{json, Value};
 use shards::config::{create_first_config, load_config, pinned_outside_vault, resolve_config_path};
 use shards::core_client::input_capability;
-use shards::core_client::ui::{EventReader, StopEvents};
+use shards::core_client::ui::{
+    EventReader, NativeAgentClient, StopEvents, NATIVE_AGENT_CAPABILITY, NATIVE_BOOTSTRAP_FILE,
+};
 use shards::core_client::{CoreClient, CoreClientError, Shape};
 use shards::mcp::schema;
 use std::collections::BTreeSet;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
+
+mod agent;
+pub use agent::{AgentLinkSelection, PendingLink};
 
 pub enum BridgeEvent {
     State(&'static str),
@@ -26,6 +33,7 @@ pub struct DesktopBridge {
 struct State {
     selection: u64,
     switching: bool,
+    closing: bool,
     active: Option<Binding>,
     error: Option<String>,
 }
@@ -38,13 +46,34 @@ struct Binding {
 }
 
 struct Session {
+    workspace: String,
+    epoch: u64,
     client: CoreClient,
     capabilities: BTreeSet<String>,
+    native: Option<NativeAgentClient>,
+    agent_activity: Mutex<agent::Activity>,
+    released: AtomicBool,
+}
+
+impl Session {
+    fn release(&self) -> Result<(), CoreClientError> {
+        if self.released.swap(true, Ordering::AcqRel) {
+            return Ok(());
+        }
+        if self.native.is_some() {
+            return self
+                .client
+                .clone()
+                .with_deadline(Duration::from_secs(6))
+                .release_ui();
+        }
+        self.client.release_ui()
+    }
 }
 
 impl Drop for Session {
     fn drop(&mut self) {
-        let _ = self.client.release_ui();
+        let _ = self.release();
     }
 }
 
@@ -140,6 +169,9 @@ impl DesktopBridge {
     pub fn select(self: &Arc<Self>, vault: Option<&Path>) -> Result<PathBuf, CallError> {
         let selection = {
             let mut state = self.state();
+            if state.closing {
+                return Err(unknown("the desktop is closing"));
+            }
             state.selection += 1;
             state.switching = true;
             (self.emit)(BridgeEvent::State("connecting"));
@@ -151,6 +183,9 @@ impl DesktopBridge {
             return Err(unknown("vault selection changed"));
         }
         state.switching = false;
+        if state.closing {
+            return Err(unknown("the desktop is closing"));
+        }
         match result {
             Ok((binding, reader)) => {
                 let vault = binding.vault.clone();
@@ -275,18 +310,36 @@ impl DesktopBridge {
     fn bind(&self, selection: u64, vault: Option<&Path>) -> Result<(Binding, EventReader), String> {
         let cfg = load_config(Some(&self.config), vault).map_err(|e| e.to_string())?;
         let vault = std::fs::canonicalize(cfg.vault()).map_err(|e| e.to_string())?;
+        let root = std::fs::metadata(&vault).map_err(|error| error.to_string())?;
         let client =
             shards::core_connection::connect(&vault, &self.config).map_err(|e| e.to_string())?;
-        let bootstrap = core_service::state_dir(&vault)
-            .ok_or("no state directory for this vault")?
-            .join(BOOTSTRAP_FILE);
-        let client = client.admit_ui(&bootstrap).map_err(|e| e.to_string())?;
+        let state_dir =
+            core_service::state_dir(&vault).ok_or("no state directory for this vault")?;
+        let client = client
+            .admit_ui(&state_dir.join(BOOTSTRAP_FILE))
+            .map_err(|e| e.to_string())?;
+        // Non-secret UI cache keys. A reconnect drops the conversation, but a draft
+        // belongs to the underlying workspace even when its desktop lease changes.
+        static NEXT_EPOCH: AtomicU64 = AtomicU64::new(1);
         let mut session = Session {
+            workspace: shards::ids::sha256_hex(format!("{}:{}", root.dev(), root.ino()).as_bytes()),
+            epoch: NEXT_EPOCH.fetch_add(1, Ordering::Relaxed),
             client,
             capabilities: BTreeSet::new(),
+            native: None,
+            agent_activity: Mutex::default(),
+            released: AtomicBool::new(false),
         };
         session.capabilities = session.client.capabilities().map_err(|e| e.to_string())?;
         let (reader, events) = session.client.ui_events().map_err(|e| e.to_string())?;
+        session.native = session
+            .client
+            .native_agent(&state_dir.join(NATIVE_BOOTSTRAP_FILE))
+            .ok();
+        let current = std::fs::metadata(&vault).map_err(|error| error.to_string())?;
+        if (root.dev(), root.ino()) != (current.dev(), current.ino()) {
+            return Err("the workspace changed during desktop admission".to_owned());
+        }
         Ok((
             Binding {
                 selection,
@@ -342,7 +395,7 @@ impl DesktopBridge {
             if state.active.as_ref().map(|b| b.selection) != Some(selection) {
                 return true;
             }
-            if state.switching {
+            if state.switching || state.closing {
                 return false;
             }
         }
@@ -351,7 +404,7 @@ impl DesktopBridge {
         if state.active.as_ref().map(|b| b.selection) != Some(selection) {
             return true;
         }
-        if state.switching {
+        if state.switching || state.closing {
             return false;
         }
         match result {
@@ -407,7 +460,10 @@ impl DesktopBridge {
         let (generation, session) = self.target()?;
         // A protocol route reachable only through the generic native IPC command.
         if tool == "/api/capabilities" {
-            let ids = session.client.capabilities().map_err(client_error)?;
+            let mut ids = session.client.capabilities().map_err(client_error)?;
+            if session.native.is_some() {
+                ids.insert(NATIVE_AGENT_CAPABILITY.to_owned());
+            }
             self.check_selection(generation)?;
             return Ok(json!({"value":ids,"list":true}));
         }
@@ -457,7 +513,15 @@ impl DesktopBridge {
             }
             client_error(error)
         })?;
-        Ok(json!({"value":reply.value,"list":reply.list}))
+        let mut value = reply.value;
+        if tool == "host_status" && session.native.is_some() && value.is_object() {
+            if !Arc::ptr_eq(&session, &self.target()?.1) {
+                return Err(unknown("the desktop session changed"));
+            }
+            value["desktop_workspace"] = json!(session.workspace);
+            value["desktop_session"] = json!(session.epoch.to_string());
+        }
+        Ok(json!({"value":value,"list":reply.list}))
     }
 
     pub fn openable_path(&self, path: &str) -> Result<PathBuf, CallError> {

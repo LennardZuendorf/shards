@@ -43,8 +43,13 @@ Press `q` and type it the way you would say it.
 
 ## Work with agents
 
-Assigning a task to an agent puts it in that agent's queue. **It does not start the agent.** Ask the agent in
-a session, or [schedule it](agent-tasks.md).
+Open **Chat** with Cmd/Ctrl+J to talk to a linked text-only ACP adapter. **Ask about task**
+includes a removable task excerpt in your draft. Select **Send** to start a turn and
+**Stop** to end the session. [Chat setup and trust requirements](workspaces.md#chat-in-the-desktop-app)
+
+Assigning a task to an agent puts it in that agent's queue. To have an agent claim tasks and
+write back to the queue, start an external session or set up a scheduled agent.
+[Scheduled agent setup](agent-tasks.md)
 
 When an agent asks something, it appears in **Waiting on me**. Type the answer and send: it is added to the
 task and the `needs-input` tag is removed.

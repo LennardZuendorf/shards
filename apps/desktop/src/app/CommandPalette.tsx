@@ -5,7 +5,7 @@ import { defaultFilter } from "cmdk";
 import { MemberAvatar } from "@/components/shared/Avatar";
 import { ProjectDot } from "@/components/shared/ProjectDot";
 import { useAllMemories } from "@/components/memory/hooks";
-import { useOpenHandoff } from "@/components/agent/handoff-context";
+import { useHandoffLabel, useOpenHandoff } from "@/components/agent/handoff-context";
 import { useTaskActions } from "@/components/task/actions";
 import { quickDates } from "@/components/task/pickers";
 import { completeAnimated, rowTask, selectNeighbourOf, useSelectedId, visibleRowIds } from "@/components/task/selection";
@@ -68,6 +68,7 @@ export function CommandPalette({ trigger }: { trigger?: ReactElement }) {
   const savedViews = useSavedViews();
   const theme = useThemeCycle();
   const openHandoff = useOpenHandoff();
+  const chatLabel = useHandoffLabel();
   const sidebar = useSidebar();
   const { target } = useDetail();
   const selected = useSelectedId();
@@ -200,9 +201,9 @@ export function CommandPalette({ trigger }: { trigger?: ReactElement }) {
               <Cli cmd={PALETTE_CLI.addTask} />
               <Kbd keys="q" />
             </CommandItem>
-            <CommandItem value="prepare agent handoff" keywords={["ask", "research", "review", "chat", "copy"]} onSelect={run(() => openHandoff())} className={ITEM}>
+            <CommandItem value={chatLabel === "Chat" ? "chat with an agent" : "prepare agent handoff"} keywords={["ask", "research", "review", chatLabel === "Chat" ? "handoff" : "chat", "copy"]} onSelect={run(() => openHandoff())} className={ITEM}>
               <MessageSquareIcon />
-              Prepare handoff
+              {chatLabel}
               <Kbd keys="mod+j" className="ml-auto" />
             </CommandItem>
             <CommandItem value="add memory create new" keywords={["new", "memory", "remember"]} onSelect={run(() => navigate(`${paths.memories()}?new=1`))} className={ITEM}>

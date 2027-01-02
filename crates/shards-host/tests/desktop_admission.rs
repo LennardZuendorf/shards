@@ -85,6 +85,125 @@ fn desktop_admission_requires_the_bootstrap_and_ends_on_close() {
 }
 
 #[test]
+fn native_agent_control_requires_a_distinct_secret_and_a_live_unix_event_stream() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixStream;
+    use std::time::Instant;
+
+    let fixture = env();
+    let mut child = run(&fixture, "native-admission", &["--service", "--port", "0"]);
+    let manifest = wait_manifest(&fixture, &mut child, DEADLINE);
+    let unix = endpoint(&manifest);
+    let tcp = Endpoint::Tcp(listener_port(&manifest));
+    let (status, health) = health(&unix);
+    assert_eq!(status, 200);
+    let dir = state_dir(&fixture);
+    let bootstrap = std::fs::read_to_string(dir.join("core.ui-bootstrap")).unwrap();
+    let path = dir.join("core.native-bootstrap");
+    assert_eq!(mode(&path), 0o600);
+    let native = std::fs::read_to_string(&path).unwrap();
+    assert_ne!(native, bootstrap);
+    let tcp_token = std::fs::read_to_string(dir.join("core.http-token")).unwrap();
+    let protocol = shards::core_client::PROTOCOL.to_string();
+    let mut headers = vec![
+        ("x-shards-protocol", protocol.as_str()),
+        ("x-shards-version", env!("CARGO_PKG_VERSION")),
+        ("x-shards-binding", health["binding_id"].as_str().unwrap()),
+        ("x-shards-instance", health["instance_id"].as_str().unwrap()),
+        ("x-shards-vault", health["vault"].as_str().unwrap()),
+    ];
+    headers.push(("x-shards-ui-bootstrap", &bootstrap));
+    let (status, admission) = http(&unix, "POST", "/api/ui/session", &headers, "{}");
+    assert_eq!(status, 200, "{admission}");
+    headers.pop();
+    headers.push((
+        "x-shards-ui-session",
+        admission["session"].as_str().unwrap(),
+    ));
+    let body = serde_json::json!({"op":"inspect", "vault":fixture.vault, "role":null}).to_string();
+    let control = |ep: &Endpoint, headers: &[(&str, &str)]| {
+        http(ep, "POST", "/api/native/agent", headers, &body)
+    };
+    let supported = |ep: &Endpoint, headers: &[(&str, &str)]| {
+        let (status, result) = http(ep, "GET", "/api/capabilities", headers, "");
+        assert_eq!(status, 200, "{result}");
+        result["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|id| id == "native.agent.v1")
+    };
+    let mut authorized = headers.clone();
+    authorized.push(("x-shards-native", &native));
+    assert_eq!(control(&unix, &authorized).0, 403, "no event stream yet");
+    assert!(!supported(&unix, &authorized));
+
+    let Endpoint::Unix(socket) = &unix else {
+        panic!("expected a Unix socket")
+    };
+    let mut stream = UnixStream::connect(socket).unwrap();
+    stream.set_read_timeout(Some(DEADLINE)).unwrap();
+    write!(stream, "GET /api/events HTTP/1.1\r\nHost: localhost\r\n").unwrap();
+    for (name, value) in &headers {
+        write!(stream, "{name}: {value}\r\n").unwrap();
+    }
+    write!(stream, "\r\n").unwrap();
+    let mut reader = BufReader::new(stream);
+    let mut status_line = String::new();
+    reader.read_line(&mut status_line).unwrap();
+    assert!(status_line.starts_with("HTTP/1.1 200 "), "{status_line}");
+
+    assert!(supported(&unix, &authorized));
+    assert_eq!(control(&unix, &authorized).1["state"], "unlinked");
+    for (name, status) in [
+        ("x-shards-binding", 409),
+        ("x-shards-instance", 409),
+        ("x-shards-vault", 403),
+    ] {
+        let mut wrong_authority = authorized.clone();
+        wrong_authority
+            .iter_mut()
+            .find(|(key, _)| *key == name)
+            .unwrap()
+            .1 = "wrong";
+        assert_eq!(control(&unix, &wrong_authority).0, status, "{name}");
+    }
+    assert_eq!(control(&unix, &headers).0, 403, "missing native secret");
+    assert!(!supported(&unix, &headers));
+    headers.push(("x-shards-native", &bootstrap));
+    assert_eq!(
+        control(&unix, &headers).0,
+        403,
+        "the UI secret grants no native control"
+    );
+    assert!(!supported(&unix, &headers));
+
+    authorized.extend([
+        ("x-shards-client", "1"),
+        ("x-shards-token", tcp_token.as_str()),
+    ]);
+    assert_eq!(control(&tcp, &authorized).0, 404);
+    assert!(!supported(&tcp, &authorized));
+
+    drop(reader);
+    let deadline = Instant::now() + DEADLINE;
+    while supported(&unix, &authorized) {
+        assert!(
+            Instant::now() < deadline,
+            "native capability outlived its event stream"
+        );
+        std::thread::sleep(POLL);
+    }
+    assert_eq!(control(&unix, &authorized).0, 403);
+    assert_eq!(http(&unix, "POST", "/api/shutdown", &[], "{}").0, 200);
+    assert!(child.wait().success());
+    assert!(
+        !path.exists(),
+        "the daemon's native secret survived shutdown"
+    );
+}
+
+#[test]
 fn the_native_bridge_switches_calls_and_subscriptions_together() {
     use serde_json::json;
     use shards_host::desktop_bridge::{BridgeEvent, DesktopBridge};

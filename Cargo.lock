@@ -4110,6 +4110,7 @@ dependencies = [
 name = "shards-desktop"
 version = "0.8.0"
 dependencies = [
+ "serde",
  "serde_json",
  "shards-host",
  "tauri",

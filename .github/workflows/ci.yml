@@ -154,7 +154,8 @@ jobs:
     timeout-minutes: 45
     env:
       PARTS: ${{ needs.changes.outputs.parts }}
-      DESKTOP: ${{ inputs.desktop != false }}
+      # Only a reusable workflow can explicitly disable desktop. Missing inputs coerce to false.
+      DESKTOP: ${{ toJSON(inputs.desktop) != 'false' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

@@ -3,6 +3,7 @@
 use super::*;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::sync::Arc;
 use std::thread;
 
 const HANDSHAKE: &str = r#"
@@ -237,4 +238,252 @@ fn wait_for_marker(marker: &Path) {
         assert!(Instant::now() < cutoff, "adapter did not reach its marker");
         thread::sleep(Duration::from_millis(10));
     }
+}
+
+#[test]
+fn conversation_streams_two_prompts_to_one_live_session() {
+    let update = |kind, text| {
+        serde_json::json!({"jsonrpc":"2.0","method":"session/update","params":{
+            "sessionId":"ours", "update":{"sessionUpdate":kind,"content":{"type":"text","text":text}}
+        }})
+    };
+    let peer = Peer::new(&format!(
+        r#"
+{HANDSHAKE}
+IFS= read -r request
+case "$request" in *'"id":3'*'"method":"session/prompt"'*'"sessionId":"ours"'*'"text":"first"'*) ;; *) exit 1 ;; esac
+printf '%s\n' '{private}' '{first}'
+while test ! -f finish-first; do /bin/sleep 0.01; done
+{FINISH}
+IFS= read -r request
+case "$request" in *'"id":4'*'"method":"session/prompt"'*'"sessionId":"ours"'*'"text":"second"'*) ;; *) exit 1 ;; esac
+printf '%s\n' '{second}' '{{"jsonrpc":"2.0","id":4,"result":{{"stopReason":"max_tokens"}}}}'
+exec /bin/sleep 30
+"#,
+        private = update("agent_thought_chunk", "private"),
+        first = update("agent_message_chunk", "first partial"),
+        second = update("agent_message_chunk", "second reply"),
+    ));
+    let supervisor = Arc::new(Supervisor::default());
+    let conversation = Conversation::start(
+        Arc::clone(&supervisor),
+        Arc::new(peer.binding("assistant")),
+        "first".into(),
+        (),
+    )
+    .unwrap();
+    assert_eq!(
+        wait_for_snapshot(&conversation, |row| row["text"] == "first partial"),
+        serde_json::json!({"state":"running","turn":1,"text":"first partial","reason":null,"error":null})
+    );
+    assert!(conversation.ask("during first".into()).is_err());
+    fs::write(peer.cwd.join("finish-first"), "").unwrap();
+    assert_eq!(
+        wait_for_snapshot(&conversation, |row| row["state"] == "ready")["reason"],
+        "end_turn"
+    );
+    conversation.ask("second".into()).unwrap();
+    assert_eq!(
+        wait_for_snapshot(&conversation, |row| row["state"] == "ready"),
+        serde_json::json!({"state":"ready","turn":2,"text":"second reply","reason":"max_tokens","error":null})
+    );
+    conversation.stop();
+    wait_for_snapshot(&conversation, |row| row["state"] == "stopped");
+    assert!(conversation.ask("third".into()).is_err());
+}
+
+fn wait_for_snapshot(
+    conversation: &Conversation,
+    accepted: impl Fn(&serde_json::Value) -> bool,
+) -> serde_json::Value {
+    let cutoff = Instant::now() + Duration::from_secs(3);
+    loop {
+        let row = conversation.snapshot();
+        if accepted(&row) {
+            return row;
+        }
+        assert!(Instant::now() < cutoff, "unexpected ACP snapshot {row}");
+        thread::sleep(PIPE_RETRY);
+    }
+}
+
+#[test]
+fn idle_conversations_hold_slots_until_expiry_and_lease_release() {
+    let peer = Peer::new(&format!(
+        "{HANDSHAKE}\nIFS= read -r request\n{FINISH}\nexec /bin/sleep 30"
+    ));
+    let supervisor = Arc::new(Supervisor::default());
+    let start = |identity: &str, lease| {
+        Conversation::start(
+            Arc::clone(&supervisor),
+            Arc::new(peer.binding(identity)),
+            "prompt".into(),
+            lease,
+        )
+    };
+    let lease = Arc::new(());
+    let first = Conversation::start_with_limits(
+        Arc::clone(&supervisor),
+        Arc::new(peer.binding("first")),
+        "prompt".into(),
+        Arc::clone(&lease),
+        conversation::Limits {
+            turn: Duration::from_secs(3),
+            idle: Duration::from_millis(650),
+        },
+    )
+    .unwrap();
+    assert!(start("first", ()).is_err());
+    let second = start("second", ()).unwrap();
+    wait_for_snapshot(&first, |row| row["state"] == "ready");
+    assert_eq!(Arc::strong_count(&lease), 2);
+    assert!(start("third", ()).is_err());
+    assert_eq!(
+        wait_for_snapshot(&first, |row| row["state"] == "stopped")["reason"],
+        "expired"
+    );
+    assert_eq!(Arc::strong_count(&lease), 1);
+    assert!(start("third", ()).is_ok());
+    assert!(first.ask("no replay".into()).is_err());
+    second.stop();
+    wait_for_snapshot(&second, |row| row["state"] == "stopped");
+}
+
+#[test]
+fn changed_binding_cannot_dispatch_a_followup() {
+    let peer = Peer::new(&format!(
+        "{HANDSHAKE}\nIFS= read -r request\n{FINISH}\nIFS= read -r request\n: > second-received"
+    ));
+    let binding = Arc::new(peer.binding("assistant"));
+    let conversation = Conversation::start(
+        Arc::new(Supervisor::default()),
+        Arc::clone(&binding),
+        "first".into(),
+        (),
+    )
+    .unwrap();
+    wait_for_snapshot(&conversation, |row| row["state"] == "ready");
+    fs::rename(&peer.cwd, peer.dir.path().join("previous")).unwrap();
+    fs::create_dir(&peer.cwd).unwrap();
+    assert!(matches!(
+        binding.validate(),
+        Err(SessionError::BindingChanged)
+    ));
+    let _ = conversation.ask("second".into());
+    let outcome = wait_for_snapshot(&conversation, |row| row["state"] == "failed");
+    assert!(outcome["error"].as_str().unwrap().contains("changed"));
+    assert!(!peer.dir.path().join("previous/second-received").exists());
+}
+
+#[test]
+fn dropping_conversation_cleans_up_its_adapter_and_child() {
+    let peer =
+        Peer::new("(: > child-started; /bin/sleep 0.6; : > child-survived) &\nexec /bin/sleep 30");
+    let lease = Arc::new(());
+    let conversation = Conversation::start(
+        Arc::new(Supervisor::default()),
+        Arc::new(peer.binding("assistant")),
+        "prompt".into(),
+        Arc::clone(&lease),
+    )
+    .unwrap();
+    wait_for_marker(&peer.cwd.join("child-started"));
+    drop(conversation);
+    let cutoff = Instant::now() + Duration::from_secs(2);
+    while Arc::strong_count(&lease) != 1 {
+        assert!(Instant::now() < cutoff, "worker retained its lease");
+        thread::sleep(PIPE_RETRY);
+    }
+    thread::sleep(Duration::from_millis(650));
+    assert!(!peer.cwd.join("child-survived").exists());
+}
+
+#[test]
+fn a_timed_out_prompt_is_never_replayed() {
+    let peer = Peer::new(&format!(
+        "printf '1\\n' >> starts\n{HANDSHAKE}\nIFS= read -r request\n: > prompt-received\nexec /bin/sleep 30"
+    ));
+    let conversation = Conversation::start_with_limits(
+        Arc::new(Supervisor::default()),
+        Arc::new(peer.binding("assistant")),
+        "prompt".into(),
+        (),
+        conversation::Limits {
+            turn: Duration::from_millis(500),
+            idle: Duration::from_secs(3),
+        },
+    )
+    .unwrap();
+    wait_for_marker(&peer.cwd.join("prompt-received"));
+    let outcome = wait_for_snapshot(&conversation, |row| row["state"] == "failed");
+    assert!(outcome["error"].as_str().unwrap().contains("deadline"));
+    assert!(conversation.ask("later".into()).is_err());
+    assert_eq!(fs::read_to_string(peer.cwd.join("starts")).unwrap(), "1\n");
+}
+
+#[test]
+fn adapter_disconnect_closes_admission_before_terminal_snapshot() {
+    use std::sync::mpsc;
+
+    struct DelayedRelease(mpsc::Sender<()>, mpsc::Receiver<()>);
+    impl Drop for DelayedRelease {
+        fn drop(&mut self) {
+            let _ = self.0.send(());
+            let _ = self.1.recv_timeout(Duration::from_secs(3));
+        }
+    }
+
+    let peer = Peer::new(&format!(
+        "{HANDSHAKE}\nIFS= read -r request\n{FINISH}\nwhile test ! -f disconnect; do /bin/sleep 0.01; done"
+    ));
+    let (release_started, releasing) = mpsc::channel();
+    let (release, can_release) = mpsc::channel();
+    let conversation = Conversation::start(
+        Arc::new(Supervisor::default()),
+        Arc::new(peer.binding("assistant")),
+        "prompt".into(),
+        DelayedRelease(release_started, can_release),
+    )
+    .unwrap();
+    wait_for_snapshot(&conversation, |row| row["state"] == "ready");
+    fs::write(peer.cwd.join("disconnect"), "").unwrap();
+    releasing.recv_timeout(Duration::from_secs(3)).unwrap();
+    let result = conversation.ask("late follow-up".into());
+    release.send(()).unwrap();
+    assert!(result.is_err());
+    let outcome = wait_for_snapshot(&conversation, |row| row["state"] == "failed");
+    assert_eq!(outcome["turn"], 1);
+    assert_eq!(outcome["error"], "ACP adapter disconnected");
+}
+
+#[test]
+fn native_binding_owns_only_the_confirmed_executable_snapshot() {
+    let peer = Peer::new("exit 0");
+    let private = peer.dir.path().join("private");
+    fs::create_dir(&private).unwrap();
+    fs::set_permissions(&private, fs::Permissions::from_mode(0o700)).unwrap();
+    let digest = hash_executable(&peer.executable).unwrap();
+    assert!(peer
+        .binding("assistant")
+        .pin_launch(&private, "unconfirmed")
+        .is_err());
+    assert_eq!(fs::read_dir(&private).unwrap().count(), 0);
+    let binding = peer
+        .binding("assistant")
+        .pin_launch(&private, &digest)
+        .unwrap();
+    let snapshot = fs::read_dir(&private)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    fs::write(&peer.executable, "#!/bin/sh\nexit 1\n").unwrap();
+    assert_eq!(hash_executable(&snapshot).unwrap(), digest);
+    assert!(matches!(
+        binding.validate(),
+        Err(SessionError::BindingChanged)
+    ));
+    drop(binding);
+    assert!(!snapshot.exists());
 }

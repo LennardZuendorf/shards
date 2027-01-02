@@ -28,7 +28,7 @@ export const EMPTY_DRAFT: HandoffDraft = { mode: "Ask", message: "", skills: [],
 
 // The null role denotes the built-in Assistant independently of any folder name.
 export function handoffDraftKey(status: HostStatus, role: string | null): string {
-  return JSON.stringify([status.vault, status.config_path, status.me, status.agents_dir ?? null, role]);
+  return JSON.stringify([status.vault, status.desktop_workspace ?? null, status.config_path, status.me, status.agents_dir ?? null, role]);
 }
 
 export function handoffRoles(status: HostStatus): AgentRole[] {
@@ -56,7 +56,11 @@ export function taskExcerpt(task: TaskSource): TaskExcerpt {
 export function handoffText(status: HostStatus, role: AgentRole | null, draft: HandoffDraft): string {
   const header = [`Mode: ${draft.mode}`, `Recipient: ${roleLabel(role)}`, `Workspace: ${status.vault}`];
   if (role && status.agents_dir) header.push(`Agent environment: ${roleEnvironment(status.agents_dir, role.name)}`);
-  const sections = [header.join("\n"), `${MODE_PROMPTS[draft.mode]} Do not claim or edit tasks.`];
+  return [header.join("\n"), nativePrompt(role, draft)].join("\n\n");
+}
+
+export function nativePrompt(role: AgentRole | null, draft: HandoffDraft): string {
+  const sections = [`${MODE_PROMPTS[draft.mode]} Do not claim or edit tasks.`];
   const skills = role?.skills.filter((skill) => draft.skills.includes(skill)) ?? [];
   if (skills.length) {
     sections.push(["Selected skill references (relative to the agent environment):", ...skills.map((skill) => `- ${skill}`)].join("\n"));

@@ -65,6 +65,27 @@ SHARDS_CONFIG_PATH=/tmp/shards-demo/config.toml \
 
 The [desktop README](../apps/desktop/README.md) covers UI checks and where things live.
 
+### Shards Preview on macOS
+
+Run `task preview` from the checkout you want to test. You need macOS 13.3 or later,
+Xcode Command Line Tools, rustup, Node 24, pnpm 12 and [Task](https://taskfile.dev/).
+The first build compiles the desktop and its bundled CLI, MCP server and daemon.
+It installs and opens **~/Applications/Shards Preview.app** with a teal play badge.
+You can open it again from Finder. Your stable app and shell commands stay in place.
+
+Choose a separate folder on first launch. Preview suggests `~/Shards Preview Vault`
+and saves its settings in `~/.shards-preview/config.toml`. A vault can have only one
+daemon. Keep using different folders to run both apps together. Preview ignores
+inherited Shards vault and connection overrides.
+
+To update, quit **Shards Preview** and run `task preview` again. The task verifies
+the new app before replacing the old one and stops the daemon for the Preview
+configuration so the next launch uses the new build. Stable Shards can stay open.
+
+For [native chat](workspaces.md#chat-in-the-desktop-app), start Ollama, run
+`ollama pull llama3.2:3b`, then use **Cmd+J → Link adapter** and select the
+`ollama_acp` executable printed by the task. Linking is optional.
+
 ## Testing against `indexed`
 
 Tests use a stand-in for `indexed`. To test the real one:

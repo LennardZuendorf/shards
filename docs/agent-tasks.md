@@ -1,8 +1,9 @@
 # Agents that take tasks
 
-**Assigning a task to an agent does not start it.** Shards stores the queue. It never launches a model,
-wakes a session or calls an agent. An agent picks up work when you ask it to in a session, or when a
-scheduler starts it and tells it to. This page sets up the second. Back to the [README](../README.md).
+**Assigning a task to an agent does not start it.** A scheduled agent can claim tasks and write
+results through the Shards MCP tools. Desktop chat starts a text-only conversation when you send
+a message. Use an agent session with MCP to work through the queue.
+[Desktop chat guide](workspaces.md#chat-in-the-desktop-app)
 
 ## How it works
 

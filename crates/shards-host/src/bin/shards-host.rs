@@ -54,6 +54,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use shards::core_client::ui::{NATIVE_AGENT_CAPABILITY, NATIVE_BOOTSTRAP_FILE};
 use shards::core_client::{
     decode_actor, input_capability, vault_digest, ACTOR_HEADER, MCP_NAME_HEADER,
     MCP_PROFILE_HEADER, PRINCIPAL_HEADER,
@@ -74,6 +75,8 @@ use tokio_stream::StreamExt;
 const DEFAULT_PORT: u16 = 7878;
 const CLIENT_HEADER: &str = "x-shards-client";
 const TOKEN_HEADER: &str = "x-shards-token";
+#[path = "service/native.rs"]
+mod native;
 #[path = "service/network.rs"]
 mod network;
 #[path = "service/watch_stream.rs"]
@@ -135,6 +138,7 @@ struct AppState {
 /// This process as health and the manifest describe it, plus the live call counter.
 struct Core {
     pid: u32,
+    native: Option<Arc<native::Native>>,
     jobs: jobs::Jobs,
     permits: Arc<tokio::sync::Semaphore>,
     vault: Option<String>,
@@ -190,6 +194,7 @@ impl Core {
             .and_then(|path| vault_digest(FsPath::new(path)).ok());
         Core {
             pid: std::process::id(),
+            native: None,
             jobs: jobs::Jobs::default(),
             permits: Arc::new(tokio::sync::Semaphore::new(8)),
             vault,
@@ -703,6 +708,7 @@ fn unknown_operation() -> Response {
 async fn capabilities(
     State(st): State<AppState>,
     net: Option<Extension<network::NetCtx>>,
+    unix: Option<Extension<native::Unix>>,
     headers: HeaderMap,
 ) -> Response {
     if let Some(r) = request_refusal(&headers, &st.core) {
@@ -722,6 +728,7 @@ async fn capabilities(
             .get("x-shards-surface")
             .and_then(|v| v.to_str().ok())
             == Some("cli");
+    let native = unix.and_then(|_| native::admit(&st, &headers));
     let Some(in_flight) = st.core.try_enter() else {
         return busy_response();
     };
@@ -759,6 +766,9 @@ async fn capabilities(
         if cli {
             ids.extend(shards::cli::daemon_capabilities::ids(&spaces));
             ids.push(shards::cli::watch::STREAM_CAPABILITY.to_owned());
+        }
+        if native.is_some_and(|(_, authority)| authority.is_live()) {
+            ids.push(NATIVE_AGENT_CAPABILITY.to_owned());
         }
         let mut response = json!({"capabilities":ids});
         if ui {
@@ -1332,6 +1342,27 @@ async fn close_ui_session(State(st): State<AppState>, headers: HeaderMap) -> Res
     if !st.ui.revoke(&headers) {
         return ui_refusal();
     }
+    if let Some((native, session)) = st.core.native.as_ref().zip(
+        headers
+            .get(shards_host::ui_session::SESSION_HEADER)
+            .and_then(|value| value.to_str().ok()),
+    ) {
+        let workers = native.cancel_session(session);
+        let reaped = async {
+            for mut worker in workers {
+                let _ = worker.changed().await;
+            }
+        };
+        if tokio::time::timeout(SHUTDOWN_WAIT, reaped).await.is_err() {
+            return envelope(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "core_busy",
+                1,
+                "The UI session was revoked. Its agent is still stopping".to_owned(),
+            );
+        }
+        native.sweep();
+    }
     Json(json!({ "ok": true })).into_response()
 }
 
@@ -1412,21 +1443,30 @@ async fn session_lease(State(st): State<AppState>) -> Response {
         .into_response()
 }
 
-async fn events(State(st): State<AppState>, headers: HeaderMap) -> Response {
+async fn events(
+    State(st): State<AppState>,
+    unix: Option<Extension<native::Unix>>,
+    headers: HeaderMap,
+) -> Response {
     if let Some(response) = request_refusal(&headers, &st.core) {
         return response;
     }
-    let Some(mut admitted) = st.ui.subscribe(&headers) else {
+    if !st.ui.admits(&headers) {
         return ui_refusal();
-    };
+    }
     if let Some(response) = st.core.observer_refusal() {
         return response;
     }
     let Some(lease) = st.core.lease() else {
         return busy_response();
     };
+    let Some((mut admitted, native_stream)) = st.ui.subscribe_events(&headers, unix.is_some())
+    else {
+        return ui_refusal();
+    };
     let stream = BroadcastStream::new(st.tx.subscribe()).map(move |item| {
         let _ = &lease;
+        let _ = &native_stream;
         Ok::<_, Infallible>(
             Event::default()
                 .event("vault-changed")
@@ -1441,14 +1481,15 @@ async fn events(State(st): State<AppState>, headers: HeaderMap) -> Response {
         .into_response()
 }
 
-/// The routes every listener serves, with no middleware. The Unix socket serves this as is.
+/// Shared routes, with native control mounted only on the owner-only Unix listener.
 fn router(
     host: Host,
     tx: broadcast::Sender<VaultChange>,
     core: Arc<Core>,
     ui: Arc<UiSessions>,
+    unix: bool,
 ) -> Router {
-    Router::new()
+    let router = Router::new()
         .route(
             "/api/call/{tool}",
             post(call).layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)),
@@ -1469,8 +1510,15 @@ fn router(
             "/api/daemon/status",
             get(|State(st): State<AppState>| async move { Json(st.core.health()) }),
         )
-        .route("/api/shutdown", post(shutdown))
-        .with_state(AppState { host, tx, core, ui })
+        .route("/api/shutdown", post(shutdown));
+    let router = if unix {
+        router
+            .route("/api/native/agent", post(native::control))
+            .layer(Extension(native::Unix))
+    } else {
+        router
+    };
+    router.with_state(AppState { host, tx, core, ui })
 }
 
 /// [`router`] behind the loopback guard: what loopback TCP serves.
@@ -1481,7 +1529,7 @@ fn app(
     guard_state: Arc<Guard>,
     ui: Arc<UiSessions>,
 ) -> Router {
-    router(host, tx, core, ui).layer(middleware::from_fn_with_state(guard_state, guard))
+    router(host, tx, core, ui, false).layer(middleware::from_fn_with_state(guard_state, guard))
 }
 
 /// `$SHARDS_HOST_TOKEN_FILE`, else `~/.shards/run/host-<port>.token`: keyed by port so
@@ -1614,6 +1662,7 @@ fn shutdown_signal() -> std::io::Result<impl std::future::Future<Output = ()>> {
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 
 pub(crate) fn main() {
+    shards_host::agent_sessions::exec_pinned_adapter_if_requested();
     let raw: Vec<String> = std::env::args().skip(1).collect();
     let named_daemon = env!("CARGO_BIN_NAME") == "shards-daemon";
     if raw.as_slice() == ["--version"] || raw.as_slice() == ["-V"] {
@@ -2195,6 +2244,20 @@ async fn serve(
         path,
         token: secret,
     };
+    let native_bootstrap = if socket.is_some() {
+        let path = service.lock.dir().join(NATIVE_BOOTSTRAP_FILE);
+        match new_token().and_then(|token| {
+            core_service::write_private_atomic(&path, token.as_bytes()).map(|()| token)
+        }) {
+            Ok(token) => Some(TokenFile { path, token }),
+            Err(error) => {
+                eprintln!("shards-daemon: cannot initialize native agent admission: {error}");
+                return 1;
+            }
+        }
+    } else {
+        None
+    };
 
     let (tx, _) = broadcast::channel::<VaultChange>(EVENT_BUFFER);
     eprintln!("shards-host config {}", host.config_path().display());
@@ -2223,6 +2286,12 @@ async fn serve(
         Some(vault),
         Some((service.lock.dir().to_path_buf(), manifest)),
     );
+    core.native = native_bootstrap.as_ref().map(|bootstrap| {
+        Arc::new(native::Native::new(
+            bootstrap.token.clone(),
+            service.lock.dir().to_owned(),
+        ))
+    });
     let config_file = host.config_path();
     core.config_path = std::fs::canonicalize(&config_file).ok();
     let config = match host.admitted_config() {
@@ -2335,17 +2404,21 @@ async fn serve(
     let until_stopped = |mut rx: watch::Receiver<bool>| async move {
         let _ = rx.wait_for(|s| *s).await;
     };
+    let native_watchdog = core
+        .native
+        .as_ref()
+        .map(|native| tokio::spawn(native.clone().watch(host.clone(), stopped.clone())));
     let unix_server = unix.map(|l| {
         axum::serve(
             PeerListener::new(l),
-            router(host.clone(), tx.clone(), core.clone(), ui.clone()),
+            router(host.clone(), tx.clone(), core.clone(), ui.clone(), true),
         )
         .with_graceful_shutdown(until_stopped(stopped.clone()))
     });
     // The same router behind the network guard; the connection's source address feeds the
     // audit log.
     let network_server = network.map(|bound| {
-        let app = router(host.clone(), tx.clone(), core.clone(), ui.clone())
+        let app = router(host.clone(), tx.clone(), core.clone(), ui.clone(), false)
             .layer(middleware::from_fn_with_state(bound.guard, network::guard));
         axum::serve(
             bound.listener,
@@ -2398,7 +2471,13 @@ async fn serve(
         .unwrap_or_else(|p| p.into_inner())
         .closing = true;
     ui.close_all();
+    if let Some(native) = &core.native {
+        native.close();
+    }
     stop.send_replace(true);
+    if let Some(watchdog) = native_watchdog {
+        let _ = watchdog.await;
+    }
     let code = match stopped_early {
         Some(Err(error)) => {
             eprintln!("shards-daemon: serve: {error}");
@@ -2648,7 +2727,7 @@ mod tests {
         ]);
         for response in [
             watch_stream::subscribe(State(st.clone()), cli, Json(request)).await,
-            events(State(st.clone()), ui).await,
+            events(State(st.clone()), None, ui).await,
         ] {
             assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
             let bytes = axum::body::to_bytes(response.into_body(), 4096)

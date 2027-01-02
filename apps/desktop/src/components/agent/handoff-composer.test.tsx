@@ -1,10 +1,16 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AgentSnapshot } from "@/lib/api/native-agent";
+import { hasUnsaved } from "@/lib/unsaved";
 import type { HostStatus } from "@/lib/types";
 import { HandoffComposer } from "./HandoffComposer";
 import { useOpenHandoff } from "./handoff-context";
+
+type NativeRequest = { op: string; vault: string; role: string | null; linkId?: string; requestId?: string; turn?: number; prompt?: string };
+const { invoke } = vi.hoisted(() => ({ invoke: vi.fn<(command: string, args: { request: NativeRequest }) => Promise<unknown>>() }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke, isTauri: () => Boolean(Reflect.get(globalThis, "isTauri")) }));
 
 const olderHost: HostStatus = {
   vault: "/work",
@@ -47,6 +53,7 @@ afterEach(() => {
   act(() => root.unmount());
   document.body.innerHTML = "";
   vi.unstubAllGlobals();
+  vi.useRealTimers();
   if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
   else Reflect.deleteProperty(navigator, "clipboard");
 });
@@ -188,4 +195,269 @@ it("requires a fresh task entry when the request opened before the binding was a
   await click(button("Task"));
   await act(async () => resolve(currentHost));
   expect(preview()).toContain("Task context (t-1): Budget\nSaved description");
+});
+
+describe("native chat", () => {
+  const snapshot = (patch: Partial<AgentSnapshot> = {}): AgentSnapshot => ({
+    state: "unlinked", turn: 0, text: "", linkId: null, requestId: null, adapter: null, reason: null, error: null, ...patch,
+  });
+  const linked = { linkId: "link-1", adapter: "/local/adapter" };
+  function desktop(handler: (request: NativeRequest) => unknown | Promise<unknown>, capabilities = ["native.agent.v1"]) {
+    vi.stubGlobal("isTauri", true);
+    invoke.mockImplementation(async (command, args) => {
+      if (command === "shards_call") return { value: capabilities, list: false };
+      if (command === "shards_agent") return handler(args.request);
+      throw new Error(`Unexpected command: ${command}`);
+    });
+  }
+
+  it("uses capability discovery and keeps the text-only prompt scoped to selected content", async () => {
+    const control = vi.fn((request: NativeRequest) => {
+      if (request.op === "link") return snapshot({ ...linked, state: "linked" });
+      if (request.op === "ask") return snapshot({ ...linked, requestId: request.requestId, turn: 1, state: "ready", text: "The revised estimate is ready." });
+      return snapshot();
+    });
+    desktop(control);
+    await render(currentHost);
+    await click(button("Task"));
+    expect(sheet()?.querySelector("[data-native-transcript]")).toBeTruthy();
+    await type("Estimate the cost");
+    expect(control.mock.calls.map(([request]) => request.op)).toEqual(["inspect"]);
+    await click(button("Link adapter", sheet()!));
+    await click(button("Send", sheet()!));
+    const request = control.mock.calls.find(([call]) => call.op === "ask")?.[0];
+    expect(request).toMatchObject({ vault: "/work", role: null, linkId: "link-1", turn: 0 });
+    expect(request?.requestId).toMatch(/^[a-f0-9-]{36}$/);
+    expect(request?.prompt).toContain("Answer the question directly.");
+    expect(request?.prompt).toContain("Task context (t-1): Budget\nSaved description");
+    expect(request?.prompt).toContain("Estimate the cost");
+    expect(request?.prompt).not.toContain("/work");
+    expect(sheet()?.querySelector("[data-native-transcript]")?.textContent).toContain("The revised estimate is ready.");
+    expect(message()?.value).toBe("");
+    expect(hasUnsaved()).toBe(false);
+  });
+
+  it("streams across closing and keeps turns in order for follow-up", async () => {
+    let current = snapshot();
+    let polls = 0;
+    desktop((request) => {
+      switch (request.op) {
+        case "link": current = snapshot({ ...linked, state: "linked" }); break;
+        case "ask": {
+          expect(request.turn).toBe(current.turn);
+          current = snapshot({ ...linked, requestId: request.requestId, turn: Number(request.turn) + 1, state: "running" });
+          break;
+        }
+        case "poll":
+          if (current.turn === 1) {
+            polls++;
+            current = { ...current, state: polls === 1 ? "running" : "ready", text: polls === 1 ? "First" : "First confirmed answer" };
+          } else current = { ...current, state: "ready", text: "Second answer" };
+          break;
+      }
+      return current;
+    });
+    await render(currentHost);
+    await click(button("Toolbar"));
+    await click(button("Link adapter", sheet()!));
+    await type("First question");
+    await click(button("Send", sheet()!));
+    await act(async () => vi.waitFor(() => expect(polls).toBe(1)));
+    expect(sheet()?.querySelector("[data-native-transcript]")?.textContent).toContain("First");
+    await click(button("Close", sheet()!));
+    await act(async () => vi.waitFor(() => expect(polls).toBe(2)));
+    await click(button("Toolbar"));
+    expect(sheet()?.querySelector("[data-native-transcript]")?.textContent).toContain("First confirmed answer");
+    await type("Second question");
+    await click(button("Send", sheet()!));
+    await act(async () => vi.waitFor(() => expect(current.text).toBe("Second answer")));
+    expect(sheet()?.querySelector("[data-native-transcript]")?.textContent).toMatch(/First question.*First confirmed answer.*Second question.*Second answer/s);
+  });
+
+  it("registers an unsent message even after chat closes", async () => {
+    desktop(() => snapshot());
+    await render(currentHost);
+    await click(button("Toolbar"));
+    expect(hasUnsaved()).toBe(false);
+    await type("A draft with no linked adapter");
+    await click(button("Close", sheet()!));
+    expect(hasUnsaved()).toBe(true);
+    await click(button("Toolbar"));
+    await type("   ");
+    expect(hasUnsaved()).toBe(false);
+  });
+
+  it("keeps a removed role’s name on its existing conversation", async () => {
+    let current = snapshot();
+    const planner = { ...currentHost, agent_roles: [{ name: "planner", skills: [] }] };
+    desktop((request) => {
+      if (request.op === "link") current = snapshot({ ...linked, state: "linked" });
+      if (request.op === "ask") current = snapshot({ ...linked, state: "ready", requestId: request.requestId, turn: 1, text: "Planning response" });
+      return current;
+    });
+    await render(planner);
+    await click(button("Toolbar"));
+    await chooseRecipient("planner");
+    await click(button("Link adapter", sheet()!));
+    await type("What comes next?");
+    await click(button("Send", sheet()!));
+    await render({ ...planner, agent_roles: [] });
+    const conversation = sheet()?.querySelector("[data-native-transcript]");
+    expect(conversation?.textContent).toMatch(/planner.*Planning response/s);
+    expect(conversation?.textContent).not.toContain("Shards Assistant");
+    expect(button("Send", sheet()!).disabled).toBe(true);
+  });
+
+  it("checks expiry while a ready conversation is visible", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    let current = snapshot();
+    let expired = false;
+    const control = vi.fn((request: NativeRequest) => {
+      if (request.op === "link") current = snapshot({ ...linked, state: "linked" });
+      if (request.op === "ask") current = snapshot({ ...linked, state: "ready", requestId: request.requestId, turn: 1, text: "Last answer" });
+      if (expired) current = { ...current, state: "stopped", reason: "expired" };
+      return current;
+    });
+    desktop(control);
+    await render(currentHost);
+    await click(button("Toolbar"));
+    await click(button("Link adapter", sheet()!));
+    await type("First message");
+    await click(button("Send", sheet()!));
+    expect(sheet()?.textContent).toContain("Ready for follow-up");
+    await click(button("Close", sheet()!));
+    await act(async () => vi.advanceTimersByTimeAsync(24_000));
+    expect(control.mock.calls.filter(([request]) => request.op === "poll")).toHaveLength(0);
+    await click(button("Toolbar"));
+    await type("After expiry");
+    expired = true;
+    await act(async () => vi.advanceTimersByTimeAsync(12_000));
+    expect(sheet()?.textContent).toContain("Session expired");
+    expect(button("Send", sheet()!).disabled).toBe(true);
+    expect(button("Stop", sheet()!).disabled).toBe(false);
+  });
+
+  it("keeps the previous response out of another binding after the vault changes", async () => {
+    let finish!: () => void;
+    desktop((request) => {
+      if (request.op === "link") return snapshot({ ...linked, state: "linked" });
+      if (request.op === "ask") return new Promise((resolve) => {
+        finish = () => resolve(snapshot({ ...linked, requestId: request.requestId, turn: 1, state: "ready", text: "Original vault answer" }));
+      });
+      return snapshot();
+    });
+    await render(currentHost);
+    await click(button("Toolbar"));
+    await click(button("Link adapter", sheet()!));
+    await type("Original vault draft");
+    await click(button("Send", sheet()!));
+    await render({ ...currentHost, vault: "/another" });
+    await click(button("Toolbar"));
+    await type("New vault draft");
+    await act(async () => finish());
+    expect(message()?.value).toBe("New vault draft");
+    expect(sheet()?.querySelector("[data-native-transcript]")?.textContent).not.toContain("Original vault answer");
+    await render(currentHost);
+    await click(button("Toolbar"));
+    expect(message()?.value).toBe("Original vault draft");
+  });
+
+  it("keeps the draft on reconnect and discards late replies from the previous desktop session", async () => {
+    let finish!: () => void;
+    const original = { ...currentHost, desktop_workspace: "workspace-1", desktop_session: "session-1" };
+    desktop((request) => {
+      if (request.op === "link") return snapshot({ ...linked, state: "linked" });
+      if (request.op === "ask") return new Promise((resolve) => {
+        finish = () => resolve(snapshot({ ...linked, requestId: request.requestId, turn: 1, state: "ready", text: "Old session answer" }));
+      });
+      return snapshot();
+    });
+    await render(original);
+    await click(button("Toolbar"));
+    await click(button("Link adapter", sheet()!));
+    await type("Keep this draft across reconnect");
+    await click(button("Send", sheet()!));
+    await render({ ...original, desktop_session: "session-2" });
+    await act(async () => finish());
+    expect(message()?.value).toBe("Keep this draft across reconnect");
+    expect(sheet()?.querySelector("[data-native-transcript]")?.textContent).not.toContain("Old session answer");
+    expect(button("Link adapter", sheet()!).disabled).toBe(false);
+  });
+
+  it("keeps a replaced workspace's draft private and restores it when that workspace returns", async () => {
+    const original = { ...currentHost, desktop_workspace: "workspace-1", desktop_session: "session-1" };
+    desktop(() => snapshot());
+    await render(original);
+    await click(button("Toolbar"));
+    await type("Only for the previous vault folder");
+    expect(hasUnsaved()).toBe(true);
+    await render({ ...original, desktop_workspace: "workspace-2", desktop_session: "session-2" });
+    expect(sheet()).toBeNull();
+    expect(hasUnsaved()).toBe(true);
+    await click(button("Toolbar"));
+    expect(message()?.value).toBe("");
+    await render({ ...original, desktop_session: "session-3" });
+    await click(button("Toolbar"));
+    expect(message()?.value).toBe("Only for the previous vault folder");
+  });
+
+  it("can stop an in-flight send and ignores a late reply from the ended link", async () => {
+    let current = snapshot();
+    let finish!: () => void;
+    const control = vi.fn((request: NativeRequest) => {
+      if (request.op === "link") current = snapshot({ ...linked, state: "linked" });
+      if (request.op === "ask") return new Promise((resolve) => {
+        finish = () => resolve(snapshot({ ...linked, requestId: request.requestId, turn: 1, state: "running" }));
+      });
+      if (request.op === "stop") current = snapshot();
+      return current;
+    });
+    desktop(control);
+    await render(currentHost);
+    await click(button("Toolbar"));
+    await click(button("Link adapter", sheet()!));
+    await type("Keep this draft if stopped before confirmation");
+    await click(button("Send", sheet()!));
+    await click(button("Stop", sheet()!));
+    await act(async () => finish());
+    expect(control.mock.calls.map(([request]) => request.op)).toEqual(["inspect", "link", "ask", "stop"]);
+    expect(button("Link adapter", sheet()!).disabled).toBe(false);
+    expect(message()?.value).toBe("Keep this draft if stopped before confirmation");
+    expect(sheet()?.querySelector("[data-native-transcript]")?.textContent).not.toContain("Keep this draft");
+  });
+
+  it("keeps the clipboard fallback on an older desktop host", async () => {
+    const control = vi.fn();
+    desktop(control, []);
+    await render(olderHost);
+    await click(button("Toolbar"));
+    await type("Use my external session");
+    await click(button("Copy handoff", sheet()!));
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(preview());
+    expect(control).not.toHaveBeenCalled();
+  });
+
+  it("reconciles an uncertain send without replaying it or clearing an intervening edit", async () => {
+    let current = snapshot();
+    let reject!: () => void;
+    const control = vi.fn((request: NativeRequest) => {
+      if (request.op === "link") current = snapshot({ ...linked, state: "linked" });
+      if (request.op === "ask") {
+        current = snapshot({ ...linked, requestId: request.requestId, turn: 1, state: "ready", text: "Accepted before disconnect" });
+        return new Promise((_resolve, fail) => { reject = () => fail({ message: "Response lost" }); });
+      }
+      return current;
+    });
+    desktop(control);
+    await render(currentHost);
+    await click(button("Toolbar"));
+    await click(button("Link adapter", sheet()!));
+    await type("Original question");
+    await click(button("Send", sheet()!));
+    await type("My next draft");
+    await act(async () => reject());
+    expect(control.mock.calls.map(([request]) => request.op)).toEqual(["inspect", "link", "ask", "inspect"]);
+    expect(message()?.value).toBe("My next draft");
+    expect(sheet()?.querySelector("[data-native-transcript]")?.textContent).toMatch(/Original question.*Accepted before disconnect/s);
+  });
 });

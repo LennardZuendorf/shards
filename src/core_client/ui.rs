@@ -1,5 +1,5 @@
 //! Local desktop admission and its streaming lease.
-use super::{refusal, CoreClient, CoreClientError, PROTOCOL, VERSION};
+use super::{refusal, CoreClient, CoreClientError, Secret, PROTOCOL, VERSION};
 use serde_json::{json, Value};
 use std::fs::OpenOptions;
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -11,9 +11,26 @@ use std::time::Duration;
 
 impl CoreClient {
     pub fn admit_ui(&self, bootstrap_file: &Path) -> Result<Self, CoreClientError> {
+        let secret = self.read_ui_bootstrap(bootstrap_file)?;
+        let issued = self.ui_json(
+            "POST",
+            "/api/ui/session",
+            &format!("x-shards-ui-bootstrap: {}\r\n", secret.0),
+            &json!({}),
+        )?;
+        let session = issued["session"]
+            .as_str()
+            .filter(|s| valid_secret(s))
+            .ok_or(CoreClientError::TokenRejected)?;
+        Ok(self.clone().with_ui_session(session))
+    }
+
+    fn read_ui_bootstrap(&self, bootstrap_file: &Path) -> Result<Secret, CoreClientError> {
         let mut file = OpenOptions::new()
             .read(true)
-            .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+            .custom_flags(
+                (rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32,
+            )
             .open(bootstrap_file)
             .map_err(|_| CoreClientError::TokenMissing {
                 path: bootstrap_file.into(),
@@ -31,22 +48,42 @@ impl CoreClient {
             ));
         }
         let mut secret = String::new();
-        file.read_to_string(&mut secret)
+        Read::by_ref(&mut file)
+            .take(65)
+            .read_to_string(&mut secret)
             .map_err(|e| self.io_failure("bootstrap", e))?;
         if !valid_secret(&secret) {
             return Err(CoreClientError::TokenRejected);
         }
-        let issued = self.ui_json(
-            "POST",
-            "/api/ui/session",
-            &format!("x-shards-ui-bootstrap: {secret}\r\n"),
-            &json!({}),
-        )?;
-        let session = issued["session"]
-            .as_str()
-            .filter(|s| valid_secret(s))
-            .ok_or(CoreClientError::TokenRejected)?;
-        Ok(self.clone().with_ui_session(session))
+        Ok(Secret(secret))
+    }
+
+    /// Negotiate native control after the Unix desktop event lease is open.
+    pub fn native_agent(
+        &self,
+        bootstrap_file: &Path,
+    ) -> Result<NativeAgentClient, CoreClientError> {
+        if self.tcp.is_some()
+            || self.ui_session.is_none()
+            || self.binding.get().is_none()
+            || self.instance.get().is_none()
+        {
+            return Err(CoreClientError::TokenRejected);
+        }
+        let native = NativeAgentClient {
+            client: self.clone(),
+            secret: self.read_ui_bootstrap(bootstrap_file)?,
+        };
+        if !native
+            .client
+            .discover(&native.header())?
+            .contains(NATIVE_AGENT_CAPABILITY)
+        {
+            return Err(CoreClientError::Protocol(
+                "native agent control is unavailable".into(),
+            ));
+        }
+        Ok(native)
     }
 
     pub fn release_ui(&self) -> Result<(), CoreClientError> {
@@ -149,6 +186,26 @@ impl CoreClient {
                 .downcast::<CoreClientError>()
                 .unwrap_or_else(|io_error| self.io_failure("event subscription", io_error))
         })
+    }
+}
+
+pub const NATIVE_AGENT_CAPABILITY: &str = "native.agent.v1";
+pub const NATIVE_BOOTSTRAP_FILE: &str = "core.native-bootstrap";
+
+/// A Unix-only desktop client. The private credential is sent on native discovery and control.
+pub struct NativeAgentClient {
+    client: CoreClient,
+    secret: Secret,
+}
+
+impl NativeAgentClient {
+    fn header(&self) -> String {
+        format!("x-shards-native: {}\r\n", self.secret.0)
+    }
+
+    pub fn request(&self, request: &Value) -> Result<Value, CoreClientError> {
+        self.client
+            .ui_json("POST", "/api/native/agent", &self.header(), request)
     }
 }
 
